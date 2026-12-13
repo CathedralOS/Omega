@@ -122,8 +122,14 @@ machine read_and_exec(
 }
 
 // One page-backed allocation per command or input session. Project loading
-// resets both tables for each new root, including successive batch lines.
+// resets the source pool and tables for every root, including batch lines.
+// A manifest must not keep an outer source buffer live while checking a line.
 public data ProjectWorkspace {
+    pool: |pl_pool|::ProjectPool;
+    tables: ProjectTables;
+}
+
+public data ProjectTables {
     program: |pops|::ProgramArena;
     declarations: |pops|::StreamDeclIndex;
 }
@@ -220,11 +226,14 @@ public machine process_line(
         };
         transition {
             |lr_hlp|::slice_eq(cmd_slice, "check") && s1 < e1 ->
-                blocks? read_and_exec(1, "check", @line[s1..e1], "", src_buf, ts, @mutable project.program, ir, cs),
-            |lr_hlp|::slice_eq(cmd_slice, "run") && s1 < e1 -> blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, ts, @mutable project.program, ir, cs),
+                blocks? read_and_exec(1, "check", @line[s1..e1], "", src_buf, ts, @mutable project.tables.program, ir, cs),
+            |lr_hlp|::slice_eq(cmd_slice, "run") && s1 < e1 ->
+                blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, ts, @mutable project.tables.program, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 ->
-                blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, @mutable project.program, ir, cs),
-            |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> blocks? batch_check_one_project_line(@line[s1..e1], ts, project, ir, cs),
+                blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, @mutable project.tables.program, ir, cs),
+            |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> {
+                let _ok: bool = blocks? batch_check_one_project(@line[s1..e1], ts, project, ir, cs);
+            },
             _ -> bad_usage()
         }
     }
@@ -1498,7 +1507,6 @@ public machine os_handle_stream_cmd(
 
 machine batch_check_one_project(
     path: @[u8],
-    pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
     project: @mutable ProjectWorkspace,
     ir: @mutable |psi|::TerminalMachine,
@@ -1511,24 +1519,34 @@ machine batch_check_one_project(
     let loaded: bool = blocks? |loader|::load_project_from_disk(
         path,
         |loader|::ProjectLoad { target: |cli|::TGT_NONE, capture_owner: false },
-        pool,
+        @mutable project.pool,
         ts,
-        @mutable project.program,
-        @mutable project.declarations
+        @mutable project.tables.program,
+        @mutable project.tables.declarations
     );
-    let plen: u64 = pool.len;
-    let admitted: bool = loaded && |loader|::admit_declarations(pool, @project.program);
+    let plen: u64 = project.pool.len;
+    let admitted: bool = loaded && |loader|::admit_declarations(@mutable project.pool, @project.tables.program);
     let ok: bool = match admitted && plen <= |loader|::POOL_CAP {
-        true -> blocks? batch_check_with_policies(path, pool, plen, @mutable project.declarations, ts, @mutable project.program, ir, cs),
+        true ->
+            blocks? batch_check_with_policies(
+                path,
+                @mutable project.pool,
+                plen,
+                @mutable project.tables.declarations,
+                ts,
+                @mutable project.tables.program,
+                ir,
+                cs
+            ),
         _ -> {
             match loaded && !admitted {
                 true -> emit_batch_line("FAIL", "check", |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION as u64, path),
-                false -> emit_batch_line("FAIL", "load", pool.err_stage as u64, path)
+                false -> emit_batch_line("FAIL", "load", project.pool.err_stage as u64, path)
             };
             false
         }
     };
-    let _rel: bool = |loader|::project_pool_release(pool);
+    let _rel: bool = |loader|::project_pool_release(@mutable project.pool);
     ok
 
     machine batch_check_with_policies(
@@ -1731,21 +1749,6 @@ machine batch_check_one_project(
     }
 }
 
-machine batch_check_one_project_line(
-    path: @[u8],
-    ts: @mutable |lex|::TokenStream,
-    project: @mutable ProjectWorkspace,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState
-)
-    blocks?
-    reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-    terminates?
-{
-    mutable pool: |pl_pool|::ProjectPool;
-    let _ok: bool = blocks? batch_check_one_project(path, @mutable pool, ts, project, ir, cs);
-}
-
 // Streams a newline-delimited manifest file of `build.omg` paths (arbitrary size, 8,825+ entries)
 // in a single process, reusing one `ProjectPool`/`TokenStream`/`ProgramArena` across all projects.
 public machine os_handle_batch_check_manifest(
@@ -1795,7 +1798,6 @@ public machine os_handle_batch_check_manifest(
         terminates?
     {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable pool: |pl_pool|::ProjectPool;
         mutable ts: |lex|::TokenStream;
         mutable chunk: [u8; 4096];
         mutable line: [u8; 512];
@@ -1803,18 +1805,7 @@ public machine os_handle_batch_check_manifest(
         mutable total: u64 = 0;
         mutable ok_cnt: u64 = 0;
         mutable fail_cnt: u64 = 0;
-        blocks? read_loop(
-            file,
-            @mutable chunk,
-            @mutable line,
-            @mutable line_len,
-            @mutable total,
-            @mutable ok_cnt,
-            @mutable fail_cnt,
-            @mutable pool,
-            @mutable ts,
-            project
-        );
+        blocks? read_loop(file, @mutable chunk, @mutable line, @mutable line_len, @mutable total, @mutable ok_cnt, @mutable fail_cnt, @mutable ts, project);
         let _closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);
         |stderr_svc|::ErrorConsole::write("batch-check: total=");
@@ -1845,7 +1836,6 @@ public machine os_handle_batch_check_manifest(
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
-        pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         project: @mutable ProjectWorkspace
     )
@@ -1866,7 +1856,7 @@ public machine os_handle_batch_check_manifest(
             _ -> e
         };
         transition s < e {
-            true -> blocks? check_non_comment(sl, s, e, total, ok_cnt, fail_cnt, pool, ts, project),
+            true -> blocks? check_non_comment(sl, s, e, total, ok_cnt, fail_cnt, ts, project),
             _ -> {}
         }
         machine check_non_comment(
@@ -1876,7 +1866,6 @@ public machine os_handle_batch_check_manifest(
             total: @mutable u64,
             ok_cnt: @mutable u64,
             fail_cnt: @mutable u64,
-            pool: @mutable |pl_pool|::ProjectPool,
             ts: @mutable |lex|::TokenStream,
             project: @mutable ProjectWorkspace
         )
@@ -1890,7 +1879,7 @@ public machine os_handle_batch_check_manifest(
                 _ -> {
                     mutable ir: |psi|::TerminalMachine;
                     mutable cs: |cst|::CheckState;
-                    let ok: bool = blocks? batch_check_one_project(@sl[s..e], pool, ts, project, @mutable ir, @mutable cs);
+                    let ok: bool = blocks? batch_check_one_project(@sl[s..e], ts, project, @mutable ir, @mutable cs);
                     $total = match $total < 1000000000 {
                         true -> $total + 1,
                         _ -> $total
@@ -1922,7 +1911,6 @@ public machine os_handle_batch_check_manifest(
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
-        pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         project: @mutable ProjectWorkspace
     )
@@ -1932,8 +1920,8 @@ public machine os_handle_batch_check_manifest(
     {
         let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable chunk[..], 4096);
         transition rr {
-            |fs|::IoResult::Ok { count } -> blocks? handle_chunk(file, chunk, count, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project),
-            _ -> blocks? handle_eof(line, line_len, total, ok_cnt, fail_cnt, pool, ts, project)
+            |fs|::IoResult::Ok { count } -> blocks? handle_chunk(file, chunk, count, line, line_len, total, ok_cnt, fail_cnt, ts, project),
+            _ -> blocks? handle_eof(line, line_len, total, ok_cnt, fail_cnt, ts, project)
         }
     }
 
@@ -1943,7 +1931,6 @@ public machine os_handle_batch_check_manifest(
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
-        pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         project: @mutable ProjectWorkspace
     )
@@ -1954,7 +1941,7 @@ public machine os_handle_batch_check_manifest(
         let l: u64 = $line_len;
         transition l > 0 && l <= 512 {
             true -> {
-                blocks? flush_line(line, l, total, ok_cnt, fail_cnt, pool, ts, project);
+                blocks? flush_line(line, l, total, ok_cnt, fail_cnt, ts, project);
                 $line_len = 0;
             },
             _ -> {}
@@ -1970,7 +1957,6 @@ public machine os_handle_batch_check_manifest(
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
-        pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         project: @mutable ProjectWorkspace
     )
@@ -1980,10 +1966,10 @@ public machine os_handle_batch_check_manifest(
     {
         transition count > 0 && count <= 4096 {
             true -> {
-                blocks? consume_bytes(chunk, count, 0, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project);
-                blocks? read_loop(file, chunk, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project)
+                blocks? consume_bytes(chunk, count, 0, line, line_len, total, ok_cnt, fail_cnt, ts, project);
+                blocks? read_loop(file, chunk, line, line_len, total, ok_cnt, fail_cnt, ts, project)
             },
-            _ -> blocks? handle_eof(line, line_len, total, ok_cnt, fail_cnt, pool, ts, project)
+            _ -> blocks? handle_eof(line, line_len, total, ok_cnt, fail_cnt, ts, project)
         }
     }
 
@@ -1996,7 +1982,6 @@ public machine os_handle_batch_check_manifest(
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
-        pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         project: @mutable ProjectWorkspace
     )
@@ -2006,7 +1991,7 @@ public machine os_handle_batch_check_manifest(
         terminates?
     {
         transition i < count {
-            true -> blocks? step_byte(chunk, count, i, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project),
+            true -> blocks? step_byte(chunk, count, i, line, line_len, total, ok_cnt, fail_cnt, ts, project),
             _ -> {}
         }
     }
@@ -2020,7 +2005,6 @@ public machine os_handle_batch_check_manifest(
         total: @mutable u64,
         ok_cnt: @mutable u64,
         fail_cnt: @mutable u64,
-        pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         project: @mutable ProjectWorkspace
     )
@@ -2034,11 +2018,11 @@ public machine os_handle_batch_check_manifest(
             true -> {
                 let l: u64 = $line_len;
                 match l > 0 && l <= 512 {
-                    true -> blocks? flush_line(line, l, total, ok_cnt, fail_cnt, pool, ts, project),
+                    true -> blocks? flush_line(line, l, total, ok_cnt, fail_cnt, ts, project),
                     _ -> {}
                 };
                 $line_len = 0;
-                blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project)
+                blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, ts, project)
             },
             _ -> {
                 let l: u64 = $line_len;
@@ -2049,7 +2033,7 @@ public machine os_handle_batch_check_manifest(
                     },
                     _ -> {}
                 };
-                blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, pool, ts, project)
+                blocks? consume_bytes(chunk, count, i + 1, line, line_len, total, ok_cnt, fail_cnt, ts, project)
             }
         }
     }
