@@ -196,9 +196,18 @@ machine Main::check_arm_calls(@mutable self) {
     }
 }
 
+machine Main::check_qualified_indices(@mutable self) {
+    self.parser.parse_view("use limits.omg; machine read(xs:@[u8], i:u64)->u8 { xs[i & |limits|::MASK] } machine part(xs:@[u8]) { let view: @[u8] = @xs[|limits|::START..|limits|::END]; }");
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(34)
+    }
+}
+
 machine Main::main(@mutable self) {
     self.check_real_product_units();
     self.check_streaming_ceilings();
     self.check_arm_calls();
+    self.check_qualified_indices();
     self.console.write_byte(80);
 }

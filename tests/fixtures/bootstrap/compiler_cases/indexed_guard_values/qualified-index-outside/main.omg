@@ -1,0 +1,7 @@
+use limits.omg as slot;
+
+machine main() -> u8 {
+    mutable bytes: [u8; 4];
+    bytes[2] = 42;
+    bytes[|slot|::INDEX]
+}
