@@ -258,10 +258,11 @@ public const CHK_UNESTABLISHED: u8 = 233;
 public const PKG_ROOT: u16 = 0;
 // Reserve the built-in package identity outside the loader's dense root slots.
 public const PKG_OMEGA: u16 = 65534;
-// Every loaded package can contribute a full Build registration list.
+// Transitive roots share one project table. Each build file contributes
+// its own bounded list of direct dependency registrations.
 // Repeated targets still own separate alias edges. Slot zero is reserved.
-public const MAX_PACKAGE_ROOTS: u64 = 32;
-public const MAX_BUILD_DEPENDENCIES: u64 = MAX_PACKAGE_ROOTS;
+public const MAX_PACKAGE_ROOTS: u64 = 64;
+public const MAX_BUILD_DEPENDENCIES: u64 = 32;
 public const MAX_PACKAGE_EDGES: u64 = 1 + MAX_PACKAGE_ROOTS * MAX_BUILD_DEPENDENCIES;
 public const PKG_INVALID: u16 = 65535;
 

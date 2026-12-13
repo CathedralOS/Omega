@@ -1310,6 +1310,36 @@ machine modres_g5_build_parsing(
     |fix|::require_true(g5_build_parsing(ts));
 }
 
+machine project_package_root_limit()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    |pl_pool|::project_pool_init(@mutable pool);
+    let limit: u64 = |pl_pool|::MAX_PKG_ROOTS;
+    |fix|::require_true(limit > |pl_pool|::MAX_BUILD_DEPENDENCIES && fill(@mutable pool, 0));
+    |fix|::require_true(pool.pkg_count == limit && |pl_pool|::add_pkg_root(@mutable pool, 0, 1, 0, 1, 0) == |arena|::PKG_INVALID);
+    |fix|::require_true(pool.pkg_count == limit && |pl_pool|::find_pkg_by_dir(@pool, 0, 1) == |arena|::PKG_ROOT);
+    |fix|::require_true(limit > 0 && (|pl_pool|::find_pkg_by_dir(@pool, limit - 1, 1) as u64) == limit - 1);
+
+    machine fill(
+        pool: @mutable |pl_pool|::ProjectPool,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i == |pl_pool|::MAX_PKG_ROOTS -> true,
+            i < |pl_pool|::META_CAP -> {
+                pool.buf[i] = i as u8;
+                (|pl_pool|::add_pkg_root(pool, i, 1, i, 1, 0) as u64) == i && fill(pool, i + 1)
+            },
+            _ -> false
+        }
+    }
+}
+
 machine build_dependency_registration_limit(
     ts: @mutable |lex|::TokenStream
 )
