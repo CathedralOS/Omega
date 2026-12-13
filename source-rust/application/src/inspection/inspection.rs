@@ -7,6 +7,7 @@ pub use origins::inspect_source_with_origins;
 pub use summary::terminal_summary;
 
 use diagnostics::Diagnostic;
+use optimization_selections::OptimizationSelectionIdentity;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::PathBuf;
 use terminal_codec::CanonicalTerminalArtifact;
@@ -19,6 +20,7 @@ pub struct InspectTerminalRequest {
 
 pub struct TerminalInspection {
     pub artifact: std::sync::Arc<CanonicalTerminalArtifact>,
+    pub optimizations: Option<OptimizationSelectionIdentity>,
 }
 
 #[derive(Debug)]
@@ -74,6 +76,7 @@ pub(crate) fn inspect_source(
     let stage = product
         .product_stage(&[profile])
         .map_err(InspectTerminalError::Diagnostics)?;
+    let optimizations = stage.optimizations().identity();
     let artifact = match machine {
         Some(selected) => compiler::inspect(stage.source(), selected),
         None => compiler::compile(
@@ -92,7 +95,10 @@ pub(crate) fn inspect_source(
         product.attribute_diagnostics(&mut rows);
         InspectTerminalError::Diagnostics(rows)
     })?;
-    Ok(TerminalInspection { artifact })
+    Ok(TerminalInspection {
+        artifact,
+        optimizations: Some(optimizations),
+    })
 }
 
 /// Inspection decodes under the host's load limits but needs no trust.
@@ -104,5 +110,6 @@ pub fn inspect_terminal_artifact(
         .map_err(InspectTerminalError::Artifact)?;
     Ok(TerminalInspection {
         artifact: std::sync::Arc::new(artifact),
+        optimizations: None,
     })
 }

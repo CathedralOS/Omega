@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 const PARSE: &str = "usage: omega source parse [--] <file>";
 const FORMAT: &str = "usage: omega source format [--check] [--] <path>...";
-const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv>]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
+const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
 const REWRITE: &str = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:\n  redundant-call-markers - remove redundant suspends/blocks call-site acknowledgements\n  redundant-terminates - remove unnecessary terminates? clauses on private terminating machines\n  redundant-effect-clauses - remove unnecessary crashes?/blocks?/suspends? clauses on private machines\n  redundant-invokes - remove unnecessary invokes clauses on private machines";
 
 pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
@@ -20,7 +20,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError>
         )?),
         Some("complexity") => Ok(super::finish_subcommand(
             complexity(arguments),
-            "usage: omega source complexity [--compare <baseline.omg> [--measurements <file.tsv>]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>",
+            "usage: omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>",
             Invocation::Complexity,
         )?),
         Some("rewrite") => rewrite_source(arguments),
@@ -36,6 +36,8 @@ pub(crate) struct ComplexityArguments {
     pub target_name: Option<String>,
     pub budget: Option<u64>,
     pub measurements: Option<PathBuf>,
+    pub baseline_binary: Option<PathBuf>,
+    pub candidate_binary: Option<PathBuf>,
     pub helper: Option<String>,
     pub analysis_limit: Option<u64>,
     pub compare: Option<PathBuf>,
@@ -47,6 +49,8 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
     let mut target = None;
     let mut budget = None;
     let mut measurements = None;
+    let mut baseline_binary = None;
+    let mut candidate_binary = None;
     let mut helper = None;
     let mut analysis_limit = None;
     let mut compare = None;
@@ -56,6 +60,16 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
             Some("--measurements") => super::set_once(&mut measurements, "--measurements", || {
                 super::take_value(arguments, "--measurements").map(PathBuf::from)
             })?,
+            Some(flag @ ("--baseline-binary" | "--candidate-binary")) => {
+                let slot = if flag == "--baseline-binary" {
+                    &mut baseline_binary
+                } else {
+                    &mut candidate_binary
+                };
+                super::set_once(slot, flag, || {
+                    super::take_value(arguments, flag).map(PathBuf::from)
+                })?;
+            }
             Some("--helper") => super::set_once(&mut helper, "--helper", || {
                 super::take_text(arguments, "--helper")
             })?,
@@ -85,11 +99,19 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
             _ => super::positional(argument, &mut root, |path| Ok(PathBuf::from(path)))?,
         }
     }
+    if baseline_binary.is_some() != candidate_binary.is_some() {
+        return Err("--baseline-binary and --candidate-binary must be supplied together".into());
+    }
+    if baseline_binary.is_some() && measurements.is_none() {
+        return Err("--baseline-binary and --candidate-binary require --measurements".into());
+    }
     if measurements.is_some() && compare.is_none() {
         return Err("--measurements requires --compare".into());
     }
     Ok(Some(ComplexityArguments {
         measurements,
+        baseline_binary,
+        candidate_binary,
         root_path: root.ok_or("missing <root.omg>")?,
         machine,
         target_name: target,

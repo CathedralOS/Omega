@@ -649,12 +649,284 @@ mod tests {
             &["packages", "audit", "--help"],
             &["packages", "audit", "-h"],
             &["source", "--help"],
+            &["source", "complexity", "--help"],
+            &["source", "complexity", "-h"],
             &["source", "rewrite", "--help"],
             &["source", "rewrite", "-h"],
         ] {
             assert!(
                 matches!(parse_slice(invocation), Ok(Invocation::Help(_))),
                 "{invocation:?} should return Help"
+            );
+        }
+    }
+
+    #[test]
+    fn source_complexity_parses_flags_and_enforces_measurement_and_binary_pairs() {
+        match parse_slice(&[
+            "source",
+            "complexity",
+            "--compare",
+            "before/build.omg",
+            "--measurements",
+            "cases.tsv",
+            "--baseline-binary",
+            "before/app",
+            "--candidate-binary",
+            "after/app",
+            "--helper",
+            "app::pairs",
+            "--machine",
+            "app::main",
+            "--target",
+            "linux_x86_64",
+            "--budget",
+            "5000",
+            "--analysis-limit",
+            "120000",
+            "after/build.omg",
+        ])
+        .unwrap()
+        {
+            Invocation::Complexity(parsed) => {
+                assert_eq!(
+                    parsed.compare,
+                    Some(std::path::PathBuf::from("before/build.omg"))
+                );
+                assert_eq!(
+                    parsed.measurements,
+                    Some(std::path::PathBuf::from("cases.tsv"))
+                );
+                assert_eq!(
+                    parsed.baseline_binary,
+                    Some(std::path::PathBuf::from("before/app"))
+                );
+                assert_eq!(
+                    parsed.candidate_binary,
+                    Some(std::path::PathBuf::from("after/app"))
+                );
+                assert_eq!(parsed.helper.as_deref(), Some("app::pairs"));
+                assert_eq!(parsed.machine.as_deref(), Some("app::main"));
+                assert_eq!(parsed.target_name.as_deref(), Some("linux_x86_64"));
+                assert_eq!(parsed.budget, Some(5000));
+                assert_eq!(parsed.analysis_limit, Some(120_000));
+                assert_eq!(
+                    parsed.root_path,
+                    std::path::PathBuf::from("after/build.omg")
+                );
+            }
+            _ => panic!("expected Invocation::Complexity"),
+        }
+
+        for (invocation, expected_message) in [
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--measurements",
+                    "cases.tsv",
+                    "build.omg",
+                ][..],
+                "--measurements requires --compare",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--compare",
+                    "before.omg",
+                    "--measurements",
+                    "cases.tsv",
+                    "--baseline-binary",
+                    "before.bin",
+                    "after.omg",
+                ],
+                "--baseline-binary and --candidate-binary must be supplied together",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--compare",
+                    "before.omg",
+                    "--measurements",
+                    "cases.tsv",
+                    "--candidate-binary",
+                    "after.bin",
+                    "after.omg",
+                ],
+                "--baseline-binary and --candidate-binary must be supplied together",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--compare",
+                    "before.omg",
+                    "--baseline-binary",
+                    "before.bin",
+                    "--candidate-binary",
+                    "after.bin",
+                    "after.omg",
+                ],
+                "--baseline-binary and --candidate-binary require --measurements",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--compare",
+                    "a.omg",
+                    "--compare",
+                    "b.omg",
+                    "c.omg",
+                ],
+                "duplicate --compare",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--compare",
+                    "a.omg",
+                    "--measurements",
+                    "one.tsv",
+                    "--measurements",
+                    "two.tsv",
+                    "c.omg",
+                ],
+                "duplicate --measurements",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--compare",
+                    "a.omg",
+                    "--measurements",
+                    "cases.tsv",
+                    "--baseline-binary",
+                    "a.bin",
+                    "--baseline-binary",
+                    "b.bin",
+                    "--candidate-binary",
+                    "c.bin",
+                    "c.omg",
+                ],
+                "duplicate --baseline-binary",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--compare",
+                    "a.omg",
+                    "--measurements",
+                    "cases.tsv",
+                    "--baseline-binary",
+                    "a.bin",
+                    "--candidate-binary",
+                    "b.bin",
+                    "--candidate-binary",
+                    "c.bin",
+                    "c.omg",
+                ],
+                "duplicate --candidate-binary",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--helper",
+                    "a",
+                    "--helper",
+                    "b",
+                    "c.omg",
+                ],
+                "duplicate --helper",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--machine",
+                    "a",
+                    "--machine",
+                    "b",
+                    "c.omg",
+                ],
+                "duplicate --machine",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--target",
+                    "linux_x86_64",
+                    "--target",
+                    "linux_arm64",
+                    "c.omg",
+                ],
+                "duplicate --target",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--budget",
+                    "1",
+                    "--budget",
+                    "2",
+                    "c.omg",
+                ],
+                "duplicate --budget",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--analysis-limit",
+                    "1",
+                    "--analysis-limit",
+                    "2",
+                    "c.omg",
+                ],
+                "duplicate --analysis-limit",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--budget",
+                    "not-a-number",
+                    "build.omg",
+                ],
+                "--budget expects a nonnegative integer",
+            ),
+            (
+                &[
+                    "source",
+                    "complexity",
+                    "--analysis-limit",
+                    "18446744073709551616",
+                    "build.omg",
+                ],
+                "--analysis-limit expects a nonnegative integer",
+            ),
+            (&["source", "complexity"], "missing <root.omg>"),
+            (
+                &["source", "complexity", "--unknown", "build.omg"],
+                "unrecognized option `--unknown`",
+            ),
+        ] {
+            let error = parse(invocation.iter().map(OsString::from))
+                .err()
+                .unwrap_or_else(|| panic!("{invocation:?} should fail"));
+            assert_eq!(error.exit, super::USAGE_ERROR_EXIT, "{invocation:?}");
+            assert!(
+                error.message.contains(expected_message),
+                "{invocation:?}: expected `{expected_message}` in `{}`",
+                error.message
             );
         }
     }
