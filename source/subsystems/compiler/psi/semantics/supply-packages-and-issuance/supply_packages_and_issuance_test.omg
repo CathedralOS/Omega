@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -149,4 +148,46 @@ public machine test_owned_origin_chain_and_cycle()
     let cyc: |pro|::OwnedOriginResult = |pro|::follow_owned_origin(@nodes[..], 4u64, 4u64);
     assert_true(ok.found && ok.opening_id == 77u64);
     assert_true(!cyc.found);
+
+    // LenderInterner: inline-8 -> open-addressed slot promotion and stable index reuse.
+    mutable interner: |pro|::LenderInterner;
+    intern_sequence(@mutable interner, 1u64, 12u64);
+    assert_true(interner.using_open_slots && interner.len == 12u64);
+    let rehit_first: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+        @mutable interner,
+        |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 }
+    );
+    let rehit_last: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+        @mutable interner,
+        |pro|::LenderKey { machine_id: 12u64, field_id: 120u64, input_id: 0u64 }
+    );
+    assert_true(rehit_first.ok && rehit_first.entry_index == 0u64);
+    assert_true(rehit_last.ok && rehit_last.entry_index == 11u64);
+    assert_true(interner.len == 12u64);
+
+    machine intern_sequence(
+        interner: @mutable |pro|::LenderInterner,
+        step: u64,
+        limit: u64
+    )
+        requires step >= 1u64 && step <= limit + 1u64 && limit <= 16u64
+        terminates by limit + 1u64 - step
+        crashes? Trap
+    {
+        transition step <= limit {
+            false -> {},
+            true -> {
+                let key: |pro|::LenderKey = |pro|::LenderKey {
+                    machine_id: step,
+                    field_id: step * 10u64,
+                    input_id: step & 3u64
+                };
+                let first: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(interner, key);
+                let second: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(interner, key);
+                assert_true(first.ok && second.ok && first.entry_index == second.entry_index);
+                assert_true(first.entry_index == step - 1u64);
+                intern_sequence(interner, step + 1u64, limit)
+            }
+        }
+    }
 }
