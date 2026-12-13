@@ -217,7 +217,7 @@ pub(super) fn compare(
 ) -> Trial {
     let start = std::time::Instant::now();
     let proof = (|| {
-        let function = program.plan.functions.first()?;
+        let function = program.plan.functions.iter().next()?;
         let ranges = facts.range_functions().first()?;
         let legality = facts.legality_functions().first()?;
         if pending.len() >= MAX_STEPS
