@@ -1,6 +1,6 @@
 //! A site cannot recur without completing a cycle. The checked rank never
 //! increases and falls strictly on every complete cycle (Psi control_flow.md).
-use semantic_vocabulary::{BlockId, IntegerSign, IntegerValue, Proposition, ScalarTerm, ValueId};
+use semantic_vocabulary::{BlockId, IntegerSign, ValueId};
 use terminal_psi::{TerminalMachine, TerminalRankedScc};
 
 pub(super) fn upper_bound(machine: &TerminalMachine, cycle: &[BlockId]) -> Option<u64> {
@@ -57,18 +57,5 @@ fn formal_limit(machine: &TerminalMachine, value: ValueId) -> Option<u64> {
     {
         return None;
     }
-    machine
-        .requires
-        .iter()
-        .filter_map(|requirement| match requirement {
-            Proposition::LessOrEqual(
-                ScalarTerm::Value { id, .. },
-                ScalarTerm::Integer {
-                    value: IntegerValue::Unsigned(limit),
-                    ..
-                },
-            ) if *id == value => u64::try_from(*limit).ok(),
-            _ => None,
-        })
-        .min()
+    crate::requires::literal_scalar_upper_bound(&machine.requires, value)
 }

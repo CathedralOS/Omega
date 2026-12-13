@@ -1,25 +1,139 @@
 //! Schedule arithmetic and the possible endpoints of one acyclic pass.
 use super::Failure;
+use semantic_vocabulary::{MachineId, OperationId, ValueId};
 use std::fmt;
 
-const MAX_EXPRESSION_BYTES: usize = 2048;
+const MAX_EXPRESSION_NODES: u16 = 256;
+
+/// Canonical origin of a symbolic scalar or length input participating in a bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum InputOrigin {
+    EntryScalar {
+        machine: MachineId,
+        argument_index: usize,
+    },
+    EntryViewLength {
+        view_index: usize,
+    },
+    UnresolvedCalleeScalar {
+        machine: MachineId,
+        argument_index: usize,
+    },
+    UnresolvedOperationLength {
+        machine: MachineId,
+        operation: OperationId,
+    },
+    UnresolvedBlockValue {
+        machine: MachineId,
+        value: ValueId,
+    },
+}
+
+impl fmt::Display for InputOrigin {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::EntryScalar {
+                machine,
+                argument_index,
+            }
+            | Self::UnresolvedCalleeScalar {
+                machine,
+                argument_index,
+            } => write!(output, "m{}.arg{argument_index}", machine.get()),
+            Self::EntryViewLength { view_index } => write!(output, "length(view{view_index})"),
+            Self::UnresolvedOperationLength { machine, operation } => {
+                write!(output, "length(m{}.op{})", machine.get(), operation.get())
+            }
+            Self::UnresolvedBlockValue { machine, value } => {
+                write!(output, "m{}.v{}", machine.get(), value.get())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Expr {
+    Input(InputOrigin),
+    Cap { inner: Box<Bound>, limit: u64 },
+    Reduce { inner: Box<Bound> },
+    Add(Box<Expr>, Box<Expr>),
+    ConstantMul { factor: u64, inner: Box<Bound> },
+    Product(Box<Bound>, Box<Bound>),
+    Max(Box<Bound>, Box<Bound>),
+}
+
+impl Expr {
+    fn collect_origins(&self, origins: &mut Vec<InputOrigin>) {
+        match self {
+            Self::Input(origin) => origins.push(*origin),
+            Self::Cap { inner, .. } | Self::Reduce { inner } | Self::ConstantMul { inner, .. } => {
+                inner.collect_origins(origins)
+            }
+            Self::Add(left, right) => {
+                left.collect_origins(origins);
+                right.collect_origins(origins);
+            }
+            Self::Product(left, right) | Self::Max(left, right) => {
+                left.collect_origins(origins);
+                right.collect_origins(origins);
+            }
+        }
+    }
+}
+
+impl fmt::Display for Expr {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(origin) => write!(output, "{origin}"),
+            Self::Cap { inner, limit } => write!(output, "min({inner},{limit})"),
+            Self::Reduce { inner } => write!(output, "max(0, {inner} - 1)"),
+            Self::Add(left, right) => write!(output, "({left} + {right})"),
+            Self::ConstantMul { factor, inner } => {
+                write!(output, "{factor} × {}", inner.display_factor())
+            }
+            Self::Product(left, right) => {
+                write!(
+                    output,
+                    "{} × {}",
+                    left.display_factor(),
+                    right.display_factor()
+                )
+            }
+            Self::Max(left, right) => write!(output, "max({left}, {right})"),
+        }
+    }
+}
+
+/// Parenthesizes a symbolic bound with a nonzero additive offset when printed as a factor.
+pub(super) struct Factor<'bound>(&'bound Bound);
+
+impl fmt::Display for Factor<'_> {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.expr.is_some() && self.0.offset != 0 {
+            write!(output, "({})", self.0)
+        } else {
+            write!(output, "{}", self.0)
+        }
+    }
+}
 
 /// Keep the constant summand separate. Otherwise one symbolic call inside
 /// a long block generates a parenthesized "+ 1" per subsequent operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Bound {
-    term: String,
+    expr: Option<Expr>,
     offset: u64,
+    nodes: u16,
     pub maximum: Option<u64>,
     pub resolved: bool,
 }
 
 impl fmt::Display for Bound {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.term.is_empty() {
+        let Some(expr) = &self.expr else {
             return write!(output, "{}", self.offset);
-        }
-        output.write_str(&self.term)?;
+        };
+        write!(output, "{expr}")?;
         if self.offset != 0 {
             write!(output, " + {}", self.offset)?;
         }
@@ -29,60 +143,84 @@ impl fmt::Display for Bound {
 
 impl Bound {
     pub fn is_constant(&self) -> bool {
-        self.term.is_empty()
+        self.expr.is_none()
+    }
+
+    pub fn node_count(&self) -> usize {
+        usize::from(self.nodes)
+    }
+
+    pub fn collect_origins(&self, origins: &mut Vec<InputOrigin>) {
+        if let Some(expr) = &self.expr {
+            expr.collect_origins(origins);
+        }
+    }
+
+    pub fn display_factor(&self) -> Factor<'_> {
+        Factor(self)
     }
 
     pub fn units(amount: u64) -> Self {
         Self {
-            term: String::new(),
+            expr: None,
             offset: amount,
+            nodes: 0,
             maximum: Some(amount),
             resolved: true,
         }
     }
 
-    pub fn input(term: String, maximum: Option<u64>) -> Self {
+    pub fn input(origin: InputOrigin, maximum: Option<u64>) -> Self {
         Self {
-            term,
+            expr: Some(Expr::Input(origin)),
             offset: 0,
+            nodes: 1,
             maximum,
             resolved: true,
         }
     }
 
-    pub fn unresolved(term: String, maximum: Option<u64>) -> Self {
+    pub fn unresolved(origin: InputOrigin, maximum: Option<u64>) -> Self {
         Self {
             resolved: false,
-            ..Self::input(term, maximum)
+            ..Self::input(origin, maximum)
         }
     }
 
     pub fn capped(&self, limit: u64) -> Self {
         Self {
+            expr: Some(Expr::Cap {
+                inner: Box::new(self.clone()),
+                limit,
+            }),
+            offset: 0,
+            nodes: self.nodes.saturating_add(1),
+            maximum: Some(limit),
             resolved: self.resolved,
-            ..Self::input(format!("min({self},{limit})"), Some(limit))
         }
     }
 
     // Input transfers can build expressions without composing two costs.
-    // Account for retained text on those paths and when cloning scalar facts.
+    // Account for retained structure on those paths and when cloning scalar facts.
     pub fn storage_steps(&self) -> Result<usize, Failure> {
-        if self.term.len() > MAX_EXPRESSION_BYTES {
+        if self.nodes > MAX_EXPRESSION_NODES {
             return Err(Failure::Limit);
         }
-        Ok(self.term.len().div_ceil(16))
+        Ok(usize::from(self.nodes).div_ceil(4))
     }
 
     pub fn reduced(&self) -> Self {
-        if self.term.is_empty() {
+        if self.expr.is_none() {
             return Self::units(self.offset.saturating_sub(1));
         }
         Self {
+            expr: Some(Expr::Reduce {
+                inner: Box::new(self.clone()),
+            }),
+            offset: 0,
+            nodes: self.nodes.saturating_add(1),
+            maximum: self.maximum.map(|value| value.saturating_sub(1)),
             resolved: self.resolved,
-            ..Self::input(
-                format!("max(0, {self} - 1)"),
-                self.maximum.map(|value| value.saturating_sub(1)),
-            )
         }
     }
 
@@ -90,10 +228,11 @@ impl Bound {
         &self,
         other: &Self,
         compute: fn(u64, u64) -> Option<u64>,
-        term: String,
+        expr: Option<Expr>,
+        nodes: u16,
         offset: u64,
     ) -> Result<Self, Failure> {
-        if term.len() > MAX_EXPRESSION_BYTES {
+        if nodes > MAX_EXPRESSION_NODES {
             return Err(Failure::Limit);
         }
         let maximum = self
@@ -102,58 +241,70 @@ impl Bound {
             .map(|(left, right)| compute(left, right).ok_or(Failure::Overflow))
             .transpose()?;
         Ok(Self {
-            term,
+            expr,
             offset,
+            nodes,
             maximum,
             resolved: self.resolved && other.resolved,
         })
     }
 
     pub fn plus(&self, other: &Self) -> Result<Self, Failure> {
-        let term = match (self.term.is_empty(), other.term.is_empty()) {
-            (true, _) => other.term.clone(),
-            (_, true) => self.term.clone(),
-            _ => format!("({} + {})", self.term, other.term),
+        let (expr, nodes) = match (&self.expr, &other.expr) {
+            (None, None) => (None, 0),
+            (None, Some(right_expr)) => (Some(right_expr.clone()), other.nodes),
+            (Some(left_expr), None) => (Some(left_expr.clone()), self.nodes),
+            (Some(left_expr), Some(right_expr)) => (
+                Some(Expr::Add(
+                    Box::new(left_expr.clone()),
+                    Box::new(right_expr.clone()),
+                )),
+                self.nodes.saturating_add(other.nodes).saturating_add(1),
+            ),
         };
         let offset = self
             .offset
             .checked_add(other.offset)
             .ok_or(Failure::Overflow)?;
-        self.compose(other, u64::checked_add, term, offset)
-    }
-
-    pub fn factor(&self) -> String {
-        if !self.term.is_empty() && self.offset != 0 {
-            format!("({self})")
-        } else {
-            self.to_string()
-        }
+        self.compose(other, u64::checked_add, expr, nodes, offset)
     }
 
     pub fn times(&self, other: &Self) -> Result<Self, Failure> {
         if self.maximum == Some(0) || other.maximum == Some(0) {
             return Ok(Self::units(0));
         }
-        if self.term.is_empty() && other.term.is_empty() {
+        if self.expr.is_none() && other.expr.is_none() {
             return Ok(Self::units(
                 self.offset
                     .checked_mul(other.offset)
                     .ok_or(Failure::Overflow)?,
             ));
         }
-        let term = if other.term.is_empty() {
-            format!("{} × {}", other.offset, self.factor())
+        let (expr, nodes) = if other.expr.is_none() {
+            (
+                Some(Expr::ConstantMul {
+                    factor: other.offset,
+                    inner: Box::new(self.clone()),
+                }),
+                self.nodes.saturating_add(1),
+            )
         } else {
-            format!("{} × {}", self.factor(), other.factor())
+            (
+                Some(Expr::Product(
+                    Box::new(self.clone()),
+                    Box::new(other.clone()),
+                )),
+                self.nodes.saturating_add(other.nodes).saturating_add(1),
+            )
         };
-        self.compose(other, u64::checked_mul, term, 0)
+        self.compose(other, u64::checked_mul, expr, nodes, 0)
     }
 }
 
 fn alternative(left: Option<Bound>, right: Option<Bound>) -> Result<Option<Bound>, Failure> {
     match (left, right) {
         (Some(left), Some(right))
-            if left == right || (left.term.is_empty() && right.term.is_empty()) =>
+            if left == right || (left.expr.is_none() && right.expr.is_none()) =>
         {
             Ok(Some(if left.offset >= right.offset {
                 left
@@ -161,12 +312,17 @@ fn alternative(left: Option<Bound>, right: Option<Bound>) -> Result<Option<Bound
                 right
             }))
         }
-        (Some(left), Some(right)) => Ok(Some(left.compose(
-            &right,
-            |first, second| Some(first.max(second)),
-            format!("max({left}, {right})"),
-            0,
-        )?)),
+        (Some(left), Some(right)) => {
+            let nodes = left.nodes.saturating_add(right.nodes).saturating_add(1);
+            let combined = left.compose(
+                &right,
+                |first, second| Some(first.max(second)),
+                Some(Expr::Max(Box::new(left.clone()), Box::new(right.clone()))),
+                nodes,
+                0,
+            )?;
+            Ok(Some(combined))
+        }
         (left, right) => Ok(left.or(right)),
     }
 }
@@ -227,6 +383,7 @@ impl Paths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn crash_skips_caller_tail() {
         let crash = Paths {
@@ -243,12 +400,22 @@ mod tests {
             Some(12)
         );
     }
+
     #[test]
     fn scalar_transfers_cannot_grow_expressions_indefinitely() {
-        let input = Bound::input("a".repeat(MAX_EXPRESSION_BYTES), None);
-        assert!(input.storage_steps().is_ok());
+        let mut current = Bound::input(
+            InputOrigin::EntryScalar {
+                machine: MachineId::new(1).expect("machine id"),
+                argument_index: 1,
+            },
+            None,
+        );
+        for _ in 1..MAX_EXPRESSION_NODES {
+            current = current.reduced();
+        }
+        assert!(current.storage_steps().is_ok());
         assert!(matches!(
-            input.reduced().storage_steps(),
+            current.reduced().storage_steps(),
             Err(Failure::Limit)
         ));
     }
@@ -258,5 +425,37 @@ mod tests {
         let large = Bound::units(u64::MAX);
         assert!(large.times(&Bound::units(2)).is_err());
         assert!(large.plus(&Bound::units(1)).is_err());
+    }
+
+    #[test]
+    fn display_and_origin_collection_preserve_symbolic_notation() {
+        let machine = MachineId::new(1).expect("machine id");
+        let scalar = Bound::input(
+            InputOrigin::EntryScalar {
+                machine,
+                argument_index: 1,
+            },
+            Some(16),
+        );
+        let view = Bound::input(InputOrigin::EntryViewLength { view_index: 2 }, Some(32));
+        let shifted = scalar.plus(&Bound::units(3)).expect("add units");
+        let scaled = shifted.times(&view).expect("multiply bounds");
+        let capped = scaled.capped(100);
+        assert_eq!(capped.to_string(), "min((m1.arg1 + 3) × length(view2),100)");
+
+        let mut origins = Vec::new();
+        capped.collect_origins(&mut origins);
+        origins.sort_unstable();
+        origins.dedup();
+        assert_eq!(
+            origins,
+            vec![
+                InputOrigin::EntryScalar {
+                    machine,
+                    argument_index: 1,
+                },
+                InputOrigin::EntryViewLength { view_index: 2 },
+            ]
+        );
     }
 }

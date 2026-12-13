@@ -388,6 +388,94 @@ fn compare_roots_requires_complete_matching_evidence() {
 }
 
 #[test]
+fn incomplete_self_comparisons_never_clear_review() {
+    let assert_incomplete_self_compare =
+        |project: &Path, extra_args: &[&str], expected_marker: &str| {
+            let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(project)
+                .args(["source", "complexity"])
+                .args(extra_args)
+                .args(["--compare", "build.omg", "build.omg"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{extra_args:?}: {text} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                text.contains("Review required · incomplete analysis"),
+                "{extra_args:?}: {text}"
+            );
+            assert!(
+                text.contains(expected_marker),
+                "{extra_args:?}: expected {expected_marker:?} in {text}"
+            );
+            assert_eq!(text.matches("Advisory Psi").count(), 2, "{text}");
+        };
+
+    let fixture = Path::new(FIXTURE);
+    for (machine, expected_marker) in [
+        ("waiting", "No finite response guarantee"),
+        ("overflow", "logical work overflow"),
+        ("changing_copy", "changing byte length on loop backedge"),
+    ] {
+        assert_incomplete_self_compare(fixture, &["--machine", machine], expected_marker);
+    }
+
+    // Exhausted --analysis-limit on a valid entry must never clear review.
+    assert_incomplete_self_compare(
+        fixture,
+        &["--analysis-limit", "1"],
+        "analysis limit exhausted",
+    );
+
+    // Truncated attribution must never clear review even when both numeric ceilings match.
+    let shared = Path::new(FIXTURE).with_file_name("shared");
+    let truncated_scratch = TemporaryDirectory::create("compare-truncated", false).unwrap();
+    let truncated_root = truncated_scratch.path();
+    fs::copy(shared.join("build.omg"), truncated_root.join("build.omg")).unwrap();
+    let shared_source = fs::read_to_string(shared.join("main.omg")).unwrap();
+    let shared_source = shared_source.replace("{ flag }", "{ tick(3); flag }");
+    fs::write(
+        truncated_root.join("main.omg"),
+        format!(
+            "{shared_source}\nmachine tick(count: u64) terminates by count {{
+            transition count == 0 {{ true -> {{}}, false -> tick(count - 1) }}
+        }}\n"
+        ),
+    )
+    .unwrap();
+    assert_incomplete_self_compare(
+        truncated_root,
+        &["--machine", "layer_16"],
+        "further attribution omitted",
+    );
+
+    // A library/package root with no executable entry and no --machine must never clear review.
+    let library_scratch = TemporaryDirectory::create("compare-library-entry", false).unwrap();
+    let library_root = library_scratch.path();
+    fs::write(
+        library_root.join("build.omg"),
+        "use lib.omg as lib;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"library_only\" };\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        library_root.join("lib.omg"),
+        "machine helper(value: u64) -> u64 {\n    value\n}\n",
+    )
+    .unwrap();
+    assert_incomplete_self_compare(
+        library_root,
+        &[],
+        "Unknown: no executable entry. Select --machine.",
+    );
+}
+
+#[test]
 fn comparison_follows_length_inputs_across_calls() {
     let records = inspect("rotate");
     assert!(
