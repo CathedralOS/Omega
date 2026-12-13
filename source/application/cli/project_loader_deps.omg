@@ -3583,12 +3583,12 @@ public machine materialize_stream_stubs_for_file_ex(
             let fs: u64 = e.first_sub as u64;
             let lim: u64 = fs + (e.sub_count as u64);
             let op_nh: u64 = |arena|::fnv1a_span(src, op_s, op_l);
-            let op_slot1: u64 = match e.sub_count > 0 && fs < 16384 && lim <= 16384 {
+            let op_slot1: u64 = match e.kind == |arena|::DECL_BOUNDARY && fs <= lim && lim <= sidx.operation_count && lim <= |ptab|::MAX_STREAM_OPERATIONS {
                 true -> walk_ops(sidx, fs, lim, op_nh),
                 _ -> 0
             };
-            transition op_slot1 > 0 && op_slot1 < 16384 {
-                true -> commit_bnd_op(src, prog, sidx, bnd_did, op_slot1 - 1, lim, bnd_s, bnd_l, op_s, op_l),
+            transition op_slot1 > 0 && op_slot1 <= |ptab|::MAX_STREAM_OPERATIONS {
+                true -> commit_bnd_op(src, prog, sidx, bnd_did, sidx.operations[op_slot1 - 1], bnd_s, bnd_l, op_s, op_l),
                 _ -> {}
             }
         }
@@ -3598,32 +3598,18 @@ public machine materialize_stream_stubs_for_file_ex(
             lim: u64,
             op_nh: u64
         ) -> u64
-            requires lim <= 16384
-            terminates?
+            requires cur <= lim, lim <= |ptab|::MAX_STREAM_OPERATIONS
+            terminates by lim - cur
         {
-            transition cur < lim && cur + 1 < 16384 {
-                true -> step_op(sidx, cur, lim, op_nh),
+            transition {
+                cur < lim && cur < |ptab|::MAX_STREAM_OPERATIONS -> {
+                    let op: |ptab|::StreamOperation = sidx.operations[cur];
+                    transition op.is_boundary && op.name_hash == op_nh {
+                        true -> cur + 1,
+                        _ -> walk_ops(sidx, cur + 1, lim, op_nh)
+                    }
+                },
                 _ -> 0
-            }
-            machine step_op(
-                sidx: @|pops|::StreamDeclIndex,
-                cur: u64,
-                lim: u64,
-                op_nh: u64
-            ) -> u64
-                requires cur < lim, cur + 1 < 16384, lim <= 16384
-                terminates?
-            {
-                let f0: |ptab|::StreamFieldSummary = sidx.fields[cur];
-                let hit: bool = f0.elem_type_id == 1 && f0.name_hash == op_nh;
-                let step_sz: u64 = match cur + 2 < lim && cur + 2 < 16384 && sidx.fields[cur + 2].elem_type_id == 3 {
-                    true -> 3,
-                    _ -> 2
-                };
-                transition hit {
-                    true -> (cur + 1),
-                    _ -> walk_ops(sidx, cur + step_sz, lim, op_nh)
-                }
             }
         }
         machine commit_bnd_op(
@@ -3631,36 +3617,24 @@ public machine materialize_stream_stubs_for_file_ex(
             prog: @mutable |pops|::ProgramArena,
             sidx: @|pops|::StreamDeclIndex,
             bnd_did: u64,
-            fslot: u64,
-            lim: u64,
+            op: |ptab|::StreamOperation,
             bnd_s: u64,
             bnd_l: u64,
             op_s: u64,
             op_l: u64
         )
-            requires bnd_did < |arena|::MAX_DECLS, fslot < 16383, lim <= 16384
+            requires bnd_did < |arena|::MAX_DECLS
             terminates?
         {
-            let f0: |ptab|::StreamFieldSummary = sidx.fields[fslot];
-            let has_f2: bool = fslot + 2 < lim && fslot + 2 < 16384 && sidx.fields[fslot + 2].elem_type_id == 3;
-            let f2_idx: u64 = match has_f2 {
-                true -> fslot + 2,
-                _ -> fslot
-            };
-            let f2: |ptab|::StreamFieldSummary = sidx.fields[f2_idx];
             let ex_sig: u64 = |arena|::lookup_decl_scoped(src, prog, bnd_did, 0, |arena|::DECL_MACHINE, false, op_s, op_l);
             let bfid: u64 = prog.decls[bnd_did].file_id;
-            let pc_in: u64 = match has_f2 {
-                true -> f2.array_len as u64,
-                _ -> (f0.array_len as u64) & 65535
-            };
-            let first_parameter: u64 = match ex_sig == 0 && has_f2 {
-                true -> |arena|::restore_stream_parameters(prog, sidx, f2.byte_offset as u64, pc_in, op_s),
+            let first_parameter: u64 = match ex_sig == 0 && op.param_count > 0 {
+                true -> |arena|::restore_stream_parameters(prog, sidx, op.first_param, op.param_count, op_s),
                 _ -> 0
             };
-            let has_data_ret: bool = has_f2 && f2.name_hash != 0 && (f0.type_id == 0 || f0.type_id >= 100);
-            let bsz: u64 = match f0.type_id > 0 && f0.type_id < 100 {
-                true -> (f0.type_id as u64),
+            let has_data_ret: bool = op.return_data_hash != 0 && (op.return_type == 0 || op.return_type >= 100);
+            let bsz: u64 = match op.return_type > 0 && op.return_type < 100 {
+                true -> (op.return_type as u64),
                 _ ->
                     match has_data_ret {
                         true -> 100,
@@ -3668,17 +3642,17 @@ public machine materialize_stream_stubs_for_file_ex(
                     }
             };
             let cval: u64 = match has_data_ret {
-                true -> f2.name_hash,
+                true -> op.return_data_hash,
                 _ -> 0
             };
             let dhash: u64 = match has_data_ret {
-                true -> f2.elem_name_hash,
+                true -> op.return_domain_hash,
                 _ -> 0
             };
             let sig_did: u64 = match ex_sig > 0 {
                 true -> ex_sig,
                 _ ->
-                    match (pc_in == 0 || first_parameter > 0) && bfid > 0 && bfid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 {
+                    match (op.param_count == 0 || first_parameter > 0) && bfid > 0 && bfid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 {
                         true ->
                             push_op_decl(
                                 src,
@@ -3689,18 +3663,17 @@ public machine materialize_stream_stubs_for_file_ex(
                                 op_s,
                                 op_l,
                                 first_parameter,
-                                pc_in,
+                                op.param_count,
                                 bsz,
                                 cval,
                                 dhash,
-                                has_f2,
-                                f2
+                                op
                             ),
                         _ -> 0
                     }
             };
             match sig_did > 0 && sig_did < |arena|::MAX_DECLS && bfid > 0 && bfid < |arena|::MAX_FILES {
-                true -> mat_task_sats(src, prog, sidx, bnd_did, sig_did, bfid, bnd_s, bnd_l, op_s, op_l, has_f2, f2),
+                true -> mat_task_sats(src, prog, sidx, bnd_did, sig_did, bfid, bnd_s, bnd_l, op_s, op_l, op),
                 _ -> {}
             };
         }
@@ -3717,8 +3690,7 @@ public machine materialize_stream_stubs_for_file_ex(
             bsz: u64,
             cval: u64,
             dhash: u64,
-            has_f2: bool,
-            f2: |ptab|::StreamFieldSummary
+            op: |ptab|::StreamOperation
         ) -> u64
             requires bfid < |arena|::MAX_FILES, prog.decl_count < |arena|::MAX_DECLS - 1
             terminates?
@@ -3764,14 +3736,9 @@ public machine materialize_stream_stubs_for_file_ex(
             match ndid > 0 && ndid < |arena|::MAX_DECLS {
                 true -> {
                     _ = |arena|::index_decl(src, prog, ndid);
-                },
-                _ -> {}
-            };
-            match ndid > 0 && ndid < |arena|::MAX_DECLS && has_f2 {
-                true -> {
                     prog.effects.dirty = 1;
-                    prog.effects.decl_op_flags[ndid] = ((f2.type_id >> 8) & 255) as u8;
-                    prog.effects.decl_crashes[ndid] = (f2.type_id & 255) as u8;
+                    prog.effects.decl_op_flags[ndid] = op.flags;
+                    prog.effects.decl_crashes[ndid] = op.crashes_mask;
                     prog.effects.decl_reaches[ndid] = 0;
                 },
                 _ -> {}
@@ -3789,22 +3756,21 @@ public machine materialize_stream_stubs_for_file_ex(
             bnd_l: u64,
             op_s: u64,
             op_l: u64,
-            has_f2: bool,
-            f2: |ptab|::StreamFieldSummary
+            op: |ptab|::StreamOperation
         )
             requires bnd_did < |arena|::MAX_DECLS, sig_did < |arena|::MAX_DECLS, bfid < |arena|::MAX_FILES
             terminates?
         {
             transition {
                 |ptab|::canon_span_eq_lit(src, bnd_s, bnd_l, "TaskRuntimeAuthorityIssuer") ->
-                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, has_f2, f2, "CheckedTaskRuntimeAuthorityIssuer"),
+                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, op, "CheckedTaskRuntimeAuthorityIssuer"),
                 |ptab|::canon_span_eq_lit(src, bnd_s, bnd_l, "TaskRuntime") -> {
-                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, has_f2, f2, "FixedTaskRuntime");
-                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, has_f2, f2, "SplitTaskRuntime");
+                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, op, "FixedTaskRuntime");
+                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, op, "SplitTaskRuntime");
                 },
                 |ptab|::canon_span_eq_lit(src, bnd_s, bnd_l, "TaskLifecycle") -> {
-                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, has_f2, f2, "FixedTaskLifecycle");
-                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, has_f2, f2, "SplitTaskLifecycle");
+                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, op, "FixedTaskLifecycle");
+                    ensure_sat_impl(src, prog, sidx, bnd_did, sig_did, bfid, op_s, op_l, op, "SplitTaskLifecycle");
                 },
                 _ -> {}
             }
@@ -3818,8 +3784,7 @@ public machine materialize_stream_stubs_for_file_ex(
             bfid: u64,
             op_s: u64,
             op_l: u64,
-            has_f2: bool,
-            f2: |ptab|::StreamFieldSummary,
+            op: |ptab|::StreamOperation,
             sat_lit: @[u8]
         )
             requires bnd_did < |arena|::MAX_DECLS, sig_did < |arena|::MAX_DECLS, bfid < |arena|::MAX_FILES
@@ -3857,8 +3822,7 @@ public machine materialize_stream_stubs_for_file_ex(
                         sd.byte_size,
                         sd.const_val,
                         sd.alias_type_len,
-                        has_f2,
-                        f2
+                        op
                     );
                     match impl_did > 0 {
                         true -> {

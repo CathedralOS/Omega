@@ -315,7 +315,7 @@ machine scan_trait(
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
             k == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> finish_trait(cur + 1, tdid, fp0, pc, fo0, oc, prog),
-            cur < 4093 && pc < 16 && oc < 64 -> body_step(src, ts, cur, k, tdid, is_boundary, fp0, pc, fo0, oc, prog),
+            cur < 4093 && pc < 16 && oc < |arena|::MAX_TRAIT_OPS -> body_step(src, ts, cur, k, tdid, is_boundary, fp0, pc, fo0, oc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         }
     }
@@ -333,7 +333,7 @@ machine scan_trait(
         oc: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires tdid < |arena|::MAX_DECLS, cur < 4093, pc < 16, oc < 64
+        requires tdid < |arena|::MAX_DECLS, cur < 4093, pc < 16, oc < |arena|::MAX_TRAIT_OPS
         terminates?
     {
         let is_refinement: bool = pc > 0 && fp0 < |arena|::MAX_TRAIT_PARENTS && prog.trait_parents[fp0].is_refinement;
@@ -559,7 +559,7 @@ machine scan_satisfies(
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
             k == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> finish_sat(cur + 1, sdid, fr0, rc, prog),
-            cur < 4090 && rc < 64 -> body_step(src, ts, cur, k, sdid, fr0, rc, prog),
+            cur < 4090 && rc < |arena|::MAX_SAT_ROWS -> body_step(src, ts, cur, k, sdid, fr0, rc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         }
     }
@@ -574,7 +574,7 @@ machine scan_satisfies(
         rc: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires sdid < |arena|::MAX_DECLS, cur < 4090, rc < 64
+        requires sdid < |arena|::MAX_DECLS, cur < 4090, rc < |arena|::MAX_SAT_ROWS
         terminates?
     {
         let k1: u16 = |icor|::tok_kind(ts, cur + 1);

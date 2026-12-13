@@ -3495,6 +3495,8 @@ public data StreamDeclIndex {
     parameters: [|ptab|::StreamParameter; |ptab|::MAX_STREAM_PARAMS];
     contracts: [|ptab|::ContractSpan; |ptab|::MAX_STREAM_CONTRACTS];
     contract_count: u64;
+    operations: [|ptab|::StreamOperation; |ptab|::MAX_STREAM_OPERATIONS];
+    operation_count: u64;
     trait_sig_bytes: [u8; 65536]; // Canonicalized op type templates for generic traits.
     trait_sig_len: u64; // Always <= 65536.
     count: u64; // Number of occupied slots, excluding the sentinel.
@@ -3681,6 +3683,7 @@ public machine reset_stream_decl_index(
     sidx.field_count = 0;
     sidx.param_ty_count = 0;
     sidx.contract_count = 0;
+    sidx.operation_count = 0;
     sidx.trait_sig_len = 0;
     sidx.overflow_count = 0;
     sidx.cur_file_hash = 0;
