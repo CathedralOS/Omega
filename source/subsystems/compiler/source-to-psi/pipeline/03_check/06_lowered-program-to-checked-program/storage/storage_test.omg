@@ -2,6 +2,7 @@
 // and owned cleanup materialization passes.
 use generic_storage.omg as gsto;
 use owned_cleanup.omg as own;
+use loan_tables.omg as lt;
 
 public data Trap {}
 
@@ -19,8 +20,7 @@ machine fail_if(
         true -> {
             crash Trap;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -277,4 +277,70 @@ public machine test_owned_cleanup_materialization_and_site_counts()
         @mutable out_rows[..]
     );
     fail_if(orphan_res.status != |own|::CLEANUP_ERR_ORPHAN_REQS);
+}
+
+public machine test_flat_action_cohort_csr_and_call_arg_loan_tables()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    // 1. CleanupCohorts flat CSR preserves per-action loan insertion order across out-of-order edges.
+    mutable cohort_rows: [|lt|::ActionCohortRow; 4] = [
+        |lt|::ActionCohortRow { edge_id: 5u64, action_ordinal: 1u32, obligation_id: 100u64 },
+        |lt|::ActionCohortRow { edge_id: 2u64, action_ordinal: 0u32, obligation_id: 200u64 },
+        |lt|::ActionCohortRow { edge_id: 5u64, action_ordinal: 1u32, obligation_id: 101u64 },
+        |lt|::ActionCohortRow { edge_id: 2u64, action_ordinal: 0u32, obligation_id: 201u64 }
+    ];
+    let zkey: |lt|::ActionCohortKey = |lt|::ActionCohortKey { edge_id: 0u64, action_ordinal: 0u32 };
+    mutable action_keys: [|lt|::ActionCohortKey; 4] = [zkey, zkey, zkey, zkey];
+    mutable action_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let key_count: u64 = |lt|::build_action_cohort_csr(@mutable cohort_rows[..], 4u64, @mutable action_keys[..], @mutable action_offsets[..]);
+    fail_if(key_count != 2u64);
+
+    let r_e2: |lt|::SliceRange = |lt|::lookup_action_cohort_range(@action_keys[..], @action_offsets[..], key_count, 2u64, 0u32);
+    fail_if(r_e2.start != 0u64 || r_e2.end != 2u64);
+    fail_if(cohort_rows[0u64].obligation_id != 200u64 || cohort_rows[1u64].obligation_id != 201u64);
+
+    let r_e5: |lt|::SliceRange = |lt|::lookup_action_cohort_range(@action_keys[..], @action_offsets[..], key_count, 5u64, 1u32);
+    fail_if(r_e5.start != 2u64 || r_e5.end != 4u64);
+    fail_if(cohort_rows[2u64].obligation_id != 100u64 || cohort_rows[3u64].obligation_id != 101u64);
+
+    let r_miss: |lt|::SliceRange = |lt|::lookup_action_cohort_range(@action_keys[..], @action_offsets[..], key_count, 9u64, 0u32);
+    fail_if(r_miss.start != r_miss.end);
+
+    // 2. Flat sorted call_arg_loans table groups loans per (block_id, op_ordinal, arg_position) in ascending loan_index order.
+    mutable call_loans: [|lt|::CallArgLoanRow; 4] = [
+        |lt|::CallArgLoanRow {
+            block_id: 3u64,
+            op_ordinal: 2u32,
+            arg_position: 1u64,
+            loan_index: 7u64
+        },
+        |lt|::CallArgLoanRow {
+            block_id: 1u64,
+            op_ordinal: 0u32,
+            arg_position: 0u64,
+            loan_index: 4u64
+        },
+        |lt|::CallArgLoanRow {
+            block_id: 3u64,
+            op_ordinal: 2u32,
+            arg_position: 1u64,
+            loan_index: 2u64
+        },
+        |lt|::CallArgLoanRow {
+            block_id: 3u64,
+            op_ordinal: 2u32,
+            arg_position: 0u64,
+            loan_index: 5u64
+        }
+    ];
+    |lt|::sort_call_arg_loans(@mutable call_loans[..], 4u64);
+
+    let c_hit: |lt|::SliceRange = |lt|::lookup_call_arg_loan_range(@call_loans[..], 4u64, 3u64, 2u32, 1u64);
+    fail_if(c_hit.start != 2u64 || c_hit.end != 4u64);
+    fail_if(call_loans[2u64].loan_index != 2u64 || call_loans[3u64].loan_index != 7u64);
+
+    let c_miss: |lt|::SliceRange = |lt|::lookup_call_arg_loan_range(@call_loans[..], 4u64, 3u64, 2u32, 2u64);
+    fail_if(c_miss.start != c_miss.end);
 }

@@ -1065,30 +1065,25 @@ impl<'a> super::super::Storage<'a> {
             block_map.insert(block.id.get(), idx);
         }
 
-        // Map (call_position, structural_argument_position) -> formed loan indices.
-        let mut call_arg_loans: Vec<((DescriptorPosition, usize), Vec<usize>)> = Vec::new();
+        // Map (call_position, structural_argument_position) -> formed loan indices
+        // in one flat sorted table, avoiding O(L^2) `Vec::insert` and per-key `Vec` allocations.
+        let mut call_arg_loans: Vec<((DescriptorPosition, usize), usize)> = Vec::new();
         for (loan_idx, loan) in formed.iter().enumerate() {
             if loan.invocation.is_some() {
-                let key = (loan.at, loan.position);
-                if let Some((last_key, last_loans)) = call_arg_loans.last_mut() {
-                    match (*last_key).cmp(&key) {
-                        std::cmp::Ordering::Less => {
-                            call_arg_loans.push((key, vec![loan_idx]));
-                            continue;
-                        }
-                        std::cmp::Ordering::Equal => {
-                            last_loans.push(loan_idx);
-                            continue;
-                        }
-                        std::cmp::Ordering::Greater => {}
-                    }
-                }
-                match call_arg_loans.binary_search_by_key(&key, |(existing, _)| *existing) {
-                    Ok(pos) => call_arg_loans[pos].1.push(loan_idx),
-                    Err(pos) => call_arg_loans.insert(pos, (key, vec![loan_idx])),
-                }
+                call_arg_loans.push(((loan.at, loan.position), loan_idx));
             }
         }
+        if call_arg_loans.len() > 1 && !call_arg_loans.is_sorted() {
+            call_arg_loans.sort_unstable();
+        }
+        let call_arg_loan_slice = |key: (DescriptorPosition, usize)| {
+            let start = call_arg_loans.partition_point(|&(existing, _)| existing < key);
+            let len = call_arg_loans[start..]
+                .iter()
+                .take_while(|&&(existing, _)| existing == key)
+                .count();
+            &call_arg_loans[start..start + len]
+        };
 
         for block in &self.lowered.blocks {
             for (op_idx, op) in block.operations.iter().enumerate() {
@@ -1255,12 +1250,8 @@ impl<'a> super::super::Storage<'a> {
                             for &st_idx in &summary.structural_params {
                                 {
                                     let dst = graph.value_origin_set_mut(res_id);
-                                    if let Ok(pos) = call_arg_loans
-                                        .binary_search_by_key(&(at, st_idx), |(key, _)| *key)
-                                    {
-                                        for &loan_idx in &call_arg_loans[pos].1 {
-                                            dst.insert(CallableLoanOrigin::LocalLoan(loan_idx));
-                                        }
+                                    for &(_, loan_idx) in call_arg_loan_slice((at, st_idx)) {
+                                        dst.insert(CallableLoanOrigin::LocalLoan(loan_idx));
                                     }
                                     if let Some(arg) = structural_arguments.get(st_idx) {
                                         active_loans_covering_structural(
@@ -1296,12 +1287,8 @@ impl<'a> super::super::Storage<'a> {
                             for (st_idx, arg) in structural_arguments.iter().enumerate() {
                                 {
                                     let dst = graph.value_origin_set_mut(res_id);
-                                    if let Ok(pos) = call_arg_loans
-                                        .binary_search_by_key(&(at, st_idx), |(key, _)| *key)
-                                    {
-                                        for &loan_idx in &call_arg_loans[pos].1 {
-                                            dst.insert(CallableLoanOrigin::LocalLoan(loan_idx));
-                                        }
+                                    for &(_, loan_idx) in call_arg_loan_slice((at, st_idx)) {
+                                        dst.insert(CallableLoanOrigin::LocalLoan(loan_idx));
                                     }
                                     active_loans_covering_structural(
                                         formed,
