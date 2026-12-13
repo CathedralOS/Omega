@@ -10,6 +10,8 @@
 // and out-of-namespace values read as absent.
 
 public const INVALID_POS: u64 = 18446744073709551615u64;
+public const OVERFLOW_INLINE_THRESHOLD: u64 = 16u64;
+public const OVERFLOW_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data ValueFamilyMeta [copy] {
     ns_start: u64;
@@ -27,6 +29,7 @@ public data LookupU64 [copy] {
 public data ValueRowsMeta [copy] {
     family: ValueFamilyMeta;
     overflow_count: u64;
+    using_open_slots: bool;
     default_value: u64;
 }
 
@@ -79,8 +82,7 @@ machine sort_u64_slice(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             let v: u64 = buf[pos];
             insert_u64_sorted(buf, pos, v);
@@ -277,8 +279,7 @@ machine fill_u64_range(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[pos] = val;
             fill_u64_range(buf, pos + 1u64, len, val)
@@ -299,7 +300,172 @@ public machine value_rows_init(
     ValueRowsMeta {
         family: fam,
         overflow_count: 0u64,
+        using_open_slots: false,
         default_value: default_value
+    }
+}
+
+machine overflow_key_hash(
+    value_id: u64
+) -> u64 {
+    let step_one: u64 = value_id ^ (value_id >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine clear_overflow_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    overflow_slots: @mutable [u64]
+) -> u64
+    requires slot_count <= overflow_slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            overflow_slots[slot_index] = OVERFLOW_EMPTY_SLOT;
+            clear_overflow_slots_step(slot_index + 1u64, slot_count, overflow_slots)
+        }
+    }
+}
+
+machine place_overflow_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    overflow_slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= overflow_slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match overflow_slots[slot_index] == OVERFLOW_EMPTY_SLOT {
+                true -> {
+                    overflow_slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_overflow_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, overflow_slots)
+                }
+            }
+    }
+}
+
+machine rebuild_overflow_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    overflow_keys: @[u64],
+    overflow_slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= overflow_slots.length
+    requires entry_limit <= overflow_keys.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = overflow_key_hash(overflow_keys[entry_index]) % slot_count;
+            _ = place_overflow_slot_step(0u64, start_slot, slot_count, entry_index, overflow_slots);
+            rebuild_overflow_slots_step(entry_index + 1u64, entry_limit, slot_count, overflow_keys, overflow_slots)
+        }
+    }
+}
+
+machine find_overflow_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    overflow_keys: @[u64],
+    value_id: u64
+) -> u64
+    requires entry_limit <= overflow_keys.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> INVALID_POS,
+        false ->
+            match overflow_keys[entry_index] == value_id {
+                true -> entry_index,
+                false -> find_overflow_inline_step(entry_index + 1u64, entry_limit, overflow_keys, value_id)
+            }
+    }
+}
+
+machine find_overflow_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    overflow_keys: @[u64],
+    overflow_slots: @[u64],
+    value_id: u64
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= overflow_slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= overflow_keys.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> INVALID_POS,
+        false -> {
+            let stored_entry_index: u64 = overflow_slots[slot_index];
+            match stored_entry_index == OVERFLOW_EMPTY_SLOT {
+                true -> INVALID_POS,
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < overflow_keys.length {
+                        false -> INVALID_POS,
+                        true ->
+                            match overflow_keys[stored_entry_index] == value_id {
+                                true -> stored_entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_overflow_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, overflow_keys, overflow_slots, value_id)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_overflow_position(
+    meta: ValueRowsMeta,
+    overflow_keys: @[u64],
+    overflow_slots: @[u64],
+    value_id: u64
+) -> u64
+    requires meta.overflow_count <= overflow_keys.length
+{
+    match meta.overflow_count == 0u64 {
+        true -> INVALID_POS,
+        false ->
+            match meta.using_open_slots && overflow_slots.length > 0u64 {
+                true -> {
+                    let start_slot: u64 = overflow_key_hash(value_id) % overflow_slots.length;
+                    find_overflow_open_step(0u64, start_slot, overflow_slots.length, meta.overflow_count, overflow_keys, overflow_slots, value_id)
+                },
+                false -> find_overflow_inline_step(0u64, meta.overflow_count, overflow_keys, value_id)
+            }
     }
 }
 
@@ -309,6 +475,7 @@ public machine value_rows_get(
     rows: @[u64],
     overflow_keys: @[u64],
     overflow_vals: @[u64],
+    overflow_slots: @[u64],
     value_id: u64
 ) -> LookupU64
     requires meta.family.member_count <= members.length
@@ -322,41 +489,14 @@ public machine value_rows_get(
             let fidx: u64 = value_family_index(meta.family, members, value_id);
             match fidx < meta.family.member_count {
                 true -> LookupU64 { present: true, value: rows[fidx] },
-                false ->
-                    match meta.overflow_count == 0u64 {
-                        true -> LookupU64 { present: true, value: meta.default_value },
-                        false -> {
-                            let oidx: u64 = bsearch_lower_u64(overflow_keys, 0u64, meta.overflow_count, meta.overflow_count, value_id);
-                            match oidx < meta.overflow_count {
-                                true ->
-                                    match overflow_keys[oidx] == value_id {
-                                        true -> LookupU64 { present: true, value: overflow_vals[oidx] },
-                                        false -> LookupU64 { present: true, value: meta.default_value }
-                                    },
-                                false -> LookupU64 { present: true, value: meta.default_value }
-                            }
-                        }
+                false -> {
+                    let oidx: u64 = find_overflow_position(meta, overflow_keys, overflow_slots, value_id);
+                    match oidx < meta.overflow_count && oidx < overflow_vals.length {
+                        true -> LookupU64 { present: true, value: overflow_vals[oidx] },
+                        false -> LookupU64 { present: true, value: meta.default_value }
                     }
+                }
             }
-        }
-    }
-}
-
-machine shift_u64_right(
-    buf: @mutable [u64],
-    idx: u64,
-    stop: u64
-)
-    requires idx < buf.length
-    requires stop <= idx
-    terminates by idx - stop
-{
-    match idx > stop {
-        false -> {
-        },
-        true -> {
-            buf[idx] = buf[idx - 1u64];
-            shift_u64_right(buf, idx - 1u64, stop)
         }
     }
 }
@@ -367,6 +507,7 @@ public machine value_rows_set(
     rows: @mutable [u64],
     overflow_keys: @mutable [u64],
     overflow_vals: @mutable [u64],
+    overflow_slots: @mutable [u64],
     value_id: u64,
     new_val: u64
 ) -> SetRowResult
@@ -387,81 +528,50 @@ public machine value_rows_set(
                     rows[fidx] = new_val;
                     SetRowResult { ok: true, meta: meta }
                 },
-                false ->
-                    match meta.overflow_count == 0u64 {
-                        true ->
-                            match 0u64 < overflow_keys.length && 0u64 < overflow_vals.length {
+                false -> {
+                    let existing_idx: u64 = find_overflow_position(meta, @overflow_keys[..], @overflow_slots[..], value_id);
+                    match existing_idx < meta.overflow_count && existing_idx < overflow_vals.length {
+                        true -> {
+                            overflow_vals[existing_idx] = new_val;
+                            SetRowResult { ok: true, meta: meta }
+                        },
+                        false ->
+                            match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
                                 false -> SetRowResult { ok: false, meta: meta },
                                 true -> {
-                                    overflow_keys[0u64] = value_id;
-                                    overflow_vals[0u64] = new_val;
+                                    let entry_index: u64 = meta.overflow_count;
+                                    overflow_keys[entry_index] = value_id;
+                                    overflow_vals[entry_index] = new_val;
+                                    let next_count: u64 = entry_index + 1u64;
+                                    let next_using_open: bool = match next_count > OVERFLOW_INLINE_THRESHOLD && overflow_slots.length > 0u64 {
+                                        false -> meta.using_open_slots,
+                                        true ->
+                                            match meta.using_open_slots {
+                                                true -> {
+                                                    let start_slot: u64 = overflow_key_hash(value_id) % overflow_slots.length;
+                                                    _ = place_overflow_slot_step(0u64, start_slot, overflow_slots.length, entry_index, overflow_slots);
+                                                    true
+                                                },
+                                                false -> {
+                                                    _ = clear_overflow_slots_step(0u64, overflow_slots.length, overflow_slots);
+                                                    _ = rebuild_overflow_slots_step(0u64, next_count, overflow_slots.length, @overflow_keys[..], overflow_slots);
+                                                    true
+                                                }
+                                            }
+                                    };
                                     SetRowResult {
                                         ok: true,
                                         meta: ValueRowsMeta {
                                             family: meta.family,
-                                            overflow_count: 1u64,
+                                            overflow_count: next_count,
+                                            using_open_slots: next_using_open,
                                             default_value: meta.default_value
                                         }
                                     }
                                 }
-                            },
-                        false -> {
-                            let last_idx: u64 = meta.overflow_count - 1u64;
-                            let last_key: u64 = overflow_keys[last_idx];
-                            match value_id > last_key {
-                                true ->
-                                    match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
-                                        false -> SetRowResult { ok: false, meta: meta },
-                                        true -> {
-                                            overflow_keys[meta.overflow_count] = value_id;
-                                            overflow_vals[meta.overflow_count] = new_val;
-                                            SetRowResult {
-                                                ok: true,
-                                                meta: ValueRowsMeta {
-                                                    family: meta.family,
-                                                    overflow_count: meta.overflow_count + 1u64,
-                                                    default_value: meta.default_value
-                                                }
-                                            }
-                                        }
-                                    },
-                                false ->
-                                    match value_id == last_key {
-                                        true -> {
-                                            overflow_vals[last_idx] = new_val;
-                                            SetRowResult { ok: true, meta: meta }
-                                        },
-                                        false -> {
-                                            let oidx: u64 = bsearch_lower_u64(overflow_keys, 0u64, last_idx, meta.overflow_count, value_id);
-                                            match oidx < meta.overflow_count && overflow_keys[oidx] == value_id {
-                                                true -> {
-                                                    overflow_vals[oidx] = new_val;
-                                                    SetRowResult { ok: true, meta: meta }
-                                                },
-                                                false ->
-                                                    match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
-                                                        false -> SetRowResult { ok: false, meta: meta },
-                                                        true -> {
-                                                            shift_u64_right(overflow_keys, meta.overflow_count, oidx);
-                                                            shift_u64_right(overflow_vals, meta.overflow_count, oidx);
-                                                            overflow_keys[oidx] = value_id;
-                                                            overflow_vals[oidx] = new_val;
-                                                            SetRowResult {
-                                                                ok: true,
-                                                                meta: ValueRowsMeta {
-                                                                    family: meta.family,
-                                                                    overflow_count: meta.overflow_count + 1u64,
-                                                                    default_value: meta.default_value
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
                             }
-                        }
                     }
+                }
             }
         }
     }
