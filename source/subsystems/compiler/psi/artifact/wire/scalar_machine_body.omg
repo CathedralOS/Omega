@@ -1317,7 +1317,7 @@ machine prepare_flow(
                     @mutable walk.reached[..],
                     @mutable walk.stack[..]
                 );
-                transition slot < parents.length {
+                transition slot < parents.length && slot < MAX_BLOCKS && base < MAX_BLOCKS {
                     true -> {
                         assign(parents, @walk.reached[..], base, slot, 0);
                         candidates(walk, parents, base, remaining - 1)
@@ -1335,7 +1335,7 @@ machine prepare_flow(
         slot: u64,
         i: u64
     )
-        requires i <= parents.length, parents.length <= reached.length, parents.length <= 512, base <= 512 - parents.length, slot < parents.length
+        requires i <= parents.length, parents.length <= reached.length, base < MAX_BLOCKS, slot < MAX_BLOCKS
         terminates by parents.length - i
     {
         transition i < parents.length {
@@ -1423,8 +1423,10 @@ machine visible_type(
                             found.tag != 0 || parent >= MAX_BLOCKS -> found,
                             _ -> {
                                 let ancestor: ScalarBlock = table.rows[parent];
-                                transition ancestor.first_op <= ops.length && ancestor.op_count <= ops.length - ancestor.first_op {
-                                    true -> lookup(table, parent, ops, ancestor.first_op + ancestor.op_count, id, remaining - 1),
+                                let start: u64 = ancestor.first_op;
+                                let size: u64 = ancestor.op_count;
+                                transition start <= ops.length && size <= ops.length - start {
+                                    true -> lookup(table, parent, ops, start + size, id, remaining - 1),
                                     _ -> unknown_type()
                                 }
                             }
