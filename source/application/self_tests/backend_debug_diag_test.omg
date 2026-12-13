@@ -678,3 +678,31 @@ machine contract_failure_sites(
     let valid: @[u8] = "machine check_input(n:u64) requires n > 0 {} machine main() { check_input(1); }";
     |fix|::require_true(|cli|::cli_check_source_diag("valid.omg", valid, ts, prog, ir, cs, @mutable buf) && buf.len == 0);
 }
+
+machine index_failure_sites(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: |diag|::DiagBuffer;
+    let fixed: @[u8] = "machine read(a: [u8; 4]) -> u8 { a[4] }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("fixed.omg", fixed, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_INDEX_OOB
+        && slice_contains(@buf.bytes[..], buf.len, "cannot prove index `4` is within length 4"));
+    let write: @[u8] = "machine write(i: u64) { mutable a: [u8; 7]; a[i] = 1; }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("write.omg", write, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_INDEX_OOB
+        && slice_contains(@buf.bytes[..], buf.len, "cannot prove index is within length 7"));
+    let view: @[u8] = "machine read(a: @[u8], i: u64) -> u8 { a[i] }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("view.omg", view, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_INDEX_OOB
+        && slice_contains(@buf.bytes[..], buf.len, "cannot prove index is within length") && !slice_contains(@buf.bytes[..], buf.len, "length 0"));
+    let field: @[u8] = "data Box [copy] { tag: u8; bytes: [u8; 6]; } machine read(a: @Box, i: u64) -> u8 { a.bytes[i] }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("field.omg", field, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_INDEX_OOB
+        && slice_contains(@buf.bytes[..], buf.len, "cannot prove index is within length 6"));
+    let prefix: @[u8] = "machine read(a: @[u8], n: u64) -> u64 { let part: @[u8] = a[0..n]; part.length }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("prefix.omg", prefix, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_INDEX_OOB
+        && slice_contains(@buf.bytes[..], buf.len, "need start <= end <= slice length"));
+}

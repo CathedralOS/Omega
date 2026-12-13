@@ -4032,6 +4032,18 @@ public machine block_start(
     }
 }
 
+// OP_INDEX_READ and OP_INDEX_WRITE pack a projected array's extent
+// above its byte offset. A direct access uses the place's own extent.
+public machine indexed_extent(
+    layout: u64,
+    place_extent: u64
+) -> u64 {
+    match layout != 0 {
+        true -> layout >> 40,
+        _ -> place_extent
+    }
+}
+
 public machine defining_inst(
     body: @TerminalMachine,
     value_id: u64,

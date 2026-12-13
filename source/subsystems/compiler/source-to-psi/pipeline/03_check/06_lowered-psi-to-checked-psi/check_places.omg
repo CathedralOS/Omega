@@ -2846,10 +2846,7 @@ public machine check_index_read_inst(
     {
         let p: |psi|::Place = ir.places[pid];
         let pb: u16 = |psi|::strip_domains(prog, p.type_id);
-        let eff_len: u64 = match ins.imm != 0 {
-            true -> (ins.imm >> 40),
-            _ -> p.field_count
-        };
+        let eff_len: u64 = |psi|::indexed_extent(ins.imm, p.field_count);
         let eff_ty: u16 = match ins.imm != 0 {
             true -> ins.type_id,
             _ -> p.elem_type
@@ -3665,10 +3662,7 @@ public machine check_index_write_inst(
     {
         let p: |psi|::Place = ir.places[pid];
         let pb: u16 = |psi|::strip_domains(prog, p.type_id);
-        let eff_len: u64 = match ins.imm != 0 {
-            true -> (ins.imm >> 40),
-            _ -> p.field_count
-        };
+        let eff_len: u64 = |psi|::indexed_extent(ins.imm, p.field_count);
         let eff_ty: u16 = match ins.imm != 0 {
             true -> ins.type_id,
             _ -> p.elem_type

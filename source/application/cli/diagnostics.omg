@@ -666,6 +666,10 @@ public data CheckMessage [copy] {
     clause: u64;
     predicate_start: u64;
     predicate_length: u64;
+    index_op: u8;
+    extent: u64;
+    constant_index: bool;
+    index: u64;
 }
 
 public machine checked_message(
@@ -678,9 +682,10 @@ public machine checked_message(
     let owner: u64 = ir.decl_id;
     let index: u64 = cs.err_inst;
     let contract: bool = code == |cst|::CHK_CALL_PRECOND || code == |cst|::CHK_POSTCOND;
-    transition contract && code == cs.err_kind && index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS && owner > 0 && owner <= prog.decl_count
-            && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE {
-        true -> {
+    let site: bool = code == cs.err_kind && index > 0 && index <= ir.inst_count;
+    transition {
+        site && code == |cst|::CHK_INDEX_OOB && index < |psi|::MAX_INSTS -> index_message(ir, index, ir.insts[index], code, carrier),
+        contract && site && index < |psi|::MAX_INSTS && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE -> {
             let op: |psi|::Inst = ir.insts[index];
             let declared: u64 = ir.inst_contract[index];
             let target: u64 = match {
@@ -733,6 +738,42 @@ public machine checked_message(
         _ -> CheckMessage { code: code, carrier: carrier, .. }
     }
 
+    // Only a literal producer names a constant index. Flow facts may be
+    // narrower than the expression, or already restored after a failed proof.
+    machine index_message(
+        ir: @|psi|::TerminalMachine,
+        before: u64,
+        op: |psi|::Inst,
+        code: u8,
+        carrier: u16
+    ) -> CheckMessage {
+        mutable message: CheckMessage = CheckMessage { code: code, carrier: carrier, index_op: op.op, .. };
+        let read: bool = op.op == |psi|::OP_INDEX_READ;
+        let place: u64 = match read {
+            true -> op.arg0,
+            _ -> op.dst
+        };
+        match (read || op.op == |psi|::OP_INDEX_WRITE) && place > 0 && place <= ir.place_count && place < |psi|::MAX_PLACES {
+            true -> {
+                message.extent = |psi|::indexed_extent(op.imm, ir.places[place].field_count);
+                let value: u64 = match read {
+                    true -> op.arg1,
+                    _ -> op.arg0
+                };
+                let def: u64 = |psi|::defining_inst(ir, value, before);
+                match def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_CONST_INT && ir.insts[def].arg0 == 0 {
+                    true -> {
+                        message.constant_index = true;
+                        message.index = ir.insts[def].imm;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        message
+    }
+
     // Resolve only on failure. Declaration contract ranges remain in the
     // program arena, including for obligations lowered before their calls.
     machine contract_owner(
@@ -773,6 +814,11 @@ machine append_check_message(
     let caller: bool = message.caller_length > 0 && message.caller_length <= 128 && message.caller_start <= src.length && message.caller_length <= src.length - message.caller_start;
     let target: bool = message.target_length > 0 && message.target_length <= 128 && message.target_start <= src.length && message.target_length <= src.length - message.target_start;
     let written: bool = match {
+        message.index_op == |psi|::OP_INDEX_READ || message.index_op == |psi|::OP_INDEX_WRITE ->
+            diag_push_slice(out, "cannot prove index") && (!message.constant_index || (diag_push_slice(out, " `") && diag_push_u64(out, message.index)
+                && diag_push_slice(out, "`"))) && diag_push_slice(out, " is within length ") && diag_push_u64(out, message.extent),
+        message.index_op == |psi|::OP_SLICE_READ || message.index_op == |psi|::OP_SLICE_WRITE -> diag_push_slice(out, "cannot prove index is within length"),
+        message.index_op == |psi|::OP_MAKE_SUBSLICE -> diag_push_slice(out, "need start <= end <= slice length"),
         caller && code == |cst|::CHK_POSTCOND ->
             diag_push_slice(out, "cannot prove ensures contract for exit from ") && diag_push_subslice(out, src, message.caller_start, message.caller_length),
         caller && target && code == |cst|::CHK_CALL_PRECOND && message.target_kind == |arena|::DECL_MACHINE ->
