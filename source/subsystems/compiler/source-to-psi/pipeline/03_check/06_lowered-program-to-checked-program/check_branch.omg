@@ -3429,7 +3429,7 @@ public machine tighten_branch(
         };
         |cown|::bind_read_place(ir, a, cs);
         prop_shr_hi(ir, a, nh, cs);
-        prop_rel_hi(ir, a, nh, cs);
+        propagate_endpoint(ir, a, true, cs);
     }
     machine prop_shr_hi(
         ir: @|psi|::TerminalMachine,
@@ -3561,9 +3561,9 @@ public machine tighten_branch(
         };
         |cown|::bind_read_place(ir, a, cs);
         prop_shr_hi(ir, a, new_hi_a, cs);
-        prop_rel_hi(ir, a, new_hi_a, cs);
+        propagate_endpoint(ir, a, true, cs);
         |cown|::bind_read_place(ir, b, cs);
-        prop_rel_lo(ir, b, new_lo_b, cs);
+        propagate_endpoint(ir, b, false, cs);
     }
     machine set_ge(
         ir: @|psi|::TerminalMachine,
@@ -3584,120 +3584,151 @@ public machine tighten_branch(
             _ -> cs.blk_dead
         };
         |cown|::bind_read_place(ir, a, cs);
-        prop_rel_lo(ir, a, new_lo_a, cs);
+        propagate_endpoint(ir, a, false, cs);
     }
-    machine prop_rel_lo(
+    // A later constraint can tighten an earlier comparison. For x < y,
+    // propagate hi(y) - 1 to x and lo(x) + 1 to y. For x <= y use the
+    // endpoint itself. Only changed endpoints need another pass. Running
+    // out of queue space leaves the remaining bounds conservative.
+    machine propagate_endpoint(
         ir: @|psi|::TerminalMachine,
         src_v: u64,
-        new_lo: |cint|::SmInt,
+        upper: bool,
         cs: @mutable |cst|::CheckState
-    )
-        requires src_v < 1024
-    {
-        walk_le_p(ir, src_v, new_lo, 0, cs);
-        machine walk_le_p(
+    ) {
+        mutable queue: [u64; 32];
+        queue[0] = src_v;
+        transition cs.rel_le_count > 0 || cs.rel_count > 0 {
+            true -> visit(ir, upper, @mutable queue, 0, 1, cs),
+            _ -> {}
+        }
+        machine visit(
             ir: @|psi|::TerminalMachine,
-            src_v: u64,
-            new_lo: |cint|::SmInt,
-            k: u64,
+            upper: bool,
+            queue: @mutable [u64; 32],
+            head: u64,
+            tail: u64,
             cs: @mutable |cst|::CheckState
         )
-            requires src_v < 1024, k <= 32
-            terminates by 32u64 - k
+            requires head <= 32, tail <= 32
+            terminates by 32u64 - head
         {
-            transition k < cs.rel_le_count && k < 32 {
+            transition head < tail && head < 32 && cs.blk_dead == 0 {
                 true -> {
-                    let lhs: u64 = cs.rel_le_lhs[k];
-                    let rhs: u64 = cs.rel_le_rhs[k];
-                    match lhs > 0 && rhs > 0 && rhs < |psi|::MAX_VALS && cs.val_known[rhs] == 1 && |crel|::same_val_cs(ir, cs, lhs, src_v) {
-                        true -> raise_rhs(ir, rhs, new_lo, cs),
-                        _ -> {}
-                    };
-                    walk_le_p(ir, src_v, new_lo, k + 1, cs)
+                    let v: u64 = queue[head];
+                    transition v > 0 && v < |psi|::MAX_VALS && cs.val_known[v] == 1 {
+                        true -> {
+                            let bound: |cint|::SmInt = match upper {
+                                true -> |cint|::SmInt { neg: cs.val_hi_neg[v], mag: cs.val_hi[v] },
+                                _ -> |cint|::SmInt { neg: cs.val_lo_neg[v], mag: cs.val_lo[v] }
+                            };
+                            let n: u64 = scan_edges(ir, v, upper, false, bound, 0, queue, tail, cs);
+                            let one: |cint|::SmInt = |cint|::SmInt { neg: 0, mag: 1 };
+                            let strict: |cint|::SmOpt = match upper {
+                                true -> |cint|::sm_sub_checked(bound, one),
+                                _ -> |cint|::sm_add_checked(bound, one)
+                            };
+                            let next: u64 = match strict.ok {
+                                true -> scan_edges(ir, v, upper, true, strict.val, 0, queue, n, cs),
+                                _ -> n
+                            };
+                            visit(ir, upper, queue, head + 1, next, cs)
+                        },
+                        _ -> visit(ir, upper, queue, head + 1, tail, cs)
+                    }
                 },
                 _ -> {}
             }
         }
-        machine raise_rhs(
+        machine scan_edges(
             ir: @|psi|::TerminalMachine,
-            rhs: u64,
-            new_lo: |cint|::SmInt,
-            cs: @mutable |cst|::CheckState
-        )
-            requires rhs < |psi|::MAX_VALS
-        {
-            let cur_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[rhs], mag: cs.val_lo[rhs] };
-            let cur_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[rhs], mag: cs.val_hi[rhs] };
-            match |cint|::sm_lt(cur_lo, new_lo) {
-                true -> {
-                    |cint|::tb_log_val(cs, rhs);
-                    cs.val_lo_neg[rhs] = new_lo.neg;
-                    cs.val_lo[rhs] = new_lo.mag;
-                    cs.blk_dead = match !|cint|::sm_le(new_lo, cur_hi) {
-                        true -> 1,
-                        _ -> cs.blk_dead
-                    };
-                    |cown|::bind_read_place(ir, rhs, cs);
-                },
-                _ -> {}
-            };
-        }
-    }
-    machine prop_rel_hi(
-        ir: @|psi|::TerminalMachine,
-        src_v: u64,
-        new_hi: |cint|::SmInt,
-        cs: @mutable |cst|::CheckState
-    )
-        requires src_v < 1024
-    {
-        walk_le_h(ir, src_v, new_hi, 0, cs);
-        machine walk_le_h(
-            ir: @|psi|::TerminalMachine,
-            src_v: u64,
-            new_hi: |cint|::SmInt,
+            src: u64,
+            upper: bool,
+            strict: bool,
+            bound: |cint|::SmInt,
             k: u64,
+            queue: @mutable [u64; 32],
+            tail: u64,
             cs: @mutable |cst|::CheckState
-        )
-            requires src_v < 1024, k <= 32
+        ) -> u64
+            requires k <= 32, tail <= 32
+            ensures result <= 32
             terminates by 32u64 - k
         {
-            transition k < cs.rel_le_count && k < 32 {
+            let count: u64 = match strict {
+                true -> cs.rel_count,
+                _ -> cs.rel_le_count
+            };
+            transition k < count && k < 32 && cs.blk_dead == 0 {
                 true -> {
-                    let lhs: u64 = cs.rel_le_lhs[k];
-                    let rhs: u64 = cs.rel_le_rhs[k];
-                    match lhs > 0 && lhs < |psi|::MAX_VALS && rhs > 0 && cs.val_known[lhs] == 1 && |crel|::same_val_cs(ir, cs, rhs, src_v) {
-                        true -> lower_lhs(ir, lhs, new_hi, cs),
-                        _ -> {}
+                    let lhs: u64 = match strict {
+                        true -> cs.rel_lhs[k],
+                        _ -> cs.rel_le_lhs[k]
                     };
-                    walk_le_h(ir, src_v, new_hi, k + 1, cs)
+                    let rhs: u64 = match strict {
+                        true -> cs.rel_rhs[k],
+                        _ -> cs.rel_le_rhs[k]
+                    };
+                    let from: u64 = match upper {
+                        true -> rhs,
+                        _ -> lhs
+                    };
+                    let to: u64 = match upper {
+                        true -> lhs,
+                        _ -> rhs
+                    };
+                    let changed: bool = match from > 0 && to > 0 && to < |psi|::MAX_VALS && cs.val_known[to] == 1 && |crel|::same_val_cs(ir, cs, from, src) {
+                        true -> tighten_endpoint(ir, to, upper, bound, cs),
+                        _ -> false
+                    };
+                    transition changed && tail < 32 {
+                        true -> {
+                            queue[tail] = to;
+                            scan_edges(ir, src, upper, strict, bound, k + 1, queue, tail + 1, cs)
+                        },
+                        _ -> scan_edges(ir, src, upper, strict, bound, k + 1, queue, tail, cs)
+                    }
                 },
-                _ -> {}
+                _ -> tail
             }
         }
-        machine lower_lhs(
+        machine tighten_endpoint(
             ir: @|psi|::TerminalMachine,
-            lhs: u64,
-            new_hi: |cint|::SmInt,
+            v: u64,
+            upper: bool,
+            bound: |cint|::SmInt,
             cs: @mutable |cst|::CheckState
-        )
-            requires lhs < |psi|::MAX_VALS
+        ) -> bool
+            requires v < |psi|::MAX_VALS
         {
-            let cur_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[lhs], mag: cs.val_lo[lhs] };
-            let cur_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[lhs], mag: cs.val_hi[lhs] };
-            match |cint|::sm_lt(new_hi, cur_hi) {
+            let lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[v], mag: cs.val_lo[v] };
+            let hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[v], mag: cs.val_hi[v] };
+            let tighter: bool = match upper {
+                true -> |cint|::sm_lt(bound, hi),
+                _ -> |cint|::sm_lt(lo, bound)
+            };
+            transition tighter {
                 true -> {
-                    |cint|::tb_log_val(cs, lhs);
-                    cs.val_hi_neg[lhs] = new_hi.neg;
-                    cs.val_hi[lhs] = new_hi.mag;
-                    cs.blk_dead = match !|cint|::sm_le(cur_lo, new_hi) {
+                    |cint|::tb_log_val(cs, v);
+                    match upper {
+                        true -> {
+                            cs.val_hi_neg[v] = bound.neg;
+                            cs.val_hi[v] = bound.mag;
+                        },
+                        _ -> {
+                            cs.val_lo_neg[v] = bound.neg;
+                            cs.val_lo[v] = bound.mag;
+                        }
+                    };
+                    cs.blk_dead = match |cint|::sm_lt(bound, lo) || |cint|::sm_lt(hi, bound) {
                         true -> 1,
                         _ -> cs.blk_dead
                     };
-                    |cown|::bind_read_place(ir, lhs, cs);
+                    |cown|::bind_read_place(ir, v, cs);
+                    true
                 },
-                _ -> {}
-            };
+                _ -> false
+            }
         }
     }
 }
