@@ -933,7 +933,7 @@ public machine tok_kind(
     machine starts_acknowledgement(
         following: u16
     ) -> bool {
-        following == |lex|::TOK_QUESTION || following == |lex|::TOK_PIPE || (following != |lex|::TOK_AS && local_name_token(following)) || following == |lex|::TOK_AT
+        following == |lex|::TOK_QUESTION || following == |lex|::TOK_PIPE || (following != |lex|::TOK_AS && |lex|::is_word_token(following)) || following == |lex|::TOK_AT
             || following == |lex|::TOK_DOLLAR || following == |lex|::TOK_TILDE || following == |lex|::TOK_BANG || following == |lex|::TOK_INT
             || following == |lex|::TOK_STRING
     }
