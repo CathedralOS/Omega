@@ -41,6 +41,101 @@ public machine test_structural_catalog_boundaries()
     require_true(empty.status == |codec|::CODEC_OK && empty.type_count == 0 && empty.next == 4);
 }
 
+public machine test_structural_type_id_order()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Three opaque declarations with gaps in their type IDs. Names are
+    // interned independently and need not be in type order.
+    mutable bytes: [u8; 77];
+    bytes[1] = 3;
+    bytes[6] = 1;
+    bytes[14] = 3;
+    bytes[26] = 1;
+    bytes[28] = 19;
+    bytes[30] = 7;
+    bytes[38] = 1;
+    bytes[50] = 1;
+    bytes[52] = 19;
+    bytes[55] = 1; // ID 256
+    bytes[62] = 2;
+    bytes[74] = 1;
+    bytes[76] = 19;
+    check(@bytes[..], |codec|::CODEC_OK);
+    bytes[55] = 0;
+    bytes[54] = 7;
+    check(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bytes[54] = 2;
+    check(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bytes[54] = 0;
+    check(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+
+    machine check(
+        input: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable rows: [|catalog|::StructuralRow; 3];
+        mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
+        let result: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(input, 1, @mutable rows[..], @mutable scratch[..]);
+        require_true(result.status == expected);
+        match expected == |codec|::CODEC_OK {
+            true -> require_true(result.type_count == 3 && result.next == input.length),
+            false -> require_true(result.type_count == 0 && result.next == 1)
+        }
+    }
+}
+
+public machine test_structural_member_id_order()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Mixed declaration with two direct fields and two cases. Field
+    // numbering is local to each list and can start over in each case.
+    mutable bytes: [u8; 176];
+    single_header(@mutable bytes[..], 5);
+    bytes[28] = 2;
+    boolean_field(@mutable bytes[32..52], 2);
+    boolean_field(@mutable bytes[52..72], 5);
+    bytes[72] = 2;
+    bytes[80] = 3;
+    bytes[88] = 3;
+    bytes[92] = 2;
+    boolean_field(@mutable bytes[96..116], 2);
+    boolean_field(@mutable bytes[116..136], 5);
+    bytes[140] = 9;
+    bytes[148] = 1;
+    bytes[152] = 1;
+    boolean_field(@mutable bytes[156..176], 2);
+    check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[52] = 2;
+    check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bytes[52] = 5;
+    bytes[140] = 1;
+    check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bytes[140] = 3;
+    check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bytes[140] = 9;
+    bytes[116] = 1;
+    check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bytes[116] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+
+    machine boolean_field(
+        field: @mutable [u8],
+        id: u8
+    )
+        requires field.length == 20
+    {
+        field[0] = id;
+        field[8] = id;
+        field[16] = 1;
+        field[18] = 1;
+        field[19] = 1;
+    }
+}
+
 public machine test_nested_case_fields_and_requirements()
     satisfies StructuralCatalogTests::run
     crashes? Trap
