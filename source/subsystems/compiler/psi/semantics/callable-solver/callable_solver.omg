@@ -273,8 +273,7 @@ machine ordinal_table_clear_loop(
     terminates by lookup.length - idx
 {
     match idx < lookup.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             lookup[idx] = EMPTY_ORDINAL;
             ordinal_table_clear_loop(lookup, idx + 1u64)
@@ -1302,4 +1301,281 @@ public machine callable_storage_contract(
     path_len: u64
 ) -> ContractLookup {
     walk_storage_contract_loop(types, fields, cases, path, path_start, path_len, 0u64, true, root_type, false, 0u64, 0u64, false, false, 0u64)
+}
+
+machine seed_query_dependents_worklist_step(
+    query_index: u64,
+    query_count: u64,
+    values: @[Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires query_index <= query_count
+    requires worklist_length <= worklist.length
+    terminates by query_count - query_index
+{
+    transition query_index == query_count {
+        true -> worklist_length,
+        false ->
+            match !possibilities_is_bottom(values[query_index]) && worklist_length < worklist.length && query_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[query_index] = true;
+                    worklist[worklist_length] = query_index as u32;
+                    seed_query_dependents_worklist_step(query_index + 1u64, query_count, values, in_worklist, worklist, worklist_length + 1u64)
+                },
+                false -> {
+                    in_worklist[query_index] = false;
+                    seed_query_dependents_worklist_step(query_index + 1u64, query_count, values, in_worklist, worklist, worklist_length)
+                }
+            }
+    }
+}
+
+machine propagate_query_dependents_step(
+    dep_edge_index: u64,
+    dep_edge_end: u64,
+    query_count: u64,
+    source_value: Possibilities,
+    dep_callers: @[u32],
+    values: @mutable [Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires dep_edge_end <= dep_callers.length
+    requires dep_edge_index <= dep_edge_end
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by dep_edge_end - dep_edge_index
+{
+    transition dep_edge_index == dep_edge_end {
+        true -> worklist_length,
+        false -> {
+            let caller_index: u64 = dep_callers[dep_edge_index] as u64;
+            match caller_index < query_count && caller_index < values.length && caller_index < in_worklist.length {
+                false ->
+                    propagate_query_dependents_step(
+                        dep_edge_index + 1u64,
+                        dep_edge_end,
+                        query_count,
+                        source_value,
+                        dep_callers,
+                        values,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    ),
+                true -> {
+                    let current_value: Possibilities = values[caller_index];
+                    let next_value: Possibilities = possibilities_join(current_value, source_value);
+                    match possibilities_eq(current_value, next_value) {
+                        true ->
+                            propagate_query_dependents_step(
+                                dep_edge_index + 1u64,
+                                dep_edge_end,
+                                query_count,
+                                source_value,
+                                dep_callers,
+                                values,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            ),
+                        false -> {
+                            values[caller_index] = next_value;
+                            match !in_worklist[caller_index] && worklist_length < worklist.length && caller_index <= 4294967295u64 {
+                                true -> {
+                                    in_worklist[caller_index] = true;
+                                    worklist[worklist_length] = caller_index as u32;
+                                    propagate_query_dependents_step(
+                                        dep_edge_index + 1u64,
+                                        dep_edge_end,
+                                        query_count,
+                                        source_value,
+                                        dep_callers,
+                                        values,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                },
+                                false ->
+                                    propagate_query_dependents_step(
+                                        dep_edge_index + 1u64,
+                                        dep_edge_end,
+                                        query_count,
+                                        source_value,
+                                        dep_callers,
+                                        values,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_query_dependents_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    query_count: u64,
+    dep_offsets: @[u32],
+    dep_callers: @[u32],
+    values: @mutable [Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires query_count <= 256u64
+    requires query_count + 1u64 <= dep_offsets.length
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let source_index: u64 = worklist[remaining_length] as u64;
+            match source_index < query_count && source_index + 1u64 < dep_offsets.length {
+                false ->
+                    drain_query_dependents_worklist_loop(budget - 1u64, remaining_length, query_count, dep_offsets, dep_callers, values, in_worklist, worklist),
+                true -> {
+                    in_worklist[source_index] = false;
+                    let source_value: Possibilities = values[source_index];
+                    let dep_start: u64 = dep_offsets[source_index] as u64;
+                    let dep_end: u64 = dep_offsets[source_index + 1u64] as u64;
+                    let next_length: u64 = match dep_start <= dep_end && dep_end <= dep_callers.length {
+                        true ->
+                            propagate_query_dependents_step(
+                                dep_start,
+                                dep_end,
+                                query_count,
+                                source_value,
+                                dep_callers,
+                                values,
+                                in_worklist,
+                                worklist,
+                                remaining_length
+                            ),
+                        false -> remaining_length
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            drain_query_dependents_worklist_loop(
+                                budget - 1u64,
+                                next_length,
+                                query_count,
+                                dep_offsets,
+                                dep_callers,
+                                values,
+                                in_worklist,
+                                worklist
+                            ),
+                        false -> remaining_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine escalate_bottom_queries_worklist_step(
+    query_index: u64,
+    query_count: u64,
+    query_contracts: @[u64],
+    values: @mutable [Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires query_count <= query_contracts.length
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires query_index <= query_count
+    requires worklist_length <= worklist.length
+    terminates by query_count - query_index
+{
+    transition query_index == query_count {
+        true -> worklist_length,
+        false ->
+            match possibilities_is_bottom(values[query_index]) {
+                false -> escalate_bottom_queries_worklist_step(query_index + 1u64, query_count, query_contracts, values, in_worklist, worklist, worklist_length),
+                true -> {
+                    values[query_index] = ceiling_possibilities(query_contracts[query_index]);
+                    match !in_worklist[query_index] && worklist_length < worklist.length && query_index <= 4294967295u64 {
+                        true -> {
+                            in_worklist[query_index] = true;
+                            worklist[worklist_length] = query_index as u32;
+                            escalate_bottom_queries_worklist_step(
+                                query_index + 1u64,
+                                query_count,
+                                query_contracts,
+                                values,
+                                in_worklist,
+                                worklist,
+                                worklist_length + 1u64
+                            )
+                        },
+                        false ->
+                            escalate_bottom_queries_worklist_step(
+                                query_index + 1u64,
+                                query_count,
+                                query_contracts,
+                                values,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `solver::Solver::drain_worklist` + bottom-to-ceiling escalation over
+// a flat reverse-dependent CSR graph (callee_query -> caller_queries).
+public machine solve_query_dependents_worklist(
+    query_count: u64,
+    escalate_bottoms: bool,
+    query_contracts: @[u64],
+    dep_offsets: @[u32],
+    dep_callers: @[u32],
+    values: @mutable [Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires query_count <= 256u64
+    requires query_count <= query_contracts.length
+    requires query_count + 1u64 <= dep_offsets.length
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires query_count <= worklist.length
+{
+    let initial_length: u64 = seed_query_dependents_worklist_step(0u64, query_count, values, in_worklist, worklist, 0u64);
+    let drain_budget: u64 = (query_count * 193u64) + 1u64;
+    let after_first: u64 = match initial_length <= worklist.length {
+        true -> drain_query_dependents_worklist_loop(drain_budget, initial_length, query_count, dep_offsets, dep_callers, values, in_worklist, worklist),
+        false -> 0u64
+    };
+    match escalate_bottoms && after_first == 0u64 {
+        false -> after_first,
+        true -> {
+            let escalated_length: u64 = escalate_bottom_queries_worklist_step(0u64, query_count, query_contracts, values, in_worklist, worklist, 0u64);
+            match escalated_length <= worklist.length {
+                true ->
+                    drain_query_dependents_worklist_loop(drain_budget, escalated_length, query_count, dep_offsets, dep_callers, values, in_worklist, worklist),
+                false -> 0u64
+            }
+        }
+    }
 }

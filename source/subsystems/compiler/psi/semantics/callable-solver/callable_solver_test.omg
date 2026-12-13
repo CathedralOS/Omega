@@ -316,3 +316,49 @@ public machine test_open_addressed_ordinal_table_probing()
     let full_miss: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 99u64, 3u64);
     require_true(!full_miss.found && full_miss.pos == 4u64);
 }
+
+public machine test_reverse_dependent_query_worklist_and_bottom_escalation()
+    satisfies CallableSolverTests::run
+    crashes? Trap
+{
+    // Reverse-dependent query graph (5 queries, callee -> callers):
+    //   0 <- [1] (query 1 reads query 0; query 0 has descriptor bit 2)
+    //   1 <- [2] (query 2 reads query 1)
+    //   2 <- [1] (cycle 1 <-> 2)
+    //   3 <- [4] (query 4 reads query 3; both start bottom -> escalate to ceilings!)
+    //   4 <- [3] (cycle 3 <-> 4, contracts 5 and 6)
+    let contracts: [u64; 5] = [1u64, 1u64, 1u64, 5u64, 6u64];
+    let dep_offsets: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32];
+    let dep_callers: [u32; 5] = [1u32, 2u32, 1u32, 4u32, 3u32];
+    mutable values: [|cs|::Possibilities; 5] = [
+        |cs|::Possibilities {
+            descriptors_mask: 4u64,
+            inputs_mask: 0u64,
+            ceilings_mask: 0u64
+        },
+        |cs|::empty_possibilities(),
+        |cs|::empty_possibilities(),
+        |cs|::empty_possibilities(),
+        |cs|::empty_possibilities()
+    ];
+    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let leftover: u64 = |cs|::solve_query_dependents_worklist(
+        5u64,
+        true,
+        @contracts[..],
+        @dep_offsets[..],
+        @dep_callers[..],
+        @mutable values[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    require_true(leftover == 0u64);
+    // Queries 0, 1, 2 settle to descriptor bit 2 (mask 4), never escalating.
+    require_true(values[0u64].descriptors_mask == 4u64 && values[0u64].ceilings_mask == 0u64);
+    require_true(values[1u64].descriptors_mask == 4u64 && values[1u64].ceilings_mask == 0u64);
+    require_true(values[2u64].descriptors_mask == 4u64 && values[2u64].ceilings_mask == 0u64);
+    // Bottom cycle 3 <-> 4 escalates to contract ceilings 5 (bit 5 = 32) and 6 (bit 6 = 64) -> 96!
+    require_true(values[3u64].ceilings_mask == 96u64 && values[4u64].ceilings_mask == 96u64);
+}
