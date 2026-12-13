@@ -16,6 +16,7 @@ use tail_application_catalog_test.omg as tail_catalog_tests;
 use proof_and_crash_catalog_test.omg as proof_crash_tests;
 use access_and_calling_catalog_test.omg as access_calling_tests;
 use callable_and_contract_catalog_test.omg as callable_catalog_tests;
+use prelude_and_proof_scope_catalog_test.omg as prelude_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -31,6 +32,7 @@ machine build(
     _ = builder.tests.group::<|domain_catalog_tests|::StructuralDomainCatalogTests::run>();
     _ = builder.tests.group::<|layout_catalog_tests|::LayoutCatalogTests::run>();
     _ = builder.tests.group::<|machine_body_tests|::MachineBodyCatalogTests::run>();
+    _ = builder.tests.group::<|prelude_tests|::PreludeAndProofScopeCatalogTests::run>();
     _ = builder.tests.group::<|scalar_body_tests|::ScalarMachineBodyTests::run>();
     _ = builder.tests.group::<|cvtest|::CallValidationTests::run, |cvtest|::with_call_validation_bufs>();
     _ = builder.tests.group::<|pstest|::ProofScopeTests::run, |pstest|::with_proof_scope_bufs>();

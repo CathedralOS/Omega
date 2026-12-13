@@ -1,0 +1,2128 @@
+// Comprehensive positive and negative unit tests for the 1:1 streaming
+// prelude and proof-scope wire catalog decoder (`prelude_and_proof_scope_catalog.omg`).
+
+use prelude_and_proof_scope_catalog.omg as prelude;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/structural_fields.omg as paths;
+
+public trait PreludeAndProofScopeCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine require_in_bounds(
+    end: u64,
+    limit: u64
+)
+    ensures end <= limit
+    crashes? Trap
+{
+    match end <= limit {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+// ============================================================================
+// Wire writer test helpers
+// ============================================================================
+
+machine put_u8(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u8
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u8(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_bool(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: bool
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_bool(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_u16(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u16
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u16(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_u32(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u32
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u32(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_u64(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u64(writer, buffer, value) == |codec|::CODEC_OK);
+}
+
+machine put_id(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    identifier: u64
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_id(writer, buffer, identifier) == |codec|::CODEC_OK);
+}
+
+machine put_string(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    text: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_string(writer, buffer, text) == |codec|::CODEC_OK);
+}
+
+machine put_raw_bytes(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    raw: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_bytes(writer, buffer, raw) == |codec|::CODEC_OK);
+}
+
+machine put_digest_32(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    first_word: u64
+)
+    crashes? Trap
+{
+    put_u64(writer, buffer, first_word);
+    put_u64(writer, buffer, 0u64);
+    put_u64(writer, buffer, 0u64);
+    put_u64(writer, buffer, 0u64);
+}
+
+machine put_optional_package(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    present: bool,
+    digest_seed: u64
+)
+    crashes? Trap
+{
+    put_bool(writer, buffer, present);
+    match present {
+        true -> {
+            put_digest_32(writer, buffer, digest_seed);
+        },
+        false -> {}
+    };
+}
+
+machine put_scalar_u64(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u8(writer, buffer, 2u8); // ScalarType::Integer
+    put_u8(writer, buffer, 2u8); // Unsigned
+    put_u16(writer, buffer, 64u16);
+}
+
+machine put_scalar_bool(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u8(writer, buffer, 1u8); // ScalarType::Boolean
+}
+
+machine put_scalar_term_bool(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    literal: bool
+)
+    crashes? Trap
+{
+    put_u32(writer, buffer, 1u32); // 1 postorder row
+    put_u8(writer, buffer, 2u8); // ScalarTerm::BoolLiteral
+    put_bool(writer, buffer, literal);
+}
+
+machine put_proposition_truth(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u32(writer, buffer, 1u32); // 1 postorder row
+    put_u8(writer, buffer, 1u8); // Proposition::Truth
+}
+
+machine put_proposition_equal_bools(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u32(writer, buffer, 1u32);
+    put_u8(writer, buffer, 4u8); // Proposition::Equal
+    put_scalar_term_bool(writer, buffer, true);
+    put_scalar_term_bool(writer, buffer, true);
+}
+
+machine put_proof_evidence_truth(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    evidence_id: u64
+)
+    crashes? Trap
+{
+    put_id(writer, buffer, evidence_id);
+    put_u16(writer, buffer, 11u16); // ProofSystemMarker::CURRENT
+    put_u32(writer, buffer, 1u32); // 1 proof row
+    put_u8(writer, buffer, 2u8); // Primitive rule
+    put_u8(writer, buffer, 0u8); // PrimitiveJudgment::Truth
+    put_proposition_truth(writer, buffer);
+}
+
+machine put_bigint_single_word(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    negative: bool,
+    magnitude: u64
+)
+    crashes? Trap
+{
+    put_bool(writer, buffer, negative);
+    match magnitude == 0u64 {
+        true -> {
+            put_u32(writer, buffer, 0u32);
+        },
+        false -> {
+            put_u32(writer, buffer, 1u32);
+            put_u64(writer, buffer, magnitude);
+        }
+    };
+}
+
+// Writes a `CheckedMachineDeclaration`. When `with_extensions` is true,
+// encodes both Specialization (with capture) and CryptoRound tag 2.
+machine put_machine_declaration(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    machine_identity: u32,
+    state_identity: u32,
+    semantic_identity: u32,
+    parameter_count: u32,
+    callable_identity: u32,
+    result_identity: u32,
+    with_extensions: bool
+)
+    crashes? Trap
+{
+    put_u32(writer, buffer, machine_identity);
+    put_u32(writer, buffer, state_identity);
+    put_u32(writer, buffer, semantic_identity);
+    put_u32(writer, buffer, parameter_count);
+    write_parameter_identities(writer, buffer, parameter_count);
+    put_u32(writer, buffer, callable_identity);
+    put_u32(writer, buffer, result_identity);
+    put_digest_32(writer, buffer, 101u64); // non-zero contract commitment
+    put_bool(writer, buffer, false); // may_suspend
+    put_bool(writer, buffer, false); // may_block
+    match with_extensions {
+        false -> {
+            put_u8(writer, buffer, 0u8);
+        },
+        true -> {
+            put_u8(writer, buffer, 3u8); // specialization + crypto round
+            put_u32(writer, buffer, 1u32); // template_identity
+            put_u32(writer, buffer, 2u32); // template_entry
+            put_u32(writer, buffer, 3u32); // template_callable
+            put_u32(writer, buffer, 4u32); // template_semantic
+            put_digest_32(writer, buffer, 202u64); // specialization commitment
+            put_bool(writer, buffer, true); // has_capture
+            put_u32(writer, buffer, 2u32); // capture_identity
+            put_digest_32(writer, buffer, 303u64); // capture template commitment
+            put_digest_32(writer, buffer, 404u64); // capture commitment
+            put_u8(writer, buffer, 2u8); // crypto round tag 2
+        }
+    };
+
+    machine write_parameter_identities(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        remaining_parameters: u32
+    )
+        terminates by remaining_parameters
+        crashes? Trap
+    {
+        match remaining_parameters == 0u32 {
+            true -> {},
+            false -> {
+                put_u32(writer, buffer, 1u32);
+                write_parameter_identities(writer, buffer, remaining_parameters - 1u32)
+            }
+        }
+    }
+}
+
+// Writes a length-prefixed `PSICORE\0` v5 mathematical proof evidence payload.
+// `mode == 0`: indexed theorem with nested Level (`Maximum(Successor(Zero), Parameter(0))`)
+// `mode == 1`: closed carrier (`level_arity = 0`, `context = []`, `term_root == expected_root`)
+// `mode == 2`: identity formation signature (`signature_count = 2`, `term = TwoZero`, `expected = Two`)
+machine put_psicore_evidence(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    mode: u8
+)
+    crashes? Trap
+{
+    let length_slot: |wire|::ReserveU32Result = |wire|::reserve_u32(writer, buffer);
+    require_true(length_slot.status == |codec|::CODEC_OK);
+    let payload_start: u64 = writer.offset;
+
+    put_raw_bytes(writer, buffer, "PSICORE\0");
+    put_u16(writer, buffer, 5u16); // PSICORE format marker 5
+    match mode {
+        0u8 -> {
+            put_u32(writer, buffer, 1u32); // level_arity = 1
+            put_u32(writer, buffer, 2u32); // 2 term nodes
+            // Node 0: Sort(Type=1, Maximum(Successor(Zero(0)), Parameter(0)))
+            put_u8(writer, buffer, 2u8); // Sort
+            put_u8(writer, buffer, 1u8); // Type sort
+            put_u8(writer, buffer, 4u8); // Level::Maximum
+            put_u8(writer, buffer, 3u8); // Level::Successor
+            put_u8(writer, buffer, 1u8); // Level::Constant
+            put_u32(writer, buffer, 0u32);
+            put_u8(writer, buffer, 2u8); // Level::Parameter
+            put_u32(writer, buffer, 0u32);
+            // Node 1: Var(0)
+            put_u8(writer, buffer, 1u8);
+            put_u32(writer, buffer, 0u32);
+            put_u32(writer, buffer, 0u32); // 0 signatures
+            put_u32(writer, buffer, 1u32); // 1 context entry
+            put_u32(writer, buffer, 0u32); // context[0] = node 0
+            put_u32(writer, buffer, 1u32); // term_root = 1
+            put_u32(writer, buffer, 0u32); // expected_root = 0
+        },
+        1u8 -> {
+            put_u32(writer, buffer, 0u32); // level_arity = 0
+            put_u32(writer, buffer, 1u32); // 1 term node
+            put_u8(writer, buffer, 10u8); // Two
+            put_u32(writer, buffer, 0u32); // 0 signatures
+            put_u32(writer, buffer, 0u32); // 0 context
+            put_u32(writer, buffer, 0u32); // term_root = 0
+            put_u32(writer, buffer, 0u32); // expected_root = 0
+        },
+        _ -> {
+            put_u32(writer, buffer, 0u32); // level_arity = 0
+            put_u32(writer, buffer, 2u32); // 2 term nodes
+            put_u8(writer, buffer, 10u8); // node 0: Two
+            put_u8(writer, buffer, 11u8); // node 1: TwoZero
+            put_u32(writer, buffer, 2u32); // 2 signature declarations (covers decl 0 and 1)
+            // Declaration 0
+            put_u32(writer, buffer, 0u32); // level_arity
+            put_u32(writer, buffer, 0u32); // type_root = Two
+            put_bool(writer, buffer, false); // no body
+            put_u8(writer, buffer, 0u8); // DeclKind::Postulate
+            // Declaration 1
+            put_u32(writer, buffer, 0u32);
+            put_u32(writer, buffer, 0u32);
+            put_bool(writer, buffer, true);
+            put_u32(writer, buffer, 1u32); // body = TwoZero
+            put_u8(writer, buffer, 3u8); // DeclKind tag 3 (1 u32)
+            put_u32(writer, buffer, 0u32);
+            put_u32(writer, buffer, 0u32); // 0 context
+            put_u32(writer, buffer, 1u32); // term_root = TwoZero
+            put_u32(writer, buffer, 0u32); // expected_root = Two
+        }
+    };
+
+    let payload_end: u64 = writer.offset;
+    match payload_end >= payload_start {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let payload_length: u64 = payload_end - payload_start;
+            match payload_length <= |wire|::U32_MAX_U64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    require_true(|wire|::patch_u32(buffer, length_slot.slot_offset, payload_length as u32) == |codec|::CODEC_OK);
+                }
+            };
+        }
+    };
+}
+
+// Writes an empty 10-section prelude (`module_wire.rs` lines 184-193).
+machine put_empty_prelude(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u32(writer, buffer, 0u32); // 1. theorem_parameters
+    put_u32(writer, buffer, 0u32); // 2. theorem_applications
+    put_u32(writer, buffer, 0u32); // 3. theorem_citations
+    put_u32(writer, buffer, 0u32); // 4. indexed_theorems
+    put_u32(writer, buffer, 0u32); // 5. mathematical_carriers
+    put_u32(writer, buffer, 0u32); // 6. identity_formations rows
+    put_u32(writer, buffer, 0u32); // 6. identity_formations evidence (empty)
+    // 7. scalar_qualifications (8 lists)
+    put_u32(writer, buffer, 0u32); // domains
+    put_u32(writer, buffer, 0u32); // returns
+    put_u32(writer, buffer, 0u32); // sets
+    put_u32(writer, buffer, 0u32); // fields
+    put_u32(writer, buffer, 0u32); // primitives
+    put_u32(writer, buffer, 0u32); // coercions
+    put_u32(writer, buffer, 0u32); // float_entry_ranges
+    put_u32(writer, buffer, 0u32); // integer_entry_ranges
+    // 8. quotients (3 lists)
+    put_u32(writer, buffer, 0u32); // representations
+    put_u32(writer, buffer, 0u32); // operations
+    put_u32(writer, buffer, 0u32); // adaptations
+    // 9. folded_constants
+    put_bool(writer, buffer, false); // has_target
+    put_u32(writer, buffer, 0u32); // dependencies
+    // 10. scalar_applications
+    put_u32(writer, buffer, 0u32); // declarations
+    put_u32(writer, buffer, 0u32); // range conditions
+    put_u32(writer, buffer, 0u32); // predicate conditions
+    put_u32(writer, buffer, 0u32); // completion conditions
+    // 10c. proof_scope
+    put_u32(writer, buffer, 0u32); // declarations
+    put_u32(writer, buffer, 0u32); // callable_headers
+    put_u32(writer, buffer, 0u32); // callables
+    put_bool(writer, buffer, false); // has_obligations
+    put_bool(writer, buffer, false); // unscoped_recipe
+    put_u32(writer, buffer, 0u32); // plan.machines
+    put_u32(writer, buffer, 0u32); // plan.declaration_dependencies
+    put_u32(writer, buffer, 0u32); // plan.declarations
+    put_u32(writer, buffer, 0u32); // plan.obligation_owners
+    put_u32(writer, buffer, 0u32); // plan.provider_candidates
+    put_u32(writer, buffer, 0u32); // call summaries
+    put_u32(writer, buffer, 0u32); // component_count
+    put_u32(writer, buffer, 0u32); // pending_evaluation_conditions
+}
+
+machine put_populated_section_1_to_6(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    // 1. theorem_parameters (1 parameter with 1 nested hypothesis)
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 11u64); // machine_id
+    put_u32(writer, buffer, 0u32); // proof_position
+    // Body hypothesis: 1 value param, 1 data subject, 1 requires, 1 ensures
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 100u64); // value_id
+    put_scalar_u64(writer, buffer);
+    put_u64(writer, buffer, 0u64); // qualification_set = 0
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 200u64); // place_id
+    put_id(writer, buffer, 300u64); // type_id
+    put_u32(writer, buffer, 1u32);
+    put_proposition_truth(writer, buffer);
+    put_u32(writer, buffer, 1u32);
+    put_proposition_equal_bools(writer, buffer);
+    // 1 nested hypothesis (empty lists)
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 0u32);
+    put_u32(writer, buffer, 0u32);
+    put_u32(writer, buffer, 0u32);
+    put_u32(writer, buffer, 0u32);
+
+    // 2. theorem_applications (1 application)
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 11u64); // machine_id
+    put_id(writer, buffer, 12u64); // edge_id
+    put_id(writer, buffer, 13u64); // successor_id
+    put_u8(writer, buffer, 1u8); // TheoremSource::Named
+    put_id(writer, buffer, 14u64);
+    put_u32(writer, buffer, 1u32); // 1 scalar argument
+    put_scalar_term_bool(writer, buffer, false);
+    put_u32(writer, buffer, 1u32); // 1 data argument
+    put_id(writer, buffer, 15u64);
+    put_u32(writer, buffer, 1u32); // 1 requirement
+    put_id(writer, buffer, 16u64);
+    put_u32(writer, buffer, 1u32); // 1 instantiation
+    put_u8(writer, buffer, 2u8); // TheoremSource::Formal
+    put_u32(writer, buffer, 0u32);
+    put_u32(writer, buffer, 1u32); // 1 ProofEvidence
+    put_proof_evidence_truth(writer, buffer, 17u64);
+
+    // 3. theorem_citations (1 citation with Cleanup site)
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 21u64); // machine_id
+    put_u8(writer, buffer, 3u8); // InvocationSite::Cleanup
+    put_id(writer, buffer, 22u64);
+    put_u32(writer, buffer, 2u32); // action_ordinal
+    put_u32(writer, buffer, 1u32); // proof_position
+    put_u8(writer, buffer, 2u8); // TheoremSource::Formal
+    put_u32(writer, buffer, 3u32);
+    put_u32(writer, buffer, 1u32); // 1 derivation
+    put_proof_evidence_truth(writer, buffer, 23u64);
+    put_u32(writer, buffer, 1u32); // 1 instantiation
+    put_u8(writer, buffer, 1u8); // TheoremSource::Named
+    put_id(writer, buffer, 24u64);
+    put_u32(writer, buffer, 0u32); // 0 derivations in instantiation
+
+    // 4. indexed_theorems (1 theorem with specialization+capture+crypto round)
+    put_u32(writer, buffer, 1u32);
+    put_machine_declaration(writer, buffer, 1u32, 2u32, 3u32, 2u32, 4u32, 5u32, true);
+    put_u32(writer, buffer, 0u32); // ensure_ordinal
+    put_u32(writer, buffer, 0u32); // evidence_position
+    put_u32(writer, buffer, 2u32); // type_identity
+    put_psicore_evidence(writer, buffer, 0u8);
+    put_u32(writer, buffer, 2u32); // assumption_closure (strictly increasing)
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 4u32);
+
+    // 5. mathematical_carriers (1 closed carrier)
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 3u32); // type_identity
+    put_psicore_evidence(writer, buffer, 1u8);
+
+    // 6. identity_formations (2 ordered rows + closed TwoZero:Two signature)
+    put_u32(writer, buffer, 2u32);
+    // Row 0 (declaration 0)
+    put_u32(writer, buffer, 1u32); // source_owner
+    put_u32(writer, buffer, 2u32); // source_carrier
+    put_u32(writer, buffer, 0u32); // declaration
+    put_u32(writer, buffer, 1u32); // 1 subject origin
+    put_u32(writer, buffer, 4u32); // start
+    put_u32(writer, buffer, 9u32); // end
+    put_u32(writer, buffer, 1u32); // 1 subject carrier
+    put_u32(writer, buffer, 3u32);
+    // Row 1 (declaration 1)
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 3u32);
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 0u32); // 0 origins
+    put_u32(writer, buffer, 0u32); // 0 carriers
+    put_psicore_evidence(writer, buffer, 2u8);
+}
+
+machine put_schema_runtime_image_minimal(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    // Schema runtime image: 64B header + 16B single node = 80 bytes
+    put_u32(writer, buffer, 80u32);
+    put_u64(writer, buffer, 2u64); // version == 2
+    put_u64(writer, buffer, 1u64); // node_count == 1
+    put_u64(writer, buffer, 0u64); // root_index == 0
+    put_u64(writer, buffer, 0u64); // reserved
+    put_u64(writer, buffer, 1u64); // authority <= 1
+    put_u64(writer, buffer, 0u64); // reserved
+    put_u64(writer, buffer, 0u64); // reserved
+    put_u64(writer, buffer, 0u64); // revision_length == 0
+    put_u64(writer, buffer, 0u64); // node[0] low
+    put_u64(writer, buffer, 0u64); // node[0] high
+}
+
+machine write_false_boolean_flags(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    remaining_flags: u32
+)
+    terminates by remaining_flags
+    crashes? Trap
+{
+    match remaining_flags == 0u32 {
+        true -> {},
+        false -> {
+            put_bool(writer, buffer, false);
+            write_false_boolean_flags(writer, buffer, remaining_flags - 1u32)
+        }
+    }
+}
+
+machine put_valid_access_policy(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_bool(writer, buffer, true); // access_policy present
+    put_schema_runtime_image_minimal(writer, buffer);
+    // issuance = Some([1 caller])
+    put_bool(writer, buffer, true);
+    put_u32(writer, buffer, 1u32);
+    put_bool(writer, buffer, true); // required_flag
+    put_u32(writer, buffer, 0u32); // first bytes
+    put_u32(writer, buffer, 0u32); // second bytes
+    put_u32(writer, buffer, 0u32); // third bytes
+    put_u8(writer, buffer, 4u8); // route tag 4
+    put_u32(writer, buffer, 1u32); // declaration_identity
+    put_u32(writer, buffer, 2u32); // route_identity
+    // readers: 1 rule with operand path [Field(1), FixedIndex(0)]
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 0u32); // handle_index
+    put_bool(writer, buffer, true); // has_path
+    put_u32(writer, buffer, 2u32); // 2 segments
+    put_u8(writer, buffer, 1u8); // Field
+    put_u32(writer, buffer, 1u32);
+    put_u8(writer, buffer, 2u8); // FixedIndex
+    put_u64(writer, buffer, 0u64);
+    put_u32(writer, buffer, 0u32); // 0 callers
+    // writers: 0 rules
+    put_u32(writer, buffer, 0u32);
+    // observations: 2 rows (Stable read-only + Atomic atomic-only)
+    put_u32(writer, buffer, 2u32);
+    // Observation 0: Stable (family 0), read=true, 12 atomic flags = false, exposure = 0
+    put_u32(writer, buffer, 0u32);
+    put_bool(writer, buffer, false);
+    put_bool(writer, buffer, true);
+    put_u8(writer, buffer, 0u8); // family 0 (Stable)
+    put_bool(writer, buffer, true); // perm_read
+    put_bool(writer, buffer, false); // perm_take
+    put_bool(writer, buffer, false); // perm_write
+    write_false_boolean_flags(writer, buffer, 12u32);
+    put_u8(writer, buffer, 0u8); // exposure 0
+    // Observation 1: Atomic (family 2), read/take/write=false, first atomic flag=true, exposure = 1
+    put_u32(writer, buffer, 1u32);
+    put_bool(writer, buffer, false);
+    put_bool(writer, buffer, true);
+    put_u8(writer, buffer, 2u8); // family 2 (Atomic)
+    put_bool(writer, buffer, false); // perm_read
+    put_bool(writer, buffer, false); // perm_take
+    put_bool(writer, buffer, false); // perm_write
+    put_bool(writer, buffer, true); // atomic flag 0
+    write_false_boolean_flags(writer, buffer, 11u32);
+    put_u8(writer, buffer, 1u8); // exposure 1
+    // reach: [77]
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 77u64);
+}
+
+machine put_populated_section_7_to_9(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    // 7. scalar_qualifications (all 8 lists populated)
+    // 7.1 domains (2 ordered domains: 10, 20)
+    put_u32(writer, buffer, 2u32);
+    // Domain 10 with memberships, predicate, 2 ordered routes, and full access_policy
+    put_id(writer, buffer, 10u64); // domain_id
+    put_id(writer, buffer, 100u64); // semantic_domain_id
+    put_bool(writer, buffer, true); // has_memberships
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 50u64);
+    put_u32(writer, buffer, 1u32); // domain_identity
+    put_scalar_u64(writer, buffer);
+    put_bool(writer, buffer, true); // has_predicate
+    put_id(writer, buffer, 51u64);
+    put_proposition_truth(writer, buffer);
+    put_bool(writer, buffer, true); // has_routes
+    put_u32(writer, buffer, 2u32); // 2 strictly increasing routes
+    put_u8(writer, buffer, 4u8);
+    put_u32(writer, buffer, 0u32); // absent declaration_identity allowed
+    put_u32(writer, buffer, 2u32);
+    put_u8(writer, buffer, 5u8);
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 3u32);
+    put_valid_access_policy(writer, buffer);
+    // Domain 20 minimal
+    put_id(writer, buffer, 20u64);
+    put_id(writer, buffer, 200u64);
+    put_bool(writer, buffer, false);
+    put_u32(writer, buffer, 2u32);
+    put_scalar_bool(writer, buffer);
+    put_bool(writer, buffer, false);
+    put_bool(writer, buffer, false);
+    put_bool(writer, buffer, false); // access_policy absent
+
+    // 7.2 returns (2 ordered returns)
+    put_u32(writer, buffer, 2u32);
+    // Return 0: NormalExit
+    put_id(writer, buffer, 1u64); // machine
+    put_id(writer, buffer, 2u64); // edge
+    put_id(writer, buffer, 3u64); // source
+    put_id(writer, buffer, 4u64); // result
+    put_u8(writer, buffer, 0u8); // NormalExit
+    put_id(writer, buffer, 10u64); // domain
+    put_u32(writer, buffer, 2u32); // 2 ordered origins
+    put_u8(writer, buffer, 0u8);
+    put_u8(writer, buffer, 1u8);
+    put_u32(writer, buffer, 0u32);
+    // Return 1: Completion(ordinal = 1)
+    put_id(writer, buffer, 1u64);
+    put_id(writer, buffer, 2u64);
+    put_id(writer, buffer, 5u64);
+    put_id(writer, buffer, 6u64);
+    put_u8(writer, buffer, 1u8); // Completion
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 20u64); // domain > 10
+    put_u32(writer, buffer, 1u32);
+    put_u8(writer, buffer, 3u8);
+
+    // 7.3 sets (1 set with ordered domains [10, 20])
+    put_u32(writer, buffer, 1u32);
+    put_u64(writer, buffer, 5u64); // non-zero set_id
+    put_u32(writer, buffer, 2u32);
+    put_id(writer, buffer, 10u64);
+    put_id(writer, buffer, 20u64);
+
+    // 7.4 fields (1 row)
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 30u64);
+    put_scalar_u64(writer, buffer);
+    put_u64(writer, buffer, 5u64);
+
+    // 7.5 primitives (1 row)
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 40u64);
+    put_scalar_bool(writer, buffer);
+    put_u64(writer, buffer, 0u64);
+
+    // 7.6 coercions (1 row)
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 1u64); // machine
+    put_id(writer, buffer, 2u64); // edge
+    put_u32(writer, buffer, 0u32); // argument_ordinal
+    put_id(writer, buffer, 10u64); // source
+    put_id(writer, buffer, 20u64); // destination
+
+    // 7.7 float_entry_ranges (1 binary64 row)
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 1u64); // machine
+    put_id(writer, buffer, 2u64); // parameter
+    put_u8(writer, buffer, 2u8); // binary64
+    put_u64(writer, buffer, 0u64);
+    put_u8(writer, buffer, 2u8); // binary64
+    put_u64(writer, buffer, 4607182418800017408u64); // 1.0f64
+    put_bool(writer, buffer, true);
+
+    // 7.8 integer_entry_ranges (1 unsigned 64-bit row [5, 42])
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 1u64); // machine
+    put_id(writer, buffer, 3u64); // parameter
+    put_u8(writer, buffer, 2u8); // IntegerType::Unsigned
+    put_u16(writer, buffer, 64u16);
+    put_u8(writer, buffer, 2u8); // unsigned IntegerValue
+    put_u64(writer, buffer, 5u64);
+    put_u64(writer, buffer, 0u64);
+    put_u8(writer, buffer, 2u8); // unsigned IntegerValue
+    put_u64(writer, buffer, 42u64);
+    put_u64(writer, buffer, 0u64);
+
+    // 8. quotients (1 representation, 1 operation, 3 adaptations)
+    put_u32(writer, buffer, 1u32); // representations
+    put_id(writer, buffer, 60u64);
+    put_id(writer, buffer, 61u64);
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 2u32);
+    put_string(writer, buffer, "package");
+    put_string(writer, buffer, "module");
+    put_string(writer, buffer, "relation");
+    put_string(writer, buffer, "signature");
+
+    put_u32(writer, buffer, 1u32); // operations
+    put_id(writer, buffer, 62u64);
+    put_id(writer, buffer, 63u64);
+    put_id(writer, buffer, 64u64);
+    put_u32(writer, buffer, 1u32); // 1 input positional relation (Quotient)
+    put_u8(writer, buffer, 1u8);
+    put_string(writer, buffer, "package");
+    put_string(writer, buffer, "module");
+    put_string(writer, buffer, "relation");
+    put_string(writer, buffer, "signature");
+    put_u8(writer, buffer, 2u8); // result positional relation (ExactEquality)
+    put_string(writer, buffer, "public_type");
+    put_string(writer, buffer, "representation_type");
+
+    put_u32(writer, buffer, 3u32); // adaptations (licenses 1, 2, 3)
+    // Adaptation 0: Mint (license 1)
+    put_id(writer, buffer, 70u64);
+    put_id(writer, buffer, 71u64);
+    put_id(writer, buffer, 72u64);
+    put_id(writer, buffer, 73u64);
+    put_id(writer, buffer, 74u64);
+    put_id(writer, buffer, 75u64);
+    put_u32(writer, buffer, 0u32);
+    put_u8(writer, buffer, 1u8);
+    // Adaptation 1: Input (license 2 + operation_index + input_index)
+    put_id(writer, buffer, 80u64);
+    put_id(writer, buffer, 81u64);
+    put_id(writer, buffer, 82u64);
+    put_id(writer, buffer, 83u64);
+    put_id(writer, buffer, 84u64);
+    put_id(writer, buffer, 85u64);
+    put_u32(writer, buffer, 0u32);
+    put_u8(writer, buffer, 2u8);
+    put_u32(writer, buffer, 0u32);
+    put_u32(writer, buffer, 0u32);
+    // Adaptation 2: Result (license 3 + operation_index)
+    put_id(writer, buffer, 90u64);
+    put_id(writer, buffer, 91u64);
+    put_id(writer, buffer, 92u64);
+    put_id(writer, buffer, 93u64);
+    put_id(writer, buffer, 94u64);
+    put_id(writer, buffer, 95u64);
+    put_u32(writer, buffer, 0u32);
+    put_u8(writer, buffer, 3u8);
+    put_u32(writer, buffer, 0u32);
+
+    // 9. folded_constants (target present + 2 dependencies)
+    put_bool(writer, buffer, true);
+    put_string(writer, buffer, "x86_64-linux");
+    put_u32(writer, buffer, 2u32);
+    // Dependency 0: no candidate, zero plan digest allowed
+    put_string(writer, buffer, "host");
+    put_u32(writer, buffer, 1u32);
+    put_digest_32(writer, buffer, 0u64);
+    put_bool(writer, buffer, false);
+    // Dependency 1: with candidate
+    put_string(writer, buffer, "host");
+    put_u32(writer, buffer, 2u32);
+    put_digest_32(writer, buffer, 505u64);
+    put_bool(writer, buffer, true);
+    put_id(writer, buffer, 111u64); // boundary
+    put_id(writer, buffer, 112u64); // machine
+    put_u32(writer, buffer, 3u32); // declaration identity
+}
+
+machine put_populated_proof_scope(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    // 4 declarations covering tags 1..4 (`floor` / `generics_heavy` shape)
+    put_u32(writer, buffer, 4u32);
+    // Declaration 1: Nominal
+    put_u8(writer, buffer, 1u8);
+    put_u32(writer, buffer, 1u32);
+    // Declaration 2: Callable with specialization + capture + crypto round
+    put_u8(writer, buffer, 2u8);
+    put_machine_declaration(writer, buffer, 2u32, 3u32, 4u32, 1u32, 5u32, 1u32, true);
+    // Declaration 3: Unavailable
+    put_u8(writer, buffer, 3u8);
+    put_string(writer, buffer, "deferred");
+    // Declaration 4: Operator
+    put_u8(writer, buffer, 4u8);
+    put_u32(writer, buffer, 4u32);
+    put_string(writer, buffer, "add");
+    put_optional_package(writer, buffer, true, 707u64);
+
+    // 2 strictly increasing callable_headers (declaration 1, declaration 2)
+    put_u32(writer, buffer, 2u32);
+    // Header 0 (declaration 1): matching package custody + services + AuthorityRequest + SyncTarget
+    put_u32(writer, buffer, 1u32);
+    put_bool(writer, buffer, true); // callable_ok
+    put_u32(writer, buffer, 2u32); // callable_identity
+    put_optional_package(writer, buffer, true, 808u64); // header_package
+    put_bool(writer, buffer, true); // product_eligible
+    put_bool(writer, buffer, true); // supplies_body
+    put_u32(writer, buffer, 1u32); // type_parameter_count
+    put_bool(writer, buffer, true); // evaluation_ok
+    put_string(writer, buffer, "floor_entry");
+    put_u8(writer, buffer, 1u8); // Custody::Package
+    put_optional_package(writer, buffer, true, 808u64); // matches header_package
+    put_u32(writer, buffer, 1u32); // 1 service
+    put_string(writer, buffer, "allocation");
+    put_bool(writer, buffer, false); // may_suspend
+    put_bool(writer, buffer, false); // may_block
+    put_bool(writer, buffer, true); // local_terminates
+    put_bool(writer, buffer, false); // entry_requires
+    put_bool(writer, buffer, false); // linear absent
+    put_bool(writer, buffer, false); // refusal absent
+    put_bool(writer, buffer, true); // selections_ok
+    put_u32(writer, buffer, 1u32); // 1 AuthorityRequest
+    put_optional_package(writer, buffer, true, 808u64);
+    put_optional_package(writer, buffer, true, 909u64);
+    put_bool(writer, buffer, true); // sync_ok
+    put_u32(writer, buffer, 1u32); // 1 SyncTarget
+    put_u32(writer, buffer, 2u32); // declaration_identity
+    put_optional_package(writer, buffer, false, 0u64);
+    put_bool(writer, buffer, true); // has_application
+    put_u32(writer, buffer, 3u32); // application_identity
+    // Header 1 (declaration 2): External custody + error strings
+    put_u32(writer, buffer, 2u32);
+    put_bool(writer, buffer, false); // callable_ok = false
+    put_string(writer, buffer, "generic");
+    put_optional_package(writer, buffer, false, 0u64);
+    put_bool(writer, buffer, false);
+    put_bool(writer, buffer, false);
+    put_u32(writer, buffer, 2u32);
+    put_bool(writer, buffer, false); // evaluation_ok = false
+    put_string(writer, buffer, "not-evaluable");
+    put_bool(writer, buffer, false); // sync_ok = false
+    put_string(writer, buffer, "no-sync");
+
+    // 2 callable associations (Machine + Boundary)
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 1u32);
+    put_u8(writer, buffer, 1u8); // Machine
+    put_id(writer, buffer, 501u64);
+    put_u32(writer, buffer, 2u32);
+    put_u8(writer, buffer, 2u8); // Boundary
+    put_id(writer, buffer, 502u64);
+
+    // Plan
+    put_bool(writer, buffer, true); // has_obligations
+    put_bool(writer, buffer, false); // unscoped_recipe
+    // 1 plan machine
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 1u32); // machine_declaration
+    put_u32(writer, buffer, 1u32); // states
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 1u32); // binders
+    put_u32(writer, buffer, 3u32);
+    put_u32(writer, buffer, 1u32); // dynamic_realizations
+    put_u32(writer, buffer, 4u32);
+    put_bool(writer, buffer, true); // product_selected
+    // 1 plan dependency
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 1u32); // dependencies
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 1u32); // signatures
+    put_u32(writer, buffer, 4u32);
+    // plan.declarations = [1, 2]
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 2u32);
+    // plan.obligation_owners = [1]
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 1u32);
+    // plan.provider_candidates = [(4, 2)]
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 4u32);
+    put_u32(writer, buffer, 2u32);
+
+    // 1 call summary with 1 call (2-row nested postorder static_bindings) + 1 cleanup
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 1u32); // machine_declaration
+    put_u32(writer, buffer, 1u32); // 1 call
+    put_u32(writer, buffer, 0u32); // binder (absent)
+    put_u32(writer, buffer, 2u32); // callee
+    put_u32(writer, buffer, 0u32); // state
+    put_u32(writer, buffer, 4u32); // operator
+    // static_bindings: 2 rows (row 0 leaf, row 1 consumes handle 0)
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 3u32); // row 0 parameter_declaration
+    put_u32(writer, buffer, 1u32); // row 0 selected_declaration
+    put_u32(writer, buffer, 0u32); // 0 child arguments
+    put_u32(writer, buffer, 4u32); // row 1 parameter_declaration
+    put_u32(writer, buffer, 2u32); // row 1 selected_declaration
+    put_u32(writer, buffer, 1u32); // 1 child argument
+    put_u32(writer, buffer, 0u32); // handle 0
+    // cleanup = [2]
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 2u32);
+
+    // component_count BEFORE pending_evaluation_conditions (Marker 317+ layout)
+    put_u32(writer, buffer, 1u32); // component_count = 1
+    put_u32(writer, buffer, 2u32); // pending_evaluation_conditions = [0, 2]
+    put_u32(writer, buffer, 0u32);
+    put_u32(writer, buffer, 2u32);
+    // Recursive component 0: members = [1, 2], calls = [(1, 0, 2)]
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 2u32);
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 1u32); // caller
+    put_u32(writer, buffer, 0u32); // call_ordinal
+    put_u32(writer, buffer, 2u32); // callee
+}
+
+machine put_populated_section_10(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    // 10a. application declarations (2: LayoutObservation + Evaluate)
+    put_u32(writer, buffer, 2u32);
+    put_u8(writer, buffer, 1u8); // LayoutObservation
+    put_id(writer, buffer, 301u64);
+    put_u8(writer, buffer, 1u8); // measurement tag 1
+    put_u32(writer, buffer, 0u32); // semantic_version
+    put_scalar_u64(writer, buffer);
+    put_u8(writer, buffer, 2u8); // Evaluate
+    put_u8(writer, buffer, 1u8); // Callable::Machine
+    put_id(writer, buffer, 302u64);
+    put_scalar_u64(writer, buffer);
+
+    // 10b-1. range conditions (2: Fixed + AddressModel)
+    put_u32(writer, buffer, 2u32);
+    // Range 0: Module, Role 1, Fixed [-10, 100], steps = [Bounds(0, 10), Observation(Constant(5)), Add]
+    put_u8(writer, buffer, 1u8); // Subject::Module
+    put_u8(writer, buffer, 1u8); // Role 1
+    put_u8(writer, buffer, 1u8); // Fixed
+    put_bigint_single_word(writer, buffer, true, 10u64); // -10
+    put_bigint_single_word(writer, buffer, false, 100u64); // +100
+    put_u32(writer, buffer, 3u32); // 3 bound steps -> final depth 1
+    put_u8(writer, buffer, 1u8); // Bounds(0, 10)
+    put_bigint_single_word(writer, buffer, false, 0u64);
+    put_bigint_single_word(writer, buffer, false, 10u64);
+    put_u8(writer, buffer, 2u8); // Observation
+    put_u8(writer, buffer, 1u8); // Constant
+    put_bigint_single_word(writer, buffer, false, 5u64);
+    put_u8(writer, buffer, 3u8); // Binary Add
+    // Range 1: Declaration(2), Role 2, AddressModel, steps = [Observation(ApplicationResult)]
+    put_u8(writer, buffer, 2u8); // Subject::Declaration
+    put_u32(writer, buffer, 2u32);
+    put_u8(writer, buffer, 2u8); // Role 2
+    put_u8(writer, buffer, 2u8); // AddressModel
+    put_u32(writer, buffer, 1u32); // 1 step -> depth 1
+    put_u8(writer, buffer, 2u8); // Observation
+    put_u8(writer, buffer, 3u8); // ApplicationResult
+    put_id(writer, buffer, 401u64);
+    put_id(writer, buffer, 402u64);
+    put_id(writer, buffer, 403u64);
+    put_scalar_u64(writer, buffer);
+
+    // 10b-2. predicate conditions (1 condition, 6 DAG nodes, root = 5)
+    put_u32(writer, buffer, 1u32);
+    put_u8(writer, buffer, 4u8); // Subject::Application
+    put_id(writer, buffer, 410u64);
+    put_u8(writer, buffer, 1u8); // Role 1
+    put_string(writer, buffer, "bounds-ok");
+    put_u32(writer, buffer, 6u32); // 6 DAG nodes
+    // Node 0: Integer(7)
+    put_u8(writer, buffer, 1u8);
+    put_bigint_single_word(writer, buffer, false, 7u64);
+    // Node 1: Leaf(Constant(7))
+    put_u8(writer, buffer, 3u8);
+    put_u8(writer, buffer, 1u8);
+    put_bigint_single_word(writer, buffer, false, 7u64);
+    // Node 2: Binary Equal(0, 1) -> Boolean
+    put_u8(writer, buffer, 6u8);
+    put_u8(writer, buffer, 3u8); // Equal
+    put_u32(writer, buffer, 0u32);
+    put_u32(writer, buffer, 1u32);
+    // Node 3: Not(2) -> Boolean
+    put_u8(writer, buffer, 5u8);
+    put_u32(writer, buffer, 2u32);
+    // Node 4: Boolean(true) -> Boolean
+    put_u8(writer, buffer, 2u8);
+    put_bool(writer, buffer, true);
+    // Node 5: Binary Or(3, 4) -> Boolean
+    put_u8(writer, buffer, 6u8);
+    put_u8(writer, buffer, 2u8); // Or
+    put_u32(writer, buffer, 3u32);
+    put_u32(writer, buffer, 4u32);
+    put_u32(writer, buffer, 5u32); // root = 5
+
+    // 10b-3. completion conditions (3: Module, Declaration, Application)
+    put_u32(writer, buffer, 3u32);
+    put_u8(writer, buffer, 1u8);
+    put_id(writer, buffer, 510u64);
+    put_u8(writer, buffer, 2u8);
+    put_u32(writer, buffer, 1u32);
+    put_id(writer, buffer, 511u64);
+    put_u8(writer, buffer, 4u8);
+    put_id(writer, buffer, 512u64);
+    put_id(writer, buffer, 513u64);
+
+    // 10c. proof_scope
+    put_populated_proof_scope(writer, buffer);
+}
+
+machine assert_prelude_rolled_back(
+    result: |prelude|::PreludeAndProofScopeResult,
+    expected_status: u8,
+    original_offset: u64
+)
+    crashes? Trap
+{
+    require_true(result.status == expected_status);
+    require_true(result.next == original_offset);
+    require_true(result.theorem_parameter_count == 0u64);
+    require_true(result.theorem_application_count == 0u64);
+    require_true(result.theorem_citation_count == 0u64);
+    require_true(result.indexed_theorem_count == 0u64);
+    require_true(result.mathematical_carrier_count == 0u64);
+    require_true(result.identity_formation_count == 0u64);
+    require_true(result.scalar_domain_count == 0u64);
+    require_true(result.scalar_return_count == 0u64);
+    require_true(result.scalar_qualification_set_count == 0u64);
+    require_true(result.scalar_field_qualification_count == 0u64);
+    require_true(result.scalar_primitive_qualification_count == 0u64);
+    require_true(result.scalar_coercion_count == 0u64);
+    require_true(result.scalar_float_entry_range_count == 0u64);
+    require_true(result.scalar_integer_entry_range_count == 0u64);
+    require_true(result.quotient_representation_count == 0u64);
+    require_true(result.quotient_operation_count == 0u64);
+    require_true(result.quotient_adaptation_count == 0u64);
+    require_true(!result.folded_constant_has_target);
+    require_true(result.folded_constant_dependency_count == 0u64);
+    require_true(result.scalar_application_count == 0u64);
+    require_true(result.scalar_range_condition_count == 0u64);
+    require_true(result.scalar_predicate_condition_count == 0u64);
+    require_true(result.scalar_completion_condition_count == 0u64);
+    require_true(result.proof_declaration_count == 0u64);
+    require_true(result.proof_callable_header_count == 0u64);
+    require_true(result.proof_callable_association_count == 0u64);
+    require_true(result.proof_plan_machine_count == 0u64);
+    require_true(result.proof_call_summary_count == 0u64);
+    require_true(result.proof_pending_evaluation_condition_count == 0u64);
+    require_true(result.proof_recursive_component_count == 0u64);
+}
+
+// ============================================================================
+// Positive tests
+// ============================================================================
+
+public machine test_empty_prelude_at_nonzero_offset()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    // 3 leading sentinel bytes
+    put_u8(@mutable writer, @mutable buffer[..], 255u8);
+    put_u8(@mutable writer, @mutable buffer[..], 254u8);
+    put_u8(@mutable writer, @mutable buffer[..], 253u8);
+    let start_offset: u64 = writer.offset;
+    put_empty_prelude(@mutable writer, @mutable buffer[..]);
+    let expected_next: u64 = writer.offset;
+    // Trailing sentinel byte (must not be consumed)
+    put_u8(@mutable writer, @mutable buffer[..], 170u8);
+    let total_length: u64 = writer.offset;
+    require_in_bounds(total_length, buffer.length);
+
+    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
+    mutable parameter_scratch: [u32; 4];
+    let result: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
+        @buffer[0u64..total_length],
+        start_offset,
+        2u64,
+        @mutable path_scratch[..],
+        @mutable parameter_scratch[..]
+    );
+    require_true(result.status == |codec|::CODEC_OK);
+    require_true(result.next == expected_next);
+    require_true(result.theorem_parameter_count == 0u64);
+    require_true(result.theorem_application_count == 0u64);
+    require_true(result.theorem_citation_count == 0u64);
+    require_true(result.indexed_theorem_count == 0u64);
+    require_true(result.mathematical_carrier_count == 0u64);
+    require_true(result.identity_formation_count == 0u64);
+    require_true(result.scalar_domain_count == 0u64);
+    require_true(result.quotient_representation_count == 0u64);
+    require_true(!result.folded_constant_has_target);
+    require_true(result.folded_constant_dependency_count == 0u64);
+    require_true(result.scalar_application_count == 0u64);
+    require_true(result.proof_declaration_count == 0u64);
+    require_true(result.proof_recursive_component_count == 0u64);
+}
+
+public machine test_populated_combined_prelude_and_proof_scope()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 3072];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u8(@mutable writer, @mutable buffer[..], 171u8);
+    put_u8(@mutable writer, @mutable buffer[..], 205u8);
+    let start_offset: u64 = writer.offset;
+
+    put_populated_section_1_to_6(@mutable writer, @mutable buffer[..]);
+    put_populated_section_7_to_9(@mutable writer, @mutable buffer[..]);
+    put_populated_section_10(@mutable writer, @mutable buffer[..]);
+    let expected_next: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffer[..], 239u8);
+    let total_length: u64 = writer.offset;
+    require_in_bounds(total_length, buffer.length);
+
+    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
+    mutable parameter_scratch: [u32; 4];
+    let result: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
+        @buffer[0u64..total_length],
+        start_offset,
+        8u64,
+        @mutable path_scratch[..],
+        @mutable parameter_scratch[..]
+    );
+    require_true(result.status == |codec|::CODEC_OK);
+    require_true(result.next == expected_next);
+    require_true(result.theorem_parameter_count == 1u64);
+    require_true(result.theorem_application_count == 1u64);
+    require_true(result.theorem_citation_count == 1u64);
+    require_true(result.indexed_theorem_count == 1u64);
+    require_true(result.mathematical_carrier_count == 1u64);
+    require_true(result.identity_formation_count == 2u64);
+    require_true(result.scalar_domain_count == 2u64);
+    require_true(result.scalar_return_count == 2u64);
+    require_true(result.scalar_qualification_set_count == 1u64);
+    require_true(result.scalar_field_qualification_count == 1u64);
+    require_true(result.scalar_primitive_qualification_count == 1u64);
+    require_true(result.scalar_coercion_count == 1u64);
+    require_true(result.scalar_float_entry_range_count == 1u64);
+    require_true(result.scalar_integer_entry_range_count == 1u64);
+    require_true(result.quotient_representation_count == 1u64);
+    require_true(result.quotient_operation_count == 1u64);
+    require_true(result.quotient_adaptation_count == 3u64);
+    require_true(result.folded_constant_has_target);
+    require_true(result.folded_constant_dependency_count == 2u64);
+    require_true(result.scalar_application_count == 2u64);
+    require_true(result.scalar_range_condition_count == 2u64);
+    require_true(result.scalar_predicate_condition_count == 1u64);
+    require_true(result.scalar_completion_condition_count == 3u64);
+    require_true(result.proof_declaration_count == 4u64);
+    require_true(result.proof_callable_header_count == 2u64);
+    require_true(result.proof_callable_association_count == 2u64);
+    require_true(result.proof_plan_machine_count == 1u64);
+    require_true(result.proof_call_summary_count == 1u64);
+    require_true(result.proof_pending_evaluation_condition_count == 2u64);
+    require_true(result.proof_recursive_component_count == 1u64);
+}
+
+public machine test_streaming_small_scratch_buffers()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    // 1. `indexed_theorems` with 5 parameter types decoded using 1-slot parameter scratch.
+    mutable theorem_bytes: [u8; 512];
+    mutable theorem_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable theorem_writer, @mutable theorem_bytes[..], 1u32);
+    put_machine_declaration(@mutable theorem_writer, @mutable theorem_bytes[..], 1u32, 2u32, 3u32, 5u32, 4u32, 5u32, false);
+    put_u32(@mutable theorem_writer, @mutable theorem_bytes[..], 0u32);
+    put_u32(@mutable theorem_writer, @mutable theorem_bytes[..], 0u32);
+    put_u32(@mutable theorem_writer, @mutable theorem_bytes[..], 1u32);
+    put_psicore_evidence(@mutable theorem_writer, @mutable theorem_bytes[..], 1u8);
+    put_u32(@mutable theorem_writer, @mutable theorem_bytes[..], 0u32);
+    let theorem_end: u64 = theorem_writer.offset;
+    require_in_bounds(theorem_end, theorem_bytes.length);
+
+    mutable tiny_parameter_scratch: [u32; 1];
+    let theorem_result: |prelude|::SectionCountResult = |prelude|::decode_indexed_theorems(
+        @theorem_bytes[0u64..theorem_end],
+        0u64,
+        8u64,
+        @mutable tiny_parameter_scratch[..]
+    );
+    require_true(theorem_result.status == |codec|::CODEC_OK && theorem_result.count == 1u64 && theorem_result.next == theorem_end);
+
+    // 2. `theorem_parameters` containing a 4-segment structural path decoded using 1-slot path scratch.
+    mutable parameter_bytes: [u8; 256];
+    mutable parameter_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 1u32);
+    put_id(@mutable parameter_writer, @mutable parameter_bytes[..], 99u64);
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 0u32);
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 0u32); // parameters
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 0u32); // subjects
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 1u32); // 1 requires proposition
+    // Proposition::FieldMembership (tag 13): CanonicalStructuralField + domain_id
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 1u32);
+    put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 13u8);
+    put_id(@mutable parameter_writer, @mutable parameter_bytes[..], 55u64); // root_place
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 4u32); // 4 segments (> scratch len 1)
+    put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 1u8); // Field
+    put_id(@mutable parameter_writer, @mutable parameter_bytes[..], 1u64);
+    put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 2u8); // FixedIndex
+    put_u64(@mutable parameter_writer, @mutable parameter_bytes[..], 2u64);
+    put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 3u8); // Case
+    put_id(@mutable parameter_writer, @mutable parameter_bytes[..], 3u64);
+    put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 4u8); // Referent
+    put_id(@mutable parameter_writer, @mutable parameter_bytes[..], 77u64); // domain_id
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 0u32); // ensures
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 0u32); // nested hypotheses
+    let parameter_end: u64 = parameter_writer.offset;
+    require_in_bounds(parameter_end, parameter_bytes.length);
+
+    mutable tiny_path_scratch: [|paths|::CanonicalStructuralSegment; 1];
+    let parameter_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(
+        @parameter_bytes[0u64..parameter_end],
+        0u64,
+        @mutable tiny_path_scratch[..]
+    );
+    require_true(parameter_result.status == |codec|::CODEC_OK && parameter_result.count == 1u64 && parameter_result.next == parameter_end);
+}
+
+public machine test_individual_section_decoders()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable scope_bytes: [u8; 1024];
+    mutable scope_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_populated_proof_scope(@mutable scope_writer, @mutable scope_bytes[..]);
+    let scope_end: u64 = scope_writer.offset;
+    require_in_bounds(scope_end, scope_bytes.length);
+
+    mutable parameter_scratch: [u32; 4];
+    let scope_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(@scope_bytes[0u64..scope_end], 0u64, 8u64, @mutable parameter_scratch[..]);
+    require_true(scope_result.status == |codec|::CODEC_OK);
+    require_true(scope_result.next == scope_end);
+    require_true(scope_result.declaration_count == 4u64);
+    require_true(scope_result.callable_header_count == 2u64);
+    require_true(scope_result.callable_association_count == 2u64);
+    require_true(scope_result.plan_machine_count == 1u64);
+    require_true(scope_result.plan_dependency_count == 1u64);
+    require_true(scope_result.call_summary_count == 1u64);
+    require_true(scope_result.pending_evaluation_condition_count == 2u64);
+    require_true(scope_result.recursive_component_count == 1u64);
+
+    // Direct test of `decode_folded_constants` with target absent and 0 dependencies.
+    mutable folded_bytes: [u8; 16];
+    mutable folded_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_bool(@mutable folded_writer, @mutable folded_bytes[..], false);
+    put_u32(@mutable folded_writer, @mutable folded_bytes[..], 0u32);
+    let folded_end: u64 = folded_writer.offset;
+    require_in_bounds(folded_end, folded_bytes.length);
+    let folded_result: |prelude|::FoldedConstantsResult = |prelude|::decode_folded_constants(@folded_bytes[0u64..folded_end], 0u64, 4u64);
+    require_true(folded_result.status == |codec|::CODEC_OK && !folded_result.has_target && folded_result.dependency_count == 0u64 && folded_result.next == folded_end);
+
+    // Direct test of `decode_quotient_catalog` with empty lists.
+    mutable quotient_bytes: [u8; 16];
+    mutable quotient_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable quotient_writer, @mutable quotient_bytes[..], 0u32);
+    put_u32(@mutable quotient_writer, @mutable quotient_bytes[..], 0u32);
+    put_u32(@mutable quotient_writer, @mutable quotient_bytes[..], 0u32);
+    let quotient_end: u64 = quotient_writer.offset;
+    require_in_bounds(quotient_end, quotient_bytes.length);
+    let quotient_result: |prelude|::QuotientCatalogResult = |prelude|::decode_quotient_catalog(@quotient_bytes[0u64..quotient_end], 0u64, 4u64);
+    require_true(quotient_result.status == |codec|::CODEC_OK && quotient_result.representation_count == 0u64 && quotient_result.operation_count == 0u64
+        && quotient_result.adaptation_count == 0u64 && quotient_result.next == quotient_end);
+}
+
+// ============================================================================
+// Negative tests (with rollback verification)
+// ============================================================================
+
+public machine test_truncation_and_rollback()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 3072];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u8(@mutable writer, @mutable buffer[..], 17u8);
+    put_u8(@mutable writer, @mutable buffer[..], 34u8);
+    let start_offset: u64 = writer.offset;
+
+    put_populated_section_1_to_6(@mutable writer, @mutable buffer[..]);
+    let after_section_six: u64 = writer.offset;
+    put_populated_section_7_to_9(@mutable writer, @mutable buffer[..]);
+    let after_section_nine: u64 = writer.offset;
+    put_populated_section_10(@mutable writer, @mutable buffer[..]);
+    let full_end: u64 = writer.offset;
+    require_true(start_offset < after_section_six && after_section_six < after_section_nine && after_section_nine < full_end && full_end <= buffer.length);
+
+    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
+    mutable parameter_scratch: [u32; 4];
+
+    // Truncate right after start_offset (inside section 1)
+    let cut_section_one: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
+        @buffer[0u64..start_offset + 2u64],
+        start_offset,
+        8u64,
+        @mutable path_scratch[..],
+        @mutable parameter_scratch[..]
+    );
+    assert_prelude_rolled_back(cut_section_one, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
+
+    // Truncate at boundary after section 6 (missing sections 7..10)
+    let cut_section_six: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
+        @buffer[0u64..after_section_six],
+        start_offset,
+        8u64,
+        @mutable path_scratch[..],
+        @mutable parameter_scratch[..]
+    );
+    assert_prelude_rolled_back(cut_section_six, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
+
+    // Truncate inside section 7..9
+    let cut_section_nine: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
+        @buffer[0u64..after_section_nine - 1u64],
+        start_offset,
+        8u64,
+        @mutable path_scratch[..],
+        @mutable parameter_scratch[..]
+    );
+    assert_prelude_rolled_back(cut_section_nine, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
+
+    // Truncate 1 byte before the end of proof_scope
+    let cut_end: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
+        @buffer[0u64..full_end - 1u64],
+        start_offset,
+        8u64,
+        @mutable path_scratch[..],
+        @mutable parameter_scratch[..]
+    );
+    assert_prelude_rolled_back(cut_end, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
+}
+
+public machine test_invalid_tags_and_booleans()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
+    mutable parameter_scratch: [u32; 4];
+
+    // 1. Invalid TheoremSource tag (3) in theorem_applications
+    mutable application_bytes: [u8; 64];
+    mutable application_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable application_writer, @mutable application_bytes[..], 1u32);
+    put_id(@mutable application_writer, @mutable application_bytes[..], 1u64);
+    put_id(@mutable application_writer, @mutable application_bytes[..], 2u64);
+    put_id(@mutable application_writer, @mutable application_bytes[..], 3u64);
+    put_u8(@mutable application_writer, @mutable application_bytes[..], 3u8); // invalid TheoremSource tag
+    let application_end: u64 = application_writer.offset;
+    require_in_bounds(application_end, application_bytes.length);
+    let application_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_applications(
+        @application_bytes[0u64..application_end],
+        0u64,
+        @mutable path_scratch[..]
+    );
+    require_true(application_result.status == |codec|::CODEC_ERR_INVALID_TAG && application_result.count == 0u64 && application_result.next == 0u64);
+
+    // 2. Invalid InvocationSite tag (4) in theorem_citations
+    mutable citation_bytes: [u8; 64];
+    mutable citation_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable citation_writer, @mutable citation_bytes[..], 1u32);
+    put_id(@mutable citation_writer, @mutable citation_bytes[..], 1u64);
+    put_u8(@mutable citation_writer, @mutable citation_bytes[..], 4u8); // invalid site tag
+    put_id(@mutable citation_writer, @mutable citation_bytes[..], 2u64);
+    let citation_end: u64 = citation_writer.offset;
+    require_in_bounds(citation_end, citation_bytes.length);
+    let citation_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(
+        @citation_bytes[0u64..citation_end],
+        0u64,
+        @mutable path_scratch[..]
+    );
+    require_true(citation_result.status == |codec|::CODEC_ERR_INVALID_TAG && citation_result.count == 0u64 && citation_result.next == 0u64);
+
+    // 3. Bad PSICORE magic and unsupported PSICORE format marker in mathematical_carriers
+    mutable carrier_magic_bytes: [u8; 64];
+    mutable carrier_magic_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable carrier_magic_writer, @mutable carrier_magic_bytes[..], 1u32);
+    put_u32(@mutable carrier_magic_writer, @mutable carrier_magic_bytes[..], 1u32);
+    put_u32(@mutable carrier_magic_writer, @mutable carrier_magic_bytes[..], 10u32);
+    put_raw_bytes(@mutable carrier_magic_writer, @mutable carrier_magic_bytes[..], "BADMAGIC");
+    put_u16(@mutable carrier_magic_writer, @mutable carrier_magic_bytes[..], 5u16);
+    let carrier_magic_end: u64 = carrier_magic_writer.offset;
+    require_in_bounds(carrier_magic_end, carrier_magic_bytes.length);
+    let bad_magic: |prelude|::SectionCountResult = |prelude|::decode_mathematical_carriers(@carrier_magic_bytes[0u64..carrier_magic_end], 0u64, 4u64);
+    require_true(bad_magic.status == |codec|::CODEC_ERR_INVALID_MAGIC && bad_magic.count == 0u64 && bad_magic.next == 0u64);
+
+    mutable carrier_marker_bytes: [u8; 64];
+    mutable carrier_marker_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable carrier_marker_writer, @mutable carrier_marker_bytes[..], 1u32);
+    put_u32(@mutable carrier_marker_writer, @mutable carrier_marker_bytes[..], 1u32);
+    put_u32(@mutable carrier_marker_writer, @mutable carrier_marker_bytes[..], 10u32);
+    put_raw_bytes(@mutable carrier_marker_writer, @mutable carrier_marker_bytes[..], "PSICORE\0");
+    put_u16(@mutable carrier_marker_writer, @mutable carrier_marker_bytes[..], 4u16); // unsupported marker != 5
+    let carrier_marker_end: u64 = carrier_marker_writer.offset;
+    require_in_bounds(carrier_marker_end, carrier_marker_bytes.length);
+    let bad_marker: |prelude|::SectionCountResult = |prelude|::decode_mathematical_carriers(@carrier_marker_bytes[0u64..carrier_marker_end], 0u64, 4u64);
+    require_true(bad_marker.status == |codec|::CODEC_ERR_UNSUPPORTED_FORMAT_MARKER && bad_marker.count == 0u64 && bad_marker.next == 0u64);
+
+    // 4. Invalid boolean (2u8) in folded_constants.has_target
+    mutable folded_bytes: [u8; 16];
+    folded_bytes[0u64] = 2u8;
+    let folded_result: |prelude|::FoldedConstantsResult = |prelude|::decode_folded_constants(@folded_bytes[0u64..8u64], 0u64, 4u64);
+    require_true(folded_result.status == |codec|::CODEC_ERR_INVALID_BOOLEAN && !folded_result.has_target && folded_result.dependency_count == 0u64
+        && folded_result.next == 0u64);
+
+    // 5. Invalid ProofScopeDeclaration tag (5u8)
+    mutable scope_tag_bytes: [u8; 32];
+    mutable scope_tag_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable scope_tag_writer, @mutable scope_tag_bytes[..], 1u32);
+    put_u8(@mutable scope_tag_writer, @mutable scope_tag_bytes[..], 5u8);
+    put_u32(@mutable scope_tag_writer, @mutable scope_tag_bytes[..], 1u32);
+    let scope_tag_end: u64 = scope_tag_writer.offset;
+    require_in_bounds(scope_tag_end, scope_tag_bytes.length);
+    let scope_tag_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @scope_tag_bytes[0u64..scope_tag_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(scope_tag_result.status == |codec|::CODEC_ERR_INVALID_TAG && scope_tag_result.declaration_count == 0u64 && scope_tag_result.next == 0u64);
+
+    // 6. Invalid boolean (2u8) in proof_scope.plan.has_obligations
+    mutable scope_bool_bytes: [u8; 32];
+    mutable scope_bool_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable scope_bool_writer, @mutable scope_bool_bytes[..], 0u32); // declarations
+    put_u32(@mutable scope_bool_writer, @mutable scope_bool_bytes[..], 0u32); // headers
+    put_u32(@mutable scope_bool_writer, @mutable scope_bool_bytes[..], 0u32); // callables
+    put_u8(@mutable scope_bool_writer, @mutable scope_bool_bytes[..], 2u8); // invalid boolean
+    let scope_bool_end: u64 = scope_bool_writer.offset;
+    require_in_bounds(scope_bool_end, scope_bool_bytes.length);
+    let scope_bool_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @scope_bool_bytes[0u64..scope_bool_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(scope_bool_result.status == |codec|::CODEC_ERR_INVALID_BOOLEAN && scope_bool_result.next == 0u64);
+
+    // 7. Invalid ScalarApplication tag (3u8)
+    mutable scalar_app_bytes: [u8; 16];
+    mutable scalar_app_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable scalar_app_writer, @mutable scalar_app_bytes[..], 1u32);
+    put_u8(@mutable scalar_app_writer, @mutable scalar_app_bytes[..], 3u8);
+    let scalar_app_end: u64 = scalar_app_writer.offset;
+    require_in_bounds(scalar_app_end, scalar_app_bytes.length);
+    let scalar_app_result: |prelude|::ScalarApplicationsResult = |prelude|::decode_scalar_applications(
+        @scalar_app_bytes[0u64..scalar_app_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(scalar_app_result.status == |codec|::CODEC_ERR_INVALID_TAG && scalar_app_result.application_count == 0u64 && scalar_app_result.next == 0u64);
+
+    // 8. Invalid QuotientAdaptation license tag (4u8)
+    mutable quotient_bytes: [u8; 96];
+    mutable quotient_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable quotient_writer, @mutable quotient_bytes[..], 0u32); // representations
+    put_u32(@mutable quotient_writer, @mutable quotient_bytes[..], 0u32); // operations
+    put_u32(@mutable quotient_writer, @mutable quotient_bytes[..], 1u32); // 1 adaptation
+    put_id(@mutable quotient_writer, @mutable quotient_bytes[..], 1u64);
+    put_id(@mutable quotient_writer, @mutable quotient_bytes[..], 2u64);
+    put_id(@mutable quotient_writer, @mutable quotient_bytes[..], 3u64);
+    put_id(@mutable quotient_writer, @mutable quotient_bytes[..], 4u64);
+    put_id(@mutable quotient_writer, @mutable quotient_bytes[..], 5u64);
+    put_id(@mutable quotient_writer, @mutable quotient_bytes[..], 6u64);
+    put_u32(@mutable quotient_writer, @mutable quotient_bytes[..], 0u32);
+    put_u8(@mutable quotient_writer, @mutable quotient_bytes[..], 4u8); // invalid license tag
+    let quotient_end: u64 = quotient_writer.offset;
+    require_in_bounds(quotient_end, quotient_bytes.length);
+    let quotient_result: |prelude|::QuotientCatalogResult = |prelude|::decode_quotient_catalog(@quotient_bytes[0u64..quotient_end], 0u64, 4u64);
+    require_true(quotient_result.status == |codec|::CODEC_ERR_INVALID_TAG && quotient_result.adaptation_count == 0u64 && quotient_result.next == 0u64);
+
+    // 9. Invalid ProofEvidence system marker (!= 11) in theorem_citations
+    mutable evidence_bytes: [u8; 64];
+    mutable evidence_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable evidence_writer, @mutable evidence_bytes[..], 1u32);
+    put_id(@mutable evidence_writer, @mutable evidence_bytes[..], 1u64);
+    put_u8(@mutable evidence_writer, @mutable evidence_bytes[..], 0u8); // site tag 0
+    put_id(@mutable evidence_writer, @mutable evidence_bytes[..], 2u64);
+    put_u32(@mutable evidence_writer, @mutable evidence_bytes[..], 0u32);
+    put_u8(@mutable evidence_writer, @mutable evidence_bytes[..], 2u8); // Formal
+    put_u32(@mutable evidence_writer, @mutable evidence_bytes[..], 0u32);
+    put_u32(@mutable evidence_writer, @mutable evidence_bytes[..], 1u32); // 1 derivation
+    put_id(@mutable evidence_writer, @mutable evidence_bytes[..], 9u64);
+    put_u16(@mutable evidence_writer, @mutable evidence_bytes[..], 10u16); // invalid proof marker != 11
+    let evidence_end: u64 = evidence_writer.offset;
+    require_in_bounds(evidence_end, evidence_bytes.length);
+    let evidence_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(
+        @evidence_bytes[0u64..evidence_end],
+        0u64,
+        @mutable path_scratch[..]
+    );
+    require_true(evidence_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && evidence_result.count == 0u64 && evidence_result.next == 0u64);
+}
+
+public machine test_zero_ids_and_identity_bounds()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
+    mutable parameter_scratch: [u32; 4];
+
+    // 1. Zero 64-bit machine_id in theorem_parameters
+    mutable param_bytes: [u8; 32];
+    mutable param_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable param_writer, @mutable param_bytes[..], 1u32);
+    put_u64(@mutable param_writer, @mutable param_bytes[..], 0u64); // zero 64-bit ID
+    put_u32(@mutable param_writer, @mutable param_bytes[..], 0u32);
+    let param_end: u64 = param_writer.offset;
+    require_in_bounds(param_end, param_bytes.length);
+    let param_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(@param_bytes[0u64..param_end], 0u64, @mutable path_scratch[..]);
+    require_true(param_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && param_result.count == 0u64 && param_result.next == 0u64);
+
+    // 2. Zero 64-bit domain_id in scalar_qualifications
+    mutable domain_bytes: [u8; 32];
+    mutable domain_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable domain_writer, @mutable domain_bytes[..], 1u32);
+    put_u64(@mutable domain_writer, @mutable domain_bytes[..], 0u64); // zero domain_id
+    let domain_end: u64 = domain_writer.offset;
+    require_in_bounds(domain_end, domain_bytes.length);
+    let domain_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
+        @domain_bytes[0u64..domain_end],
+        0u64,
+        4u64,
+        @mutable path_scratch[..]
+    );
+    require_true(domain_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && domain_result.domain_count == 0u64 && domain_result.next == 0u64);
+
+    // 3. Zero 64-bit boundary_id in folded_constants candidate
+    mutable folded_bytes: [u8; 96];
+    mutable folded_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_bool(@mutable folded_writer, @mutable folded_bytes[..], false);
+    put_u32(@mutable folded_writer, @mutable folded_bytes[..], 1u32);
+    put_string(@mutable folded_writer, @mutable folded_bytes[..], "host");
+    put_u32(@mutable folded_writer, @mutable folded_bytes[..], 1u32);
+    put_digest_32(@mutable folded_writer, @mutable folded_bytes[..], 0u64);
+    put_bool(@mutable folded_writer, @mutable folded_bytes[..], true);
+    put_u64(@mutable folded_writer, @mutable folded_bytes[..], 0u64); // zero boundary ID
+    put_id(@mutable folded_writer, @mutable folded_bytes[..], 2u64);
+    put_u32(@mutable folded_writer, @mutable folded_bytes[..], 1u32);
+    let folded_end: u64 = folded_writer.offset;
+    require_in_bounds(folded_end, folded_bytes.length);
+    let folded_result: |prelude|::FoldedConstantsResult = |prelude|::decode_folded_constants(@folded_bytes[0u64..folded_end], 0u64, 4u64);
+    require_true(folded_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && folded_result.dependency_count == 0u64 && folded_result.next == 0u64);
+
+    // 4. Absent (0) identity index where non-absent required in proof_scope Nominal declaration
+    mutable zero_ident_bytes: [u8; 32];
+    mutable zero_ident_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable zero_ident_writer, @mutable zero_ident_bytes[..], 1u32);
+    put_u8(@mutable zero_ident_writer, @mutable zero_ident_bytes[..], 1u8); // Nominal
+    put_u32(@mutable zero_ident_writer, @mutable zero_ident_bytes[..], 0u32); // absent identity
+    let zero_ident_end: u64 = zero_ident_writer.offset;
+    require_in_bounds(zero_ident_end, zero_ident_bytes.length);
+    let zero_ident_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @zero_ident_bytes[0u64..zero_ident_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(zero_ident_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_ident_result.declaration_count == 0u64 && zero_ident_result.next == 0u64);
+
+    // 5. Out-of-range identity index (>= identity_count) in proof_scope Nominal declaration
+    mutable oob_ident_bytes: [u8; 32];
+    mutable oob_ident_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable oob_ident_writer, @mutable oob_ident_bytes[..], 1u32);
+    put_u8(@mutable oob_ident_writer, @mutable oob_ident_bytes[..], 1u8); // Nominal
+    put_u32(@mutable oob_ident_writer, @mutable oob_ident_bytes[..], 4u32); // == identity_count (4)
+    let oob_ident_end: u64 = oob_ident_writer.offset;
+    require_in_bounds(oob_ident_end, oob_ident_bytes.length);
+    let oob_ident_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @oob_ident_bytes[0u64..oob_ident_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(oob_ident_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && oob_ident_result.declaration_count == 0u64 && oob_ident_result.next == 0u64);
+
+    // 6. Out-of-range identity index in mathematical_carriers
+    mutable carrier_bytes: [u8; 64];
+    mutable carrier_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable carrier_writer, @mutable carrier_bytes[..], 1u32);
+    put_u32(@mutable carrier_writer, @mutable carrier_bytes[..], 5u32); // >= identity_count (4)
+    put_psicore_evidence(@mutable carrier_writer, @mutable carrier_bytes[..], 1u8);
+    let carrier_end: u64 = carrier_writer.offset;
+    require_in_bounds(carrier_end, carrier_bytes.length);
+    let carrier_result: |prelude|::SectionCountResult = |prelude|::decode_mathematical_carriers(@carrier_bytes[0u64..carrier_end], 0u64, 4u64);
+    require_true(carrier_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && carrier_result.count == 0u64 && carrier_result.next == 0u64);
+
+    // 7. Zero 64-bit callable ID in proof_scope callable association
+    mutable callable_bytes: [u8; 64];
+    mutable callable_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable callable_writer, @mutable callable_bytes[..], 1u32);
+    put_u8(@mutable callable_writer, @mutable callable_bytes[..], 1u8);
+    put_u32(@mutable callable_writer, @mutable callable_bytes[..], 1u32);
+    put_u32(@mutable callable_writer, @mutable callable_bytes[..], 0u32); // headers
+    put_u32(@mutable callable_writer, @mutable callable_bytes[..], 1u32); // callables
+    put_u32(@mutable callable_writer, @mutable callable_bytes[..], 1u32); // declaration 1
+    put_u8(@mutable callable_writer, @mutable callable_bytes[..], 1u8); // Machine
+    put_u64(@mutable callable_writer, @mutable callable_bytes[..], 0u64); // zero MachineId
+    let callable_end: u64 = callable_writer.offset;
+    require_in_bounds(callable_end, callable_bytes.length);
+    let callable_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @callable_bytes[0u64..callable_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(callable_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && callable_result.callable_association_count == 0u64 && callable_result.next == 0u64);
+}
+
+public machine test_non_canonical_ordering_and_semantic_refusals()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    check_non_canonical_theorems_and_formations();
+    check_non_canonical_scalar_qualifications();
+    check_non_canonical_scalar_applications();
+    check_non_canonical_proof_scope();
+}
+
+machine check_non_canonical_theorems_and_formations()
+    crashes? Trap
+{
+    mutable parameter_scratch: [u32; 4];
+
+    // 1. indexed_theorems: non-increasing assumption_closure [3, 3]
+    mutable closure_bytes: [u8; 256];
+    mutable closure_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable closure_writer, @mutable closure_bytes[..], 1u32);
+    put_machine_declaration(@mutable closure_writer, @mutable closure_bytes[..], 1u32, 2u32, 3u32, 0u32, 4u32, 5u32, false);
+    put_u32(@mutable closure_writer, @mutable closure_bytes[..], 0u32);
+    put_u32(@mutable closure_writer, @mutable closure_bytes[..], 0u32);
+    put_u32(@mutable closure_writer, @mutable closure_bytes[..], 1u32);
+    put_psicore_evidence(@mutable closure_writer, @mutable closure_bytes[..], 1u8);
+    put_u32(@mutable closure_writer, @mutable closure_bytes[..], 2u32);
+    put_u32(@mutable closure_writer, @mutable closure_bytes[..], 3u32);
+    put_u32(@mutable closure_writer, @mutable closure_bytes[..], 3u32); // duplicate
+    let closure_end: u64 = closure_writer.offset;
+    require_in_bounds(closure_end, closure_bytes.length);
+    let closure_result: |prelude|::SectionCountResult = |prelude|::decode_indexed_theorems(
+        @closure_bytes[0u64..closure_end],
+        0u64,
+        8u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(closure_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && closure_result.count == 0u64 && closure_result.next == 0u64);
+
+    // 2. identity_formations: non-empty evidence when row_count == 0
+    mutable formation_empty_bytes: [u8; 128];
+    mutable formation_empty_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable formation_empty_writer, @mutable formation_empty_bytes[..], 0u32); // 0 rows
+    put_psicore_evidence(@mutable formation_empty_writer, @mutable formation_empty_bytes[..], 2u8); // non-empty evidence
+    let formation_empty_end: u64 = formation_empty_writer.offset;
+    require_in_bounds(formation_empty_end, formation_empty_bytes.length);
+    let formation_empty_result: |prelude|::SectionCountResult = |prelude|::decode_identity_formations(
+        @formation_empty_bytes[0u64..formation_empty_end],
+        0u64,
+        4u64
+    );
+    require_true(formation_empty_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && formation_empty_result.count == 0u64 && formation_empty_result.next == 0u64);
+
+    // 3. identity_formations: non-increasing declaration [2, 1]
+    mutable formation_order_bytes: [u8; 128];
+    mutable formation_order_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 2u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 1u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 2u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 2u32); // declaration 2
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 0u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 0u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 1u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 2u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 1u32); // declaration 1 <= 2
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 0u32);
+    put_u32(@mutable formation_order_writer, @mutable formation_order_bytes[..], 0u32);
+    let formation_order_end: u64 = formation_order_writer.offset;
+    require_in_bounds(formation_order_end, formation_order_bytes.length);
+    let formation_order_result: |prelude|::SectionCountResult = |prelude|::decode_identity_formations(
+        @formation_order_bytes[0u64..formation_order_end],
+        0u64,
+        4u64
+    );
+    require_true(formation_order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && formation_order_result.count == 0u64 && formation_order_result.next == 0u64);
+}
+
+machine check_non_canonical_scalar_qualifications()
+    crashes? Trap
+{
+    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
+
+    // 4. scalar_qualifications: non-increasing domains [20, 10]
+    mutable domain_order_bytes: [u8; 128];
+    mutable domain_order_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable domain_order_writer, @mutable domain_order_bytes[..], 2u32);
+    put_id(@mutable domain_order_writer, @mutable domain_order_bytes[..], 20u64);
+    put_id(@mutable domain_order_writer, @mutable domain_order_bytes[..], 200u64);
+    put_bool(@mutable domain_order_writer, @mutable domain_order_bytes[..], false);
+    put_u32(@mutable domain_order_writer, @mutable domain_order_bytes[..], 1u32);
+    put_scalar_bool(@mutable domain_order_writer, @mutable domain_order_bytes[..]);
+    put_bool(@mutable domain_order_writer, @mutable domain_order_bytes[..], false);
+    put_bool(@mutable domain_order_writer, @mutable domain_order_bytes[..], false);
+    put_bool(@mutable domain_order_writer, @mutable domain_order_bytes[..], false);
+    put_id(@mutable domain_order_writer, @mutable domain_order_bytes[..], 10u64); // 10 <= 20
+    let domain_order_end: u64 = domain_order_writer.offset;
+    require_in_bounds(domain_order_end, domain_order_bytes.length);
+    let domain_order_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
+        @domain_order_bytes[0u64..domain_order_end],
+        0u64,
+        4u64,
+        @mutable path_scratch[..]
+    );
+    require_true(domain_order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && domain_order_result.domain_count == 0u64 && domain_order_result.next == 0u64);
+
+    // 5. scalar_qualifications: invalid ObservationDemand (Atomic family with perm_read = true)
+    mutable obs_demand_bytes: [u8; 256];
+    mutable obs_demand_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32); // 1 domain
+    put_id(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 10u64);
+    put_id(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 100u64);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32);
+    put_scalar_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..]);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], true); // access_policy present
+    put_schema_runtime_image_minimal(@mutable obs_demand_writer, @mutable obs_demand_bytes[..]);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false); // issuance absent
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32); // readers
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32); // writers
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32); // 1 observation
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], true);
+    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 2u8); // family 2 (Atomic)
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], true); // perm_read forbidden on Atomic
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
+    write_false_boolean_flags(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 12u32);
+    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u8);
+    let obs_demand_end: u64 = obs_demand_writer.offset;
+    require_in_bounds(obs_demand_end, obs_demand_bytes.length);
+    let obs_demand_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
+        @obs_demand_bytes[0u64..obs_demand_end],
+        0u64,
+        4u64,
+        @mutable path_scratch[..]
+    );
+    require_true(obs_demand_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && obs_demand_result.domain_count == 0u64 && obs_demand_result.next == 0u64);
+
+    // 6. scalar_qualifications: zero set_id in sets
+    mutable zero_set_bytes: [u8; 64];
+    mutable zero_set_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable zero_set_writer, @mutable zero_set_bytes[..], 0u32); // domains
+    put_u32(@mutable zero_set_writer, @mutable zero_set_bytes[..], 0u32); // returns
+    put_u32(@mutable zero_set_writer, @mutable zero_set_bytes[..], 1u32); // 1 set
+    put_u64(@mutable zero_set_writer, @mutable zero_set_bytes[..], 0u64); // zero set_id
+    let zero_set_end: u64 = zero_set_writer.offset;
+    require_in_bounds(zero_set_end, zero_set_bytes.length);
+    let zero_set_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
+        @zero_set_bytes[0u64..zero_set_end],
+        0u64,
+        4u64,
+        @mutable path_scratch[..]
+    );
+    require_true(zero_set_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && zero_set_result.set_count == 0u64 && zero_set_result.next == 0u64);
+
+    // 7. scalar_qualifications: mismatched float formats (f32 min vs f64 max)
+    mutable float_mismatch_bytes: [u8; 96];
+    mutable float_mismatch_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u32);
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u32);
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u32);
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u32);
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u32);
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u32);
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 1u32); // 1 float_entry_range
+    put_id(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 1u64);
+    put_id(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 2u64);
+    put_u8(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 1u8); // f32
+    put_u32(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u32);
+    put_u8(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 2u8); // f64 mismatch
+    put_u64(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], 0u64);
+    put_bool(@mutable float_mismatch_writer, @mutable float_mismatch_bytes[..], true);
+    let float_mismatch_end: u64 = float_mismatch_writer.offset;
+    require_in_bounds(float_mismatch_end, float_mismatch_bytes.length);
+    let float_mismatch_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
+        @float_mismatch_bytes[0u64..float_mismatch_end],
+        0u64,
+        4u64,
+        @mutable path_scratch[..]
+    );
+    require_true(float_mismatch_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && float_mismatch_result.float_entry_range_count == 0u64
+        && float_mismatch_result.next == 0u64);
+
+    // 8. scalar_qualifications: inverted integer entry range [10, 5] and Address integer type
+    mutable int_range_bytes: [u8; 128];
+    mutable int_range_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 0u32);
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 0u32);
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 0u32);
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 0u32);
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 0u32);
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 0u32);
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 0u32);
+    put_u32(@mutable int_range_writer, @mutable int_range_bytes[..], 1u32); // 1 integer_entry_range
+    put_id(@mutable int_range_writer, @mutable int_range_bytes[..], 1u64);
+    put_id(@mutable int_range_writer, @mutable int_range_bytes[..], 2u64);
+    let integer_kind_offset: u64 = int_range_writer.offset;
+    put_u8(@mutable int_range_writer, @mutable int_range_bytes[..], 2u8); // Unsigned
+    put_u16(@mutable int_range_writer, @mutable int_range_bytes[..], 64u16);
+    put_u8(@mutable int_range_writer, @mutable int_range_bytes[..], 2u8);
+    put_u64(@mutable int_range_writer, @mutable int_range_bytes[..], 10u64); // min = 10
+    put_u64(@mutable int_range_writer, @mutable int_range_bytes[..], 0u64);
+    put_u8(@mutable int_range_writer, @mutable int_range_bytes[..], 2u8);
+    put_u64(@mutable int_range_writer, @mutable int_range_bytes[..], 5u64); // max = 5 < 10
+    put_u64(@mutable int_range_writer, @mutable int_range_bytes[..], 0u64);
+    let int_range_end: u64 = int_range_writer.offset;
+    require_true(integer_kind_offset < int_range_end && int_range_end <= int_range_bytes.length);
+    let inverted_range_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
+        @int_range_bytes[0u64..int_range_end],
+        0u64,
+        4u64,
+        @mutable path_scratch[..]
+    );
+    require_true(inverted_range_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && inverted_range_result.integer_entry_range_count == 0u64
+        && inverted_range_result.next == 0u64);
+
+    // Address integer type (sub_tag == 3) is also forbidden in integer_entry_ranges
+    int_range_bytes[integer_kind_offset] = 3u8;
+    let address_range_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
+        @int_range_bytes[0u64..int_range_end],
+        0u64,
+        4u64,
+        @mutable path_scratch[..]
+    );
+    require_true(address_range_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && address_range_result.integer_entry_range_count == 0u64
+        && address_range_result.next == 0u64);
+}
+
+machine check_non_canonical_scalar_applications()
+    crashes? Trap
+{
+    mutable parameter_scratch: [u32; 4];
+
+    // 9. scalar_applications: non-canonical negative zero BigInt and trailing zero limb
+    mutable bigint_bytes: [u8; 64];
+    mutable bigint_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable bigint_writer, @mutable bigint_bytes[..], 0u32); // declarations
+    put_u32(@mutable bigint_writer, @mutable bigint_bytes[..], 1u32); // 1 range condition
+    put_u8(@mutable bigint_writer, @mutable bigint_bytes[..], 1u8); // Module
+    put_u8(@mutable bigint_writer, @mutable bigint_bytes[..], 1u8); // Role 1
+    put_u8(@mutable bigint_writer, @mutable bigint_bytes[..], 1u8); // Fixed
+    put_bool(@mutable bigint_writer, @mutable bigint_bytes[..], true); // negative = true
+    put_u32(@mutable bigint_writer, @mutable bigint_bytes[..], 0u32); // 0 words -> negative zero
+    let bigint_end: u64 = bigint_writer.offset;
+    require_in_bounds(bigint_end, bigint_bytes.length);
+    let bigint_result: |prelude|::ScalarApplicationsResult = |prelude|::decode_scalar_applications(
+        @bigint_bytes[0u64..bigint_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(bigint_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && bigint_result.range_condition_count == 0u64 && bigint_result.next == 0u64);
+
+    // 10. scalar_applications: malformed range bound stack (depth == 2 != 1)
+    mutable stack_bytes: [u8; 96];
+    mutable stack_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable stack_writer, @mutable stack_bytes[..], 0u32); // declarations
+    put_u32(@mutable stack_writer, @mutable stack_bytes[..], 1u32); // 1 range condition
+    put_u8(@mutable stack_writer, @mutable stack_bytes[..], 1u8); // Module
+    put_u8(@mutable stack_writer, @mutable stack_bytes[..], 1u8); // Role 1
+    put_u8(@mutable stack_writer, @mutable stack_bytes[..], 2u8); // AddressModel
+    put_u32(@mutable stack_writer, @mutable stack_bytes[..], 2u32); // 2 pushes with no binary op -> depth 2
+    put_u8(@mutable stack_writer, @mutable stack_bytes[..], 2u8); // Observation
+    put_u8(@mutable stack_writer, @mutable stack_bytes[..], 1u8); // Constant(1)
+    put_bigint_single_word(@mutable stack_writer, @mutable stack_bytes[..], false, 1u64);
+    put_u8(@mutable stack_writer, @mutable stack_bytes[..], 2u8); // Observation
+    put_u8(@mutable stack_writer, @mutable stack_bytes[..], 1u8); // Constant(2)
+    put_bigint_single_word(@mutable stack_writer, @mutable stack_bytes[..], false, 2u64);
+    let stack_end: u64 = stack_writer.offset;
+    require_in_bounds(stack_end, stack_bytes.length);
+    let stack_result: |prelude|::ScalarApplicationsResult = |prelude|::decode_scalar_applications(
+        @stack_bytes[0u64..stack_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(stack_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && stack_result.range_condition_count == 0u64 && stack_result.next == 0u64);
+
+    // 11. scalar_applications: ill-typed predicate Or(Boolean, Integer)
+    mutable predicate_bytes: [u8; 96];
+    mutable predicate_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable predicate_writer, @mutable predicate_bytes[..], 0u32); // declarations
+    put_u32(@mutable predicate_writer, @mutable predicate_bytes[..], 0u32); // ranges
+    put_u32(@mutable predicate_writer, @mutable predicate_bytes[..], 1u32); // 1 predicate
+    put_u8(@mutable predicate_writer, @mutable predicate_bytes[..], 1u8); // Module
+    put_u8(@mutable predicate_writer, @mutable predicate_bytes[..], 1u8); // Role 1
+    put_string(@mutable predicate_writer, @mutable predicate_bytes[..], "bad");
+    put_u32(@mutable predicate_writer, @mutable predicate_bytes[..], 3u32); // 3 nodes
+    put_u8(@mutable predicate_writer, @mutable predicate_bytes[..], 2u8); // node 0: Boolean(true)
+    put_bool(@mutable predicate_writer, @mutable predicate_bytes[..], true);
+    put_u8(@mutable predicate_writer, @mutable predicate_bytes[..], 1u8); // node 1: Integer(5)
+    put_bigint_single_word(@mutable predicate_writer, @mutable predicate_bytes[..], false, 5u64);
+    put_u8(@mutable predicate_writer, @mutable predicate_bytes[..], 6u8); // node 2: Binary Or(0, 1) -> ill-typed
+    put_u8(@mutable predicate_writer, @mutable predicate_bytes[..], 2u8);
+    put_u32(@mutable predicate_writer, @mutable predicate_bytes[..], 0u32);
+    put_u32(@mutable predicate_writer, @mutable predicate_bytes[..], 1u32);
+    put_u32(@mutable predicate_writer, @mutable predicate_bytes[..], 2u32); // root
+    let predicate_end: u64 = predicate_writer.offset;
+    require_in_bounds(predicate_end, predicate_bytes.length);
+    let predicate_result: |prelude|::ScalarApplicationsResult = |prelude|::decode_scalar_applications(
+        @predicate_bytes[0u64..predicate_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(predicate_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && predicate_result.predicate_condition_count == 0u64 && predicate_result.next == 0u64);
+}
+
+machine check_non_canonical_proof_scope()
+    crashes? Trap
+{
+    mutable parameter_scratch: [u32; 4];
+
+    // 12. proof_scope: non-increasing callable_headers [2, 1]
+    mutable header_order_bytes: [u8; 256];
+    mutable header_order_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 2u32); // 2 declarations
+    put_u8(@mutable header_order_writer, @mutable header_order_bytes[..], 1u8);
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 1u32);
+    put_u8(@mutable header_order_writer, @mutable header_order_bytes[..], 1u8);
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 2u32);
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 2u32); // 2 headers
+    // Header 0: declaration 2
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 2u32);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_string(@mutable header_order_writer, @mutable header_order_bytes[..], "first");
+    put_optional_package(@mutable header_order_writer, @mutable header_order_bytes[..], false, 0u64);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 0u32);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_string(@mutable header_order_writer, @mutable header_order_bytes[..], "none");
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_string(@mutable header_order_writer, @mutable header_order_bytes[..], "none");
+    // Header 1: declaration 1 <= 2
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 1u32);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_string(@mutable header_order_writer, @mutable header_order_bytes[..], "second");
+    put_optional_package(@mutable header_order_writer, @mutable header_order_bytes[..], false, 0u64);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_u32(@mutable header_order_writer, @mutable header_order_bytes[..], 0u32);
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_string(@mutable header_order_writer, @mutable header_order_bytes[..], "none");
+    put_bool(@mutable header_order_writer, @mutable header_order_bytes[..], false);
+    put_string(@mutable header_order_writer, @mutable header_order_bytes[..], "none");
+    let header_order_end: u64 = header_order_writer.offset;
+    require_in_bounds(header_order_end, header_order_bytes.length);
+    let header_order_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @header_order_bytes[0u64..header_order_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(header_order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && header_order_result.callable_header_count == 0u64 && header_order_result.next == 0u64);
+
+    // 13. proof_scope: custody package mismatch with header package
+    mutable custody_mismatch_bytes: [u8; 256];
+    mutable custody_mismatch_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32); // 1 declaration
+    put_u8(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u8);
+    put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32);
+    put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32); // 1 header
+    put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32);
+    put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true);
+    put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u32);
+    put_optional_package(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true, 808u64); // header digest 808
+    put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true);
+    put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true);
+    put_u32(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 0u32);
+    put_bool(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true); // evaluation_ok
+    put_string(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], "mismatch");
+    put_u8(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], 1u8); // Custody::Package
+    put_optional_package(@mutable custody_mismatch_writer, @mutable custody_mismatch_bytes[..], true, 999u64); // digest 999 != 808
+    let custody_mismatch_end: u64 = custody_mismatch_writer.offset;
+    require_in_bounds(custody_mismatch_end, custody_mismatch_bytes.length);
+    let custody_mismatch_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @custody_mismatch_bytes[0u64..custody_mismatch_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(custody_mismatch_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && custody_mismatch_result.callable_header_count == 0u64
+        && custody_mismatch_result.next == 0u64);
+
+    // 14. proof_scope: forward handle in static_bindings (`CODEC_ERR_TERM_TABLE_FORWARD_REF`)
+    mutable forward_ref_bytes: [u8; 256];
+    mutable forward_ref_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // 1 declaration
+    put_u8(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u8);
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32);
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // headers
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // callables
+    put_bool(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], false); // has_obligations
+    put_bool(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], false); // unscoped_recipe
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // plan machines
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // plan dependencies
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // plan declarations
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // plan owners
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // plan candidates
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // 1 call summary
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // machine_declaration
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // 1 call
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // binder
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // callee
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // state
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // operator
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // 1 binding row
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // parameter_declaration
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // selected_declaration
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 1u32); // 1 argument handle
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // forward ref (row 0 referencing 0)
+    put_u32(@mutable forward_ref_writer, @mutable forward_ref_bytes[..], 0u32); // cleanup
+    let forward_ref_end: u64 = forward_ref_writer.offset;
+    require_in_bounds(forward_ref_end, forward_ref_bytes.length);
+    let forward_ref_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @forward_ref_bytes[0u64..forward_ref_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(forward_ref_result.status == |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF && forward_ref_result.call_summary_count == 0u64 && forward_ref_result.next == 0u64);
+
+    // 15. proof_scope: empty recursive component members refused
+    mutable empty_component_bytes: [u8; 128];
+    mutable empty_component_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 1u32); // 1 declaration
+    put_u8(@mutable empty_component_writer, @mutable empty_component_bytes[..], 1u8);
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 1u32);
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // headers
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // callables
+    put_bool(@mutable empty_component_writer, @mutable empty_component_bytes[..], false); // has_obligations
+    put_bool(@mutable empty_component_writer, @mutable empty_component_bytes[..], false); // unscoped_recipe
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // plan machines
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // plan dependencies
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // plan declarations
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // plan owners
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // plan candidates
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // call summaries
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 1u32); // component_count = 1
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // pending_evaluation_conditions = 0
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // 0 members (invalid)
+    put_u32(@mutable empty_component_writer, @mutable empty_component_bytes[..], 0u32); // 0 calls
+    let empty_component_end: u64 = empty_component_writer.offset;
+    require_in_bounds(empty_component_end, empty_component_bytes.length);
+    let empty_component_result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(
+        @empty_component_bytes[0u64..empty_component_end],
+        0u64,
+        4u64,
+        @mutable parameter_scratch[..]
+    );
+    require_true(empty_component_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && empty_component_result.recursive_component_count == 0u64
+        && empty_component_result.next == 0u64);
+}
