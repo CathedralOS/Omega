@@ -101,15 +101,22 @@ pub(crate) fn bind_active_structural_arguments(
     cases: &impl CaseSelections,
     account: Option<&EvaluationInvocationAccount>,
 ) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
-    let active = active_structural_parameters(parameters, arguments, &|argument_index, rows| {
-        crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
-            types,
-            &arguments[argument_index],
-            cases,
-            rows,
-        )
-    })?;
-    bind_structural_arguments(&active, arguments, account)
+    bind_existing_structural_places(
+        parameters,
+        arguments,
+        &[],
+        &[],
+        None,
+        account,
+        &|index, path| {
+            crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
+                types,
+                &arguments[index],
+                cases,
+                path,
+            )
+        },
+    )
 }
 
 #[derive(Default)]
@@ -157,53 +164,43 @@ pub(crate) fn bind_active_retained_arguments(
     sources: &[terminal_psi::StructuralArgument],
     arguments: &[TerminalStructuralValue],
     provenance: &[StructuralArgumentProvenance<'_>],
-    active_qualifications: &impl Fn(
-        usize,
-        &[terminal_psi::StructuralPathQualification],
-    ) -> Result<
-        Vec<terminal_psi::StructuralPathQualification>,
-        TerminalInterpretError,
-    >,
+    is_active: &impl Fn(usize, &[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     account: Option<&EvaluationInvocationAccount>,
 ) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
     if sources.len() != parameters.len() || provenance.len() != parameters.len() {
         return Err(malformed());
     }
-    let active = active_structural_parameters(parameters, arguments, active_qualifications)?;
     bind_existing_structural_places(
-        &active,
+        parameters,
         arguments,
         sources,
         provenance,
         Some(types),
         account,
+        is_active,
     )
 }
 
-fn active_structural_parameters(
+fn first_missing_active_qualification(
     parameters: &[StructuralParameterDeclaration],
     arguments: &[TerminalStructuralValue],
-    active_qualifications: &impl Fn(
-        usize,
-        &[terminal_psi::StructuralPathQualification],
-    ) -> Result<
-        Vec<terminal_psi::StructuralPathQualification>,
-        TerminalInterpretError,
-    >,
-) -> Result<Vec<StructuralParameterDeclaration>, TerminalInterpretError> {
-    if parameters.len() != arguments.len() {
-        return Err(TerminalInterpretError::StructuralArgumentCount {
-            expected: parameters.len(),
-            actual: arguments.len(),
-        });
+    is_active: &impl Fn(usize, &[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
+) -> Result<Option<usize>, TerminalInterpretError> {
+    // Resolve every case before binding. A later case error takes precedence
+    // over an earlier missing qualification, type mismatch or alias.
+    let mut first_missing = None;
+    for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+        for required in &parameter.projected_qualifications {
+            if is_active(index, &required.path)?
+                && first_missing.is_none()
+                && !argument.projected_qualifications.contains(required)
+            {
+                first_missing = Some(index);
+            }
+        }
     }
-    let mut active_parameters = parameters.to_vec();
-    for (argument_index, parameter) in active_parameters.iter_mut().enumerate() {
-        parameter.projected_qualifications =
-            active_qualifications(argument_index, &parameter.projected_qualifications)?;
-    }
-    Ok(active_parameters)
+    Ok(first_missing)
 }
 
 pub(crate) fn bind_structural_arguments(
@@ -211,7 +208,9 @@ pub(crate) fn bind_structural_arguments(
     arguments: &[TerminalStructuralValue],
     account: Option<&EvaluationInvocationAccount>,
 ) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
-    bind_existing_structural_places(parameters, arguments, &[], &[], None, account)
+    bind_existing_structural_places(parameters, arguments, &[], &[], None, account, &|_, _| {
+        Ok(true)
+    })
 }
 
 fn retains_source_lender(
@@ -334,6 +333,7 @@ fn bind_existing_structural_places(
     provenance: &[StructuralArgumentProvenance<'_>],
     types: Option<&crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>>,
     account: Option<&EvaluationInvocationAccount>,
+    is_active: &impl Fn(usize, &[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
 ) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
     if arguments.len() != parameters.len() {
         return Err(TerminalInterpretError::StructuralArgumentCount {
@@ -341,6 +341,7 @@ fn bind_existing_structural_places(
             actual: arguments.len(),
         });
     }
+    let missing_projection = first_missing_active_qualification(parameters, arguments, is_active)?;
     let mut values = RuntimeRows::new(account);
     for (argument_index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
         if argument
@@ -365,10 +366,7 @@ fn bind_existing_structural_places(
             .qualifications
             .iter()
             .any(|domain| !argument.qualifications.contains(domain))
-            || parameter
-                .projected_qualifications
-                .iter()
-                .any(|row| !argument.projected_qualifications.contains(row))
+            || missing_projection == Some(argument_index)
         {
             return Err(TerminalInterpretError::StructuralQualificationMissing(
                 parameter.place,

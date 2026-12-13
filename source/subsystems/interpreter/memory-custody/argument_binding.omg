@@ -174,14 +174,7 @@ machine qualification_set_contains(
     second_entry: u64,
     wanted_entry: u64
 ) -> bool {
-    match entry_count == 0u64 {
-        true -> false,
-        false ->
-            match entry_count == 1u64 {
-                true -> first_entry == wanted_entry,
-                false -> first_entry == wanted_entry || second_entry == wanted_entry
-            }
-    }
+    (entry_count > 0u64 && first_entry == wanted_entry) || (entry_count > 1u64 && second_entry == wanted_entry)
 }
 
 machine required_qualifications_satisfied(
@@ -192,20 +185,12 @@ machine required_qualifications_satisfied(
     actual_0: u64,
     actual_1: u64
 ) -> bool {
-    match required_count == 0u64 {
-        true -> true,
-        false ->
-            match required_count == 1u64 {
-                true -> qualification_set_contains(actual_count, actual_0, actual_1, required_0),
-                false ->
-                    qualification_set_contains(actual_count, actual_0, actual_1, required_0) && qualification_set_contains(
-                        actual_count,
-                        actual_0,
-                        actual_1,
-                        required_1
-                    )
-            }
-    }
+    (required_count == 0u64 || qualification_set_contains(actual_count, actual_0, actual_1, required_0)) && (required_count <= 1u64 || qualification_set_contains(
+        actual_count,
+        actual_0,
+        actual_1,
+        required_1
+    ))
 }
 
 public machine bind_scalar_arguments(
@@ -328,14 +313,14 @@ public machine bind_boundary_scalar_arguments(
 }
 
 machine retains_directed_lender(
-    lender_param: StructuralParameterSpec,
-    child_param: StructuralParameterSpec,
-    lender_arg: StructuralArgumentValue,
-    child_arg: StructuralArgumentValue,
-    lender_source: StructuralArgumentSource,
-    child_source: StructuralArgumentSource,
-    lender_prov: StructuralArgumentProvenance,
-    child_prov: StructuralArgumentProvenance,
+    lender_param: @StructuralParameterSpec,
+    child_param: @StructuralParameterSpec,
+    lender_arg: @StructuralArgumentValue,
+    child_arg: @StructuralArgumentValue,
+    lender_source: @StructuralArgumentSource,
+    child_source: @StructuralArgumentSource,
+    lender_prov: @StructuralArgumentProvenance,
+    child_prov: @StructuralArgumentProvenance,
     has_type_catalog: bool
 ) -> bool {
     match child_param.access == |af|::ACCESS_OWNED {
@@ -394,24 +379,24 @@ public machine retains_source_lender_pair(
         false -> false,
         true ->
             retains_directed_lender(
-                parameters[first_index],
-                parameters[second_index],
-                arguments[first_index],
-                arguments[second_index],
-                sources[first_index],
-                sources[second_index],
-                provenance[first_index],
-                provenance[second_index],
+                @parameters[first_index],
+                @parameters[second_index],
+                @arguments[first_index],
+                @arguments[second_index],
+                @sources[first_index],
+                @sources[second_index],
+                @provenance[first_index],
+                @provenance[second_index],
                 has_type_catalog
             ) || retains_directed_lender(
-                parameters[second_index],
-                parameters[first_index],
-                arguments[second_index],
-                arguments[first_index],
-                sources[second_index],
-                sources[first_index],
-                provenance[second_index],
-                provenance[first_index],
+                @parameters[second_index],
+                @parameters[first_index],
+                @arguments[second_index],
+                @arguments[first_index],
+                @sources[second_index],
+                @sources[first_index],
+                @provenance[second_index],
+                @provenance[first_index],
                 has_type_catalog
             )
     }
@@ -501,15 +486,17 @@ public machine bind_structural_arguments(
     {
         transition previous_index < argument_index {
             true -> {
-                let previous_param: StructuralParameterSpec = param_table[previous_index];
-                let previous_arg: StructuralArgumentValue = arg_table[previous_index];
-                let current_param: StructuralParameterSpec = param_table[argument_index];
-                let current_arg: StructuralArgumentValue = arg_table[argument_index];
+                let previous_param: @StructuralParameterSpec = @param_table[previous_index];
+                let previous_arg: @StructuralArgumentValue = @arg_table[previous_index];
+                let current_param: @StructuralParameterSpec = @param_table[argument_index];
+                let current_arg: @StructuralArgumentValue = @arg_table[argument_index];
                 let same_identity: bool = previous_arg.opaque_identity == current_arg.opaque_identity;
                 let exclusive_pair: bool = is_exclusive_access(previous_param.access) || is_exclusive_access(current_param.access);
-                let overlapping_paths: bool = structural_paths_may_overlap(previous_arg.path, current_arg.path);
                 let custody_active: bool = previous_param.multiplicity != |af|::MULT_UNRESTRICTED || current_param.multiplicity != |af|::MULT_UNRESTRICTED;
-                let conflict_without_retention: bool = same_identity && overlapping_paths && (custody_active || exclusive_pair);
+                let conflict_without_retention: bool = same_identity && (custody_active || exclusive_pair) && structural_paths_may_overlap(
+                    previous_arg.path,
+                    current_arg.path
+                );
                 let excused_by_lender: bool = match conflict_without_retention && check_retained {
                     true -> retains_source_lender_pair(param_table, arg_table, source_table, prov_table, true, previous_index, argument_index),
                     false -> false
@@ -539,8 +526,8 @@ public machine bind_structural_arguments(
     {
         transition argument_index < param_table.length {
             true -> {
-                let parameter: StructuralParameterSpec = param_table[argument_index];
-                let argument: StructuralArgumentValue = arg_table[argument_index];
+                let parameter: @StructuralParameterSpec = @param_table[argument_index];
+                let argument: @StructuralArgumentValue = @arg_table[argument_index];
                 let canonical_ok: bool = qualifications_canonical(argument.qual_count, argument.qual_0, argument.qual_1) && qualifications_canonical(
                     argument.proj_qual_count,
                     argument.proj_qual_0,

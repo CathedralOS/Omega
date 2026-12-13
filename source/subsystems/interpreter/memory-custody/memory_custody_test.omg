@@ -240,6 +240,37 @@ machine test_complete_value_component_prefix()
     assert_true(all_place4_removed.table.entries[0u64].place == 2u64 && all_place4_removed.table.entries[1u64].place == 7u64);
 }
 
+machine bind_projected_argument(
+    required_count: u64,
+    argument_type: u64,
+    actual_count: u64,
+    first_entry: u64,
+    second_entry: u64
+) -> |ab|::StructuralBindResult {
+    let parameters: [|ab|::StructuralParameterSpec; 1] = [|ab|::StructuralParameterSpec { place_id: 7u64, structural_type: 10u64, access: |af|::ACCESS_SHARED_BORROW, multiplicity: |af|::MULT_UNRESTRICTED, qual_count: 0u64, qual_0: 0u64, qual_1: 0u64, proj_qual_count: required_count, proj_qual_0: 3u64, proj_qual_1: 5u64 }];
+    let arguments: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: argument_type, path: |af|::empty_path(), qual_count: 0u64, qual_0: 0u64, qual_1: 0u64, proj_qual_count: actual_count, proj_qual_0: first_entry, proj_qual_1: second_entry }];
+    let sources: [|ab|::StructuralArgumentSource; 1] = [|ab|::StructuralArgumentSource { place_id: 0u64, access: |af|::ACCESS_SHARED_BORROW, path: |af|::empty_path(), inline_storage_valid: true }];
+    let provenance: [|ab|::StructuralArgumentProvenance; 1] = [|ab|::empty_provenance()];
+    mutable bound_places: [u64; 1];
+    |ab|::bind_structural_arguments(@parameters[..], @arguments[..], @sources[..], @provenance[..], false, @mutable bound_places[..])
+}
+
+machine test_projected_qualifications_and_binding_error_order()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    let inactive: |ab|::StructuralBindResult = bind_projected_argument(0u64, 10u64, 0u64, 0u64, 0u64);
+    assert_true(inactive.status == |ab|::BIND_OK);
+    let second: |ab|::StructuralBindResult = bind_projected_argument(1u64, 10u64, 2u64, 1u64, 3u64);
+    assert_true(second.status == |ab|::BIND_OK);
+    let missing: |ab|::StructuralBindResult = bind_projected_argument(2u64, 10u64, 1u64, 3u64, 5u64);
+    assert_true(missing.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING && missing.offending_place_id == 7u64);
+    let wrong_type: |ab|::StructuralBindResult = bind_projected_argument(2u64, 11u64, 1u64, 3u64, 5u64);
+    assert_true(wrong_type.status == |ab|::BIND_ERR_STRUCTURAL_ARGUMENT_TYPE);
+    let duplicate: |ab|::StructuralBindResult = bind_projected_argument(2u64, 11u64, 2u64, 3u64, 3u64);
+    assert_true(duplicate.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL);
+}
+
 machine test_argument_binding_scalar_structural_and_retained_lenders()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
