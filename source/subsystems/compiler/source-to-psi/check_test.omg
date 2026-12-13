@@ -8037,6 +8037,33 @@ machine check_indexed_field_shared(
     require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
 }
 
+machine check_ranked_field_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // The record is too wide for individual field slots. The requires
+    // clause and the body read the same place across the rank capture.
+    let scalar: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, k: u64) -> u64 requires k < 64, p.count < 64 terminates by k { p.count + 1 }";
+    require_true(compile_and_check_mono(scalar, ts, prog, mono, ir, cs));
+    let indexed: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, k: u64) -> u64 requires k < 64, p.count < 64 terminates by 2 * (64 - k) { p.cells[p.count] as u64 }";
+    require_true(compile_and_check_mono(indexed, ts, prog, mono, ir, cs));
+    let other: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, k: u64) -> u64 requires k < 64, p.count < 64 terminates by k { p.other + 1 }";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let written: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, k: u64) -> u64 requires k < 64, p.count < 64 terminates by k { p.count = p.other; p.count + 1 }";
+    require_true(!compile_and_check_mono(written, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let mutated: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, k: u64) -> u64 requires k < 64, p.count < 64 terminates by k { change(p); p.count + 1 } machine change(p: @mutable Row) { p.count = p.other; }";
+    require_true(!compile_and_check_mono(mutated, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let unchanged_rank: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, k: u64) -> u64 requires k < 64, p.count < 64 terminates by k { transition k > 0 { true -> f(p, k), _ -> p.count + 1 } }";
+    require_true(!compile_and_check_mono(unchanged_rank, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}
+
 machine check_wide_field_relations(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

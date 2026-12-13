@@ -1958,6 +1958,9 @@ public machine is_non_mutating_for_place(
     let op: u8 = ins.op;
     let imm_val_place: bool = pid > 0 && pid < |psi|::MAX_PLACES && ((ir.places[pid].mutable_flag == 0 && !|psi|::is_borrow_type(ir.places[pid].type_id))
         || ir.places[pid].type_id == |psi|::TY_BORROW);
+    // Rank capture and checking observe values. A following call still
+    // has to pass the mutation test independently of its rank check.
+    let numeric_proof: bool = op == |psi|::OP_RANK_CAPTURE || op == |psi|::OP_RANK_CHECK || op == |psi|::OP_EMBED || op == |psi|::OP_MATH_BINOP;
     op == |psi|::OP_NOP || op == |psi|::OP_CONST_INT || op == |psi|::OP_READ || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP
         || op == |psi|::OP_DIV_TRAP || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_NEG_TRAP
         || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR || op == |psi|::OP_BIT_NOT || op == |psi|::OP_SHL || op == |psi|::OP_SHR
@@ -1970,7 +1973,7 @@ public machine is_non_mutating_for_place(
         || op == |psi|::OP_DEREF_READ || (op == |psi|::OP_MOVE && ins.arg0 != pid) || (op == |psi|::OP_STORE && ins.dst != pid) || (op == |psi|::OP_FIELD_WRITE
         && ins.dst != pid) || (op == |psi|::OP_DEREF_FIELD_WRITE && ins.dst != pid) || (op == |psi|::OP_DEREF_WRITE && ins.dst != pid) || (op == |psi|::OP_INDEX_WRITE
         && ins.dst != pid) || (op == |psi|::OP_SLICE_WRITE && ins.dst != pid) || (op == |psi|::OP_MAKE_CASE && ins.dst != pid) || (op == |psi|::OP_CALL
-        && imm_val_place)
+        && imm_val_place) || numeric_proof
 }
 
 public machine is_interval_int_ty(
