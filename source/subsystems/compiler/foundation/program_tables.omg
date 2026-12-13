@@ -35,6 +35,9 @@ public const FLAG_LINEAR: u8 = 16;
 public const FLAG_GENERIC_TEMPLATE: u8 = 32; // Has >= 1 non-lifetime generic param; not emitted directly.
 public const FLAG_BOUNDARY_OP: u8 = 64; // Requirement owned by DECL_BOUNDARY.
 public const FLAG_HAS_DEFAULT: u8 = 128; // Trait requirement has a default `{ ... }` body.
+// DECL_MACHINE only. A streamed stub has no local body span. Its source
+// batch can still attest that the declaration had an ordinary Omega body.
+public const FLAG_STREAM_BODY: u8 = 2;
 
 public const SAT_ROW_NONE: u8 = 0;
 public const SAT_ROW_INLINE: u8 = 1; // Inline `machine op(...) { ... }`

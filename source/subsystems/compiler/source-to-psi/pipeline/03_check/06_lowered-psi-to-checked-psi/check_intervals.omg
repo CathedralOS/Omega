@@ -1882,8 +1882,16 @@ public machine read_only_call(
     cs: @|cst|::CheckState,
     ins: |psi|::Inst
 ) -> bool {
-    ins.op == |psi|::OP_CALL && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && prog.decls[ins.arg0].kind == |arena|::DECL_MACHINE && prog.decls[ins.arg0].body_len > 0
-        && (prog.decls[ins.arg0].flags & |arena|::FLAG_ASM_BODY) == 0 && (ins.imm == 0 || call_args_readonly(prog, ir, cs, ins.arg1, ins.imm, 0))
+    ins.op == |psi|::OP_CALL && ins.arg0 > 0 && ins.arg0 <= prog.decl_count && ins.arg0 < |arena|::MAX_DECLS && prog.decls[ins.arg0].kind == |arena|::DECL_MACHINE
+        && (prog.decls[ins.arg0].flags & |arena|::FLAG_BOUNDARY_OP) == 0 && (prog.decl_proof_flags[ins.arg0] & |arena|::FLAG_ASM_BODY) == 0 && (prog.decls[ins.arg0].body_len > 0
+        || ((prog.decls[ins.arg0].flags & |ptab|::FLAG_STREAM_BODY) != 0 && prog.decls[ins.arg0].param_count == ins.imm)) && (ins.imm == 0 || call_args_readonly(
+        prog,
+        ir,
+        cs,
+        ins.arg1,
+        ins.imm,
+        0
+    ))
     machine call_args_readonly(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,

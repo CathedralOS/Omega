@@ -8016,6 +8016,52 @@ machine check_wide_field_relations(
     require_true(!compile_and_check_mono(call_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
 }
 
+machine check_streamed_read_only_call(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "public machine id(x:u64) -> u64 { x }";
+    require_true(|index|::scan_file(source, ts, prog));
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && (prog.decls[1].flags & |ptab|::FLAG_STREAM_BODY) == 0);
+    let stub: u8 = declarations.entries[1].flags & (~|arena|::FLAG_HAS_BODY);
+    require_true((stub & |ptab|::FLAG_STREAM_BODY) != 0);
+
+    |psi|::reset_terminal_machine(ir);
+    |intervals|::reset_check_state(cs);
+    let call: |psi|::Inst = |psi|::Inst { op: |psi|::OP_CALL, arg0: 1, arg1: 1, imm: 1, .. };
+    ir.vals[1] = |psi|::Val { type_id: |psi|::TY_U64, .. };
+    ir.call_args[1] = 1;
+    cs.val_loan_id[1] = 0;
+    require_true(|intervals|::read_only_call(prog, ir, cs, call));
+    prog.decl_proof_flags[1] = |ptab|::FLAG_ASM_BODY;
+    require_true(!|intervals|::read_only_call(prog, ir, cs, call));
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && (declarations.entries[1].flags & |ptab|::FLAG_STREAM_BODY) == 0);
+
+    prog.decl_proof_flags[1] = 0;
+    prog.decls[1].body_len = 0;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    require_true(!|intervals|::read_only_call(prog, ir, cs, call));
+    prog.decls[1].flags = stub;
+    require_true(|intervals|::read_only_call(prog, ir, cs, call));
+    prog.decls[1].flags = stub | |arena|::FLAG_BOUNDARY_OP;
+    require_true(!|intervals|::read_only_call(prog, ir, cs, call));
+    prog.decls[1].flags = stub;
+    ir.vals[1].type_id = |psi|::TY_BORROW_MUT;
+    require_true(!|intervals|::read_only_call(prog, ir, cs, call));
+}
+
 machine check_literal_field_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

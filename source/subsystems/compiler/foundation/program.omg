@@ -1931,7 +1931,7 @@ public machine stream_decl_record_batch(
             true ->
                 match d.kind == |ptab|::DECL_DOMAIN {
                     true -> record_domain_one(src, prog, d, pkg_id, fhash, sidx),
-                    _ -> record_one(src, prog, d, pkg_id, fhash, sidx)
+                    _ -> record_one(src, prog, d, prog.decl_proof_flags[did], pkg_id, fhash, sidx)
                 },
             _ -> {}
         };
@@ -2053,11 +2053,28 @@ public machine stream_decl_record_batch(
     machine record_one(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        d: |ptab|::Decl,
+        original: |ptab|::Decl,
+        proof_flags: u8,
         pkg_id: u16,
         fhash: u32,
         sidx: @mutable |pops|::StreamDeclIndex
     ) {
+        mutable d: |ptab|::Decl = original;
+        // The loader clears FLAG_HAS_BODY on stubs to keep them out of
+        // lowering. Record the source body's origin before losing its span
+        // and proof flags. The caller must still check every argument.
+        match d.kind == |ptab|::DECL_MACHINE {
+            true -> {
+                d.flags = d.flags & (~|ptab|::FLAG_STREAM_BODY);
+                match d.body_len > 0 && (d.flags & (|ptab|::FLAG_HAS_BODY | |ptab|::FLAG_BOUNDARY_OP)) == |ptab|::FLAG_HAS_BODY && (proof_flags & |ptab|::FLAG_ASM_BODY) == 0 {
+                    true -> {
+                        d.flags = d.flags | |ptab|::FLAG_STREAM_BODY;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
         let nh: u64 = |ptab|::fnv1a_span(src, d.name_start, d.name_len);
         let dup: u64 = |pops|::stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
         transition {
