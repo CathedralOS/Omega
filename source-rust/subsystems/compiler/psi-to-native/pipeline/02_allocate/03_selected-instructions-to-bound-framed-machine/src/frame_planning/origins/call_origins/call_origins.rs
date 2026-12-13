@@ -38,6 +38,9 @@ pub fn capture(
                             owner: record.owner,
                             instruction: record.instruction,
                             call: record.call.clone(),
+                            inline_path: record.inline_path.clone(),
+                            effect: record.effect,
+                            ownership: record.ownership.clone(),
                             occurrence: instruction_origin(&roster, record.instruction),
                         })
                         .collect(),
