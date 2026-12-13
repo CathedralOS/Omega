@@ -26,7 +26,9 @@ needs-one-typed-operand	refuse	1
 different-carriers	refuse	1
 qualified-operand	refuse	1
 boolean	refuse	1
-saturation-needs-lowering	refuse	2
+saturation-ceiling	exit	255
+saturation-floor	exit	0
+saturation-in-range	exit	42
 trapping-needs-lowering	refuse	2
 whitespace-breaks-suffix	refuse	1
 exact-operation-after-wrap	refuse	2

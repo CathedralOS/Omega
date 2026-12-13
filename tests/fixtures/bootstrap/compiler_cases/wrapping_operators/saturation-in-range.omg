@@ -1,0 +1,1 @@
+machine main() -> u8 { 40u8 +| 2 }
