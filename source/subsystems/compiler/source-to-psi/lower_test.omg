@@ -4074,9 +4074,7 @@ machine lower_nested_record_array(
     let valid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(valid, prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
     let trailing_comma: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [zero, Cell { n: 1 },] }] } }";
-    require_true(|index|::scan_file(trailing_comma, ts, prog));
-    let trailing_comma_did: u64 = find_last_machine_did(prog);
-    require_true(!lower_plain(trailing_comma, prog, mono, trailing_comma_did, ts, ir) && !ir.ok);
+    require_true(!|index|::scan_file(trailing_comma, ts, prog) && prog.err_kind == |ptab|::CHK_EXPECTED_EXPRESSION && prog.err_pos == 323);
     let too_short: @[u8] = "data Cell<const N: u64> [copy] requires n < N { n: u64; } data Other [copy] { n: u64; } data Row<const N: u64> [copy] { cells: [Cell<N>; 2]; } data Table { rows: [Row<2>; 1]; } machine table() -> Table { let zero: Cell<2> = Cell { n: 0 }; let other: Other = Other { n: 0 }; Table { rows: [Row { cells: [Cell { n: 1 }] }] } }";
     require_true(|index|::scan_file(too_short, ts, prog));
     let too_short_did: u64 = find_last_machine_did(prog);
