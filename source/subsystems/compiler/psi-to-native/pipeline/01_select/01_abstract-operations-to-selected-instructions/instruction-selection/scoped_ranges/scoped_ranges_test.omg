@@ -319,3 +319,101 @@ public machine test_flat_edge_binding_ranges_and_inline_refinements()
     let r0: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r3.slot, @entries[..], 0u64);
     require_true(r0.changed && !r0.slot.spilled && r0.slot.entry_count == 0u8);
 }
+
+public machine test_rpo_pass_worklist_and_slot_user_csr()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    let rpo_position: [u64; 5] = [0u64, 1u64, 2u64, 3u64, |sr|::NO_RPO_POSITION];
+    // Slot 0 users: blocks [1, 3, 2]; Slot 1 users: blocks [1].
+    let user_offsets: [u64; 3] = [0u64, 3u64, 4u64];
+    let user_blocks: [u64; 4] = [1u64, 3u64, 2u64, 1u64];
+
+    mutable current_pass: [u64; 4];
+    mutable in_current_pass: [bool; 4];
+    mutable next_pass: [u64; 4];
+    mutable in_next_pass: [bool; 4];
+    in_current_pass[0u64] = false;
+    in_current_pass[1u64] = false;
+    in_current_pass[2u64] = false;
+    in_current_pass[3u64] = false;
+    in_next_pass[0u64] = false;
+    in_next_pass[1u64] = false;
+    in_next_pass[2u64] = false;
+    in_next_pass[3u64] = false;
+
+    let c0: |sr|::RpoWorklistCounts = |sr|::RpoWorklistCounts { current_len: 0u64, next_len: 0u64 };
+    // Pass 0 (`current_pass_active = false`): back-edge to block 1 from block 2 schedules into next_pass only.
+    let c1: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+        1u64,
+        2u64,
+        @rpo_position[..],
+        false,
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        @mutable next_pass[..],
+        @mutable in_next_pass[..],
+        c0
+    );
+    // Unreachable block 4 is ignored; duplicate block 1 is deduplicated.
+    let c2: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+        4u64,
+        0u64,
+        @rpo_position[..],
+        false,
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        @mutable next_pass[..],
+        @mutable in_next_pass[..],
+        c1
+    );
+    let c3: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+        1u64,
+        3u64,
+        @rpo_position[..],
+        false,
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        @mutable next_pass[..],
+        @mutable in_next_pass[..],
+        c2
+    );
+    require_true(c3.current_len == 0u64 && c3.next_len == 1u64);
+
+    // Advance to Pass 1: promotes RPO 1.
+    let c4: |sr|::RpoWorklistCounts = |sr|::advance_rpo_worklist_pass(
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        @next_pass[..],
+        @mutable in_next_pass[..],
+        c3
+    );
+    require_true(c4.current_len == 1u64 && c4.next_len == 0u64);
+    let pop1: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], c4.current_len);
+    require_true(pop1.present && pop1.rpo_pos == 1u64 && pop1.current_len == 0u64);
+
+    // Block 1 updates slot 0: CSR users [1, 3, 2] skips self (block 1) and schedules 3 & 2 into current_pass.
+    let c5: |sr|::RpoWorklistCounts = |sr|::schedule_slot_user_blocks_csr(
+        @user_offsets[..],
+        @user_blocks[..],
+        0u64,
+        1u64,
+        1u64,
+        @rpo_position[..],
+        true,
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        @mutable next_pass[..],
+        @mutable in_next_pass[..],
+        |sr|::RpoWorklistCounts { current_len: pop1.current_len, next_len: c4.next_len }
+    );
+    require_true(c5.current_len == 2u64 && c5.next_len == 0u64);
+
+    // Pops in strictly increasing RPO order: 2 before 3.
+    let pop2: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], c5.current_len);
+    require_true(pop2.present && pop2.rpo_pos == 2u64 && pop2.current_len == 1u64);
+    let pop3: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], pop2.current_len);
+    require_true(pop3.present && pop3.rpo_pos == 3u64 && pop3.current_len == 0u64);
+    let pop_empty: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], pop3.current_len);
+    require_true(!pop_empty.present);
+}

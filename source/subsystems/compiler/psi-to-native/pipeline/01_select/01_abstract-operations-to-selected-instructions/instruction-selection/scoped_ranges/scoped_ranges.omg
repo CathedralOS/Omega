@@ -340,8 +340,7 @@ public machine upsert_refinement(
         terminates by write_index - stop_index
     {
         transition write_index > stop_index {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let prev_index: u64 = write_index - 1u64;
                 entries[write_index] = entries[prev_index];
@@ -380,8 +379,7 @@ public machine upsert_refinement(
                             true -> {
                                 entries[scan_index] = RefinementEntry { value_id: value_id, interval: tight.interval };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         entry_count
                     },
@@ -725,8 +723,7 @@ public machine compute_cfg_rpo_and_loop_headers(
         terminates by visit_state.length - block_index
     {
         transition block_index < visit_state.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 visit_state[block_index] = 0u8;
                 reachable_out[block_index] = false;
@@ -746,8 +743,7 @@ public machine compute_cfg_rpo_and_loop_headers(
         terminates by visit_state.length - block_index
     {
         transition block_index < visit_state.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 reachable_out[block_index] = visit_state[block_index] != 0u8;
                 mark_reachable(visit_state, reachable_out, block_index + 1u64)
@@ -765,8 +761,7 @@ public machine compute_cfg_rpo_and_loop_headers(
         terminates by right_end - left_index
     {
         transition right_end > left_index + 1u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let right_index: u64 = right_end - 1u64;
                 let left_val: u32 = order[left_index];
@@ -925,8 +920,7 @@ public machine compute_cfg_rpo_and_loop_headers(
                                                                     true -> {
                                                                         is_loop_header_out[target_pos] = true;
                                                                     },
-                                                                    false -> {
-                                                                    }
+                                                                    false -> {}
                                                                 };
                                                                 run_dfs(
                                                                     succ_spans,
@@ -1200,5 +1194,302 @@ public machine replace_inline_refinement_slot(
                             }
                     }
             }
+    }
+}
+
+public const NO_RPO_POSITION: u64 = 18446744073709551615u64;
+
+public data RpoWorklistCounts [copy] {
+    current_len: u64;
+    next_len: u64;
+}
+
+public data RpoPopOutcome [copy] {
+    present: bool;
+    rpo_pos: u64;
+    current_len: u64;
+}
+
+// Mirrors `scoped_ranges.rs::RpoPassWorklist::schedule_block`:
+// routes targets strictly after `cur_rpo_pos` into `current_pass` when active
+// and back-edges (`<= cur_rpo_pos`) into `next_pass`, deduplicated by flags.
+public machine schedule_rpo_worklist_block(
+    block_index: u64,
+    cur_rpo_pos: u64,
+    rpo_position: @[u64],
+    current_pass_active: bool,
+    current_pass: @mutable [u64],
+    in_current_pass: @mutable [bool],
+    next_pass: @mutable [u64],
+    in_next_pass: @mutable [bool],
+    counts: RpoWorklistCounts
+) -> RpoWorklistCounts
+    requires counts.current_len <= current_pass.length
+    requires counts.next_len <= next_pass.length
+    ensures result.current_len <= current_pass.length
+    ensures result.next_len <= next_pass.length
+{
+    match block_index < rpo_position.length {
+        false -> counts,
+        true -> {
+            let target_pos: u64 = rpo_position[block_index];
+            match target_pos == NO_RPO_POSITION {
+                true -> counts,
+                false ->
+                    match target_pos > cur_rpo_pos {
+                        true ->
+                            match current_pass_active && target_pos < in_current_pass.length && counts.current_len < current_pass.length {
+                                false -> counts,
+                                true ->
+                                    match in_current_pass[target_pos] {
+                                        true -> counts,
+                                        false -> {
+                                            in_current_pass[target_pos] = true;
+                                            current_pass[counts.current_len] = target_pos;
+                                            RpoWorklistCounts {
+                                                current_len: counts.current_len + 1u64,
+                                                next_len: counts.next_len
+                                            }
+                                        }
+                                    }
+                            },
+                        false ->
+                            match target_pos < in_next_pass.length && counts.next_len < next_pass.length {
+                                false -> counts,
+                                true ->
+                                    match in_next_pass[target_pos] {
+                                        true -> counts,
+                                        false -> {
+                                            in_next_pass[target_pos] = true;
+                                            next_pass[counts.next_len] = target_pos;
+                                            RpoWorklistCounts {
+                                                current_len: counts.current_len,
+                                                next_len: counts.next_len + 1u64
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `scoped_ranges.rs` slot-user CSR fanout: schedules every distinct
+// user block of `slot_index` except `current_block` itself.
+public machine schedule_slot_user_blocks_csr(
+    slot_user_offsets: @[u64],
+    slot_user_blocks: @[u64],
+    slot_index: u64,
+    current_block: u64,
+    cur_rpo_pos: u64,
+    rpo_position: @[u64],
+    current_pass_active: bool,
+    current_pass: @mutable [u64],
+    in_current_pass: @mutable [bool],
+    next_pass: @mutable [u64],
+    in_next_pass: @mutable [bool],
+    counts: RpoWorklistCounts
+) -> RpoWorklistCounts
+    requires counts.current_len <= current_pass.length
+    requires counts.next_len <= next_pass.length
+    ensures result.current_len <= current_pass.length
+    ensures result.next_len <= next_pass.length
+{
+    match slot_index < slot_user_offsets.length && slot_index + 1u64 < slot_user_offsets.length {
+        false -> counts,
+        true -> {
+            let start_pos: u64 = slot_user_offsets[slot_index];
+            let end_pos: u64 = slot_user_offsets[slot_index + 1u64];
+            match start_pos <= end_pos && end_pos <= slot_user_blocks.length {
+                false -> counts,
+                true ->
+                    schedule_user_span(
+                        slot_user_blocks,
+                        end_pos,
+                        start_pos,
+                        current_block,
+                        cur_rpo_pos,
+                        rpo_position,
+                        current_pass_active,
+                        current_pass,
+                        in_current_pass,
+                        next_pass,
+                        in_next_pass,
+                        counts
+                    )
+            }
+        }
+    }
+
+    machine schedule_user_span(
+        slot_user_blocks: @[u64],
+        end_pos: u64,
+        cursor: u64,
+        current_block: u64,
+        cur_rpo_pos: u64,
+        rpo_position: @[u64],
+        current_pass_active: bool,
+        current_pass: @mutable [u64],
+        in_current_pass: @mutable [bool],
+        next_pass: @mutable [u64],
+        in_next_pass: @mutable [bool],
+        counts: RpoWorklistCounts
+    ) -> RpoWorklistCounts
+        requires end_pos <= slot_user_blocks.length
+        requires cursor <= end_pos
+        requires counts.current_len <= current_pass.length
+        requires counts.next_len <= next_pass.length
+        ensures result.current_len <= current_pass.length
+        ensures result.next_len <= next_pass.length
+        terminates by end_pos - cursor
+    {
+        match cursor < end_pos {
+            false -> counts,
+            true -> {
+                let user_block: u64 = slot_user_blocks[cursor];
+                let updated: RpoWorklistCounts = match user_block == current_block {
+                    true -> counts,
+                    false ->
+                        schedule_rpo_worklist_block(
+                            user_block,
+                            cur_rpo_pos,
+                            rpo_position,
+                            current_pass_active,
+                            current_pass,
+                            in_current_pass,
+                            next_pass,
+                            in_next_pass,
+                            counts
+                        )
+                };
+                schedule_user_span(
+                    slot_user_blocks,
+                    end_pos,
+                    cursor + 1u64,
+                    current_block,
+                    cur_rpo_pos,
+                    rpo_position,
+                    current_pass_active,
+                    current_pass,
+                    in_current_pass,
+                    next_pass,
+                    in_next_pass,
+                    updated
+                )
+            }
+        }
+    }
+}
+
+// Mirrors `RpoPassWorklist::advance_pass`: drains `next_pass` into `current_pass`.
+public machine advance_rpo_worklist_pass(
+    current_pass: @mutable [u64],
+    in_current_pass: @mutable [bool],
+    next_pass: @[u64],
+    in_next_pass: @mutable [bool],
+    counts: RpoWorklistCounts
+) -> RpoWorklistCounts
+    requires counts.current_len <= current_pass.length
+    requires counts.next_len <= next_pass.length
+    ensures result.current_len <= current_pass.length
+    ensures result.next_len <= next_pass.length
+{
+    drain_next(current_pass, in_current_pass, next_pass, in_next_pass, counts.next_len, 0u64, counts.current_len)
+
+    machine drain_next(
+        current_pass: @mutable [u64],
+        in_current_pass: @mutable [bool],
+        next_pass: @[u64],
+        in_next_pass: @mutable [bool],
+        next_len: u64,
+        scan_index: u64,
+        cur_len: u64
+    ) -> RpoWorklistCounts
+        requires next_len <= next_pass.length
+        requires scan_index <= next_len
+        requires cur_len <= current_pass.length
+        ensures result.current_len <= current_pass.length
+        ensures result.next_len <= next_pass.length
+        terminates by next_len - scan_index
+    {
+        match scan_index < next_len {
+            false -> RpoWorklistCounts { current_len: cur_len, next_len: 0u64 },
+            true -> {
+                let rpo_pos: u64 = next_pass[scan_index];
+                match rpo_pos < in_next_pass.length {
+                    true -> {
+                        in_next_pass[rpo_pos] = false;
+                    },
+                    false -> {}
+                };
+                let next_cur_len: u64 = match rpo_pos < in_current_pass.length && cur_len < current_pass.length {
+                    false -> cur_len,
+                    true ->
+                        match in_current_pass[rpo_pos] {
+                            true -> cur_len,
+                            false -> {
+                                in_current_pass[rpo_pos] = true;
+                                current_pass[cur_len] = rpo_pos;
+                                cur_len + 1u64
+                            }
+                        }
+                };
+                drain_next(current_pass, in_current_pass, next_pass, in_next_pass, next_len, scan_index + 1u64, next_cur_len)
+            }
+        }
+    }
+}
+
+// Mirrors `RpoPassWorklist::pop_current`: removes and returns the minimum `rpo_pos`.
+public machine pop_min_rpo_worklist_block(
+    current_pass: @mutable [u64],
+    in_current_pass: @mutable [bool],
+    current_len: u64
+) -> RpoPopOutcome
+    requires current_len <= current_pass.length
+    ensures result.current_len <= current_pass.length
+{
+    match current_len == 0u64 {
+        true -> RpoPopOutcome { present: false, rpo_pos: 0u64, current_len: 0u64 },
+        false -> {
+            let best_idx: u64 = find_min_index(@current_pass[..], current_len, 1u64, 0u64, current_pass[0u64]);
+            let best_pos: u64 = current_pass[best_idx];
+            let last_idx: u64 = current_len - 1u64;
+            current_pass[best_idx] = current_pass[last_idx];
+            match best_pos < in_current_pass.length {
+                true -> {
+                    in_current_pass[best_pos] = false;
+                },
+                false -> {}
+            };
+            RpoPopOutcome { present: true, rpo_pos: best_pos, current_len: last_idx }
+        }
+    }
+
+    machine find_min_index(
+        entries: @[u64],
+        entry_len: u64,
+        scan_index: u64,
+        best_index: u64,
+        best_val: u64
+    ) -> u64
+        requires entry_len <= entries.length
+        requires entry_len > 0u64
+        requires scan_index <= entry_len
+        requires best_index < entry_len
+        ensures result < entry_len
+        terminates by entry_len - scan_index
+    {
+        match scan_index < entry_len {
+            false -> best_index,
+            true -> {
+                let candidate: u64 = entries[scan_index];
+                match candidate < best_val {
+                    true -> find_min_index(entries, entry_len, scan_index + 1u64, scan_index, candidate),
+                    false -> find_min_index(entries, entry_len, scan_index + 1u64, best_index, best_val)
+                }
+            }
+        }
     }
 }
