@@ -346,6 +346,51 @@ fn replay(
 }
 
 #[test]
+fn reaching_writes_keep_sibling_projections_separate_and_reject_missing_predecessors() {
+    let entry = BlockId::new(1).unwrap();
+    let left = BlockId::new(2).unwrap();
+    let right = BlockId::new(3).unwrap();
+    let join = BlockId::new(4).unwrap();
+    let missing = BlockId::new(5).unwrap();
+    let reader = operation(AtomicResidencyEdge::InitialResidency);
+    let blocks = [
+        (entry, vec![]),
+        (left, vec![]),
+        (right, vec![]),
+        (join, vec![&reader]),
+    ];
+    let check = |incoming| {
+        let predecessors = [(left, vec![entry]), (right, vec![entry]), (join, incoming)];
+        happens_before_atomic_coherence_violation(
+            &blocks,
+            &predecessors,
+            |_, _| false,
+            entry,
+            |source, target, root| {
+                // Both branches reach the same entry coordinate via distinct paths.
+                let path = if source == entry {
+                    vec![PathSegment::FixedIndex(target.get())]
+                } else {
+                    Vec::new()
+                };
+                Some((root, path))
+            },
+            |_, _, _, _| false,
+            |_, _, _| None,
+        )
+    };
+    assert_eq!(check(vec![left, right]), None);
+    assert_eq!(
+        check(vec![left, missing, right]),
+        Some((
+            join,
+            0,
+            AtomicCoherenceViolation::ReadsFrom(AtomicEdgeViolation::InitialResidencyAfterWrite)
+        ))
+    );
+}
+
+#[test]
 fn loop_retains_initial_and_previous_iteration_residency() {
     assert_eq!(replay(alternatives(), |root| (root, Vec::new())), None);
 }

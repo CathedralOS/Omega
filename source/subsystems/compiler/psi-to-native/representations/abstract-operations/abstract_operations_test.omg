@@ -265,6 +265,105 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
     ) == |ac|::VIOL_NOT_HAPPENS_BEFORE);
 }
 
+public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_writes(
+    buffers: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    let blocks: [|ac|::BlockSpan; 2] = [
+        |ac|::BlockSpan { .. },
+        |ac|::BlockSpan { op_count: 1u64, pred_count: 2u64, .. }
+    ];
+    let operations: [|ac|::AtomicOpRow; 1] = [|ac|::AtomicOpRow { psi_operation: 1u32, is_atomic_event: true, observes_resident: true, joins_modification_order: true, location_id: 1u32, invalidates_location: false }];
+
+    // A missing predecessor must neither mask the entry nor allow a
+    // singleton InitialResidency claim to pass.
+    let missing: [u64; 2] = [2u64, 0u64];
+    let partial: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @missing[..], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
+    require_ok(partial == 2u64);
+    require_ok(buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL && buffers.ws.reached[1].kind == |ac|::WRITE_UNKNOWN);
+    let initial: |ac|::ResidencyEdge = |ac|::ResidencyEdge { kind: |ac|::EDGE_INITIAL_RESIDENCY, .. };
+    let events: [|ac|::AtomicEventInfo; 0] = [];
+    let alternatives: [|ac|::ResidencySource; 0] = [];
+    let dominance: [bool; 4] = [true, true, false, true];
+    require_ok(|ac|::check_residency_edge_violation(
+        true,
+        1u32,
+        0u32,
+        1u32,
+        initial,
+        @events[..],
+        @alternatives[..],
+        @dominance[..],
+        2u64,
+        @mutable buffers.ws,
+        partial
+    ) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+
+    let incoming: [u64; 2] = [0u64, 1u64];
+    let truncated: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @incoming[0..1], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
+    require_ok(truncated == 2u64 && buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL && buffers.ws.reached[1].kind == |ac|::WRITE_UNKNOWN);
+
+    // Reusing the workspace must clear the missing edge. Only the backedge
+    // scans the whole reader block and sees the previous iteration's write.
+    let complete: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @incoming[..], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
+    require_ok(complete == 2u64 && buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL && buffers.ws.reached[1].kind == |ac|::WRITE_ATOMIC);
+    require_ok(buffers.ws.reached[1].block_or_op == 1u32 && buffers.ws.reached[1].position == 0u32);
+
+    // A cycle with no entry or writer for the requested location is unresolved.
+    let cycle: [u64; 2] = [1u64, 1u64];
+    let closed: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @cycle[..], 0u64, 1u64, 0u64, 2u32, @mutable buffers.ws);
+    require_ok(closed == 1u64 && buffers.ws.reached[0].kind == |ac|::WRITE_UNKNOWN);
+
+    // The empty entry block cannot read an operation from its neighbor.
+    let past_end: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @incoming[..], 0u64, 0u64, 1u64, 1u32, @mutable buffers.ws);
+    require_ok(past_end == 1u64 && buffers.ws.reached[0].kind == |ac|::WRITE_UNKNOWN);
+
+    // The initial prefix plus all 16 full blocks must fit. The only writer
+    // is on the last backedge, after all 15 paths from the entry.
+    let through_entry: |ac|::BlockSpan = |ac|::BlockSpan { pred_count: 1u64, .. };
+    let full: [|ac|::BlockSpan; 16] = [
+        |ac|::BlockSpan { .. },
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        through_entry,
+        |ac|::BlockSpan { op_count: 1u64, pred_count: 16u64, .. }
+    ];
+    let all_blocks: [u64; 16] = [
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64
+    ];
+    let at_capacity: u64 = |ac|::compute_reaching_writes(@full[..], @operations[..], @all_blocks[..], 0u64, 15u64, 0u64, 1u32, @mutable buffers.ws);
+    require_ok(at_capacity == 2u64 && buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL);
+    require_ok(buffers.ws.reached[1].kind == |ac|::WRITE_ATOMIC && buffers.ws.reached[1].block_or_op == 15u32);
+}
+
 public machine test_after_effect_and_membership_refusals(
     bufs: @mutable AoTestBufs
 )
