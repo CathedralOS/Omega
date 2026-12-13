@@ -1,0 +1,15 @@
+machine value(x: u8) -> u8 { x }
+
+machine choose(first: bool) -> u64 {
+    transition first {
+        true -> value(value(42)) as u64,
+        _ -> value(true) as u64
+    }
+}
+
+machine main() -> u8 {
+    transition choose(true) == 42 && choose(false) == 7 {
+        true -> 42,
+        _ -> 1
+    }
+}

@@ -7072,8 +7072,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(63) }
     }
 
-    // A bare target followed by parentheses transfers control. Other targets
-    // are result values, including a qualified case with named payloads.
+    // A bare call can transfer control if it ends the arm. Its closing
+    // parenthesis can also be followed by an operation on the result.
     machine transition_target_token() {
         transition self.reference_token(source) {
             OmegaTokenKind::Identifier -> call_path_prefix(2)
@@ -11144,7 +11144,72 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine finish_transition_arguments() {
         self.transition_first_argument = self.call_first_argument;
+        let look: OmegaLexScan = self.scan;
+        transition look.scan_significant(source, self.scan.next_cursor) {
+            OmegaParserScanResult::Token -> transition_call_tail(look)
+            _ -> terminal_call()
+        }
+    }
+    machine transition_call_tail(look: OmegaLexScan) {
+        transition look.token_kind {
+            OmegaTokenKind::Punctuation -> transition_call_punctuation(look)
+            OmegaTokenKind::Keyword -> transition_call_keyword(look)
+            OmegaTokenKind::Identifier -> transition_call_identifier(look)
+            _ -> terminal_call()
+        }
+    }
+    machine transition_call_punctuation(look: OmegaLexScan) {
+        transition look.punctuation {
+            OmegaPunctuationKind::Comma -> terminal_call()
+            OmegaPunctuationKind::RightBrace -> terminal_call()
+            _ -> transition_call_value(look)
+        }
+    }
+    machine transition_call_keyword(look: OmegaLexScan) {
+        transition look.keyword { OmegaKeywordKind::As -> transition_call_value(look) _ -> terminal_call() }
+    }
+    machine transition_call_identifier(look: OmegaLexScan) {
+        transition look.span_equals(source, look.token_start, look.token_end, "in") {
+            1 -> transition_call_value(look)
+            _ -> terminal_call()
+        }
+    }
+    machine terminal_call() {
         transition true { true -> retain_transition_statement(self.scan.next_cursor) }
+    }
+
+    // The argument list is already complete. Give it to the ordinary call
+    // expression and continue with the token after ')', as for a promoted
+    // statement call. Acknowledgements belong to the call alone.
+    machine transition_call_value(look: OmegaLexScan) {
+        transition self.path_rows_fit(1) {
+            1 -> promote_transition_call(look)
+            _ -> path_rows_exhausted(1)
+        }
+    }
+    machine promote_transition_call(look: OmegaLexScan) {
+        self.call_first_path_member = self.member_count;
+        self.members[self.member_count].start = self.transition_target_start;
+        self.members[self.member_count].end = self.transition_target_end;
+        self.member_count = self.member_count + 1;
+        self.call_name_member_count = 1;
+        self.call_path_member_count = 1;
+        self.call_starts_at_self = 0;
+        self.call_owner_type = -1;
+        self.call_start = self.transition_target_start;
+        self.call_first_machine_argument = self.static_machine_argument_count;
+        self.call_machine_argument_count = 0;
+        self.call_acknowledgements = self.transition_acknowledgements;
+        self.transition_acknowledgements = 0;
+        self.transition_first_argument = self.call_argument_count;
+        self.call_context = OmegaCallParseContext::PromotedExpression;
+        self.call_result_consumer = OmegaExpressionConsumer::TransitionResult;
+        self.expression_frame_value_count = 0;
+        self.expression_frame_operator_count = 0;
+        self.expression_group_count = 0;
+        self.expression_prefix_count = 0;
+        self.scan = look;
+        transition true { true -> retain_call_expression() }
     }
 
     machine finish_call_statement_arguments() {
@@ -11305,7 +11370,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_count = self.expression_count + 1;
         self.expression_consumer = self.call_result_consumer;
         self.cursor = self.scan.next_cursor;
-        // A promoted statement call already owns the following token.
+        // A promoted statement or transition call owns the following token.
         // Feed it to the primary parser without scanning past its postfix.
         transition self.call_context {
             OmegaCallParseContext::PromotedExpression -> primary_expression_end_token()
