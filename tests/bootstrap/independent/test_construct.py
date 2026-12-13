@@ -7,10 +7,20 @@ import struct
 import unittest
 
 import construct
-from replay_hosted_build import selected_product_packet
+from replay_hosted_build import missing_import, selected_product_packet
 
 
 class ConstructionInputTests(unittest.TestCase):
+    def test_withheld_import_matches_exact_target_with_optional_binding(self):
+        relative = 'nested/unit.omg'
+        for target in (relative, relative + ' as unit_2'):
+            message = f'no admitted logical file `{target}`'
+            self.assertTrue(missing_import(message + ' SourceImportInvalid', relative))
+            self.assertFalse(missing_import(message + ' SourceSyntaxInvalid', relative))
+        for target in ('nested/unitXomg', relative + '.other', relative + ' as a b', 'other.omg'):
+            message = f'no admitted logical file `{target}` SourceImportInvalid'
+            self.assertFalse(missing_import(message, relative))
+
     def test_guest_refusal_locations_include_builds_and_shared_product_boundaries(self):
         wire, manifest = construct.compiler_input(with_build_sources=True)
 
