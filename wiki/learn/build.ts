@@ -1,7 +1,7 @@
 // build.ts. Renders the mini-book as a single index.html and stages the
 // self-contained static bundle into dist/ (only the referenced HTML, CSS, JS,
 // woff2 fonts, and WebP/PNG plates — no source masters or scratch).
-import { chapters } from "./src/chapters";
+import { chapters, type VectorStep } from "./src/chapters";
 import { mkdirSync, rmSync } from "fs";
 import { dirname, join } from "path";
 
@@ -143,6 +143,19 @@ function tableCard(head: string[], rows: string[][]) {
   return `<div class="figure table-card"><table><thead>${h}</thead><tbody>${b}</tbody></table></div>`;
 }
 
+function vectorCard(steps: VectorStep[]) {
+  const slots = Math.max(...steps.map((step) => step.capacity));
+  const rows = steps.map(({ action, block, values, capacity }) => {
+    const cells = Array.from({ length: capacity }, (_, i) =>
+      i < values.length ? `<span>${values[i]}</span>` : '<span class="spare"></span>'
+    );
+    return `<li><strong>${esc(action)}</strong>
+      <div class="vector-counts">Block ${esc(block)} · Length ${values.length} · Capacity ${capacity}</div>
+      <div class="vector-slots">${cells.join("")}</div></li>`;
+  });
+  return `<ol class="figure vector-card" style="--slots:${slots}">${rows.join("")}</ol>`;
+}
+
 function proseCard(text: string) {
   return `<div class="figure prose-card">${pro(text)}</div>`;
 }
@@ -167,7 +180,9 @@ function staff(s: (typeof chapters)[0]["staves"][0]) {
         })
       : s.figure.kind === "table"
         ? tableCard(s.figure.head, s.figure.rows)
-        : proseCard(s.figure.text);
+        : s.figure.kind === "vector"
+          ? vectorCard(s.figure.steps)
+          : proseCard(s.figure.text);
   const notes = s.notes
     .map((n, i) => {
       const key = noteKeys[i];
@@ -225,7 +240,7 @@ ${rail()}
   ${(await Promise.all(chapters
     .map(
       async (c) => `<article class="chapter" id="${c.id}">
-    <img class="vignette" src="assets/plates/vignette-${c.id}.webp" ${await dims(`assets/plates/vignette-${c.id}.webp`)} loading="lazy" decoding="async" alt="" aria-hidden="true">
+    <img class="vignette" src="assets/plates/vignette-${c.vignette ?? c.id}.webp" ${await dims(`assets/plates/vignette-${c.vignette ?? c.id}.webp`)} loading="lazy" decoding="async" alt="" aria-hidden="true">
     <header class="ch-head">
       <p class="breadcrumb">CHAPTER ${c.num}</p>
       <h2 class="ch-title">${esc(c.title)}</h2>
@@ -253,6 +268,9 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
         ["[linear]", "A type whose values must be transferred or consumed exactly once along every normal path."],
         ["borrow", "Temporary access to someone else’s storage. `@` allows shared reading, `@mutable` exclusive reading and writing, and `@write` exclusive writing without reading the existing contents."],
         ["slice", "A view of a range of elements with a length. `@bytes[..]` borrows the entire sequence for reading."],
+        ["stack", "Storage for active calls and their local work. Returning from a call frees its stack space for reuse."],
+        ["allocator", "A value that manages a region of memory and hands out blocks from it."],
+        ["vector", "A sequence stored in a contiguous block. Its length is the number of elements in use. Its capacity is the total number that fit."],
         ["contract", "The conditions and guarantees that callers and implementations agree to."],
         ["requires", "On a machine, the precondition each caller must establish. On data, a condition every valid value must meet."],
         ["ensures", "A guarantee the machine must establish on normal return. `result` names the returned value."],

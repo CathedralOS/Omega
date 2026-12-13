@@ -64,6 +64,7 @@ code {
 /* ---- rail ---- */
 
 .rail {
+  overflow-y: auto;
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--rail-w);
@@ -387,6 +388,39 @@ body { position: relative; }
   padding: 1.4rem 1.55rem;
   font-size: 1.03rem;
   line-height: 1.7;
+}
+
+/* Keep each slot the same width so the two block sizes are comparable. */
+.vector-card {
+  margin: 0;
+  padding: 1.35rem;
+  background: var(--card);
+  list-style: none;
+}
+.vector-card li + li { margin-top: 1.35rem; }
+.vector-card strong { font-weight: 600; }
+.vector-counts {
+  margin: 0.2rem 0 0.4rem;
+  font: 0.88rem/1.45 "Hanken Grotesk", system-ui, sans-serif;
+  color: var(--ink-soft);
+}
+.vector-slots {
+  display: grid;
+  grid-template-columns: repeat(var(--slots), minmax(0, 1fr));
+  gap: 0.2rem;
+  max-width: 25rem;
+}
+.vector-slots span {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  line-height: 2;
+  border: 1px solid var(--sage);
+  border-radius: 0.25rem;
+  background: var(--sage-wash);
+}
+.vector-slots .spare {
+  background: var(--paper);
+  border: 1px dashed var(--ink-soft);
 }
 
 /* notes — the guide's margin column */
