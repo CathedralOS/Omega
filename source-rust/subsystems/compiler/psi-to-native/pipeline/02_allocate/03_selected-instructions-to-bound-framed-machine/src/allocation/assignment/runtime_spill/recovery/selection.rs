@@ -1003,6 +1003,7 @@ impl FunctionRoster {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "allocation-research", derive(Debug))]
 struct SpillCandidateRank {
     extra_occurrences: u32,
     indirect: bool,
@@ -1101,6 +1102,10 @@ pub(super) fn select_roster_candidate(
     let price_reloads = std::env::var_os("OMEGA_RESEARCH_IGNORE_RELOADS").is_none();
     #[cfg(not(feature = "allocation-research"))]
     let price_reloads = true;
+    #[cfg(feature = "allocation-research")]
+    let priorities = super::trace::priorities();
+    #[cfg(feature = "allocation-research")]
+    let mut preferred = None;
     let mut ordinary = None;
     let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
@@ -1123,6 +1128,16 @@ pub(super) fn select_roster_candidate(
                 direct_relief,
                 register: reg,
             };
+            #[cfg(feature = "allocation-research")]
+            {
+                super::trace::event(format_args!(
+                    "candidate {key:?} split_excluded={} remat_kind={:?} remat_excluded={}",
+                    roster.is_split_inadmissible(reg),
+                    roster.remat_kind_by_reg.get(reg.0 as usize),
+                    roster.is_remat_inadmissible(reg)
+                ));
+                super::trace::consider(&priorities, &mut preferred, reg);
+            }
             let neutral = SpillCandidateRank {
                 next_use: None,
                 ..key
@@ -1137,10 +1152,20 @@ pub(super) fn select_roster_candidate(
     });
     // A nonresident victim relieves a different portion of the failed range.
     // Only compare distances when the ordinary victim competes at this site.
-    if let Some((rank, None)) = ordinary {
-        return Some((roster.function, rank.register));
-    }
-    best.map(|(_, reg)| (roster.function, reg))
+    let selected = match ordinary {
+        Some((rank, None)) => Some(rank.register),
+        _ => best.map(|(_, register)| register),
+    }?;
+    #[cfg(feature = "allocation-research")]
+    let selected = {
+        let chosen = preferred.map_or(selected, |index| priorities[index]);
+        super::trace::event(format_args!(
+            "choice default={} chosen={}",
+            selected.0, chosen.0
+        ));
+        chosen
+    };
+    Some((roster.function, selected))
 }
 
 /// Selects up to `limit` cold (`loop_uses == 0`), active, non-zero-relief
@@ -1277,6 +1302,8 @@ pub(super) fn admissible_split_indexed(
         ) {
             Ok(split) => return Ok(Some(((function, register), split))),
             Err(error) if error.is_inadmissible() => {
+                #[cfg(feature = "allocation-research")]
+                super::trace::event(format_args!("split rejected={} {error:?}", register.0));
                 roster.mark_split_inadmissible(register);
             }
             Err(error) => return Err(RuntimeSpillAllocationError::Split(error)),

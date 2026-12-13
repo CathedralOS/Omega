@@ -112,6 +112,8 @@ pub(crate) fn reload(
         Some(SelectedInstructionId(fresh(next_instruction)?))
     };
     let load_instruction = SelectedInstructionId(fresh(next_instruction)?);
+    #[cfg(feature = "allocation-research")]
+    trace_transfer(admitted, slot, load_instruction, "reload");
     let convert_instruction = if conversion.is_some() {
         Some(SelectedInstructionId(fresh(next_instruction)?))
     } else {
@@ -302,6 +304,21 @@ impl Store {
     }
 }
 
+#[cfg(feature = "allocation-research")]
+fn trace_transfer(
+    admitted: &RuntimeSpillDerivation<'_>,
+    slot: LocalStorageSlotId,
+    instruction: SelectedInstructionId,
+    operation: &str,
+) {
+    if std::env::var_os("OMEGA_RECOVERY_TRACE").is_some() {
+        eprintln!(
+            "recovery derive {operation} id={} private={:?} assigned={slot:?}",
+            instruction.0, admitted.assignment.private
+        );
+    }
+}
+
 pub(crate) fn store(
     admitted: &RuntimeSpillDerivation<'_>,
     slot: LocalStorageSlotId,
@@ -312,6 +329,8 @@ pub(crate) fn store(
     if admitted.width.is_packed() {
         if admitted.direct_frame_store {
             let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
+            #[cfg(feature = "allocation-research")]
+            trace_transfer(admitted, slot, store_instruction, "store");
             let address_scratch = admitted
                 .store
                 .operands
@@ -351,6 +370,8 @@ pub(crate) fn store(
         }
         let address_instruction = SelectedInstructionId(fresh(next_instruction)?);
         let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
+        #[cfg(feature = "allocation-research")]
+        trace_transfer(admitted, slot, store_instruction, "store");
         let address_register = VirtualRegisterId(fresh(next_register)?);
         return Ok(Store {
             carrier_register: None,
@@ -404,6 +425,8 @@ pub(crate) fn store(
     }
     if admitted.direct_float_frame {
         let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
+        #[cfg(feature = "allocation-research")]
+        trace_transfer(admitted, slot, store_instruction, "store");
         let address_scratch = admitted
             .store
             .operands
@@ -448,6 +471,8 @@ pub(crate) fn store(
         None
     };
     let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
+    #[cfg(feature = "allocation-research")]
+    trace_transfer(admitted, slot, store_instruction, "store");
     let carrier_id = if conversion.is_some() {
         Some(VirtualRegisterId(fresh(next_register)?))
     } else {

@@ -173,6 +173,8 @@ pub(super) fn recover_over(
             rewrite.selected().selected_plan(),
         ) && resolved.base.selected_plan().functions
             != rewrite.selected().selected_plan().functions;
+        #[cfg(feature = "allocation-research")]
+        super::trace::event(format_args!("fixed changed={fixed_changed}"));
         let anchor_legality = resolved
             .legality
             .expect("recover_over requires legality-backed spill source");
@@ -547,6 +549,11 @@ fn recover_over_unsealed(
             FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
                 .for_target(environment.target().architecture)
         });
+        #[cfg(feature = "allocation-research")]
+        super::trace::event(format_args!(
+            "global function={pressured} virtuals={old_vreg_len} failure={failure:?} pending={}",
+            pending_pressure.len()
+        ));
         let split = admissible_split_indexed(
             domain.as_ref(),
             RewriteScope::InterferingDomains,
@@ -799,6 +806,12 @@ fn recover_over_unsealed(
                 }
             }
         };
+        #[cfg(feature = "allocation-research")]
+        super::trace::event(format_args!(
+            "global_step victim={} kind={:?}",
+            rewritten_candidate.1.0,
+            rewrite.transformation()
+        ));
         if let Some(domain) = &domain {
             domain.retain_unrelieved(rewritten_candidate.1, &mut pending_pressure);
         } else {
