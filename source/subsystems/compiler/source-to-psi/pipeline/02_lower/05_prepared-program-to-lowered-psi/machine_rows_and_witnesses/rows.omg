@@ -183,12 +183,10 @@ public machine complete_row(
                                 true -> {
                                     table.closed_by_sym[cur.symbol] = machine_id;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     STATUS_OK
                 }
@@ -211,8 +209,7 @@ public machine abandon_row(
             table.rows[last_idx] = empty_row();
             table.len = last_idx;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -364,5 +361,370 @@ public machine resolve_machine_reading(
                             }
                     }
             }
+    }
+}
+
+// 1:1 mirror of Stage 05 `read/shared.rs::WidthParameterTypes`:
+// inline-16 first-insert-wins table spilling into a power-of-two open-addressed
+// slot table for O(1) lookup and entry insertion.
+
+public const WIDTH_PARAM_INLINE_LIMIT: u64 = 16u64;
+public const WIDTH_PARAM_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data WidthParameterKey [copy] {
+    is_signed: bool;
+    arena_index: u32;
+    generation: u32;
+}
+
+public data WidthParameterRow [copy] {
+    width_key: WidthParameterKey;
+    type_reference_id: u64;
+}
+
+public data WidthParameterLookup [copy] {
+    found: bool;
+    type_reference_id: u64;
+}
+
+public data WidthParameterTable [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_width_parameter_table(
+) -> WidthParameterTable {
+    WidthParameterTable { entry_count: 0u64, using_open_slots: false }
+}
+
+machine width_parameter_keys_equal(
+    left_key: WidthParameterKey,
+    right_key: WidthParameterKey
+) -> bool {
+    left_key.is_signed == right_key.is_signed && left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine width_parameter_key_hash(
+    width_key: WidthParameterKey
+) -> u64 {
+    let sign_bit: u64 = match width_key.is_signed {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let arena_bits: u64 = width_key.arena_index as u64;
+    let generation_bits: u64 = width_key.generation as u64;
+    let step_one: u64 = arena_bits ^ ((generation_bits & 4294967295u64) << 17u64) ^ (sign_bit << 29u64) ^ (generation_bits >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_width_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = WIDTH_PARAM_EMPTY_SLOT;
+            clear_width_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_width_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == WIDTH_PARAM_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_width_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_width_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[WidthParameterRow],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = width_parameter_key_hash(entries[entry_index].width_key) % slot_count;
+            _ = place_width_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_width_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+machine find_width_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[WidthParameterRow],
+    width_key: WidthParameterKey
+) -> u64
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> WIDTH_PARAM_EMPTY_SLOT,
+        false ->
+            match width_parameter_keys_equal(entries[entry_index].width_key, width_key) {
+                true -> entry_index,
+                false -> find_width_inline_step(entry_index + 1u64, entry_limit, entries, width_key)
+            }
+    }
+}
+
+machine find_width_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[WidthParameterRow],
+    slots: @[u64],
+    width_key: WidthParameterKey
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> WIDTH_PARAM_EMPTY_SLOT,
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == WIDTH_PARAM_EMPTY_SLOT {
+                true -> WIDTH_PARAM_EMPTY_SLOT,
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true ->
+                            match width_parameter_keys_equal(entries[stored_entry_index].width_key, width_key) {
+                                true -> stored_entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_width_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, width_key)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_width_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, width_key)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data WidthInsertOutcome [copy] {
+    type_reference_id: u64;
+    next_count: u64;
+}
+
+machine get_or_insert_width_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @mutable [WidthParameterRow],
+    slots: @mutable [u64],
+    width_key: WidthParameterKey,
+    type_reference_id: u64
+) -> WidthInsertOutcome
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> WidthInsertOutcome {
+                type_reference_id: type_reference_id,
+                next_count: entry_limit
+            },
+        false -> {
+            let stored_entry_index: u64 = slots[slot_index];
+            match stored_entry_index == WIDTH_PARAM_EMPTY_SLOT {
+                true ->
+                    match entry_limit < entries.length {
+                        true -> {
+                            entries[entry_limit] = WidthParameterRow { width_key: width_key, type_reference_id: type_reference_id };
+                            slots[slot_index] = entry_limit;
+                            WidthInsertOutcome {
+                                type_reference_id: type_reference_id,
+                                next_count: entry_limit + 1u64
+                            }
+                        },
+                        false -> WidthInsertOutcome {
+                                type_reference_id: type_reference_id,
+                                next_count: entry_limit
+                            }
+                    },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        true ->
+                            match width_parameter_keys_equal(entries[stored_entry_index].width_key, width_key) {
+                                true -> WidthInsertOutcome {
+                                        type_reference_id: entries[stored_entry_index].type_reference_id,
+                                        next_count: entry_limit
+                                    },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    get_or_insert_width_open_step(
+                                        probe_step + 1u64,
+                                        next_slot,
+                                        slot_count,
+                                        entry_limit,
+                                        entries,
+                                        slots,
+                                        width_key,
+                                        type_reference_id
+                                    )
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            get_or_insert_width_open_step(probe_step + 1u64, next_slot, slot_count, entry_limit, entries, slots, width_key, type_reference_id)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine width_parameter_get_or_insert(
+    table: @mutable WidthParameterTable,
+    entries: @mutable [WidthParameterRow],
+    slots: @mutable [u64],
+    width_key: WidthParameterKey,
+    type_reference_id: u64
+) -> u64
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    match table.using_open_slots {
+        false -> {
+            let existing_index: u64 = find_width_inline_step(0u64, entry_limit, @entries[..], width_key);
+            match existing_index < entry_limit && existing_index < entries.length {
+                true -> entries[existing_index].type_reference_id,
+                false ->
+                    match entry_limit < entries.length {
+                        false -> type_reference_id,
+                        true -> {
+                            entries[entry_limit] = WidthParameterRow { width_key: width_key, type_reference_id: type_reference_id };
+                            let next_count: u64 = entry_limit + 1u64;
+                            table.entry_count = next_count;
+                            match next_count > WIDTH_PARAM_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_width_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_width_slots_step(0u64, next_count, slot_count, @entries[..], slots);
+                                    table.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            type_reference_id
+                        }
+                    }
+            }
+        },
+        true -> {
+            let start_slot: u64 = width_parameter_key_hash(width_key) % slot_count;
+            let outcome: WidthInsertOutcome = get_or_insert_width_open_step(
+                0u64,
+                start_slot,
+                slot_count,
+                entry_limit,
+                entries,
+                slots,
+                width_key,
+                type_reference_id
+            );
+            table.entry_count = outcome.next_count;
+            outcome.type_reference_id
+        }
+    }
+}
+
+public machine width_parameter_lookup(
+    table: WidthParameterTable,
+    entries: @[WidthParameterRow],
+    slots: @[u64],
+    width_key: WidthParameterKey
+) -> WidthParameterLookup
+    requires slots.length > 0u64
+{
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    let slot_count: u64 = slots.length;
+    let found_index: u64 = match table.using_open_slots {
+        false -> find_width_inline_step(0u64, entry_limit, entries, width_key),
+        true -> {
+            let start_slot: u64 = width_parameter_key_hash(width_key) % slot_count;
+            find_width_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, width_key)
+        }
+    };
+    match found_index < entry_limit && found_index < entries.length {
+        true -> WidthParameterLookup {
+                found: true,
+                type_reference_id: entries[found_index].type_reference_id
+            },
+        false -> WidthParameterLookup { found: false, type_reference_id: 0u64 }
     }
 }

@@ -23,22 +23,20 @@ pub(crate) fn shared_reading_with_cpu_policies(
         cpu_feature_policies: cpu_feature_policies.to_vec(),
         incomplete_scopes: {
             use crate::source_state::machine::MachineBodyStatus;
-            let mut entries = Vec::new();
+            let mut scopes = IncompleteScopes::default();
             for machine in typed.machines().iter() {
                 if machine.body_status != MachineBodyStatus::Deferred {
                     continue;
                 }
                 let mut scope = typed.symbols.get(machine.symbol).parent;
                 while let Some(enclosing) = typed.machine_by_symbol(scope) {
-                    let key = (scope.arena_index(), scope.generation());
-                    match entries.binary_search(&key) {
-                        Ok(_) => break,
-                        Err(index) => entries.insert(index, key),
+                    if !scopes.insert_key((scope.arena_index(), scope.generation())) {
+                        break;
                     }
                     scope = typed.symbols.get(enclosing.symbol).parent;
                 }
             }
-            IncompleteScopes(entries)
+            scopes
         },
         layout_plans: {
             let mut plans: Vec<_> = typed
@@ -60,13 +58,86 @@ pub(crate) fn shared_reading_with_cpu_policies(
     })
 }
 
-pub(crate) struct IncompleteScopes(Vec<(u32, u32)>);
+const SHARED_INLINE_LIMIT: usize = 16;
+
+fn hash_symbol_pair_key(key: (u32, u32)) -> usize {
+    let arena_bits = u64::from(key.0);
+    let generation_bits = u64::from(key.1);
+    let mut mixed = arena_bits ^ (generation_bits << 17) ^ (generation_bits >> 11);
+    mixed ^= mixed >> 30;
+    mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+    mixed ^= mixed >> 31;
+    mixed as usize
+}
+
+#[derive(Default)]
+pub(crate) struct IncompleteScopes {
+    entries: Vec<(u32, u32)>,
+    slots: Vec<Option<usize>>,
+}
 
 impl IncompleteScopes {
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let mut slot_index = hash_symbol_pair_key(entry_key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn insert_key(&mut self, key: (u32, u32)) -> bool {
+        if self.slots.is_empty() {
+            if self.entries.contains(&key) {
+                return false;
+            }
+            self.entries.push(key);
+            if self.entries.len() > SHARED_INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return true;
+        }
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = hash_symbol_pair_key(key) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index] == key {
+                        return false;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(key);
+                    self.slots[slot_index] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
     pub(crate) fn contains_key(&self, symbol: &SymbolHandle) -> bool {
-        self.0
-            .binary_search(&(symbol.arena_index(), symbol.generation()))
-            .is_ok()
+        let key = (symbol.arena_index(), symbol.generation());
+        if self.slots.is_empty() {
+            return self.entries.contains(&key);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = hash_symbol_pair_key(key) & slot_mask;
+        while let Some(entry_index) = self.slots[slot_index] {
+            if self.entries[entry_index] == key {
+                return true;
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+        false
     }
 }
 
@@ -78,12 +149,13 @@ pub(crate) struct WidthParameterTypes {
         WidthParameterKey,
         crate::source_state::types::TypeReferenceHandle,
     )>,
+    slots: Vec<Option<usize>>,
 }
 
 pub(crate) struct WidthParameterEntry<'a> {
     table: &'a mut WidthParameterTypes,
     key: WidthParameterKey,
-    position: Result<usize, usize>,
+    existing_index: Option<usize>,
 }
 
 impl<'a> WidthParameterEntry<'a> {
@@ -91,13 +163,11 @@ impl<'a> WidthParameterEntry<'a> {
         self,
         reference: crate::source_state::types::TypeReferenceHandle,
     ) -> &'a mut crate::source_state::types::TypeReferenceHandle {
-        match self.position {
-            Ok(index) => &mut self.table.entries[index].1,
-            Err(index) => {
-                self.table.entries.insert(index, (self.key, reference));
-                &mut self.table.entries[index].1
-            }
+        if let Some(entry_index) = self.existing_index {
+            return &mut self.table.entries[entry_index].1;
         }
+        let entry_index = self.table.insert_absent(self.key, reference);
+        &mut self.table.entries[entry_index].1
     }
 }
 
@@ -106,18 +176,85 @@ impl WidthParameterTypes {
         (sign, (symbol.arena_index(), symbol.generation()))
     }
 
+    fn key_hash(key: WidthParameterKey) -> usize {
+        let sign_bit = u64::from(matches!(key.0, semantic_vocabulary::IntegerSign::Signed));
+        let arena_bits = u64::from((key.1).0);
+        let generation_bits = u64::from((key.1).1);
+        let mut mixed =
+            arena_bits ^ (generation_bits << 17) ^ (sign_bit << 29) ^ (generation_bits >> 11);
+        mixed ^= mixed >> 30;
+        mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+        mixed ^= mixed >> 31;
+        mixed as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = Self::key_hash(entry_key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn find_entry_index(&self, key: WidthParameterKey) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == key);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            let entry_index = self.slots[slot_index]?;
+            if self.entries[entry_index].0 == key {
+                return Some(entry_index);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+    }
+
+    fn insert_absent(
+        &mut self,
+        key: WidthParameterKey,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> usize {
+        let entry_index = self.entries.len();
+        self.entries.push((key, reference));
+        if self.slots.is_empty() {
+            if self.entries.len() > SHARED_INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return entry_index;
+        }
+        if self.entries.len() * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+            return entry_index;
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+        self.slots[slot_index] = Some(entry_index);
+        entry_index
+    }
+
     pub(crate) fn entry(
         &mut self,
         (sign, symbol): (semantic_vocabulary::IntegerSign, SymbolHandle),
     ) -> WidthParameterEntry<'_> {
         let key = Self::key(sign, symbol);
-        let position = self
-            .entries
-            .binary_search_by_key(&key, |(existing, _)| *existing);
+        let existing_index = self.find_entry_index(key);
         WidthParameterEntry {
             table: self,
             key,
-            position,
+            existing_index,
         }
     }
 
@@ -125,11 +262,94 @@ impl WidthParameterTypes {
         &self,
         (sign, symbol): &(semantic_vocabulary::IntegerSign, SymbolHandle),
     ) -> Option<&crate::source_state::types::TypeReferenceHandle> {
-        let key = Self::key(*sign, *symbol);
-        self.entries
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-            .ok()
-            .map(|index| &self.entries[index].1)
+        self.find_entry_index(Self::key(*sign, *symbol))
+            .map(|entry_index| &self.entries[entry_index].1)
+    }
+}
+
+#[derive(Default)]
+struct ServiceDeclarationCommitments {
+    entries: Vec<((u32, u32), Result<[u8; 32], diagnostics::Diagnostic>)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl ServiceDeclarationCommitments {
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = hash_symbol_pair_key(entry_key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn find_entry_index(&self, key: (u32, u32)) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == key);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = hash_symbol_pair_key(key) & slot_mask;
+        loop {
+            let entry_index = self.slots[slot_index]?;
+            if self.entries[entry_index].0 == key {
+                return Some(entry_index);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+    }
+
+    fn get_cloned(&self, key: (u32, u32)) -> Option<Result<[u8; 32], diagnostics::Diagnostic>> {
+        self.find_entry_index(key)
+            .map(|entry_index| self.entries[entry_index].1.clone())
+    }
+
+    fn get_or_insert_cloned(
+        &mut self,
+        key: (u32, u32),
+        computed: Result<[u8; 32], diagnostics::Diagnostic>,
+    ) -> Result<[u8; 32], diagnostics::Diagnostic> {
+        if self.slots.is_empty() {
+            if let Some(entry_index) = self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == key)
+            {
+                return self.entries[entry_index].1.clone();
+            }
+            self.entries.push((key, computed.clone()));
+            if self.entries.len() > SHARED_INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return computed;
+        }
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = hash_symbol_pair_key(key) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index].0 == key {
+                        return self.entries[entry_index].1.clone();
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((key, computed.clone()));
+                    self.slots[slot_index] = Some(entry_index);
+                    return computed;
+                }
+            }
+        }
     }
 }
 
@@ -154,8 +374,7 @@ pub(crate) struct SharedProgram {
     calling_catalogs: [std::sync::OnceLock<CallingCatalog>; 2],
     /// Commitment digests for boundary service traits, computed once per
     /// owning trait symbol and reused across boundary methods and witnesses.
-    service_declaration_commitments:
-        std::sync::Mutex<Vec<((u32, u32), Result<[u8; 32], diagnostics::Diagnostic>)>>,
+    service_declaration_commitments: std::sync::Mutex<ServiceDeclarationCommitments>,
     /// Authenticated `core::indexing` collection primitive declarations,
     /// indexed once per dependency scope (`Product`, `Build`) instead of
     /// scanning every machine on each array/byte indexing operation.
@@ -279,8 +498,8 @@ impl SharedProgram {
                 .service_declaration_commitments
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Ok(index) = guard.binary_search_by_key(&owner_key, |(existing, _)| *existing) {
-                return guard[index].1.clone();
+            if let Some(existing) = guard.get_cloned(owner_key) {
+                return existing;
             }
         }
         let computed = (|| {
@@ -316,13 +535,7 @@ impl SharedProgram {
             .service_declaration_commitments
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match guard.binary_search_by_key(&owner_key, |(existing, _)| *existing) {
-            Ok(index) => guard[index].1.clone(),
-            Err(index) => {
-                guard.insert(index, (owner_key, computed.clone()));
-                computed
-            }
-        }
+        guard.get_or_insert_cloned(owner_key, computed)
     }
 
     pub(crate) fn sealed_collection_declaration(
@@ -502,5 +715,86 @@ mod cpu_feature_tests {
             common_cpu_feature_value(&[guaranteed, arm_target], x86_sse2),
             None
         );
+    }
+
+    #[test]
+    fn shared_tables_handle_inline_and_open_spill() {
+        use super::{IncompleteScopes, ServiceDeclarationCommitments, WidthParameterTypes};
+        use crate::source_state::types::TypeReferenceHandle;
+        use semantic_vocabulary::IntegerSign;
+        use symbols::SymbolHandle;
+
+        let mut scopes = IncompleteScopes::default();
+        for arena_index in (1u32..=64u32).rev() {
+            assert!(scopes.insert_key((arena_index, 1)));
+        }
+        assert!(!scopes.slots.is_empty());
+        assert!(!scopes.insert_key((32, 1)));
+        assert!(scopes.contains_key(&SymbolHandle::from_parts(32, 1)));
+        assert!(!scopes.contains_key(&SymbolHandle::from_parts(32, 2)));
+
+        let mut widths = WidthParameterTypes::default();
+        let sym_five = SymbolHandle::from_parts(5, 1);
+        let ref_signed = TypeReferenceHandle::from_parts(50, 1);
+        let ref_unsigned = TypeReferenceHandle::from_parts(51, 1);
+        assert_eq!(
+            *widths
+                .entry((IntegerSign::Signed, sym_five))
+                .or_insert(ref_signed),
+            ref_signed
+        );
+        // Existing entry is preserved without overwriting.
+        assert_eq!(
+            *widths
+                .entry((IntegerSign::Signed, sym_five))
+                .or_insert(ref_unsigned),
+            ref_signed
+        );
+        assert_eq!(
+            *widths
+                .entry((IntegerSign::Unsigned, sym_five))
+                .or_insert(ref_unsigned),
+            ref_unsigned
+        );
+        assert!(widths.slots.is_empty());
+        for arena_index in (10u32..=80u32).rev() {
+            let sym = SymbolHandle::from_parts(arena_index, 1);
+            let handle = TypeReferenceHandle::from_parts(arena_index + 100, 1);
+            widths.entry((IntegerSign::Signed, sym)).or_insert(handle);
+        }
+        assert!(!widths.slots.is_empty());
+        assert_eq!(
+            widths.get(&(IntegerSign::Signed, sym_five)),
+            Some(&ref_signed)
+        );
+        assert_eq!(
+            widths.get(&(IntegerSign::Unsigned, sym_five)),
+            Some(&ref_unsigned)
+        );
+        assert_eq!(
+            widths.get(&(IntegerSign::Signed, SymbolHandle::from_parts(42, 1))),
+            Some(&TypeReferenceHandle::from_parts(142, 1))
+        );
+        assert_eq!(
+            widths.get(&(IntegerSign::Signed, SymbolHandle::from_parts(999, 1))),
+            None
+        );
+
+        let mut commitments = ServiceDeclarationCommitments::default();
+        for arena_index in (1u32..=64u32).rev() {
+            let digest = [arena_index as u8; 32];
+            assert_eq!(
+                commitments.get_or_insert_cloned((arena_index, 1), Ok(digest)),
+                Ok(digest)
+            );
+        }
+        assert!(!commitments.slots.is_empty());
+        // First-inserted value wins on duplicate insert.
+        assert_eq!(
+            commitments.get_or_insert_cloned((20, 1), Ok([255u8; 32])),
+            Ok([20u8; 32])
+        );
+        assert_eq!(commitments.get_cloned((20, 1)), Some(Ok([20u8; 32])));
+        assert_eq!(commitments.get_cloned((999, 1)), None);
     }
 }
