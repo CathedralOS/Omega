@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -199,4 +198,70 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
     ];
     let res_oob: |cv|::ContractLookup = |cv|::callable_storage_contract(@types[..], 1u64, @segs_oob[..]);
     assert_true(!res_oob.found);
+
+    // FormalInputTable: inline-8 -> open-addressed slot promotion and O(1) lookup.
+    mutable table: |cv|::FormalInputTable;
+    insert_formals(@mutable table, 1u64, 12u64);
+    assert_true(table.using_open_slots && table.len == 12u64);
+    let found_first: |cv|::LookupResult = |cv|::formal_input_lookup(
+        @table,
+        |cv|::FormalInputKey {
+            machine_id: 1u64,
+            contract_id: 11u64,
+            param_kind: 0u8,
+            param_pos: 1u64
+        }
+    );
+    let found_last: |cv|::LookupResult = |cv|::formal_input_lookup(
+        @table,
+        |cv|::FormalInputKey {
+            machine_id: 12u64,
+            contract_id: 22u64,
+            param_kind: 1u8,
+            param_pos: 0u64
+        }
+    );
+    let absent: |cv|::LookupResult = |cv|::formal_input_lookup(
+        @table,
+        |cv|::FormalInputKey {
+            machine_id: 99u64,
+            contract_id: 109u64,
+            param_kind: 0u8,
+            param_pos: 0u64
+        }
+    );
+    assert_true(found_first.found && found_first.index == 0u64);
+    assert_true(found_last.found && found_last.index == 11u64);
+    assert_true(!absent.found);
+
+    machine insert_formals(
+        table: @mutable |cv|::FormalInputTable,
+        step: u64,
+        limit: u64
+    )
+        requires step >= 1u64 && step <= limit + 1u64 && limit <= 16u64
+        terminates by limit + 1u64 - step
+        crashes? Trap
+    {
+        transition step <= limit {
+            false -> {},
+            true -> {
+                let kind: u8 = match (step & 1u64) == 0u64 {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                let key: |cv|::FormalInputKey = |cv|::FormalInputKey {
+                    machine_id: step,
+                    contract_id: step + 10u64,
+                    param_kind: kind,
+                    param_pos: step & 3u64
+                };
+                let first: |cv|::LookupResult = |cv|::formal_input_insert(table, key);
+                let second: |cv|::LookupResult = |cv|::formal_input_insert(table, key);
+                assert_true(first.found && second.found && first.index == second.index);
+                assert_true(first.index == step - 1u64);
+                insert_formals(table, step + 1u64, limit)
+            }
+        }
+    }
 }

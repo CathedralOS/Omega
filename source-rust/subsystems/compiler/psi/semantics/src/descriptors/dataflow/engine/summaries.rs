@@ -1182,21 +1182,9 @@ impl<'a> DescriptorDataflow<'a> {
                 contents.sort();
                 contents.dedup();
             }
-            let mut written_index: Option<Vec<usize>> =
-                (!contents.is_empty() && written.len() > 16).then(|| {
-                    let mut indices: Vec<usize> = (0..written.len()).collect();
-                    if !indices.is_sorted_by(|&left, &right| {
-                        (written[left].0, &written[left].1) <= (written[right].0, &written[right].1)
-                    }) {
-                        indices.sort_unstable_by(|&left, &right| {
-                            written[left]
-                                .0
-                                .cmp(&written[right].0)
-                                .then_with(|| written[left].1.cmp(&written[right].1))
-                        });
-                    }
-                    indices
-                });
+            let mut written_slots: Option<WrittenEffectSlots> = (!contents.is_empty()
+                && written.len() > 16)
+                .then(|| WrittenEffectSlots::from_entries(&written));
             for query in contents {
                 let (parameter, _, root_type) = self.parameter(machine, query.root)?;
                 query.validate_indexed(&self.type_index, root_type)?;
@@ -1212,19 +1200,14 @@ impl<'a> DescriptorDataflow<'a> {
                 // is one destination, so it is one effect holding both
                 // readings: a caller refuses two effects of one call that
                 // write the same storage, since nothing orders them.
-                if let Some(index) = &mut written_index {
-                    match index.binary_search_by(|&idx| {
-                        written[idx]
-                            .0
-                            .cmp(&parameter)
-                            .then_with(|| written[idx].1.as_slice().cmp(query.steps.as_slice()))
-                    }) {
-                        Ok(pos) => written[index[pos]].2.extend(origins),
-                        Err(pos) => {
-                            let idx = written.len();
-                            written.push((parameter, query.steps, origins));
-                            index.insert(pos, idx);
-                        }
+                if let Some(slots) = &mut written_slots {
+                    if let Some(existing_index) = slots.lookup(&written, parameter, &query.steps) {
+                        written[existing_index].2.extend(origins);
+                    } else {
+                        let entry_index = written.len();
+                        let hash = hash_written_effect_key(parameter, &query.steps);
+                        written.push((parameter, query.steps, origins));
+                        slots.insert(entry_index, hash);
                     }
                 } else {
                     match written.iter_mut().find(|(position, steps, _)| {
@@ -1428,6 +1411,132 @@ fn selected_target_retains_native_backing_only_at_exact_invocation_paths() {
     assert!(slots[4] == body_slots[0]);
     assert!(selected.invalidates_contents && selected.effects.observed().is_none());
     assert!(direct_target_summary(&public).unwrap().result.slots() == Some(&declared));
+}
+
+fn hash_written_effect_key(parameter: usize, steps: &[DescriptorContentsStep]) -> u64 {
+    use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
+    let mut hasher = arena::BuildIndexHasher.build_hasher();
+    parameter.hash(&mut hasher);
+    steps.len().hash(&mut hasher);
+    for step in steps {
+        match step {
+            DescriptorContentsStep::Address(segment) => {
+                0u8.hash(&mut hasher);
+                segment.hash(&mut hasher);
+            }
+            DescriptorContentsStep::Element { element, selector } => {
+                1u8.hash(&mut hasher);
+                element.hash(&mut hasher);
+                selector.is_some().hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+struct WrittenEffectSlots {
+    hashes: Vec<u64>,
+    slots: Box<[Option<usize>]>,
+}
+
+impl WrittenEffectSlots {
+    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn from_entries<V>(entries: &[(usize, Vec<DescriptorContentsStep>, V)]) -> Self {
+        let capacity = entries.len().saturating_mul(2).max(32).next_power_of_two();
+        let mut hashes = Vec::with_capacity(entries.len());
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, (parameter, steps, _)) in entries.iter().enumerate() {
+            let hash = hash_written_effect_key(*parameter, steps);
+            hashes.push(hash);
+            Self::place_slot(&mut slots, hash, entry_index);
+        }
+        Self { hashes, slots }
+    }
+
+    fn grow(&mut self) {
+        let new_capacity = self.slots.len().saturating_mul(2);
+        let mut slots = vec![None; new_capacity].into_boxed_slice();
+        for (entry_index, &hash) in self.hashes.iter().enumerate() {
+            Self::place_slot(&mut slots, hash, entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn lookup<V>(
+        &self,
+        entries: &[(usize, Vec<DescriptorContentsStep>, V)],
+        parameter: usize,
+        steps: &[DescriptorContentsStep],
+    ) -> Option<usize> {
+        let hash = hash_written_effect_key(parameter, steps);
+        let mask = self.slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let entry_index = self.slots[slot_position]?;
+            if self.hashes[entry_index] == hash
+                && entries[entry_index].0 == parameter
+                && entries[entry_index].1.as_slice() == steps
+            {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, entry_index: usize, hash: u64) {
+        self.hashes.push(hash);
+        if self.hashes.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            self.grow();
+        } else {
+            Self::place_slot(&mut self.slots, hash, entry_index);
+        }
+    }
+}
+
+#[test]
+fn written_effect_slots_handles_growth_and_merges() {
+    let mut entries: Vec<(usize, Vec<DescriptorContentsStep>, usize)> = (0..20usize)
+        .map(|ordinal| {
+            (
+                ordinal % 3,
+                vec![DescriptorContentsStep::Address(
+                    DescriptorPathSegment::FixedIndex(ordinal as u64),
+                )],
+                ordinal,
+            )
+        })
+        .collect();
+    let mut slots = WrittenEffectSlots::from_entries(&entries);
+    for ordinal in 0..20usize {
+        let steps = [DescriptorContentsStep::Address(
+            DescriptorPathSegment::FixedIndex(ordinal as u64),
+        )];
+        assert_eq!(slots.lookup(&entries, ordinal % 3, &steps), Some(ordinal));
+    }
+    for ordinal in 20..50usize {
+        let steps = vec![DescriptorContentsStep::Address(
+            DescriptorPathSegment::FixedIndex(ordinal as u64),
+        )];
+        assert_eq!(slots.lookup(&entries, ordinal % 3, &steps), None);
+        let hash = hash_written_effect_key(ordinal % 3, &steps);
+        let idx = entries.len();
+        entries.push((ordinal % 3, steps, ordinal));
+        slots.insert(idx, hash);
+    }
+    for ordinal in 0..50usize {
+        let steps = [DescriptorContentsStep::Address(
+            DescriptorPathSegment::FixedIndex(ordinal as u64),
+        )];
+        assert_eq!(slots.lookup(&entries, ordinal % 3, &steps), Some(ordinal));
+    }
 }
 
 #[test]

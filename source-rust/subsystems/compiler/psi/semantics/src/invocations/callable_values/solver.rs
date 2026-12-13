@@ -131,15 +131,8 @@ struct Solver<'a, 'program> {
     queries: Vec<CallableQueryState>,
     query_ordinals: QueryOrdinalIndex,
     worklist: VecDeque<usize>,
-    reached_inputs: Option<&'a [(CallableFormalInput, CallableValuePossibilities)]>,
+    reached_inputs: Option<&'a FormalInputTable>,
     requested_inputs: Vec<CallableFormalInput>,
-}
-
-pub(super) fn input_position(
-    inputs: &[(CallableFormalInput, CallableValuePossibilities)],
-    input: &CallableFormalInput,
-) -> Result<usize, usize> {
-    inputs.binary_search_by(|(candidate, _)| candidate.cmp(input))
 }
 
 impl Solver<'_, '_> {
@@ -373,8 +366,8 @@ impl Solver<'_, '_> {
                 Source::Input(input) => match self.reached_inputs {
                     Some(inputs) => {
                         insert_ordered(&mut self.requested_inputs, input.clone());
-                        if let Ok(position) = input_position(inputs, input) {
-                            result.join(inputs[position].1.clone());
+                        if let Some((_, existing_value)) = inputs.lookup(input) {
+                            result.join(existing_value.clone());
                         }
                     }
                     None => {
@@ -436,7 +429,7 @@ pub fn resolve_callable_value<'p>(
 pub(super) fn resolve_reached_value(
     program: CallableValueView<'_>,
     query: CallableValueQuery,
-    inputs: &[(CallableFormalInput, CallableValuePossibilities)],
+    inputs: &FormalInputTable,
 ) -> CallableValueResult<(CallableValuePossibilities, Vec<CallableFormalInput>)> {
     let mut solver = Solver {
         program,

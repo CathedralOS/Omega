@@ -22,6 +22,7 @@ pub use packages::{PackageCallableSites, opened_stored_callable_definition};
 mod reachable;
 #[path = "terminal/terminal.rs"]
 mod terminal;
+use reachable::FormalInputTable;
 pub use reachable::{
     CallableInvocationRoot, CallableInvocationRoots, reachable_callable_invocations,
     reachable_callable_invocations_with_roots,
@@ -531,7 +532,7 @@ mod sources;
 mod validation;
 
 pub use solver::resolve_callable_value;
-use solver::{input_position, resolve_reached_value};
+use solver::resolve_reached_value;
 
 #[cfg(test)]
 mod tests;
