@@ -1,7 +1,8 @@
 // The first fields of Rust module_wire::Module, up to the first theorem table.
 // On success, next points at the first theorem table. Remaining semantic tables and
 // publication evidence require separate validation. The caller provides two scratch
-// slots per encoded identity, reused on each invocation.
+// slots per identity. On success slots[0..identity_count] index the original
+// text bytes in wire order, including the empty sentinel at index zero.
 use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
 use {wire}/codec_bytes.omg as bytes;
@@ -178,9 +179,9 @@ machine read_count(
         _ -> {
             let size: u64 = count * 2;
             transition {
-                size == 0 || size > slots.length -> PrefixResult::ResourceLimit,
+                size < count || size > slots.length -> PrefixResult::ResourceLimit,
                 charge(work, size) -> {
-                    clear_slots(@mutable slots[0..size], 0);
+                    clear_slots(@mutable slots[count..size], 0);
                     let start: u64 = pos.offset;
                     read_identities(encoded, pos, @mutable slots[0..size], work, entry, count, start, 0)
                 },
@@ -202,8 +203,7 @@ machine clear_slots(
             slots[slot_index] = IdentitySlot { start: 0, end: 0 };
             clear_slots(slots, slot_index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -217,7 +217,7 @@ machine read_identities(
     start: u64,
     identity_index: u64
 ) -> PrefixResult
-    requires slots.length > 0 && identity_index <= count
+    requires identity_index <= count && count > 0 && count <= slots.length
     terminates by count - identity_index
 {
     transition identity_index < count {
@@ -235,13 +235,18 @@ machine read_identities(
                     let end: u64 = pos.offset;
                     transition {
                         span.status != |err|::CODEC_OK || span.start > end || end > encoded.length -> PrefixResult::InvalidIdentities,
-                        identity_index == 0 -> read_identities(encoded, pos, slots, work, entry, count, start, identity_index + 1),
                         _ -> {
-                            mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-                            |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..end]);
-                            let slot_count: u64 = slots.length;
-                            let bucket: u64 = |fnv|::fnv1a_finish(hash) % slot_count;
-                            let status: InsertResult = insert(encoded, span.start, end, slots, bucket, slot_count, work);
+                            slots[identity_index] = IdentitySlot { start: span.start, end: end };
+                            let status: InsertResult = match identity_index == 0 {
+                                true -> InsertResult::Added,
+                                false -> {
+                                    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+                                    |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..end]);
+                                    let slot_count: u64 = slots.length;
+                                    let bucket: u64 = |fnv|::fnv1a_finish(hash) % slot_count;
+                                    insert(encoded, slots, count, identity_index, bucket, slot_count, work)
+                                }
+                            };
                             match status {
                                 InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, start, identity_index + 1),
                                 InsertResult::Duplicate -> PrefixResult::InvalidIdentities,
@@ -266,36 +271,68 @@ data InsertResult {
     case Duplicate;
     case Exhausted;
 }
+
+// Each scratch cell has two u64 words. Use both as bucket heads so the
+// load factor, probe order and load-account charges remain unchanged.
+// Zero is vacant because only nonempty identities enter the hash table.
 machine insert(
     encoded: @[u8],
-    start: u64,
-    end: u64,
     slots: @mutable [IdentitySlot],
-    slot: u64,
+    count: u64,
+    index: u64,
+    bucket: u64,
     remaining_probes: u64,
     work: @mutable |loading|::LoadAccount
 ) -> InsertResult
-    requires start <= end && end <= encoded.length && slot < slots.length && remaining_probes <= slots.length
+    requires index < slots.length && bucket < slots.length && count <= slots.length
     terminates by remaining_probes
 {
-    transition remaining_probes == 0u64 {
-        true -> InsertResult::Exhausted,
+    let pair: u64 = bucket / 2;
+    transition {
+        remaining_probes == 0 || pair >= slots.length -> InsertResult::Exhausted,
+        !charge(work, 1) -> InsertResult::Exhausted,
         _ -> {
-            let prior: IdentitySlot = slots[slot];
+            let cell: u64 = slots.length - (pair + 1);
+            let first: bool = bucket % 2 == 0;
+            let prior_index: u64 = match first {
+                true -> slots[cell].start,
+                false -> slots[cell].end
+            };
             transition {
-                !charge(work, 1) -> InsertResult::Exhausted,
-                prior.end == 0 -> {
-                    slots[slot] = IdentitySlot { start: start, end: end };
+                cell < count -> InsertResult::Exhausted,
+                prior_index == 0 -> {
+                    match first {
+                        true -> {
+                            slots[cell].start = index;
+                        },
+                        false -> {
+                            slots[cell].end = index;
+                        }
+                    };
                     InsertResult::Added
                 },
-                prior.start > prior.end || prior.end > encoded.length -> InsertResult::Exhausted,
+                prior_index >= index -> InsertResult::Exhausted,
                 _ -> {
-                    let same_len: bool = prior.end - prior.start == end - start;
+                    let prior: IdentitySlot = slots[prior_index];
+                    let current: IdentitySlot = slots[index];
                     transition {
-                        same_len && !charge(work, end - start) -> InsertResult::Exhausted,
-                        same_len && same_bytes(@encoded[start..end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
-                        slot + 1 < slots.length -> insert(encoded, start, end, slots, slot + 1, remaining_probes - 1u64, work),
-                        _ -> insert(encoded, start, end, slots, 0, remaining_probes - 1u64, work)
+                        prior.start > prior.end || prior.end > encoded.length || current.start > current.end || current.end > encoded.length ->
+                            InsertResult::Exhausted,
+                        _ -> {
+                            let len: u64 = current.end - current.start;
+                            let same_len: bool = prior.end - prior.start == len;
+                            transition {
+                                same_len && !charge(work, len) -> InsertResult::Exhausted,
+                                same_len && same_bytes(@encoded[current.start..current.end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
+                                _ -> {
+                                    let next: u64 = match bucket + 1 < slots.length {
+                                        true -> bucket + 1,
+                                        false -> 0
+                                    };
+                                    insert(encoded, slots, count, index, next, remaining_probes - 1, work)
+                                }
+                            }
+                        }
                     }
                 }
             }

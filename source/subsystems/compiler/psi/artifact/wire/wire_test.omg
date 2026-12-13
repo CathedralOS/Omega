@@ -22,8 +22,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -52,8 +51,7 @@ machine make_fp(
                 out[byte_index] = seed + (byte_index as u8);
                 fill(out, seed, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -446,6 +444,27 @@ public machine test_semantic_prefix()
         _ -> false
     };
     require_true(ok);
+    // Probe collisions must not change the order of the retained text.
+    require_true(slots[0].start == 30 && slots[0].end == 30);
+    require_true(slots[1].start == 34 && slots[1].end == 35);
+    require_true(slots[2].start == 39 && slots[2].end == 40);
+    // Six scratch slots are charged as before, plus two text bytes,
+    // three probes and one byte compared at the colliding bucket.
+    require_true(work.used == 12);
+    let retained: |bytes|::WriteResult = |prefix|::encode_semantic_prefix(
+        @mutable output[..],
+        |prefix|::CallableEntry::Boundary { id: 5 },
+        @encoded[..],
+        @slots[1..3]
+    );
+    require_true(retained.ok && retained.next_pos == output.length && same_prefix(@encoded[..], @output[..], 0));
+    mutable limited: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 11 };
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable limited) {
+            |prefix|::PrefixResult::ResourceLimit -> true,
+            _ -> false
+        }
+    );
     encoded[13] = 1;
     let machine_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
     require_true(
@@ -461,6 +480,7 @@ public machine test_semantic_prefix()
     encoded[13] = 2;
     let empty: [u8; 21] = "PSITERM\0C\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
     let no_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@empty[..], @mutable slots[..], @mutable work);
+    require_true(slots[0].start == 21 && slots[0].end == 21);
     require_true(
         match no_entry {
             |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
@@ -560,7 +580,7 @@ machine header_matches(
     requires_entry: bool
 ) -> bool {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
-    match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, 0) {
+    match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, |prefix|::IdentitySlot { start: 4, end: 5 }) {
         |scalar_scope|::CallableHeader::Checked { entry_requires } -> pos.offset == record.length && entry_requires == requires_entry,
         _ -> false
     }
@@ -711,7 +731,11 @@ public machine test_declaration_graph_obligation_owners()
     ) -> bool {
         mutable parameters: [u32; 1];
         mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 9 };
-        |scalar_scope|::decode_declaration_graph(input, 0, @mutable pos, 2, @mutable parameters[..], output) && pos.offset == input.length
+        let names: [|prefix|::IdentitySlot; 2] = [
+            |prefix|::IdentitySlot { start: 4, end: 4 },
+            |prefix|::IdentitySlot { start: 8, end: 9 }
+        ];
+        |scalar_scope|::decode_declaration_graph(input, @mutable pos, @names[..], @mutable parameters[..], output) && pos.offset == input.length
     }
 }
 
@@ -721,10 +745,11 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
 {
     let boolean: [u8; 46] = "\x2A\0\0\0named(name(compiler-type\\(atom\\(bool\\)\\)))";
     mutable retained: [|scalar_values|::ScalarType; 1];
-    require_true(|scalar_scope|::scalar_types(@boolean[..], 0, 1, @mutable retained[..]));
+    let names: [|prefix|::IdentitySlot; 1] = [|prefix|::IdentitySlot { start: 4, end: 46 }];
+    require_true(|scalar_scope|::scalar_types(@boolean[..], @names[..], @mutable retained[..]));
     require_true(|scalar_values|::is_boolean(retained[0]));
     require_true(!|scalar_values|::same_type(retained[0], |scalar_values|::unsigned_type(1)));
-    require_true(!|scalar_scope|::scalar_types(@boolean[0..45], 0, 1, @mutable retained[..]));
+    require_true(!|scalar_scope|::scalar_types(@boolean[0..45], @names[..], @mutable retained[..]));
     // Present machine, two identities, empty sentinel, then canonical u32.
     mutable encoded: [u8; 75] = "PSITERM\0C\x01\x8F\0\x01\x01\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x29\0\0\0named(name(compiler-type\\(atom\\(u32\\)\\)))";
     mutable widths: [u16; 2];
