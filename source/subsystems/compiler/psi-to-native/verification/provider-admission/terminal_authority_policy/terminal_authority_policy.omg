@@ -319,46 +319,91 @@ machine is_sorted_by_key(
     }
 }
 
-machine shift_row_down(
+machine sift_down_rows(
     rows: @mutable [PolicyRow; 16],
-    pos: u64,
-    item: PolicyRow
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < MAX_POLICY_ROWS
-    terminates by pos
+    requires heap_len <= MAX_POLICY_ROWS && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0 {
-        true ->
-            match rows[pos - 1].mechanism.canonical_key > item.mechanism.canonical_key {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < MAX_POLICY_ROWS {
                 true -> {
-                    rows[pos] = rows[pos - 1];
-                    shift_row_down(rows, pos - 1, item)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < MAX_POLICY_ROWS && rows[right_child].mechanism.canonical_key > rows[left_child].mechanism.canonical_key {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < MAX_POLICY_ROWS && rows[largest_child].mechanism.canonical_key > rows[root_index].mechanism.canonical_key {
+                        true -> {
+                            let tmp: PolicyRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_rows(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> {
-                    rows[pos] = item;
-                }
-            },
-        _ -> {
-            rows[0] = item;
-        }
+                false -> {}
+            }
+        },
+        false -> {}
     }
 }
 
-machine insertion_sort_rows(
+machine build_rows_heap(
     rows: @mutable [PolicyRow; 16],
     n: u64,
-    i: u64
+    remaining: u64
 )
-    requires n <= MAX_POLICY_ROWS && i <= n
-    terminates by n - i
+    requires n <= MAX_POLICY_ROWS && remaining <= n
+    terminates by remaining
 {
-    transition i < n {
+    transition remaining > 0u64 {
         true -> {
-            let item: PolicyRow = rows[i];
-            shift_row_down(rows, i, item);
-            insertion_sort_rows(rows, n, i + 1)
+            let node_index: u64 = remaining - 1u64;
+            sift_down_rows(rows, n, node_index, n);
+            build_rows_heap(rows, n, node_index)
         },
-        _ -> {
+        false -> {}
+    }
+}
+
+machine extract_rows_heap(
+    rows: @mutable [PolicyRow; 16],
+    heap_len: u64
+)
+    requires heap_len <= MAX_POLICY_ROWS
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: PolicyRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_rows(rows, last_index, 0u64, last_index);
+            extract_rows_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_rows_heapsort(
+    rows: @mutable [PolicyRow; 16],
+    n: u64
+)
+    requires n <= MAX_POLICY_ROWS
+{
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_rows_heap(rows, n, n / 2u64);
+            extract_rows_heap(rows, n)
         }
     }
 }
@@ -395,8 +440,7 @@ machine copy_rows_loop(
             dst[i] = src[i];
             copy_rows_loop(src, dst, n, i + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -449,12 +493,10 @@ public machine terminal_authority_policy_with_rows(
                     match n > 1 {
                         true ->
                             match !is_sorted_by_key(@rows, n, 0) {
-                                true -> insertion_sort_rows(@mutable rows, n, 1),
-                                _ -> {
-                                }
+                                true -> sort_rows_heapsort(@mutable rows, n),
+                                _ -> {}
                             },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match n > 1 && has_duplicate_key(@rows, n, 0) {
                         true -> {

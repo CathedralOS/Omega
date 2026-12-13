@@ -197,70 +197,176 @@ public machine admit_same_stack_contribution(
     }
 }
 
-// Insert `item` into sorted unique slice `arr[0..cnt]`, returning new count (or `cnt + 1` > cap on overflow).
-machine insert_sorted_unique(
+machine sift_down_digests(
+    arr: @mutable [[u8; 32]; 64],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= MAX_HOSTED_FOREIGN_FRAMES && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < MAX_HOSTED_FOREIGN_FRAMES {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < MAX_HOSTED_FOREIGN_FRAMES && digest_cmp(
+                            @arr[left_child],
+                            @arr[right_child]
+                        ) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < MAX_HOSTED_FOREIGN_FRAMES && digest_cmp(@arr[root_index], @arr[largest_child]) < 0i8 {
+                        true -> {
+                            let tmp: [u8; 32] = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_digests(arr, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_digests_heap(
+    arr: @mutable [[u8; 32]; 64],
+    cnt: u64,
+    remaining: u64
+)
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && remaining <= cnt
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_digests(arr, cnt, node_index, cnt);
+            build_digests_heap(arr, cnt, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_digests_heap(
+    arr: @mutable [[u8; 32]; 64],
+    heap_len: u64
+)
+    requires heap_len <= MAX_HOSTED_FOREIGN_FRAMES
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_digest: [u8; 32] = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_digest;
+            sift_down_digests(arr, last_index, 0u64, last_index);
+            extract_digests_heap(arr, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine dedup_sorted_digests_loop(
+    arr: @mutable [[u8; 32]; 64],
+    cnt: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && read_index <= cnt && write_index <= read_index && write_index > 0u64
+    ensures result <= cnt
+    terminates by cnt - read_index
+{
+    transition read_index < cnt {
+        true -> {
+            let current: [u8; 32] = arr[read_index];
+            let prev: [u8; 32] = arr[write_index - 1u64];
+            match digest_eq(@prev, @current) {
+                true -> dedup_sorted_digests_loop(arr, cnt, read_index + 1u64, write_index),
+                false -> {
+                    arr[write_index] = current;
+                    dedup_sorted_digests_loop(arr, cnt, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        },
+        false -> write_index
+    }
+}
+
+machine sort_dedup_digests(
+    arr: @mutable [[u8; 32]; 64],
+    cnt: u64
+) -> u64
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES
+    ensures result <= cnt
+{
+    match cnt <= 1u64 {
+        true -> cnt,
+        false -> {
+            build_digests_heap(arr, cnt, cnt / 2u64);
+            extract_digests_heap(arr, cnt);
+            dedup_sorted_digests_loop(arr, cnt, 1u64, 1u64)
+        }
+    }
+}
+
+machine digest_present_sorted_loop(
+    arr: @[[u8; 32]; 64],
+    low_index: u64,
+    high_index: u64,
+    target: @[u8; 32],
+    steps_remaining: u64
+) -> bool
+    requires low_index <= high_index && high_index <= MAX_HOSTED_FOREIGN_FRAMES
+    terminates by steps_remaining
+{
+    transition low_index < high_index && steps_remaining > 0u64 {
+        true -> {
+            let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
+            let cmp: i8 = digest_cmp(@arr[mid_index], target);
+            match {
+                cmp == 0i8 -> true,
+                cmp < 0i8 -> digest_present_sorted_loop(arr, mid_index + 1u64, high_index, target, steps_remaining - 1u64),
+                _ -> digest_present_sorted_loop(arr, low_index, mid_index, target, steps_remaining - 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+// Append `item` in O(1) while spare capacity remains; compact via heapsort+dedup
+// only when full so duplicates never cause false capacity overflow.
+machine append_digest_compacting(
     arr: @mutable [[u8; 32]; 64],
     cnt: u64,
     item: [u8; 32]
 ) -> u64
     requires cnt <= MAX_HOSTED_FOREIGN_FRAMES
 {
-    find_pos(arr, cnt, item, 0u64)
-
-    machine find_pos(
-        arr: @mutable [[u8; 32]; 64],
-        cnt: u64,
-        item: [u8; 32],
-        pos: u64
-    ) -> u64
-        requires cnt <= MAX_HOSTED_FOREIGN_FRAMES, pos <= cnt
-        terminates by cnt - pos
-    {
-        transition pos < cnt {
-            true -> {
-                let c: i8 = digest_cmp(@arr[pos], @item);
-                match {
-                    c == 0i8 -> cnt,
-                    c > 0i8 -> insert_at(arr, cnt, pos, item),
-                    _ -> find_pos(arr, cnt, item, pos + 1u64)
-                }
-            },
-            _ -> insert_at(arr, cnt, cnt, item)
-        }
-    }
-
-    machine insert_at(
-        arr: @mutable [[u8; 32]; 64],
-        cnt: u64,
-        pos: u64,
-        item: [u8; 32]
-    ) -> u64
-        requires cnt <= MAX_HOSTED_FOREIGN_FRAMES, pos <= cnt
-    {
-        transition cnt < MAX_HOSTED_FOREIGN_FRAMES {
-            true -> {
-                shift_right(arr, cnt, pos);
-                arr[pos] = item;
-                cnt + 1u64
-            },
-            _ -> 65u64
-        }
-    }
-
-    machine shift_right(
-        arr: @mutable [[u8; 32]; 64],
-        i: u64,
-        pos: u64
-    )
-        requires i < MAX_HOSTED_FOREIGN_FRAMES, pos <= i
-        terminates by i - pos
-    {
-        transition i > pos {
-            true -> {
-                arr[i] = arr[i - 1u64];
-                shift_right(arr, i - 1u64, pos)
-            },
-            _ -> {
+    transition cnt < MAX_HOSTED_FOREIGN_FRAMES {
+        true -> {
+            arr[cnt] = item;
+            cnt + 1u64
+        },
+        _ -> {
+            let compacted: u64 = sort_dedup_digests(arr, cnt);
+            transition compacted < MAX_HOSTED_FOREIGN_FRAMES {
+                true -> {
+                    arr[compacted] = item;
+                    compacted + 1u64
+                },
+                _ ->
+                    match digest_present_sorted_loop(arr, 0u64, compacted, @item, 7u64) {
+                        true -> compacted,
+                        false -> 65u64
+                    }
             }
         }
     }
@@ -304,13 +410,13 @@ public machine with_hosted_foreign_frames(
     {
         transition i < receipts.length {
             true -> {
-                let next_cnt: u64 = insert_sorted_unique(unique, cnt, receipts[i]);
+                let next_cnt: u64 = append_digest_compacting(unique, cnt, receipts[i]);
                 match next_cnt <= MAX_HOSTED_FOREIGN_FRAMES {
                     true -> collect_unique(receipts, i + 1u64, unique, next_cnt),
                     _ -> 65u64
                 }
             },
-            _ -> cnt
+            _ -> sort_dedup_digests(unique, cnt)
         }
     }
 
@@ -356,13 +462,13 @@ public machine with_hosted_foreign_frames(
     {
         transition i < u_cnt {
             true -> {
-                let next_cnt: u64 = insert_sorted_unique(dst, dst_cnt, unique[i]);
+                let next_cnt: u64 = append_digest_compacting(dst, dst_cnt, unique[i]);
                 match next_cnt <= MAX_HOSTED_FOREIGN_FRAMES {
                     true -> merge_loop(unique, i + 1u64, u_cnt, dst, next_cnt),
                     _ -> 65u64
                 }
             },
-            _ -> dst_cnt
+            _ -> sort_dedup_digests(dst, dst_cnt)
         }
     }
 
@@ -380,8 +486,7 @@ public machine with_hosted_foreign_frames(
                 |de|::dde_raw(enc, @unique[i][..]);
                 hash_unique(enc, unique, i + 1u64, u_cnt)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
