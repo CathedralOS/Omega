@@ -8,7 +8,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
     }
     machine with_arms(item_row: OmegaExpressionSyntax, done: i32) {
         transition (done >= 0) && (self.emit_value(item_row.payload2) == 1) &&
-            (self.emit_value_store(49152 + item_row.payload2) == 1) {
+            (self.emit_value_store(98304 + item_row.payload2) == 1) {
             true -> arm(item_row.payload0, item_row.payload1, item_row.payload2, done)
             _ -> return 0
         }
@@ -26,7 +26,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine compare(index: i32, fallback: i32, subject: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
-        transition (next >= 0) && (self.emit_value_load(49152 + subject) == 1) &&
+        transition (next >= 0) && (self.emit_value_load(98304 + subject) == 1) &&
             (self.tape.emit_rr(10, 0, 0) == 1) &&
             (self.tape.emit_imm(2, self.match_arm_cases[index], 0) == 1) &&
             (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) &&

@@ -504,8 +504,8 @@ machine OmegaScalarCompiler::prove_field_variable_sum(
     l_root: i32, l_off: i32, l_field: i32,
     relation: OmegaSumRelation, guard: i32, truth: i32
 ) -> i32 {
-    transition (a_root >= 0) && (a_root < 16384) && (b_root >= 0) && (b_root < 16384) &&
-        (l_root >= 0) && (l_root < 16384) &&
+    transition (a_root >= 0) && (a_root < 65536) && (b_root >= 0) && (b_root < 65536) &&
+        (l_root >= 0) && (l_root < 65536) &&
         (self.preserve_entry_place(state, before, a_root, a_off) == 1) &&
         (self.preserve_entry_place(state, before, b_root, b_off) == 1) &&
         (self.preserve_entry_place(state, before, l_root, l_off) == 1) {
@@ -572,7 +572,7 @@ machine OmegaScalarCompiler::field_variable_sum_fits(
         _ -> return 0
     }
     machine preserved(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32) {
-        transition (a_root >= 0) && (a_root < 16384) && (b_root >= 0) && (b_root < 16384) &&
+        transition (a_root >= 0) && (a_root < 65536) && (b_root >= 0) && (b_root < 65536) &&
             (self.preserve_entry_place(state, before, a_root, a_off) == 1) &&
             (self.preserve_entry_place(state, before, b_root, b_off) == 1) {
             true -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, 0)

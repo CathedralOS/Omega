@@ -56,7 +56,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
     machine argument(offset: i32) {
         let slot: i32 = first_argument + offset;
         transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
-            ((offset == staged) || (self.emit_value_store(32768 + slot) == 1)) {
+            ((offset == staged) || (self.emit_value_store(81920 + slot) == 1)) {
             true -> evaluate(offset + 1)
             _ -> return 0
         }
@@ -88,7 +88,7 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
         transition offset < staged { true -> parameter(offset, base) _ -> invoke(base) }
     }
     machine parameter(offset: i32, base: i32) {
-        transition (self.emit_value_load(32768 + first_argument + offset) == 1) &&
+        transition (self.emit_value_load(81920 + first_argument + offset) == 1) &&
             (self.emit_parameter_store(target, offset, base) == 1) {
             true -> transfer(offset + 1, base)
             _ -> return 0

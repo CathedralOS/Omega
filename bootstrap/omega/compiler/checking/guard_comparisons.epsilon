@@ -89,7 +89,7 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
 }
 
 machine OmegaScalarCompiler::is_bool_literal(@mutable self, expression: i32, expected: i32) -> i32 {
-    transition (expression >= 0) && (self.cell_types[49152 + expression] == 1) {
+    transition (expression >= 0) && (self.cell_types[98304 + expression] == 1) {
         true -> kind()
         _ -> return 0
     }
@@ -172,13 +172,13 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     // (stable_only = 1), so volatile conjuncts in the initializer are dropped
     // while immutable conjuncts such as `idx < 32` remain usable.
     machine snapshot() {
-        transition self.cell_types[49152 + expression] == 1 {
+        transition self.cell_types[98304 + expression] == 1 {
             true -> unfold(self.immutable_value_source(expression))
             _ -> return 0
         }
     }
     machine unfold(origin: i32) {
-        transition (origin != expression) && (self.cell_types[49152 + origin] == 1) {
+        transition (origin != expression) && (self.cell_types[98304 + origin] == 1) {
             true -> return self.predicate_implies_in_scope(
                 goal, origin, truth, origin, truth, depth, use_active, 1)
             _ -> return 0
@@ -288,26 +288,26 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         }
     }
     machine nonzero(row: OmegaBinaryExpressionSyntax) {
-        transition (self.is_zero_literal(row.right) == 1) && (omega_unsigned_width(self.cell_types[49152 + row.left]) > 0) {
+        transition (self.is_zero_literal(row.right) == 1) && (omega_unsigned_width(self.cell_types[98304 + row.left]) > 0) {
             true -> compare(row.right, row.left, 1)
             _ -> nonzero_right(row)
         }
     }
     machine nonzero_right(row: OmegaBinaryExpressionSyntax) {
-        transition (self.is_zero_literal(row.left) == 1) && (omega_unsigned_width(self.cell_types[49152 + row.right]) > 0) {
+        transition (self.is_zero_literal(row.left) == 1) && (omega_unsigned_width(self.cell_types[98304 + row.right]) > 0) {
             true -> compare(row.left, row.right, 1)
             _ -> below_max(row)
         }
     }
     machine below_max(row: OmegaBinaryExpressionSyntax) {
-        let width: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
+        let width: i32 = omega_unsigned_width(self.cell_types[98304 + row.left]);
         transition (width > 0) && (self.is_unsigned_max_literal(row.right, width) == 1) {
             true -> compare(row.left, row.right, 1)
             _ -> below_max_right(row)
         }
     }
     machine below_max_right(row: OmegaBinaryExpressionSyntax) {
-        let width: i32 = omega_unsigned_width(self.cell_types[49152 + row.right]);
+        let width: i32 = omega_unsigned_width(self.cell_types[98304 + row.right]);
         transition (width > 0) && (self.is_unsigned_max_literal(row.left, width) == 1) {
             true -> compare(row.right, row.left, 1)
             _ -> return 0
@@ -521,7 +521,7 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                         ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))) ||
                      (self.guard_offset_order(left, subject, strict - strictness) == 1))
             OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
-                return (self.cell_types[49152 + subject] == 65) && (self.cell_types[49152 + other] == 65) &&
+                return (self.cell_types[98304 + subject] == 65) && (self.cell_types[98304 + other] == 65) &&
                     (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
                         (self.signed_i64_lit_at_most(other, low, high, strict) == 1)) ||
                      ((is_upper == 0) && (self.guard_place(other, root, offset) == 1) &&
@@ -609,7 +609,7 @@ machine OmegaScalarCompiler::guard_mul_quotient(
         _ -> return 0
     }
     machine rhs(origin: i32) {
-        transition (omega_unsigned_width(self.cell_types[49152 + origin]) == width) {
+        transition (omega_unsigned_width(self.cell_types[98304 + origin]) == width) {
             true -> rhs_kind(origin)
             _ -> return 0
         }
@@ -752,8 +752,8 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
     machine call_slice_origin(u: i32, state: i32, next_strength: i32) {
         transition (state >= 0) && (right_offset == 8) &&
             ((self.immutable_slice_length_cell(state, right, 8, -1) == 1) ||
-             ((right >= 16384) && (right < 32768) &&
-              (self.parser.local_data_statements[right - 16384].is_mutable == 0) &&
+             ((right >= 65536) && (right < 81920) &&
+              (self.parser.local_data_statements[right - 65536].is_mutable == 0) &&
               (omega_slice_element(self.view_cell_type(right)) > 0))) {
             true -> call_slice_kind(self.immutable_value_source(u), next_strength)
             _ -> return 0
@@ -1043,7 +1043,7 @@ machine OmegaScalarCompiler::guard_diff_floor(
         _ -> return 0
     }
     machine unwrap(origin: i32) {
-        transition omega_unsigned_width(self.cell_types[49152 + origin]) > 0 {
+        transition omega_unsigned_width(self.cell_types[98304 + origin]) > 0 {
             true -> kind(origin)
             _ -> return 0
         }
@@ -1074,7 +1074,7 @@ machine OmegaScalarCompiler::guard_sub_word_ceiling(
     @mutable self, other: i32, low: i32, high: i32, strict: i32,
     scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
-    transition omega_unsigned_width(self.cell_types[49152 + other]) > 0 {
+    transition omega_unsigned_width(self.cell_types[98304 + other]) > 0 {
         true -> kind()
         _ -> return 0
     }
@@ -1114,7 +1114,7 @@ machine OmegaScalarCompiler::guard_diff_rank_strict(
         _ -> return 0
     }
     machine left_unwrap(left_origin: i32) {
-        transition omega_unsigned_width(self.cell_types[49152 + left_origin]) > 0 {
+        transition omega_unsigned_width(self.cell_types[98304 + left_origin]) > 0 {
             true -> left_kind(left_origin)
             _ -> return 0
         }
@@ -1168,7 +1168,7 @@ machine OmegaScalarCompiler::guard_diff_rank_strict(
         }
     }
     machine right_unwrap(right_origin: i32) {
-        transition omega_unsigned_width(self.cell_types[49152 + right_origin]) > 0 {
+        transition omega_unsigned_width(self.cell_types[98304 + right_origin]) > 0 {
             true -> right_kind(right_origin)
             _ -> return 0
         }
@@ -1217,8 +1217,8 @@ machine OmegaScalarCompiler::ordered_cell_read(@mutable self, expression: i32, r
         _ -> return 0
     }
     machine cast(value: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
-        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) >= width) {
+        let width: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) >= width) {
             true -> return self.ordered_cell_read(value, root)
             _ -> return 0
         }
@@ -1252,8 +1252,8 @@ machine OmegaScalarCompiler::unwrap_unsigned_widening(@mutable self, expression:
         _ -> return expression
     }
     machine cast(value: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
-        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) >= width) {
+        let width: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) >= width) {
             true -> return self.unwrap_unsigned_widening(value)
             _ -> return expression
         }
@@ -1282,8 +1282,8 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
             (slot >= first) && (slot - first < self.state_parameter_count(state)) &&
             (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
-            (omega_unsigned_width(self.cell_types[49152 + a]) > 0) &&
-            (self.cell_types[49152 + a] == self.cell_types[49152 + b]) {
+            (omega_unsigned_width(self.cell_types[98304 + a]) > 0) &&
+            (self.cell_types[98304 + a] == self.cell_types[98304 + b]) {
             true -> slice_indices(self.parser.expressions[a], self.parser.expressions[b])
             _ -> return 0
         }
@@ -1400,8 +1400,8 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
     machine compare(a: i32, b: i32) {
         let row_a: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[a].payload0];
         let row_b: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[b].payload0];
-        transition (omega_unsigned_width(self.cell_types[49152 + a]) > 0) &&
-            (self.cell_types[49152 + a] == self.cell_types[49152 + b]) {
+        transition (omega_unsigned_width(self.cell_types[98304 + a]) > 0) &&
+            (self.cell_types[98304 + a] == self.cell_types[98304 + b]) {
             true -> op_match(row_a, row_b)
             _ -> return 0
         }
@@ -1460,7 +1460,7 @@ machine OmegaScalarCompiler::prove_sum_from_difference(
         }
     }
     machine word(row: OmegaBinaryExpressionSyntax) {
-        let bits: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
+        let bits: i32 = omega_unsigned_width(self.cell_types[98304 + row.left]);
         transition (bits > 0) && (bits <= width) {
             true -> return ((strict >= strength) && (self.same_sum_places(left, right, subject, row.right) == 1)) ||
                 ((depth > 0) &&
@@ -1547,7 +1547,7 @@ machine OmegaScalarCompiler::ordered_diff_implies_cells(
     @mutable self, left: i32, left_offset: i32, right: i32, right_offset: i32,
     strength: i32, subject: i32, other: i32, strict: i32
 ) -> i32 {
-    transition omega_unsigned_width(self.cell_types[49152 + other]) > 0 {
+    transition omega_unsigned_width(self.cell_types[98304 + other]) > 0 {
         true -> kind()
         _ -> return 0
     }
@@ -1569,7 +1569,7 @@ machine OmegaScalarCompiler::ordered_diff_implies_cells(
             (self.ordered_right_read(row.right, left, left_offset) == 1) &&
             ((strength == 0) ||
              (self.literal_above_floor(subject, 1, strict) == 1) ||
-             ((strict == 1) && (omega_unsigned_width(self.cell_types[49152 + subject]) > 0)));
+             ((strict == 1) && (omega_unsigned_width(self.cell_types[98304 + subject]) > 0)));
     }
 }
 
@@ -1584,7 +1584,7 @@ machine OmegaScalarCompiler::ordered_sum_implies_cells(
     transition ((self.ordered_right_read(other, right, right_offset) == 1) ||
         ((depth > 0) &&
             (self.transitive_guard_ordered(other, right, right_offset, 0, 0, scope, scope_truth, use_active, stable_only) == 1))) &&
-        (omega_unsigned_width(self.cell_types[49152 + sub]) > 0) {
+        (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
         true -> kind(sub)
         _ -> return 0
     }
@@ -1613,7 +1613,7 @@ machine OmegaScalarCompiler::ordered_sum_implies_cells(
 machine OmegaScalarCompiler::entry_place_ceiling(
     @mutable self, state: i32, before: i32, root: i32, offset: i32, field: i32, ceiling: i32
 ) -> i32 {
-    transition (root >= 0) && (root < 16384) && (self.preserve_entry_place(state, before, root, offset) == 1) {
+    transition (root >= 0) && (root < 65536) && (self.preserve_entry_place(state, before, root, offset) == 1) {
         true -> next(0)
         _ -> return 0
     }
@@ -1659,7 +1659,7 @@ machine OmegaScalarCompiler::unsigned_expr_floor(
         }
     }
     machine add(u: i32, row: OmegaBinaryExpressionSyntax) {
-        transition omega_unsigned_width(self.cell_types[49152 + u]) > 0 {
+        transition omega_unsigned_width(self.cell_types[98304 + u]) > 0 {
             true -> op(row)
             _ -> return 0
         }
@@ -1719,7 +1719,7 @@ machine OmegaScalarCompiler::transitive_guard_floor(
 machine OmegaScalarCompiler::entry_place_floor(
     @mutable self, state: i32, before: i32, root: i32, offset: i32, field: i32, minimum: i32
 ) -> i32 {
-    transition (root >= 0) && (root < 16384) && (self.preserve_entry_place(state, before, root, offset) == 1) {
+    transition (root >= 0) && (root < 65536) && (self.preserve_entry_place(state, before, root, offset) == 1) {
         true -> next(0)
         _ -> return 0
     }
@@ -1773,7 +1773,7 @@ machine OmegaScalarCompiler::guard_u64_below_max(
     machine entry_path(expr_root: i32, subj_root: i32) {
         transition (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) &&
             (self.place_fields[subject] < 0) && (self.place_offsets[subject] == 0) && (self.place_indirect[subject] == 0) &&
-            (expr_root >= 0) && (expr_root < 16384) && (subj_root >= 0) && (subj_root < 16384) &&
+            (expr_root >= 0) && (expr_root < 65536) && (subj_root >= 0) && (subj_root < 65536) &&
             (self.preserve_entry_place(state, before, expr_root, 0) == 1) &&
             (self.preserve_entry_place(state, before, subj_root, 0) == 1) &&
             (self.entry_order_path(state, expr_root, 0, subj_root, 0, -1, 0) == 1) {
@@ -1782,8 +1782,8 @@ machine OmegaScalarCompiler::guard_u64_below_max(
         }
     }
     machine upper() {
-        let other_width: i32 = omega_unsigned_width(self.cell_types[49152 + other]);
-        let expr_width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        let other_width: i32 = omega_unsigned_width(self.cell_types[98304 + other]);
+        let expr_width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
         transition (amount == 1) && (strict == 1) && (other_width > 0) && (expr_width > 0) && (other_width <= expr_width) {
             true -> return 1
             _ -> sub_upper(self.immutable_value_source(other))
@@ -1812,8 +1812,8 @@ machine OmegaScalarCompiler::guard_u64_below_max(
         }
     }
     machine positive_subtrahend(row: OmegaBinaryExpressionSyntax) {
-        let left_width: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
-        let expr_width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        let left_width: i32 = omega_unsigned_width(self.cell_types[98304 + row.left]);
+        let expr_width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
         transition (left_width > 0) && (expr_width > 0) && (left_width <= expr_width) {
             true -> subtrahend_kind(row.right)
             _ -> offset_headroom()
@@ -1851,10 +1851,10 @@ machine OmegaScalarCompiler::guard_u64_below_max(
     // guarantees `expr + amount <= carrier::MAX` whenever `m + strict >= amount` and `other` fits in `expr`'s width.
     machine offset_headroom() {
         let sub: i32 = self.immutable_value_source(subject);
-        let other_width: i32 = omega_unsigned_width(self.cell_types[49152 + other]);
-        let expr_width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        let other_width: i32 = omega_unsigned_width(self.cell_types[98304 + other]);
+        let expr_width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
         transition (amount >= 1) && (other_width > 0) && (expr_width > 0) && (other_width <= expr_width) &&
-            (omega_unsigned_width(self.cell_types[49152 + sub]) > 0) {
+            (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
             true -> headroom_kind(sub)
             _ -> return 0
         }
@@ -2255,7 +2255,7 @@ machine OmegaScalarCompiler::guard_offset_order(
     @mutable self, index: i32, subject: i32, slack: i32
 ) -> i32 {
     let origin: i32 = self.immutable_value_source(subject);
-    transition (omega_unsigned_width(self.cell_types[49152 + origin]) > 0) &&
+    transition (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
         ((origin == subject) || (self.stable_predicate(self.value_states[subject], origin) == 1)) {
         true -> subject_sum(origin)
         _ -> return 0
@@ -2362,7 +2362,7 @@ machine OmegaScalarCompiler::signed_i64_lit_at_most(
         _ -> return 0
     }
     machine wide(origin: i32) {
-        transition self.cell_types[49152 + origin] == 65 {
+        transition self.cell_types[98304 + origin] == 65 {
             true -> check(self.value_payloads[origin], self.wide_literal_highs[origin])
             _ -> return 0
         }
@@ -2387,7 +2387,7 @@ machine OmegaScalarCompiler::signed_i64_lit_at_least(
         _ -> return 0
     }
     machine wide(origin: i32) {
-        transition self.cell_types[49152 + origin] == 65 {
+        transition self.cell_types[98304 + origin] == 65 {
             true -> check(self.value_payloads[origin], self.wide_literal_highs[origin])
             _ -> return 0
         }
@@ -2409,7 +2409,7 @@ machine OmegaScalarCompiler::signed_i64_lit_at_least(
 machine OmegaScalarCompiler::guard_signed_i64_fits_binary(
     @mutable self, op: i32, left: i32, right: i32, subject: i32, other: i32
 ) -> i32 {
-    transition (self.cell_types[49152 + subject] == 65) && (self.cell_types[49152 + other] == 65) {
+    transition (self.cell_types[98304 + subject] == 65) && (self.cell_types[98304 + other] == 65) {
         true -> dispatch()
         _ -> return 0
     }

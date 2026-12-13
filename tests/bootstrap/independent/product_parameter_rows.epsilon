@@ -1,0 +1,88 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+// The public signature keeps the last root slot. Its nested state uses
+// the final scratch slot while this file's syntax is live.
+machine Main::main(@mutable self) {
+    let source: @[u8] = "machine last(x: [u8; 2]) -> u8 { answer(x[0]) machine answer(y: u8) -> u8 { y } }";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.entry_unit = 0;
+    self.compiler.reset_construction_directory();
+    self.prefix(65534);
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 1;
+    assert self.compiler.construction.compact_parameters == 1;
+    assert self.compiler.construction.total.root_parameters == 65535;
+    assert self.compiler.construction.max_nested_parameters == 1;
+    self.compiler.parse_construction_unit(source, 0);
+    self.complete();
+    assert self.compiler.parser.machine_parameter_count == 2;
+    assert self.compiler.state_first_parameter(0) == 65534;
+    assert self.compiler.state_first_parameter(1) == 65535;
+    assert self.compiler.parameter_syntax_row(65534) == 0;
+    assert self.compiler.parameter_syntax_row(65535) == 1;
+    assert self.compiler.construction.parameter_states[65535] == 1;
+    let first: i32 = self.compiler.parameter_type(source, 65534);
+    assert self.compiler.fixed_array_row(first) == 49152;
+    assert self.compiler.parameter_type(source, 65534) == first;
+    assert self.compiler.construction.parameter_shape_count == 1;
+    assert self.compiler.array_count(source, 49152) == 2;
+
+    self.compiler.reset_construction_directory();
+    self.prefix(65535);
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 0;
+    self.incomplete();
+    self.observation();
+    self.console.exit_process(42);
+}
+
+machine Main::prefix(@mutable self, count: i32) {
+    self.compiler.construction.total.parameter_count = count;
+    self.compiler.construction.total.root_parameters = count;
+}
+
+machine Main::incomplete(@mutable self) {
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Incomplete -> return
+        _ -> self.console.exit_process(11)
+    }
+}
+
+machine Main::complete(@mutable self) {
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(10)
+    }
+}
+
+// The trusted integer operation has one local syntax row even when its
+// signature uses the last permanent parameter in the directory.
+machine Main::observation(@mutable self) {
+    let source: @[u8] = "//numeric/integer.omg\npublic machine trailing_zeros_u64(value: u64) -> u64 reaches none;";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.parser.sources.packages[0].role = 1;
+    self.compiler.parser.sources.units[0].path.start = 2;
+    self.compiler.parser.sources.units[0].path.end = 21;
+    self.compiler.reset_construction_directory();
+    self.prefix(65535);
+    self.compiler.index_construction_units(source, "trailing_zeros_u64");
+    assert self.compiler.construction.active == 1;
+    self.compiler.parse_construction_unit(source, 0);
+    self.complete();
+    assert self.compiler.state_first_parameter(0) == 65535;
+    assert self.compiler.parameter_syntax_row(65535) == 0;
+    transition self.compiler.byte_observation(source, self.compiler.parser.machine_items[0]) {
+        OmegaByteObservation::TrailingZerosU64 -> return
+        _ -> self.console.exit_process(12)
+    }
+}

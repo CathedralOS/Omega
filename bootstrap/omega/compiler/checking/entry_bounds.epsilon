@@ -983,9 +983,9 @@ machine OmegaScalarCompiler::immutable_record_place(@mutable self, state: i32, e
         }
     }
     machine local(root: i32) {
-        transition (root >= 16384) && (root < 32768) {
+        transition (root >= 65536) && (root < 81920) {
             true -> return (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
-                (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+                (self.parser.local_data_statements[root - 65536].is_mutable == 0)
             _ -> return 0
         }
     }
@@ -1490,8 +1490,8 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     }
     machine call_origin(place: i32) {
         let root: i32 = self.place_roots[place];
-        transition (self.place_indirect[place] == 0) && (root >= 16384) && (root < 32768) {
-            true -> call_local(self.place_fields[place], self.parser.local_data_statements[root - 16384])
+        transition (self.place_indirect[place] == 0) && (root >= 65536) && (root < 81920) {
+            true -> call_local(self.place_fields[place], self.parser.local_data_statements[root - 65536])
             _ -> return 0
         }
     }
@@ -1604,8 +1604,8 @@ machine OmegaScalarCompiler::byte_view_origin(@mutable self, expression: i32) ->
         _ -> return expression
     }
     machine view(slot: i32) {
-        transition (slot >= 16384) && (slot < 32768) && (self.cell_types[slot] == omega_shared_byte_slice()) {
-            true -> local(self.parser.local_data_statements[slot - 16384])
+        transition (slot >= 65536) && (slot < 81920) && (self.cell_types[slot] == omega_shared_byte_slice()) {
+            true -> local(self.parser.local_data_statements[slot - 65536])
             _ -> return expression
         }
     }
@@ -1930,8 +1930,8 @@ machine OmegaScalarCompiler::prove_literal_set(
         }
     }
     machine widened(value: i32, inner: i32) {
-        let dst_w: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
-        let src_w: i32 = omega_unsigned_width(self.cell_types[49152 + inner]);
+        let dst_w: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
+        let src_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
         transition (src_w > 0) && (dst_w >= src_w) {
             true -> return self.prove_literal_set(source, state_index, before, inner, dst_first, dst_count, guard, truth)
             _ -> return 0
@@ -1952,7 +1952,7 @@ machine OmegaScalarCompiler::prove_literal_set(
     machine entry_set(value: i32) {
         let root: i32 = self.place_roots[value];
         transition (self.place_fields[value] < 0) && (self.place_offsets[value] == 0) &&
-            (self.place_indirect[value] == 0) && (root >= 0) && (root < 16384) &&
+            (self.place_indirect[value] == 0) && (root >= 0) && (root < 65536) &&
             (self.preserve_entry_place(state_index, before, root, 0) == 1) {
             true -> next(root, 0)
             _ -> return 0
@@ -2016,7 +2016,7 @@ machine OmegaScalarCompiler::entry_scaled_order_holds(
             self.ordered_scalar_cell(source, state_index, before, right_expr, 1, 1))
     }
     machine cells(lcell: i32, rcell: i32) {
-        transition (lcell >= 0) && (lcell < 16384) && (rcell >= 0) && (rcell < 16384) &&
+        transition (lcell >= 0) && (lcell < 65536) && (rcell >= 0) && (rcell < 65536) &&
             (self.preserve_entry_place(state_index, before, lcell, 0) == 1) &&
             (self.preserve_entry_place(state_index, before, rcell, 0) == 1) {
             true -> scan(lcell, rcell, 0)
@@ -2127,7 +2127,7 @@ machine OmegaScalarCompiler::prove_scaled_order(
 machine OmegaScalarCompiler::entry_offset_order_holds(
     @mutable self, state_index: i32, lcell: i32, rcell: i32, req_shift: i32
 ) -> i32 {
-    transition (lcell >= 0) && (lcell < 16384) && (rcell >= 0) && (rcell < 16384) && (req_shift >= 0) {
+    transition (lcell >= 0) && (lcell < 65536) && (rcell >= 0) && (rcell < 65536) && (req_shift >= 0) {
         true -> scan(0)
         _ -> return 0
     }
@@ -2168,7 +2168,7 @@ machine OmegaScalarCompiler::prove_offset_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     left_arg: i32, right_arg: i32, shift: i32, guard: i32, truth: i32
 ) -> i32 {
-    let rkind: i32 = self.cell_types[49152 + right_arg];
+    let rkind: i32 = self.cell_types[98304 + right_arg];
     let max_base: i32 = self.max_linear_rank_base(omega_unsigned_width(rkind), 1, shift);
     transition (shift >= 1) && (max_base >= 0) &&
         (self.prove_bound(source, state_index, before, right_arg, 0, max_base, guard, truth) == 1) {
@@ -2442,7 +2442,7 @@ machine OmegaScalarCompiler::prove_modulo_equal(
         }
     }
     machine check_entry(root: i32, off: i32) {
-        transition (root < 16384) && (self.preserve_entry_place(state_index, before, root, off) == 1) {
+        transition (root < 65536) && (self.preserve_entry_place(state_index, before, root, off) == 1) {
             true -> scan(root, off, 0)
             _ -> check_guard(root, off)
         }

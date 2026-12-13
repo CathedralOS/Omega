@@ -112,7 +112,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     maximum: i32, cap_high: i32, guard: i32, truth: i32
 ) -> i32 {
-    let width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+    let width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
     transition omega_carrier_fits_ceiling(width, maximum, cap_high) {
         1 -> return 1
         _ -> checked_value()
@@ -172,7 +172,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine cast(inner: i32) {
-        let inner_kind: i32 = self.cell_types[49152 + inner];
+        let inner_kind: i32 = self.cell_types[98304 + inner];
         transition ((inner_kind == 65) && (omega_word_at_most(-1, 2147483647, maximum, cap_high) == 1)) ||
             ((inner_kind == 33) && (omega_word_at_most(2147483647, 0, maximum, cap_high) == 1)) ||
             ((inner_kind == 17) && (omega_word_at_most(32767, 0, maximum, cap_high) == 1)) ||
@@ -191,7 +191,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
-        transition (omega_unsigned_width(self.cell_types[49152 + expression]) > 0) &&
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
             ((self.prove_difference_const_fact(source, state_index, before, row.left, row.right,
                 maximum, cap_high, guard, truth) == 1) ||
              (self.prove_word_ceiling(source, state_index, before, row.left,
@@ -229,7 +229,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine scale() {
-        let kind: i32 = self.cell_types[49152 + expression];
+        let kind: i32 = self.cell_types[98304 + expression];
         transition (((kind == 32) && (cap_high == 0)) || (kind == 64)) && (self.scaled_wide_fits(source, state_index, before,
             self.parser.binary_expressions[self.parser.expressions[expression].payload0], maximum, cap_high, guard, truth) == 1) {
             true -> return 1 _ -> small()
@@ -260,9 +260,9 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine local(root: i32) {
-        transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) {
-            true -> initializer(root - 16384, self.parser.local_data_statements[root - 16384])
+            true -> initializer(root - 65536, self.parser.local_data_statements[root - 65536])
             _ -> place_upper()
         }
     }
@@ -378,7 +378,7 @@ machine OmegaScalarCompiler::prove_word_floor(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     minimum: i32, floor_high: i32, guard: i32, truth: i32
 ) -> i32 {
-    let width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+    let width: i32 = omega_unsigned_width(self.cell_types[98304 + expression]);
     transition (width > 0) && (minimum == 0) && (floor_high == 0) {
         true -> return 1
         _ -> checked_value()
@@ -393,7 +393,7 @@ machine OmegaScalarCompiler::prove_word_floor(
         }
     }
     machine cast(inner: i32) {
-        transition omega_unsigned_width(self.cell_types[49152 + inner]) > 0 {
+        transition omega_unsigned_width(self.cell_types[98304 + inner]) > 0 {
             true -> return self.prove_word_floor(source, state_index, before, inner, minimum, floor_high, guard, truth)
             _ -> return 0
         }
@@ -409,9 +409,9 @@ machine OmegaScalarCompiler::prove_word_floor(
         }
     }
     machine local(root: i32) {
-        transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) {
-            true -> initializer(root - 16384, self.parser.local_data_statements[root - 16384])
+            true -> initializer(root - 65536, self.parser.local_data_statements[root - 65536])
             _ -> return 0
         }
     }
@@ -531,7 +531,7 @@ machine OmegaScalarCompiler::prove_signed_range(
         return ((has_min == 0) || (value >= minimum)) && ((has_max == 0) || (value <= maximum));
     }
     machine cast(inner: i32) {
-        transition omega_unsigned_width(self.cell_types[49152 + inner]) > 0 {
+        transition omega_unsigned_width(self.cell_types[98304 + inner]) > 0 {
             true -> cast_unsigned(inner)
             _ -> return self.prove_signed_range(source, state_index, before, inner, has_min, minimum, has_max, maximum, guard, truth)
         }
@@ -553,9 +553,9 @@ machine OmegaScalarCompiler::prove_signed_range(
         }
     }
     machine local(root: i32) {
-        transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) {
-            true -> initializer(root - 16384, self.parser.local_data_statements[root - 16384])
+            true -> initializer(root - 65536, self.parser.local_data_statements[root - 65536])
             _ -> return 0
         }
     }
@@ -676,7 +676,7 @@ machine OmegaScalarCompiler::prove_signed_range(
     }
     // Any checked i64 sum `v + i64::MAX` satisfies `v + i64::MAX >= i64::MIN + i64::MAX = -1`.
     machine add_i64_max_floor(row: OmegaBinaryExpressionSyntax) {
-        transition (has_min == 1) && (minimum <= -1) && (self.cell_types[49152 + expression] == 65) &&
+        transition (has_min == 1) && (minimum <= -1) && (self.cell_types[98304 + expression] == 65) &&
             ((self.is_i64_max_literal(row.right) == 1) || (self.is_i64_max_literal(row.left) == 1)) {
             true -> return 1
             _ -> add_split(row)
@@ -700,7 +700,7 @@ machine OmegaScalarCompiler::prove_signed_range(
         }
     }
     machine add_wide_min(base: i32, k: i32) {
-        transition (has_min == 1) && (self.cell_types[49152 + expression] == 33) &&
+        transition (has_min == 1) && (self.cell_types[98304 + expression] == 33) &&
             (k >= 0) && (minimum <= -1) && (k >= (minimum + 2147483647) + 1) {
             true -> return 1
             _ -> return (has_min == 1) && (k <= 0) && (k >= -2147483647) &&
@@ -809,7 +809,7 @@ machine OmegaScalarCompiler::prove_signed_place_range(
     // A pattern captures the selected case's payload by value. Only its
     // checked i32 interval establishes both zero and a declared ceiling.
     // Another case may use the same offset with a different field slot.
-    transition (kind == 33) && (root >= 49152) && (field >= 16384) {
+    transition (kind == 33) && (root >= 98304) && (field >= 16384) {
         true -> payload(self.field_upper_bounds[field])
         _ -> guarded()
     }
@@ -1041,7 +1041,7 @@ machine OmegaScalarCompiler::prove_signed_i64_abs_sqrt(
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Literal -> return 1
             OmegaCheckedValueKind::NegativeI32Literal -> return 1
-            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + expression] == 65) &&
+            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[98304 + expression] == 65) &&
                 (omega_i64_at_most(1257966797, -1, self.value_payloads[expression], self.wide_literal_highs[expression]) == 1) &&
                 (omega_i64_at_most(self.value_payloads[expression], self.wide_literal_highs[expression], -1257966797, 0) == 1)
             OmegaCheckedValueKind::Place -> place()
@@ -1064,8 +1064,8 @@ machine OmegaScalarCompiler::prove_signed_i64_abs_sqrt(
         }
     }
     machine local(root: i32, offset: i32, field: i32) {
-        transition (root >= 16384) && (root < 32768) && (field < 0) && (offset == 0) {
-            true -> init(root - 16384, self.parser.local_data_statements[root - 16384])
+        transition (root >= 65536) && (root < 81920) && (field < 0) && (offset == 0) {
+            true -> init(root - 65536, self.parser.local_data_statements[root - 65536])
             _ -> return 0
         }
     }
@@ -1081,7 +1081,7 @@ machine OmegaScalarCompiler::prove_signed_i64_abs_sqrt(
 machine OmegaScalarCompiler::is_neg_i64_max_literal(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 65) &&
+        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[98304 + origin] == 65) &&
             (self.value_payloads[origin] == 1) && (self.wide_literal_highs[origin] == -2147483648)
         OmegaCheckedValueKind::SignedNegation -> return self.is_i64_max_literal(self.value_payloads[origin])
         _ -> return 0
@@ -1097,7 +1097,7 @@ machine OmegaScalarCompiler::is_i64_min_literal(@mutable self, expression: i32) 
         _ -> return 0
     }
     machine sub_min(origin: i32, row: OmegaBinaryExpressionSyntax) {
-        transition self.cell_types[49152 + origin] == 65 {
+        transition self.cell_types[98304 + origin] == 65 {
             true -> sub_min_op(row)
             _ -> return 0
         }
@@ -1115,7 +1115,7 @@ machine OmegaScalarCompiler::is_i64_min_literal(@mutable self, expression: i32) 
 machine OmegaScalarCompiler::is_i64_max_literal(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 65) &&
+        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[98304 + origin] == 65) &&
             (self.value_payloads[origin] == -1) && (self.wide_literal_highs[origin] == 2147483647)
         _ -> return 0
     }
@@ -1132,14 +1132,14 @@ machine OmegaScalarCompiler::is_unsigned_carrier_max(@mutable self, expression: 
     }
     machine wide_u64(origin: i32) {
         transition self.value_kinds[origin] {
-            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 64) &&
+            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[98304 + origin] == 64) &&
                 (self.value_payloads[origin] == -1) && (self.wide_literal_highs[origin] == -1)
             _ -> return 0
         }
     }
     machine wide_u32(origin: i32) {
         transition self.value_kinds[origin] {
-            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 32) &&
+            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[98304 + origin] == 32) &&
                 (self.value_payloads[origin] == -1) && (self.wide_literal_highs[origin] == 0)
             _ -> return 0
         }
@@ -1161,9 +1161,9 @@ machine OmegaScalarCompiler::is_unsigned_carrier_max(@mutable self, expression: 
 machine OmegaScalarCompiler::is_nonneg_i64_literal(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::Literal -> return (self.cell_types[49152 + origin] == 65) &&
+        OmegaCheckedValueKind::Literal -> return (self.cell_types[98304 + origin] == 65) &&
             (self.value_payloads[origin] >= 0)
-        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + origin] == 65) &&
+        OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[98304 + origin] == 65) &&
             (self.wide_literal_highs[origin] >= 0)
         _ -> return 0
     }
@@ -1174,7 +1174,7 @@ machine OmegaScalarCompiler::signed_below_i64_max(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
 ) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
-    transition (self.cell_types[49152 + origin] == 65) {
+    transition (self.cell_types[98304 + origin] == 65) {
         true -> kind(origin)
         _ -> return 0
     }
@@ -1213,7 +1213,7 @@ machine OmegaScalarCompiler::signed_not_i64_min(
         _ -> return 0
     }
     machine arith(origin: i32, row: OmegaBinaryExpressionSyntax) {
-        transition (self.cell_types[49152 + origin] == 65) {
+        transition (self.cell_types[98304 + origin] == 65) {
             true -> arith_op(row)
             _ -> return 0
         }
@@ -1271,13 +1271,13 @@ machine OmegaScalarCompiler::predicate_not_i64_min(
         }
     }
     machine snapshot() {
-        transition self.cell_types[49152 + expression] == 1 {
+        transition self.cell_types[98304 + expression] == 1 {
             true -> unfold(self.immutable_value_source(expression))
             _ -> return 0
         }
     }
     machine unfold(origin: i32) {
-        transition (origin != expression) && (self.cell_types[49152 + origin] == 1) {
+        transition (origin != expression) && (self.cell_types[98304 + origin] == 1) {
             true -> return self.predicate_not_i64_min(root, offset, origin, truth, 1)
             _ -> return 0
         }

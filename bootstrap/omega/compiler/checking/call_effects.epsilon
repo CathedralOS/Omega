@@ -98,7 +98,7 @@ machine OmegaCallEffects::rewind(@mutable self, mark: i32) {
 // @mutable parameter of a checked machine's states. Bytes outside that range
 // are provably unmodified by calls to that machine.
 machine OmegaScalarCompiler::union_param_write(@mutable self, param: i32, off: i32, extent: i32) {
-    transition (param >= 0) && (param < 16384) && (self.param_write_start[param] >= 0) {
+    transition (param >= 0) && (param < 65536) && (self.param_write_start[param] >= 0) {
         true -> apply()
         _ -> return
     }
@@ -333,7 +333,7 @@ machine OmegaScalarCompiler::summarize_machine_writes(@mutable self, machine_ind
 }
 
 machine OmegaScalarCompiler::propagate_param_write(@mutable self, caller_param: i32, arg_off: i32, callee_param: i32) {
-    transition (callee_param >= 0) && (callee_param < 16384) && (self.param_write_start[callee_param] >= 0) {
+    transition (callee_param >= 0) && (callee_param < 65536) && (self.param_write_start[callee_param] >= 0) {
         true -> apply(self.param_write_start[callee_param], self.param_write_end[callee_param])
         _ -> full()
     }

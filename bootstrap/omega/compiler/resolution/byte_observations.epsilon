@@ -78,7 +78,7 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
     machine integer_sig(width: i32, kind: OmegaByteObservation) {
         let state: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(item.first_state)];
         transition (state.parameter_count == 1) && (state.has_return_type == 1) &&
-            (self.primitive_type(source, self.parser.machine_parameters[state.first_parameter].type_reference) == width) &&
+            (self.primitive_type(source, self.parser.machine_parameters[self.parameter_syntax_row(state.first_parameter)].type_reference) == width) &&
             (self.primitive_type(source, state.return_type) == width) {
             true -> return kind
             _ -> return OmegaByteObservation::Absent
