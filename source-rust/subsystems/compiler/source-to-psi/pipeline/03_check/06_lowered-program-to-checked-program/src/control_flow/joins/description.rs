@@ -26,6 +26,9 @@ pub(super) struct DominanceRowIndex {
     row_points: Vec<ProgramPoint>,
     row_block: Vec<Option<(BlockId, usize)>>,
     edge_target: Vec<Option<BlockId>>,
+    /// Block-entry (`pos == 0`) knowledge rows per block; append-only O(1).
+    block_entry_rows: Vec<Vec<u32>>,
+    /// Operation-level (`pos > 0`) knowledge rows per block, sorted by `(pos, row_idx)`.
     block_rows: Vec<Vec<(usize, u32)>>,
     edge_target_rows: Vec<Vec<u32>>,
     exact_edge_rows: Vec<(EdgeId, u32)>,
@@ -41,6 +44,7 @@ impl DominanceRowIndex {
         let mut row_points = Vec::with_capacity(row_count);
         let mut row_block = Vec::with_capacity(row_count);
         let mut edge_target = Vec::with_capacity(row_count);
+        let mut block_entry_rows = vec![Vec::new(); block_count];
         let mut block_rows = vec![Vec::new(); block_count];
         let mut edge_target_rows = vec![Vec::new(); block_count];
         let mut exact_edge_rows = Vec::new();
@@ -52,8 +56,12 @@ impl DominanceRowIndex {
             match row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
                     let (block, pos, _) = graph.locate_with_dominance_info(row.available_from)?;
-                    block_rows[usize::try_from(block.get() - 1).unwrap_or(usize::MAX)]
-                        .push((pos, row_idx));
+                    let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+                    if pos == 0 {
+                        block_entry_rows[slot].push(row_idx);
+                    } else {
+                        block_rows[slot].push((pos, row_idx));
+                    }
                     row_block.push(Some((block, pos)));
                     edge_target.push(None);
                 }
@@ -88,6 +96,7 @@ impl DominanceRowIndex {
             row_points,
             row_block,
             edge_target,
+            block_entry_rows,
             block_rows,
             edge_target_rows,
             exact_edge_rows,
@@ -103,9 +112,7 @@ impl DominanceRowIndex {
         self.row_block.push(Some((block, 0)));
         self.edge_target.push(None);
         let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
-        let rows = &mut self.block_rows[slot];
-        let insert_at = rows.partition_point(|&(pos, _)| pos == 0);
-        rows.insert(insert_at, (0, row_idx));
+        self.block_entry_rows[slot].push(row_idx);
     }
 
     pub(super) fn dominating_rows(
@@ -120,6 +127,7 @@ impl DominanceRowIndex {
         let mut cur = Some(used_block);
         while let Some(block) = cur {
             let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+            self.kept.extend_from_slice(&self.block_entry_rows[slot]);
             let rows = &self.block_rows[slot];
             let limit = if block == used_block {
                 rows.partition_point(|&(pos, _)| pos <= used_pos)
@@ -561,4 +569,166 @@ pub(super) fn describe(
         None,
         connective(parts, true),
     ))
+}
+
+#[cfg(test)]
+mod dominance_row_index_tests {
+    use super::*;
+    use semantic_vocabulary::{ContractId, OperationId, ScalarQualificationSetId};
+    use terminal_check_tables::edges::{Destination, EdgeRow};
+    use terminal_check_tables::values::KnowledgeRow;
+    use terminal_psi::{
+        Block, MachineContract, Operation, OperationKind, OperationResult,
+        RegisterTargetApplicability, TerminalMachine, Terminator, ValueDeclaration,
+    };
+
+    #[test]
+    fn dominance_row_index_appends_block_entry_rows_without_shifting_ops() {
+        let machine_id = MachineId::new(1).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let op1 = OperationId::new(1).unwrap();
+        let op2 = OperationId::new(2).unwrap();
+        let e1 = EdgeId::new(1).unwrap();
+        let e2 = EdgeId::new(2).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+
+        let make_const = |id: OperationId, val: ValueId| {
+            Operation::unsuspended(
+                id,
+                OperationResult::Scalar(ValueDeclaration {
+                    id: val,
+                    scalar_type: ScalarType::Boolean,
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                OperationKind::BooleanConstant { value: true },
+            )
+        };
+
+        let mut block1 = Block::plain(
+            b1,
+            Vec::new(),
+            Terminator::Jump {
+                edge: e1,
+                target: b2,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block1.operations = vec![make_const(op1, v1), make_const(op2, v2)];
+
+        let block2 = Block::plain(
+            b2,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: e2,
+                cleanup_actions: Vec::new(),
+            },
+        );
+
+        let machine = TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: machine_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b1,
+            blocks: vec![block1, block2],
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        };
+
+        let mut tables = MachineTables::default();
+        let e1_check = tables.edges.push(EdgeRow {
+            source: b1,
+            destination: Destination::Block(b2),
+            dispositions: Vec::new(),
+        });
+        let e2_check = tables.edges.push(EdgeRow {
+            source: b2,
+            destination: Destination::Return,
+            dispositions: Vec::new(),
+        });
+        assert_eq!(e1_check, e1);
+        assert_eq!(e2_check, e2);
+        let truth_fact = tables.propositions.intern(Proposition::Truth);
+        let k_entry0 = tables.knowledge.push(KnowledgeRow {
+            proposition: truth_fact,
+            available_from: ProgramPoint::BlockEntry(b1),
+            justification: Justification::BlockInvariant { block: b1 },
+            premises: Vec::new(),
+        });
+        let k_op1 = tables.knowledge.push(KnowledgeRow {
+            proposition: truth_fact,
+            available_from: ProgramPoint::AfterOperation(op1),
+            justification: Justification::BlockInvariant { block: b1 },
+            premises: Vec::new(),
+        });
+        let k_op2 = tables.knowledge.push(KnowledgeRow {
+            proposition: truth_fact,
+            available_from: ProgramPoint::AfterOperation(op2),
+            justification: Justification::BlockInvariant { block: b1 },
+            premises: Vec::new(),
+        });
+
+        let graph = Graph::new(machine_id, &machine, &tables).expect("valid machine graph");
+        let mut index = DominanceRowIndex::new(&graph, &tables).expect("dominance row index");
+        assert_eq!(index.block_entry_rows[0].len(), 1);
+        assert_eq!(index.block_rows[0].len(), 2);
+
+        // Appending a new block-entry invariant goes straight to `block_entry_rows`
+        // without shifting `block_rows`.
+        let k_entry1 = tables.knowledge.push(KnowledgeRow {
+            proposition: truth_fact,
+            available_from: ProgramPoint::BlockEntry(b1),
+            justification: Justification::BlockInvariant { block: b1 },
+            premises: Vec::new(),
+        });
+        index.push_block_entry(b1, k_entry1);
+        assert_eq!(index.block_entry_rows[0].len(), 2);
+        assert_eq!(index.block_rows[0].len(), 2);
+
+        // At `AfterOperation(op1)` (pos=1), both entry rows and `k_op1` dominate,
+        // while `k_op2` (pos=2) does not.
+        let mut out = Vec::new();
+        index
+            .dominating_rows(
+                &graph,
+                ProgramPoint::AfterOperation(op1),
+                ProgramPoint::BlockEntry(b2),
+                &mut out,
+            )
+            .expect("dominating rows at op1");
+        assert_eq!(
+            out,
+            vec![(k_entry0, false), (k_op1, false), (k_entry1, false)]
+        );
+
+        // At `BlockEntry(b2)`, all 4 rows in `b1` dominate `b2`.
+        index
+            .dominating_rows(
+                &graph,
+                ProgramPoint::BlockEntry(b2),
+                ProgramPoint::BlockEntry(b2),
+                &mut out,
+            )
+            .expect("dominating rows at b2");
+        assert_eq!(
+            out,
+            vec![
+                (k_entry0, false),
+                (k_op1, false),
+                (k_op2, false),
+                (k_entry1, false),
+            ]
+        );
+    }
 }

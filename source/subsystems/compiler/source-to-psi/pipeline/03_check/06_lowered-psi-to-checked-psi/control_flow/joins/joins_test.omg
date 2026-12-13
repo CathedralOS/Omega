@@ -449,3 +449,31 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     assert_true(m_left == 0u64);
     assert_true(bound_masks[0u64] == 1u8 && bound_masks[1u64] == 1u8 && bound_masks[2u64] == 1u8 && bound_masks[3u64] == 3u8);
 }
+
+public machine test_dominance_entry_rows_append_and_collect()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    mutable counts: |inf|::DominanceBlockCounts = |inf|::DominanceBlockCounts { entry_count: 0u64, op_count: 2u64 };
+    mutable entry_rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let op_rows: [|inf|::BlockOpRow; 2] = [
+        |inf|::BlockOpRow { op_position: 1u64, row_index: 10u64 },
+        |inf|::BlockOpRow { op_position: 2u64, row_index: 20u64 }
+    ];
+
+    // Append initial and newly inferred block-entry rows in O(1) without touching op_rows.
+    assert_true(|inf|::push_dominance_entry_row(@mutable counts, @mutable entry_rows[..], 1u64));
+    assert_true(|inf|::push_dominance_entry_row(@mutable counts, @mutable entry_rows[..], 30u64));
+    assert_true(counts.entry_count == 2u64 && counts.op_count == 2u64);
+
+    let snap: |inf|::DominanceBlockCounts = |inf|::DominanceBlockCounts { entry_count: counts.entry_count, op_count: counts.op_count };
+    mutable out_at_op1: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let count_op1: u64 = |inf|::collect_block_dominating_rows(snap, @entry_rows[..], @op_rows[..], true, 1u64, @mutable out_at_op1[..], 0u64);
+    assert_true(count_op1 == 3u64);
+    assert_true(out_at_op1[0u64] == 1u64 && out_at_op1[1u64] == 30u64 && out_at_op1[2u64] == 10u64);
+
+    mutable out_dom_succ: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let count_succ: u64 = |inf|::collect_block_dominating_rows(snap, @entry_rows[..], @op_rows[..], false, 0u64, @mutable out_dom_succ[..], 0u64);
+    assert_true(count_succ == 4u64);
+    assert_true(out_dom_succ[0u64] == 1u64 && out_dom_succ[1u64] == 30u64 && out_dom_succ[2u64] == 10u64 && out_dom_succ[3u64] == 20u64);
+}
