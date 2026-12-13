@@ -1,0 +1,18 @@
+forward	exit	42
+generic	exit	42
+nested	exit	42
+large	exit	42
+reverse	exit	42
+parent	exit	42
+exclusive	exit	42
+immutable	refuse	2
+copy	refuse	2	0	buffer: Region
+moved	refuse	2
+by-value	refuse	2
+loop	refuse	2	0	data ReadResult
+dupe	refuse	1	0	buffer: u64
+nested-copy	refuse	2	0	packet: Packet
+inactive	refuse	2
+array	refuse	2	0	buffer: [Region
+overrun	refuse	2	0	used: [
+overlap	refuse	1

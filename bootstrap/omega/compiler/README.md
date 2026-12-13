@@ -1555,7 +1555,17 @@ computes offsets for an existing `@` or `@mutable` parameter. Nested fields use
 the child's checked extent within the parent loan. The checker verifies field names, access and declared bounds
 as for ordinary records. The layout supplies no by-value size, so constructing,
 storing or transferring the record still requires exactly-once custody support.
-Linear sums, protected fields and by-value arrays of linear records remain incomplete.
+An affine sum with a linear record in any active payload can also
+describe an existing loan. Keep the maximum case extent and the
+loan requirement separately. A larger copyable sibling case cannot
+make the sum available by value. A loan of the sum can be forwarded,
+or the sum can be nested in another loan, while its active payload
+remains owned by the original lender. Moving the payload out, creating
+the sum by value, explicitly linear sums, protected fields and
+by-value arrays of linear records remain incomplete.
+The [payload loan controls](../../../tests/fixtures/bootstrap/compiler_cases/linear_payload_loans/cases.tsv)
+include both case orders, aliases, shared and exclusive forwarding,
+recursive cases and overlapping arguments.
 The [loan controls](../../../tests/fixtures/bootstrap/compiler_cases/linear_loans)
 check machine bodies without manufacturing a linear value at the entry.
 The [nested controls](../../../tests/fixtures/bootstrap/compiler_cases/nested_linear_loans)

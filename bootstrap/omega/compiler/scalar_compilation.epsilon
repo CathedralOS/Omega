@@ -190,6 +190,9 @@ data OmegaIntegerGuard {
 data OmegaDataLayoutStatus {
     case Unvisited;
     case Visiting;
+    // A completed child needs an existing owner. Keep the sum on the
+    // recursion stack until every remaining case has been checked.
+    case VisitingBorrowOnly;
     case Known;
     case Unbound;
     // Field offsets for an existing linear referent. Never a by-value size.
@@ -7823,6 +7826,22 @@ machine OmegaScalarCompiler::record_layout_size(@mutable self, index: i32, unkno
     }
 }
 
+// Query only a completed loan layout after field_type_size has visited
+// the child. This extent cannot be used for an owned value or an array.
+machine OmegaScalarCompiler::borrow_only_extent(@mutable self, kind: i32) -> i32 {
+    transition (self.layout_depth < 64) && (kind >= 100000) &&
+        (kind - 100000 < self.parser.data_count + self.application_count) {
+        true -> layout(kind - 100000)
+        _ -> return 0
+    }
+    machine layout(index: i32) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::BorrowOnly -> return self.data_sizes[index]
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::has_known_layout(@mutable self, index: i32) -> i32 {
     transition self.data_layouts[index] {
         OmegaDataLayoutStatus::Known -> return 1
@@ -8059,8 +8078,27 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     machine extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
         transition (extent > 0) && (extent <= omega_storage_capacity() - size) {
             true -> multiplicity(slot, limit, size, kind, extent)
+            _ -> loan_candidate(slot, limit, size, kind)
+        }
+    }
+    // A payload with a loan layout has no owned size. Only its checked
+    // referent span can contribute to the outer loan. The whole sum then
+    // requires a loan, even when a different case is physically larger.
+    machine loan_candidate(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> loan_extent(slot, limit, size, kind, self.borrow_only_extent(kind))
             _ -> unsupported(slot)
         }
+    }
+    machine loan_extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition (extent > 0) && (extent <= omega_storage_capacity() - size) {
+            true -> loan(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    machine loan(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        self.data_layouts[owner] = OmegaDataLayoutStatus::VisitingBorrowOnly;
+        transition true { true -> retain(slot, limit, size, kind, extent) }
     }
     // As in a record, a copyable container must have copyable fields.
     // An affine sum may own a completed record or sum in its active case.
@@ -8150,6 +8188,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
             OmegaDataLayoutStatus::BorrowOnly -> return 1
             OmegaDataLayoutStatus::Unbound -> return 1
             OmegaDataLayoutStatus::Visiting -> unsupported()
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> unsupported()
             _ -> shape()
         }
     }
@@ -8267,8 +8306,14 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine sum_multiplicity() {
         transition self.parser.data_items[index].multiplicity {
             OmegaDataMultiplicity::Unrestricted -> complete_sum(1)
-            OmegaDataMultiplicity::Affine -> complete_sum(0)
+            OmegaDataMultiplicity::Affine -> affine_sum()
             _ -> unsupported()
+        }
+    }
+    machine affine_sum() {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
+            _ -> complete_sum(0)
         }
     }
     machine complete_sum(copyable: i32) {
@@ -8329,18 +8374,12 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine linear_field(offset: i32, size: i32, slot: i32, kind: i32, extent: i32) {
         transition (extent > 0) && (omega_plain_zero_scalar(kind) == 1) {
             true -> sized_field(offset, size, slot, extent)
-            _ -> linear_child(offset, size, slot, kind)
+            _ -> linear_child(offset, size, slot, self.borrow_only_extent(kind))
         }
     }
-    machine linear_child(offset: i32, size: i32, slot: i32, kind: i32) {
-        transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
-            true -> child_layout(offset, size, slot, kind - 100000)
-            _ -> unsupported()
-        }
-    }
-    machine child_layout(offset: i32, size: i32, slot: i32, child: i32) {
-        transition self.data_layouts[child] {
-            OmegaDataLayoutStatus::BorrowOnly -> sized_field(offset, size, slot, self.data_sizes[child])
+    machine linear_child(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition extent > 0 {
+            true -> sized_field(offset, size, slot, extent)
             _ -> unsupported()
         }
     }
