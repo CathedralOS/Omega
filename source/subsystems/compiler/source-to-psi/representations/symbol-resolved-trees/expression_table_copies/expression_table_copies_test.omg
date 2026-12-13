@@ -12,8 +12,7 @@ machine assert_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -124,4 +123,44 @@ public machine test_saved_subject_disposition_rules()
             _ -> false
         }
     );
+}
+
+public machine test_open_addressed_handle_copy_map()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+{
+    let empty_entry: |etc|::HandleCopyEntry = |etc|::HandleCopyEntry {
+        original: |etc|::invalid_handle_key(),
+        copied: |etc|::invalid_handle_key()
+    };
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable entries: [|etc|::HandleCopyEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let k1: |etc|::HandleKey = |etc|::HandleKey { arena_index: 5u32, generation: 1u32 };
+    let v1: |etc|::HandleKey = |etc|::HandleKey { arena_index: 50u32, generation: 1u32 };
+    let k2: |etc|::HandleKey = |etc|::HandleKey { arena_index: 2u32, generation: 1u32 };
+    let v2: |etc|::HandleKey = |etc|::HandleKey { arena_index: 20u32, generation: 1u32 };
+    let v1_updated: |etc|::HandleKey = |etc|::HandleKey { arena_index: 55u32, generation: 1u32 };
+
+    let c1: u64 = |etc|::upsert_open_copy_map(@mutable occupied[..], @mutable entries[..], 8u64, 0u64, k1, v1);
+    assert_true(c1 == 1u64);
+    let c2: u64 = |etc|::upsert_open_copy_map(@mutable occupied[..], @mutable entries[..], 8u64, c1, k2, v2);
+    assert_true(c2 == 2u64);
+    let c3: u64 = |etc|::upsert_open_copy_map(@mutable occupied[..], @mutable entries[..], 8u64, c2, k1, v1_updated);
+    assert_true(c3 == 2u64);
+
+    let hit1: |etc|::HandleLookupResult = |etc|::lookup_open_copy_map(@occupied[..], @entries[..], 8u64, k1);
+    assert_true(hit1.found && |etc|::handle_key_eq(hit1.copied, v1_updated));
+    let hit2: |etc|::HandleLookupResult = |etc|::lookup_open_copy_map(@occupied[..], @entries[..], 8u64, k2);
+    assert_true(hit2.found && |etc|::handle_key_eq(hit2.copied, v2));
+    let miss: |etc|::HandleLookupResult = |etc|::lookup_open_copy_map(@occupied[..], @entries[..], 8u64, |etc|::invalid_handle_key());
+    assert_true(!miss.found);
 }
