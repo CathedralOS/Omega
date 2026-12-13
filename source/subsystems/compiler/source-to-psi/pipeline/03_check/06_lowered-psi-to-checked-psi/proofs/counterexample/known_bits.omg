@@ -341,8 +341,7 @@ public machine eval_all_nodes(
     terminates by node_count - i
 {
     match i >= node_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let n: BitTermNode = nodes[i];
             let l: KnownBits = match n.left_node < i {
@@ -429,8 +428,7 @@ machine clear_node_targets(
     terminates by node_count - i
 {
     match i >= node_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             node_targets[i] = kb_unknown(nodes[i].width);
             clear_node_targets(i + 1u64, node_count, nodes, node_targets)
@@ -788,6 +786,646 @@ public machine conflicting_bit(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+data WatchWorklistStep [copy] {
+    ok: bool;
+    queue_len: u64;
+}
+
+machine enqueue_value_watchers(
+    watch_pos: u64,
+    watch_end: u64,
+    eq_count: u64,
+    watch_equalities: @[u64],
+    eval_counts: @[u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64
+) -> u64
+    requires eq_count <= 256u64
+    requires eq_count <= eval_counts.length
+    requires eq_count <= in_worklist.length
+    requires eq_count <= worklist.length
+    requires watch_end <= watch_equalities.length
+    requires watch_pos <= watch_end
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by watch_end - watch_pos
+{
+    match watch_pos >= watch_end {
+        true -> queue_len,
+        false -> {
+            let watcher_eq: u64 = watch_equalities[watch_pos];
+            match watcher_eq < eq_count && watcher_eq < in_worklist.length && watcher_eq < eval_counts.length {
+                false ->
+                    enqueue_value_watchers(watch_pos + 1u64, watch_end, eq_count, watch_equalities, eval_counts, in_worklist, worklist, queue_head, queue_len),
+                true ->
+                    match !in_worklist[watcher_eq] && eval_counts[watcher_eq] < 32u64 && queue_len < worklist.length {
+                        true -> {
+                            let rem: u64 = worklist.length - queue_len;
+                            let tail_slot: u64 = match queue_head < rem {
+                                true -> queue_head + queue_len,
+                                false -> queue_head - rem
+                            };
+                            worklist[tail_slot] = watcher_eq;
+                            in_worklist[watcher_eq] = true;
+                            enqueue_value_watchers(
+                                watch_pos + 1u64,
+                                watch_end,
+                                eq_count,
+                                watch_equalities,
+                                eval_counts,
+                                in_worklist,
+                                worklist,
+                                queue_head,
+                                queue_len + 1u64
+                            )
+                        },
+                        false ->
+                            enqueue_value_watchers(
+                                watch_pos + 1u64,
+                                watch_end,
+                                eq_count,
+                                watch_equalities,
+                                eval_counts,
+                                in_worklist,
+                                worklist,
+                                queue_head,
+                                queue_len
+                            )
+                    }
+            }
+        }
+    }
+}
+
+// Tail-recursive reverse topological backward pass for one equality, skipping nodes with
+// empty `node_targets[idx]` and immediately enqueueing watching equalities whenever a value
+// leaf gains known bits.
+machine backward_pass_watch_nodes(
+    rem: u64,
+    eq_count: u64,
+    nodes: @[BitTermNode],
+    node_bits: @[KnownBits],
+    node_targets: @mutable [KnownBits],
+    values: @mutable [KnownBits],
+    watch_offsets: @[u64],
+    watch_equalities: @[u64],
+    eval_counts: @[u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64
+) -> WatchWorklistStep
+    requires rem <= nodes.length
+    requires rem <= node_bits.length
+    requires rem <= node_targets.length
+    requires eq_count <= 256u64
+    requires eq_count <= eval_counts.length
+    requires eq_count <= in_worklist.length
+    requires eq_count <= worklist.length
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> WatchWorklistStep { ok: true, queue_len: queue_len },
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let target: KnownBits = node_targets[idx];
+            match target.mask == 0u64 {
+                true ->
+                    backward_pass_watch_nodes(
+                        idx,
+                        eq_count,
+                        nodes,
+                        node_bits,
+                        node_targets,
+                        values,
+                        watch_offsets,
+                        watch_equalities,
+                        eval_counts,
+                        in_worklist,
+                        worklist,
+                        queue_head,
+                        queue_len
+                    ),
+                false -> {
+                    let n: BitTermNode = nodes[idx];
+                    match n.kind == TERM_CONST {
+                        true -> {
+                            let lit: KnownBits = kb_constant(n.width, n.const_val);
+                            match kb_differing_bits(lit, target) != 0u64 {
+                                true -> WatchWorklistStep { ok: false, queue_len: queue_len },
+                                false ->
+                                    backward_pass_watch_nodes(
+                                        idx,
+                                        eq_count,
+                                        nodes,
+                                        node_bits,
+                                        node_targets,
+                                        values,
+                                        watch_offsets,
+                                        watch_equalities,
+                                        eval_counts,
+                                        in_worklist,
+                                        worklist,
+                                        queue_head,
+                                        queue_len
+                                    )
+                            }
+                        },
+                        false ->
+                            match n.kind == TERM_VALUE {
+                                true ->
+                                    match n.value_slot < values.length {
+                                        false ->
+                                            backward_pass_watch_nodes(
+                                                idx,
+                                                eq_count,
+                                                nodes,
+                                                node_bits,
+                                                node_targets,
+                                                values,
+                                                watch_offsets,
+                                                watch_equalities,
+                                                eval_counts,
+                                                in_worklist,
+                                                worklist,
+                                                queue_head,
+                                                queue_len
+                                            ),
+                                        true -> {
+                                            let m: MergeBitsResult = kb_merge(values[n.value_slot], target);
+                                            match !m.ok {
+                                                true -> WatchWorklistStep { ok: false, queue_len: queue_len },
+                                                false -> {
+                                                    values[n.value_slot] = m.bits;
+                                                    match m.changed && n.value_slot + 1u64 < watch_offsets.length {
+                                                        false ->
+                                                            backward_pass_watch_nodes(
+                                                                idx,
+                                                                eq_count,
+                                                                nodes,
+                                                                node_bits,
+                                                                node_targets,
+                                                                values,
+                                                                watch_offsets,
+                                                                watch_equalities,
+                                                                eval_counts,
+                                                                in_worklist,
+                                                                worklist,
+                                                                queue_head,
+                                                                queue_len
+                                                            ),
+                                                        true -> {
+                                                            let w_start: u64 = watch_offsets[n.value_slot];
+                                                            let w_end: u64 = watch_offsets[n.value_slot + 1u64];
+                                                            match w_start <= w_end && w_end <= watch_equalities.length {
+                                                                false ->
+                                                                    backward_pass_watch_nodes(
+                                                                        idx,
+                                                                        eq_count,
+                                                                        nodes,
+                                                                        node_bits,
+                                                                        node_targets,
+                                                                        values,
+                                                                        watch_offsets,
+                                                                        watch_equalities,
+                                                                        eval_counts,
+                                                                        in_worklist,
+                                                                        worklist,
+                                                                        queue_head,
+                                                                        queue_len
+                                                                    ),
+                                                                true -> {
+                                                                    let next_len: u64 = enqueue_value_watchers(
+                                                                        w_start,
+                                                                        w_end,
+                                                                        eq_count,
+                                                                        watch_equalities,
+                                                                        eval_counts,
+                                                                        in_worklist,
+                                                                        worklist,
+                                                                        queue_head,
+                                                                        queue_len
+                                                                    );
+                                                                    match next_len <= worklist.length {
+                                                                        true ->
+                                                                            backward_pass_watch_nodes(
+                                                                                idx,
+                                                                                eq_count,
+                                                                                nodes,
+                                                                                node_bits,
+                                                                                node_targets,
+                                                                                values,
+                                                                                watch_offsets,
+                                                                                watch_equalities,
+                                                                                eval_counts,
+                                                                                in_worklist,
+                                                                                worklist,
+                                                                                queue_head,
+                                                                                next_len
+                                                                            ),
+                                                                        false -> WatchWorklistStep { ok: false, queue_len: queue_len }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match n.kind == TERM_NOT {
+                                        true -> {
+                                            let child_ok: bool = match n.left_node < idx {
+                                                true -> merge_target_slot(n.left_node, kb_bit_not(target), node_targets),
+                                                false -> true
+                                            };
+                                            match !child_ok {
+                                                true -> WatchWorklistStep { ok: false, queue_len: queue_len },
+                                                false ->
+                                                    backward_pass_watch_nodes(
+                                                        idx,
+                                                        eq_count,
+                                                        nodes,
+                                                        node_bits,
+                                                        node_targets,
+                                                        values,
+                                                        watch_offsets,
+                                                        watch_equalities,
+                                                        eval_counts,
+                                                        in_worklist,
+                                                        worklist,
+                                                        queue_head,
+                                                        queue_len
+                                                    )
+                                            }
+                                        },
+                                        false -> {
+                                            let l: KnownBits = match n.left_node < idx {
+                                                true -> node_bits[n.left_node],
+                                                false -> kb_unknown(n.width)
+                                            };
+                                            let r: KnownBits = match n.right_node < idx {
+                                                true -> node_bits[n.right_node],
+                                                false -> kb_unknown(n.width)
+                                            };
+                                            let ok_children: bool = match n.kind == TERM_AND {
+                                                true -> {
+                                                    let t_ones: u64 = kb_known_ones(target);
+                                                    let t_zeros: u64 = kb_known_zeros(target);
+                                                    let lt: KnownBits = KnownBits {
+                                                        mask: t_ones | (t_zeros & kb_known_ones(r)),
+                                                        value: t_ones,
+                                                        width: n.width
+                                                    };
+                                                    let rt: KnownBits = KnownBits {
+                                                        mask: t_ones | (t_zeros & kb_known_ones(l)),
+                                                        value: t_ones,
+                                                        width: n.width
+                                                    };
+                                                    let o1: bool = match n.left_node < idx {
+                                                        true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                        false -> true
+                                                    };
+                                                    match !o1 {
+                                                        true -> false,
+                                                        false ->
+                                                            match n.right_node < idx {
+                                                                true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                false -> true
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    match n.kind == TERM_OR {
+                                                        true -> {
+                                                            let t_ones: u64 = kb_known_ones(target);
+                                                            let t_zeros: u64 = kb_known_zeros(target);
+                                                            let l_ones: u64 = t_ones & kb_known_zeros(r);
+                                                            let r_ones: u64 = t_ones & kb_known_zeros(l);
+                                                            let lt: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: n.width };
+                                                            let rt: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: n.width };
+                                                            let o1: bool = match n.left_node < idx {
+                                                                true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                                false -> true
+                                                            };
+                                                            match !o1 {
+                                                                true -> false,
+                                                                false ->
+                                                                    match n.right_node < idx {
+                                                                        true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                        false -> true
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match n.kind == TERM_XOR {
+                                                                true -> {
+                                                                    let lt: KnownBits = kb_bit_xor(target, r);
+                                                                    let rt: KnownBits = kb_bit_xor(target, l);
+                                                                    let o1: bool = match n.left_node < idx {
+                                                                        true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                                        false -> true
+                                                                    };
+                                                                    match !o1 {
+                                                                        true -> false,
+                                                                        false ->
+                                                                            match n.right_node < idx {
+                                                                                true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                                false -> true
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> true
+                                                            }
+                                                    }
+                                            };
+                                            match !ok_children {
+                                                true -> WatchWorklistStep { ok: false, queue_len: queue_len },
+                                                false ->
+                                                    backward_pass_watch_nodes(
+                                                        idx,
+                                                        eq_count,
+                                                        nodes,
+                                                        node_bits,
+                                                        node_targets,
+                                                        values,
+                                                        watch_offsets,
+                                                        watch_equalities,
+                                                        eval_counts,
+                                                        in_worklist,
+                                                        worklist,
+                                                        queue_head,
+                                                        queue_len
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_eq_worklist(
+    eq_index: u64,
+    eq_count: u64,
+    eval_counts: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64]
+)
+    requires eq_count <= eval_counts.length
+    requires eq_count <= in_worklist.length
+    requires eq_count <= worklist.length
+    requires eq_index <= eq_count
+    terminates by eq_count - eq_index
+{
+    match eq_index >= eq_count {
+        true -> {},
+        false -> {
+            eval_counts[eq_index] = 0u64;
+            in_worklist[eq_index] = true;
+            worklist[eq_index] = eq_index;
+            seed_eq_worklist(eq_index + 1u64, eq_count, eval_counts, in_worklist, worklist)
+        }
+    }
+}
+
+machine drain_eq_worklist(
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[BitEquality],
+    nodes: @[BitTermNode],
+    watch_offsets: @[u64],
+    watch_equalities: @[u64],
+    values: @mutable [KnownBits],
+    node_bits: @mutable [KnownBits],
+    node_targets: @mutable [KnownBits],
+    eval_counts: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64,
+    fuel: u64
+) -> bool
+    requires eq_count >= 1u64
+    requires eq_count <= 256u64
+    requires eq_count <= eqs.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    requires node_count <= node_targets.length
+    requires eq_count <= eval_counts.length
+    requires eq_count <= in_worklist.length
+    requires eq_count <= worklist.length
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by fuel
+{
+    match queue_len == 0u64 || fuel == 0u64 {
+        true -> true,
+        false -> {
+            let eq_index: u64 = worklist[queue_head];
+            let next_head: u64 = match queue_head + 1u64 < worklist.length {
+                true -> queue_head + 1u64,
+                false -> 0u64
+            };
+            let after_pop_len: u64 = queue_len - 1u64;
+            match eq_index < eq_count {
+                false ->
+                    drain_eq_worklist(
+                        eq_count,
+                        node_count,
+                        eqs,
+                        nodes,
+                        watch_offsets,
+                        watch_equalities,
+                        values,
+                        node_bits,
+                        node_targets,
+                        eval_counts,
+                        in_worklist,
+                        worklist,
+                        next_head,
+                        after_pop_len,
+                        fuel - 1u64
+                    ),
+                true -> {
+                    in_worklist[eq_index] = false;
+                    match eval_counts[eq_index] >= 32u64 {
+                        true ->
+                            drain_eq_worklist(
+                                eq_count,
+                                node_count,
+                                eqs,
+                                nodes,
+                                watch_offsets,
+                                watch_equalities,
+                                values,
+                                node_bits,
+                                node_targets,
+                                eval_counts,
+                                in_worklist,
+                                worklist,
+                                next_head,
+                                after_pop_len,
+                                fuel - 1u64
+                            ),
+                        false -> {
+                            eval_counts[eq_index] = eval_counts[eq_index] + 1u64;
+                            let eq: BitEquality = eqs[eq_index];
+                            match eq.left_node < node_count && eq.right_node < node_count {
+                                false ->
+                                    drain_eq_worklist(
+                                        eq_count,
+                                        node_count,
+                                        eqs,
+                                        nodes,
+                                        watch_offsets,
+                                        watch_equalities,
+                                        values,
+                                        node_bits,
+                                        node_targets,
+                                        eval_counts,
+                                        in_worklist,
+                                        worklist,
+                                        next_head,
+                                        after_pop_len,
+                                        fuel - 1u64
+                                    ),
+                                true -> {
+                                    let max_node: u64 = match eq.left_node >= eq.right_node {
+                                        true -> eq.left_node,
+                                        false -> eq.right_node
+                                    };
+                                    let sub_count: u64 = max_node + 1u64;
+                                    eval_all_nodes(0u64, sub_count, nodes, values, node_bits);
+                                    clear_node_targets(0u64, sub_count, nodes, node_targets);
+                                    let lb: KnownBits = node_bits[eq.left_node];
+                                    let rb: KnownBits = node_bits[eq.right_node];
+                                    let ok_l: bool = merge_target_slot(eq.left_node, rb, node_targets);
+                                    match !ok_l {
+                                        true -> false,
+                                        false -> {
+                                            let ok_r: bool = merge_target_slot(eq.right_node, lb, node_targets);
+                                            match !ok_r {
+                                                true -> false,
+                                                false -> {
+                                                    let step: WatchWorklistStep = backward_pass_watch_nodes(
+                                                        sub_count,
+                                                        eq_count,
+                                                        nodes,
+                                                        node_bits,
+                                                        node_targets,
+                                                        values,
+                                                        watch_offsets,
+                                                        watch_equalities,
+                                                        eval_counts,
+                                                        in_worklist,
+                                                        worklist,
+                                                        next_head,
+                                                        after_pop_len
+                                                    );
+                                                    match !step.ok || step.queue_len > worklist.length {
+                                                        true -> false,
+                                                        false ->
+                                                            drain_eq_worklist(
+                                                                eq_count,
+                                                                node_count,
+                                                                eqs,
+                                                                nodes,
+                                                                watch_offsets,
+                                                                watch_equalities,
+                                                                values,
+                                                                node_bits,
+                                                                node_targets,
+                                                                eval_counts,
+                                                                in_worklist,
+                                                                worklist,
+                                                                next_head,
+                                                                step.queue_len,
+                                                                fuel - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Value-to-equality CSR watch-list propagation (1:1 mirror of `propagate_equalities` in `known_bits.rs`).
+// Evaluates only equalities watching values whose known bits grew, capped at 32 evaluations per equality.
+public machine propagate_equalities_worklist(
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[BitEquality],
+    nodes: @[BitTermNode],
+    watch_offsets: @[u64],
+    watch_equalities: @[u64],
+    values: @mutable [KnownBits],
+    node_bits: @mutable [KnownBits],
+    node_targets: @mutable [KnownBits],
+    eval_counts: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool
+    requires eq_count <= 256u64
+    requires eq_count <= eqs.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    requires node_count <= node_targets.length
+    requires eq_count <= eval_counts.length
+    requires eq_count <= in_worklist.length
+    requires eq_count <= worklist.length
+{
+    match eq_count == 0u64 {
+        true -> {
+            eval_all_nodes(0u64, node_count, nodes, values, node_bits);
+            true
+        },
+        false -> {
+            seed_eq_worklist(0u64, eq_count, eval_counts, in_worklist, worklist);
+            let fuel: u64 = eq_count * 32u64;
+            match drain_eq_worklist(
+                    eq_count,
+                    node_count,
+                    eqs,
+                    nodes,
+                    watch_offsets,
+                    watch_equalities,
+                    values,
+                    node_bits,
+                    node_targets,
+                    eval_counts,
+                    in_worklist,
+                    worklist,
+                    0u64,
+                    eq_count,
+                    fuel
+                ) {
+                false -> false,
+                true -> {
+                    eval_all_nodes(0u64, node_count, nodes, values, node_bits);
+                    true
                 }
             }
         }
