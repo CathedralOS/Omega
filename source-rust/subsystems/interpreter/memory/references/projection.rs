@@ -1,12 +1,31 @@
 use super::*;
+use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+
+fn find_captured_byte_owner<'a>(
+    mut captures: impl Iterator<Item = &'a ReferenceReferent>,
+    identity: u64,
+    path: &[StructuralPathSegment],
+    structural_type: StructuralTypeId,
+) -> Option<&'a ByteSequenceBinding> {
+    captures.find_map(|capture| {
+        let binding = capture.byte_owner.as_ref()?;
+        let view = &capture.view;
+        (view.opaque_identity == identity
+            && view.structural_type == structural_type
+            && view.path == path)
+            .then_some(binding)
+    })
+}
 
 impl TerminalExecution<'_> {
     pub(crate) fn captured_byte_owner_binding(
         &self,
         selected: &TerminalStructuralValue,
-    ) -> Option<&crate::storage::byte_sequences::binding::ByteSequenceBinding> {
-        self.captured_byte_owner_binding_at(
-            &StructuralRuntimePlace::from(selected),
+    ) -> Option<&ByteSequenceBinding> {
+        find_captured_byte_owner(
+            self.reference_referents.values(),
+            selected.opaque_identity,
+            &selected.path,
             selected.structural_type,
         )
     }
@@ -15,13 +34,13 @@ impl TerminalExecution<'_> {
         &self,
         selected: &StructuralRuntimePlace,
         structural_type: StructuralTypeId,
-    ) -> Option<&crate::storage::byte_sequences::binding::ByteSequenceBinding> {
-        self.reference_referents.values().find_map(|capture| {
-            (StructuralRuntimePlace::from(&capture.view) == *selected
-                && capture.view.structural_type == structural_type)
-                .then_some(capture.byte_owner.as_ref())
-                .flatten()
-        })
+    ) -> Option<&ByteSequenceBinding> {
+        find_captured_byte_owner(
+            self.reference_referents.values(),
+            selected.opaque_identity,
+            &selected.path,
+            structural_type,
+        )
     }
 
     pub(crate) fn resolve_reference_call_arguments(
@@ -319,20 +338,31 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
         }
-        let (backing, view, placed) = match self.aggregate_argument_backings.get(&place) {
-            Some(backing) => (&backing.value, backing.region, backing.placed.clone()),
-            None => (owner, None, None),
-        };
+        self.resolve_backed_projection(place, owner, path, Some(access), expected, leaf_type)
+    }
+
+    fn resolve_backed_projection(
+        &self,
+        place: PlaceId,
+        owner: &TerminalStructuralValue,
+        path: &[StructuralPathSegment],
+        access: Option<StructuralAccess>,
+        expected: Option<StructuralTypeId>,
+        leaf_type: impl Fn(
+            &terminal_psi::StructuralFieldType,
+        ) -> Option<terminal_psi::StructuralFieldType>
+        + Copy,
+    ) -> Result<ResolvedStructuralProjection, TerminalInterpretError> {
+        let backing = self.aggregate_argument_backings.get(&place);
         self.resolve_reference_view_path_with_leaf_type(
-            backing,
+            backing.map_or(owner, |backing| &backing.value),
             path,
-            Some(access),
+            access,
             expected,
             leaf_type,
-            view,
-            placed,
-            self.aggregate_argument_backings
-                .get(&place)
+            backing.and_then(|backing| backing.region),
+            backing.and_then(|backing| backing.placed.clone()),
+            backing
                 .and_then(|backing| backing.array_loan.clone())
                 .or_else(|| self.element_view_values.get(&place).cloned()),
             None,
@@ -380,26 +410,15 @@ impl TerminalExecution<'_> {
         path: &[StructuralPathSegment],
     ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
         let owner = self.structural_value(place)?;
-        let (backing, view, placed) = match self.aggregate_argument_backings.get(&place) {
-            Some(backing) => (&backing.value, backing.region, backing.placed.clone()),
-            None => (owner, None, None),
-        };
-        self.resolve_reference_view_path_with_leaf_type(
-            backing,
+        self.resolve_backed_projection(
+            place,
+            owner,
             path,
             None,
             None,
             terminal_psi::StructuralFieldType::canonical_leaf_type,
-            view,
-            placed,
-            self.aggregate_argument_backings
-                .get(&place)
-                .and_then(|backing| backing.array_loan.clone())
-                .or_else(|| self.element_view_values.get(&place).cloned()),
-            None,
-        )?
+        )
         .map(|projection| projection.value)
-        .ok_or(malformed())
     }
 
     pub(super) fn resolve_reference_view_path_with_leaf_type(
@@ -430,7 +449,10 @@ impl TerminalExecution<'_> {
         let mut placed = initial_access.or_else(|| {
             self.access_view_occurrences
                 .values()
-                .find(|occurrence| occurrence.view == StructuralRuntimePlace::from(owner))
+                .find(|occurrence| {
+                    occurrence.view.opaque_identity == owner.opaque_identity
+                        && occurrence.view.path == owner.path
+                })
                 .and_then(|occurrence| occurrence.ram.clone())
         });
         loop {
@@ -869,4 +891,43 @@ impl TerminalExecution<'_> {
             StructuralAccess::SharedBorrow,
         )
     }
+}
+
+#[test]
+fn captured_byte_owner_uses_the_first_binding_at_the_exact_typed_path() {
+    use crate::storage::byte_sequences::{ByteSequenceView, storage::ByteSequenceStorage};
+    use StructuralPathSegment::FixedIndex;
+    let capture = |opaque_identity, ty, index, bytes: Option<&[u8]>| {
+        let mut capture = ReferenceReferent::from_view(TerminalStructuralValue {
+            opaque_identity,
+            structural_type: StructuralTypeId::new(ty).unwrap(),
+            path: vec![FixedIndex(index)],
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        });
+        capture.byte_owner = bytes.map(|bytes| {
+            ByteSequenceBinding::Immutable(ByteSequenceView::new(
+                ByteSequenceStorage::copy(bytes, None).unwrap(),
+            ))
+        });
+        capture
+    };
+    let captures = [
+        capture(8, 1, 3, Some(b"other identity")),
+        capture(7, 2, 3, Some(b"other type")),
+        capture(7, 1, 2, Some(b"other path")),
+        capture(7, 1, 3, None),
+        capture(7, 1, 3, Some(b"first")),
+        capture(7, 1, 3, Some(b"later")),
+    ];
+    let ty = StructuralTypeId::new(1).unwrap();
+    let path = [FixedIndex(3)];
+    assert!(find_captured_byte_owner(captures[..4].iter(), 7, &path, ty).is_none());
+    assert!(find_captured_byte_owner(captures.iter(), 7, &[], ty).is_none());
+    let Some(ByteSequenceBinding::Immutable(view)) =
+        find_captured_byte_owner(captures.iter(), 7, &path, ty)
+    else {
+        panic!("expected the first matching byte owner");
+    };
+    assert_eq!(view.bytes(), b"first");
 }

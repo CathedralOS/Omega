@@ -577,10 +577,42 @@ machine test_projection_byte_owner_presentation_and_boundaries()
         empty_owner,
         empty_owner
     ];
-    let hit: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64);
-    let miss: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 8u64, 0u64, 0u64);
+    let hit: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64);
+    let miss: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 90u64, 2u64, 3u64, 8u64, 0u64, 0u64);
     assert_condition(hit.found && hit.byte_owner_binding_id == 999u64);
     assert_condition(!miss.found);
+    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 41u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64).found);
+    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 91u64, 2u64, 3u64, 7u64, 0u64, 0u64).found);
+    assert_condition(!|projection|::captured_byte_owner_binding_at(@owner_table, 1u64, 42u64, 90u64, 1u64, 3u64, 7u64, 0u64, 0u64).found);
+
+    mutable missing_binding: |projection|::CapturedByteOwnerRow = owner_row;
+    missing_binding.has_byte_owner = false;
+    mutable later: |projection|::CapturedByteOwnerRow = owner_row;
+    later.byte_owner_binding_id = 1000u64;
+    let repeated: [|projection|::CapturedByteOwnerRow; 8] = [
+        missing_binding,
+        owner_row,
+        later,
+        empty_owner,
+        empty_owner,
+        empty_owner,
+        empty_owner,
+        empty_owner
+    ];
+    let inactive: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(
+        @repeated,
+        1u64,
+        42u64,
+        90u64,
+        2u64,
+        3u64,
+        7u64,
+        0u64,
+        0u64
+    );
+    assert_condition(!inactive.found && inactive.byte_owner_binding_id == 0u64);
+    let first: |projection|::ByteOwnerLookupResult = |projection|::captured_byte_owner_binding_at(@repeated, 3u64, 42u64, 90u64, 2u64, 3u64, 7u64, 0u64, 0u64);
+    assert_condition(first.found && first.byte_owner_binding_id == 999u64);
 
     let empty_seg: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
     let field_seg: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
@@ -606,7 +638,7 @@ machine test_projection_byte_owner_presentation_and_boundaries()
     let arg_path: [|capture|::PathSegmentEntry; 4] = [field_seg, index_seg, referent_seg, empty_seg];
 
     let presented: |projection|::StructuralArgumentPresentation = |projection|::present_structural_argument(
-        arg_path,
+        @arg_path,
         3u64,
         |origin_backings|::ACCESS_SHARED_BORROW,
         true,
@@ -628,7 +660,7 @@ machine test_projection_byte_owner_presentation_and_boundaries()
         && presented.presented_structural_type == 77u64 && presented.updated_placed_access == |origin_backings|::ACCESS_SHARED_BORROW);
 
     let owned_agg_rejected: |projection|::StructuralArgumentPresentation = |projection|::present_structural_argument(
-        arg_path,
+        @arg_path,
         3u64,
         |origin_backings|::ACCESS_OWNED,
         false,
@@ -653,7 +685,7 @@ machine test_projection_byte_owner_presentation_and_boundaries()
     assert_condition(|projection|::select_borrowed_projection_leaf_mode(|origin_backings|::ACCESS_SHARED_BORROW) == |projection|::LEAF_MODE_BORROWED_PRESENTATION);
     assert_condition(|projection|::select_storage_projection_leaf_mode(|origin_backings|::ACCESS_SHARED_BORROW) == |projection|::LEAF_MODE_SHARED_OBSERVATION);
     assert_condition(|projection|::check_storage_projection_authority(
-        arg_path,
+        @arg_path,
         3u64,
         |origin_backings|::ACCESS_SHARED_BORROW,
         |origin_backings|::ACCESS_MUTABLE_BORROW
@@ -661,15 +693,18 @@ machine test_projection_byte_owner_presentation_and_boundaries()
     assert_condition(|projection|::should_reroute_aggregate_array_loan(false, false, true, 2u64, |capture|::PATH_SEGMENT_FIXED_INDEX, true, false));
 
     let elem_flags: [bool; 4] = [false, true, false, false];
-    let elem_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(arg_path, elem_flags, 3u64);
+    let elem_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @elem_flags, 3u64);
     assert_condition(elem_boundary.boundary_kind == |projection|::BOUNDARY_ELEMENT_VIEW_INDEX && elem_boundary.boundary_index == 1u64);
 
     let no_elem_flags: [bool; 4] = [false, false, false, false];
-    let ref_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(arg_path, no_elem_flags, 3u64);
+    let ref_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @no_elem_flags, 3u64);
     assert_condition(ref_boundary.boundary_kind == |projection|::BOUNDARY_REFERENT && ref_boundary.boundary_index == 2u64);
 
+    let prefix: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @no_elem_flags, 2u64);
+    assert_condition(prefix.boundary_kind == |projection|::BOUNDARY_NONE && prefix.boundary_index == 2u64);
+
     let rep_path: [|capture|::PathSegmentEntry; 4] = [field_seg, rep_seg, empty_seg, empty_seg];
-    assert_condition(|projection|::activates_representation_aggregate_view(false, rep_path, 2u64));
+    assert_condition(|projection|::activates_representation_aggregate_view(false, @rep_path, 2u64));
 
     let ev_step: |projection|::ElementViewIndexStep = |projection|::step_element_view_index_boundary(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
