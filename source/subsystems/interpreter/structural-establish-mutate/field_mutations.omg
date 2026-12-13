@@ -115,34 +115,24 @@ public machine validate_move_structural_header(
     }
 }
 
-// Mirrors `execute_move_structural_field` lazy projected-qualification check:
-// skips active-case projection resolution when `req_proj_mask == 0`.
+// Projected masks refer to the same selected value. Only active requirements
+// need a matching membership, so the available mask can be checked directly.
 public machine validate_move_field_qualifications(
     is_aggregate_view: bool,
     types_match: bool,
-    req_whole_mask: u64,
-    avail_whole_mask: u64,
-    req_proj_mask: u64,
-    avail_proj_mask: u64
+    required_whole: u64,
+    available_whole: u64,
+    required_active_projections: u64,
+    available_projections: u64
 ) -> u64 {
     transition (is_aggregate_view) {
         true -> MUT_UNSUPPORTED_AGGREGATE_VIEW,
         false -> {
-            let whole_ok: bool = (req_whole_mask & avail_whole_mask) == req_whole_mask;
-            transition (!types_match || !whole_ok) {
-                true -> MUT_MALFORMED,
-                false -> {
-                    transition (req_proj_mask == 0u64) {
-                        true -> MUT_OK,
-                        false -> {
-                            let proj_ok: bool = (req_proj_mask & avail_proj_mask) == req_proj_mask;
-                            transition (proj_ok) {
-                                true -> MUT_OK,
-                                false -> MUT_MALFORMED
-                            }
-                        }
-                    }
-                }
+            let whole_present: bool = (required_whole & available_whole) == required_whole;
+            let projections_present: bool = (required_active_projections & available_projections) == required_active_projections;
+            transition (types_match && whole_present && projections_present) {
+                true -> MUT_OK,
+                false -> MUT_MALFORMED
             }
         }
     }

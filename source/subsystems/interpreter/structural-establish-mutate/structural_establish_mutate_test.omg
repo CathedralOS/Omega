@@ -18,8 +18,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -109,11 +108,22 @@ machine test_scalar_store_and_move_validation()
     assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, |fm|::MULT_LINEAR, |fm|::MULT_LINEAR, true, false, false) == |fm|::MUT_OK);
     assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_SHARED, false, |fm|::MULT_LINEAR, |fm|::MULT_LINEAR, true, false, false) == |fm|::MUT_MALFORMED);
     assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, |fm|::MULT_AFFINE, |fm|::MULT_LINEAR, false, true, false) == |fm|::MUT_MALFORMED);
+}
 
+machine test_field_move_checks_only_required_memberships()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+{
+    let high_bit: u64 = 9223372036854775808u64;
     assert_true(|fm|::validate_move_field_qualifications(false, true, 3u64, 7u64, 0u64, 0u64) == |fm|::MUT_OK);
     assert_true(|fm|::validate_move_field_qualifications(true, true, 0u64, 0u64, 0u64, 0u64) == |fm|::MUT_UNSUPPORTED_AGGREGATE_VIEW);
     assert_true(|fm|::validate_move_field_qualifications(false, true, 3u64, 1u64, 0u64, 0u64) == |fm|::MUT_MALFORMED);
     assert_true(|fm|::validate_move_field_qualifications(false, true, 1u64, 1u64, 4u64, 2u64) == |fm|::MUT_MALFORMED);
+    assert_true(|fm|::validate_move_field_qualifications(false, true, 0u64, 1u64, 0u64, high_bit) == |fm|::MUT_OK);
+    assert_true(|fm|::validate_move_field_qualifications(false, true, 1u64, 3u64, high_bit, high_bit | 4u64) == |fm|::MUT_OK);
+    assert_true(|fm|::validate_move_field_qualifications(false, true, 1u64, 3u64, high_bit | 4u64, high_bit) == |fm|::MUT_MALFORMED);
+    assert_true(|fm|::validate_move_field_qualifications(false, false, 0u64, 0u64, 0u64, 0u64) == |fm|::MUT_MALFORMED);
+    assert_true(|fm|::validate_move_field_qualifications(true, false, 1u64, 0u64, 1u64, 0u64) == |fm|::MUT_UNSUPPORTED_AGGREGATE_VIEW);
 }
 
 machine test_enclosing_membership_repair()
