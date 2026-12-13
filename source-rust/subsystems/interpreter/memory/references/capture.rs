@@ -789,16 +789,15 @@ impl TerminalExecution<'_> {
                     .checked_add(usize::try_from(array_offset).map_err(|_| malformed())?)
                     .ok_or(malformed())?;
                 let captured = self.reference_byte_region(&projected)?;
-                let resident_array = if captured.is_none()
-                    && let Some(loan) = byte_loan.as_ref().filter(|loan| {
-                        loan.storage.encoding.is_none()
-                            && matches!(
-                                loan.storage.endpoint,
-                                crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(
-                                    _
-                                )
-                            )
-                    }) {
+                let resident_scalar = byte_loan.as_ref().filter(|loan| {
+                    captured.is_none()
+                        && loan.storage.encoding.is_none()
+                        && matches!(
+                            &loan.storage.endpoint,
+                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(_)
+                        )
+                });
+                let resident_array = if let Some(loan) = resident_scalar {
                     self.capture_resident_array_region(
                         source,
                         loan,
@@ -811,16 +810,26 @@ impl TerminalExecution<'_> {
                 } else {
                     None
                 };
+                let source_length = array_window
+                    .map(|window| window.byte_length)
+                    .or_else(|| geometry.layout(original_type).ok().map(|(size, _)| size))
+                    .and_then(|length| usize::try_from(length).ok());
+                let whole_source = relative_offset == 0 && source_length == Some(byte_length);
+                // Keep the carrier of a whole scalar cell so projections into
+                // several record fields can merge writes into that same cell.
+                let whole_scalar = whole_source && resident_scalar.is_some_and(|loan| {
+                    matches!(
+                        &loan.storage.endpoint,
+                        crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(cell)
+                            if *cell == StructuralRuntimePlace::from(&projected)
+                    )
+                });
                 if let Some((backing, loan, region)) = resident_array {
                     collection_loan = Some((backing.clone(), loan));
                     aggregate_view = Some(region);
                     region_referent = Some(backing);
-                } else if captured.is_none() && !byte_endpoint {
-                    let source_length = array_window
-                        .map(|window| window.byte_length)
-                        .or_else(|| geometry.layout(original_type).ok().map(|(size, _)| size))
-                        .and_then(|length| usize::try_from(length).ok());
-                    if relative_offset != 0 || source_length != Some(byte_length) {
+                } else if captured.is_none() && (!byte_endpoint || whole_scalar) {
+                    if !whole_source {
                         return Err(malformed());
                     }
                     let mut region =

@@ -115,11 +115,37 @@ machine initialize() -> u8 {
     byte
 }
 "#;
-    assert_eq!(verdict(source), "accepted");
-    assert_eq!(
-        verdict(&source.replace("@mutable byte", "@write byte")),
-        "accepted"
-    );
+    let run = |program: &str| {
+        let entry = r#"
+machine entry() crashes? Trap {
+    transition initialize() == 6u8 {
+        true -> finish(),
+        _ -> failed()
+    }
+    machine finish() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
+"#;
+        assert_eq!(
+            crate::tests::stored_references::run(&format!("{program}{entry}")),
+            Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Unit
+            )),
+            "{program}"
+        );
+    };
+    run(source);
+    run(&source.replace("@mutable byte", "@write byte"));
+    run(&source.replace("Packet [copy]", "Packet"));
+    run(&source
+        .replace("byte: u8 = 0u8", "byte: [u8; 1] = [0]")
+        .replace("    byte\n", "    byte[0]\n"));
+    run(&format!(
+        "data Back {{ item: u8; }}\n{}",
+        source
+            .replace("byte: u8 = 0u8", "byte: Back = Back { item: 0u8 }")
+            .replace("    byte\n", "    byte.item\n")
+    ));
     assert_eq!(verdict(&source.replace("6u8", "3u8")), "rejected");
     assert_eq!(
         verdict(&source.replace("$view =", "byte = 1u8; $view =")),
@@ -138,6 +164,31 @@ machine initialize() -> u8 {
             .replace("count: u8", "count: u16")
             .replace("6u8", "6u16"),
         "source and target types are not representation-compatible",
+    );
+}
+
+#[test]
+fn a_whole_record_store_merges_nested_fields_in_one_scalar_cell() {
+    let source = r#"
+data Counter [copy] { count: u8; }
+data Packet [copy] { inner: Counter; other: u8; }
+machine entry() crashes? Trap {
+    mutable word: u16 = 65535u16;
+    let view: @write Packet = @mutable word as @write Packet;
+    $view = Packet { inner: Counter { count: 6u8 }, other: 7u8 };
+    transition word == 1798u16 {
+        true -> finish(),
+        _ -> failed()
+    }
+    machine finish() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
+"#;
+    assert_eq!(
+        crate::tests::stored_references::run(source),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
     );
 }
 
