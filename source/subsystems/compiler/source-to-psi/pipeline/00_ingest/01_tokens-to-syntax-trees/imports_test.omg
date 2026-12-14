@@ -1,3 +1,5 @@
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 // Exercise declarations/imports.rs through the real Stage 00 token stream.
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {psi_tokens}/compact.omg as tokens;
@@ -247,4 +249,40 @@ public machine test_parsed_packed_contract_paths()
     packed("use a.omg; use a.omg; use {omega}/language/core/hardware/assembly_packed_integer.omg;", 26, 84);
     check(file_check("use other/language/core/hardware/assembly_packed_integer.omg;", 42) in |imports|::FileImportCheck::Valid);
     check(file_check("use {omega}/language/core/hardware/assembly_packed_integer2.omg;", 42) in |imports|::FileImportCheck::Valid);
+}
+
+public machine test_file_roots_share_one_identifier_page()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let result: |syntax|::ParseResult = |syntax|::parse_text("package a.b; use foo/bar.omg; package c use other.omg as local;", @mutable text);
+    check(result in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 4 && text.roots.import_count == 2 && text.roots.used == 6u32);
+    match text.roots.items[2] {
+        |parser|::Root::Package { declaration } -> {
+            check(declaration.path.start.arena_index == 5u32 && declaration.path.count == 1u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[3] {
+        |parser|::Root::Use { index } -> {
+            check(index == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.imports[0].components.start.arena_index == 3u32);
+    check(text.roots.imports[1].components.start.arena_index == 6u32);
+    check(|syntax|::parse_text("use a.omg; package z; use a.omg;", @mutable text) in |syntax|::ParseResult::Parse);
+    check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
+    check(|syntax|::parse_text("use a.omg; machine", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
+    check(|syntax|::parse_text("use a.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 1 && text.roots.used == 1u32);
+    check(|syntax|::parse_text("/*", @mutable text) in |syntax|::ParseResult::Lex);
+    check(text.roots.count == 0);
 }

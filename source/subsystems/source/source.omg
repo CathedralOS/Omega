@@ -612,7 +612,7 @@ public machine append_bytes(
     }
 }
 
-machine append_u64_decimal(
+public machine append_u64_decimal(
     output: @mutable [u8],
     cursor: u64,
     value: u64

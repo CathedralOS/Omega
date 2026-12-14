@@ -18,8 +18,9 @@ UTF-8. The [single-file parser](../subsystems/compiler/source-to-psi/source-synt
 then lexes the input into the compact stream and passes it to Stage 01.
 Encoding and lexical errors report the byte range, line and byte column.
 
-Only a complete parse succeeds. The Stage 01 cursor can currently finish
-files with no declarations. Unsupported declarations and exhausted token
+Only a complete parse succeeds. Stage 01 currently accepts package declarations,
+file imports and trivia. It checks imports across the whole file after parsing.
+Unsupported declarations and exhausted token
 storage return 1. Help describes the target CLI.
 
 ## Linux x86-64 smoke checks

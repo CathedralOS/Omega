@@ -1,3 +1,4 @@
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use commands/read_file.omg as input;
@@ -37,8 +38,9 @@ machine parse_bytes(
     bytes: @[u8]
 ) -> bool
     reaches |process|::StandardError
+    crashes? Trap
 {
-    mutable message: [u8; 256];
+    mutable message: [u8; 1152];
     transition |src|::validate_source_encoding(bytes) {
         |src|::SourceEncoding::Invalid { diagnostic } -> {
             let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
@@ -53,10 +55,12 @@ machine parse_bytes(
                 |syntax|::ParseResult::Lex { error } -> {
                     mutable reason: [u8; 128];
                     let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
-                    let length: u64 = |src|::format_source_diagnostic("", bytes, error.span_start, error.span_end, @reason[0..count], @mutable message[..]);
-                    |err|::ErrorConsole::write(path);
-                    |err|::ErrorConsole::write_line(@message[0..length]);
-                    (false)
+                    report(path, bytes, error.span_start, error.span_end, @reason[0..count])
+                },
+                |syntax|::ParseResult::Parse { error } -> {
+                    mutable reason: [u8; 1024];
+                    let count: u64 = |expected|::error_message(bytes, error, @mutable reason[..]);
+                    report(path, bytes, error.start, error.end, @reason[0..count])
                 },
                 |syntax|::ParseResult::TokenCapacity -> {
                     |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
@@ -69,6 +73,22 @@ machine parse_bytes(
             }
         }
     }
+}
+
+machine report(
+    path: @[u8],
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    reason: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 1152];
+    let length: u64 = |src|::format_source_diagnostic("", bytes, start, end, reason, @mutable message[..]);
+    |err|::ErrorConsole::write(path);
+    |err|::ErrorConsole::write_line(@message[0..length]);
+    false
 }
 
 public machine parse_file(
