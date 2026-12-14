@@ -1077,6 +1077,32 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     // Oversized ValueIdOccurrenceSet and ValueIdRemapTable fail closed instead of clamping.
     bufs.value_set.len = |value_ids|::MAX_VALUE_ID_ENTRIES + 1u64;
     require_true(!|value_ids|::value_set_contains(@bufs.value_set, 1u64));
+    bufs.remap_table.use_offset = false;
     bufs.remap_table.len = |value_ids|::MAX_REMAP_ENTRIES + 1u64;
     require_true(!|value_ids|::remap_table_insert(@mutable bufs.remap_table, 1u64, 2u64));
+    require_true(!|value_ids|::remap_table_try_apply(@bufs.remap_table, 1u64).ok);
+
+    // Offset remap overflow fails closed in `remap_table_try_apply` and saturates in `remap_table_apply`.
+    bufs.remap_table.use_offset = true;
+    bufs.remap_table.add_offset = 10u64;
+    let ok_remap: |value_ids|::RemapApplyResult = |value_ids|::remap_table_try_apply(@bufs.remap_table, 5u64);
+    require_true(ok_remap.ok && ok_remap.value == 15u64);
+    let ovf_remap: |value_ids|::RemapApplyResult = |value_ids|::remap_table_try_apply(@bufs.remap_table, 18446744073709551610u64);
+    require_true(!ovf_remap.ok);
+    require_true(|value_ids|::remap_table_apply(@bufs.remap_table, 18446744073709551610u64) == 18446744073709551615u64);
+
+    // Proposition child span wrapping u16 or exceeding props.child_len must fail closed (WALK_STATUS_EXHAUSTED), never COMPLETE.
+    reset_prop_arena(@mutable bufs.props_b);
+    bufs.props_b.nodes[0u64].kind = |value_ids|::FULL_PROP_CONJUNCTION;
+    bufs.props_b.nodes[0u64].child_start = 65535u16;
+    bufs.props_b.nodes[0u64].child_len = 2u16;
+    bufs.props_b.node_len = 1u64;
+    bufs.props_b.child_len = 2u64;
+    let wrap_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids(@bufs.props_b, @bufs.maths_a, @bufs.scalars_a, 0u16, @mutable bufs.walk_scratch);
+    require_true(wrap_walk.status == |value_ids|::WALK_STATUS_EXHAUSTED && !wrap_walk.complete);
+
+    bufs.props_b.nodes[0u64].child_start = 1u16;
+    bufs.props_b.nodes[0u64].child_len = 3u16;
+    let oob_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids(@bufs.props_b, @bufs.maths_a, @bufs.scalars_a, 0u16, @mutable bufs.walk_scratch);
+    require_true(oob_walk.status == |value_ids|::WALK_STATUS_EXHAUSTED && !oob_walk.complete);
 }

@@ -85,6 +85,8 @@ machine compare_bytes(
     }
 }
 
+const SPAN_CMP_INVALID: i8 = 2i8;
+
 machine compare_span_against_bytes(
     pool: @[u8],
     span: ServiceByteSpan,
@@ -95,7 +97,7 @@ machine compare_span_against_bytes(
     let start: u64 = span.offset;
     let length: u64 = span.length;
     transition start <= pool.length && length <= pool.length - start {
-        false -> 0i8,
+        false -> SPAN_CMP_INVALID,
         true -> {
             let end: u64 = start + length;
             compare_bytes(@pool[start..end], target)
@@ -114,7 +116,7 @@ machine compare_spans(
     let right_start: u64 = right_span.offset;
     let right_length: u64 = right_span.length;
     transition right_start <= right_pool.length && right_length <= right_pool.length - right_start {
-        false -> 0i8,
+        false -> SPAN_CMP_INVALID,
         true -> {
             let right_end: u64 = right_start + right_length;
             compare_span_against_bytes(left_pool, left_span, @right_pool[right_start..right_end])
@@ -441,6 +443,7 @@ public machine dependency_reach_from_checked(
 }
 
 /// 1:1 port of `DependencyReach::admits` using O(log N) binary search.
+/// Fails closed (`false`) if `table.entry_count` exceeds `MAX_REACH_SERVICES` or any span is out of bounds.
 public machine dependency_reach_admits(
     table: @DependencyReachTable,
     pool: @[u8],
@@ -448,51 +451,58 @@ public machine dependency_reach_admits(
 ) -> bool
     reaches none
 {
-    let count: u64 = match table.entry_count <= MAX_REACH_SERVICES {
-        true -> table.entry_count,
-        false -> MAX_REACH_SERVICES
-    };
-    match count == 0u64 {
+    match table.entry_count == 0u64 || table.entry_count > MAX_REACH_SERVICES {
         true -> false,
-        false -> {
-            let first_ord: i8 = compare_span_against_bytes(pool, table.entries[0u64], service);
-            match first_ord == 0i8 {
-                true -> true,
-                false ->
-                    match first_ord > 0i8 {
-                        true -> false,
-                        false -> {
-                            let last_index: u64 = count - 1u64;
-                            match last_index == 0u64 {
+        false ->
+            match !all_spans_in_bounds(table, pool, table.entry_count, 0u64) {
+                true -> false,
+                false -> {
+                    let count: u64 = table.entry_count;
+                    let first_ord: i8 = compare_span_against_bytes(pool, table.entries[0u64], service);
+                    match first_ord == 0i8 {
+                        true -> true,
+                        false ->
+                            match first_ord > 0i8 {
                                 true -> false,
                                 false -> {
-                                    let last_ord: i8 = compare_span_against_bytes(pool, table.entries[last_index], service);
-                                    match last_ord == 0i8 {
-                                        true -> true,
-                                        false ->
-                                            match last_ord < 0i8 || last_index <= 1u64 {
-                                                true -> false,
-                                                false -> {
-                                                    let interior_len: u64 = last_index - 1u64;
-                                                    let slot_index: u64 = find_service_slot(@table.entries[1u64..last_index], pool, service, 0u64, interior_len);
-                                                    match slot_index < interior_len {
-                                                        true -> compare_span_against_bytes(pool, table.entries[slot_index + 1u64], service) == 0i8,
-                                                        false -> false
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let last_ord: i8 = compare_span_against_bytes(pool, table.entries[last_index], service);
+                                            match last_ord == 0i8 {
+                                                true -> true,
+                                                false ->
+                                                    match last_ord < 0i8 || last_index <= 1u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let interior_len: u64 = last_index - 1u64;
+                                                            let slot_index: u64 = find_service_slot(
+                                                                @table.entries[1u64..last_index],
+                                                                pool,
+                                                                service,
+                                                                0u64,
+                                                                interior_len
+                                                            );
+                                                            match slot_index < interior_len {
+                                                                true -> compare_span_against_bytes(pool, table.entries[slot_index + 1u64], service) == 0i8,
+                                                                false -> false
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
 /// 1:1 port of `DependencyReach::is_subset_of` using an O(N + M) sorted two-pointer merge scan.
-/// Fails closed (`false`) if either table's `entry_count` exceeds `MAX_REACH_SERVICES`.
+/// Fails closed (`false`) if either table's `entry_count` exceeds `MAX_REACH_SERVICES` or any span is out of bounds.
 public machine dependency_reach_is_subset_of(
     candidate: @DependencyReachTable,
     candidate_pool: @[u8],
@@ -503,7 +513,17 @@ public machine dependency_reach_is_subset_of(
 {
     transition candidate.entry_count > MAX_REACH_SERVICES || limit.entry_count > MAX_REACH_SERVICES || candidate.entry_count > limit.entry_count {
         true -> false,
-        _ -> check_subset(candidate, candidate_pool, candidate.entry_count, limit, limit_pool, limit.entry_count, 0u64, 0u64)
+        _ -> {
+            transition !all_spans_in_bounds(candidate, candidate_pool, candidate.entry_count, 0u64) || !all_spans_in_bounds(
+                    limit,
+                    limit_pool,
+                    limit.entry_count,
+                    0u64
+                ) {
+                true -> false,
+                _ -> check_subset(candidate, candidate_pool, candidate.entry_count, limit, limit_pool, limit.entry_count, 0u64, 0u64)
+            }
+        }
     }
 
     machine advance_limit(
