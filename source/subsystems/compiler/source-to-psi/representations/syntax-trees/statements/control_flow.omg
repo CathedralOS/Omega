@@ -33,6 +33,30 @@ public data TransitionExit [copy] {
     case Crash(cause: u32);
 }
 
+// statements/control_flow.rs::TableDispatch. Capture subjects once in
+// source order. Each row refers to its own pattern range and one target.
+public data TableDispatch [copy] {
+    subjects_span: |rel|::SyntaxSourceSpan;
+    subjects: |rel|::PageHandleSpan;
+    arms: |rel|::PageHandleSpan;
+    source_span: |rel|::SyntaxSourceSpan;
+}
+
+public data DispatchCheckpoint [copy] {
+    count: u32;
+    subjects: u32;
+    arms: u32;
+    patterns: u32;
+}
+
+public data DispatchPage {
+    items: [TableDispatch; 128];
+    subjects: [|rel|::PageHandle; 128];
+    arms: [DispatchArm; 128];
+    patterns: [DispatchPattern; 128];
+    used: DispatchCheckpoint;
+}
+
 public data TableTransition [copy] {
     patterns: |rel|::PageHandleSpan;
     target: |rel|::PageHandle;
@@ -68,6 +92,7 @@ public data TableProofOutputBindingStatement [copy] {
 public data StatementNode [copy] {
     case LocalData(value: TableLocalData);
     case ProofOutputBindingStatement(value: TableProofOutputBindingStatement);
+    case Dispatch(handle: |rel|::PageHandle);
     case Transition(value: TableTransition);
     case Assignment(value: TableAssignment);
     case Call(value: TableCall);
@@ -81,6 +106,7 @@ public data StatementTable {
     handle_count: u32;
     block_statements: [|rel|::PageHandle; 128];
     block_count: u32;
+    dispatches: DispatchPage;
     statements: [StatementNode; 128];
     targets: [TransitionTargetNode; 128];
     count: u32;

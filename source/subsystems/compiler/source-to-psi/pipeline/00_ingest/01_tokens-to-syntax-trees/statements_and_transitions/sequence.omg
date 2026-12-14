@@ -1,6 +1,7 @@
 // statements/sequence.rs and statements/parse.rs. Stop at the body delimiter
 // and leave nested machine declarations to the declaration parser.
 use statements.omg as dispatch;
+use transition_blocks.omg as blocks;
 use proof_outputs.omg;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
 use {stage01_parameters_and_properties}/callable.omg;
@@ -33,6 +34,7 @@ public data Issue [copy] {
     case InvalidCompoundTarget;
     case BareArrow;
     case BlockStatement;
+    case Dispatch(error: |blocks|::Issue);
     case RetiredTrap;
     case RetiredRelax;
     case RetiredSpawn;
@@ -57,6 +59,7 @@ public machine parse_statements(
     let first: u32 = table.statements.count;
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
     let expressions_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
+    let dispatches: |flow|::DispatchCheckpoint = table.statements.dispatches.used;
     let target: u32 = table.statements.target_count;
     let selectors: u32 = table.statements.selector_count;
     let generated: u64 = table.statements.generated_names.owned_len;
@@ -64,6 +67,7 @@ public machine parse_statements(
     let blocks: u32 = table.statements.block_count;
     mutable stack: SequenceStack;
     stack.depth = 0;
+    stack.pending.count = 0;
     stack.published = first;
     stack.site = cursor;
     |refs|::initialize(@mutable stack.parser, table.expressions.field_count);
@@ -85,6 +89,7 @@ public machine parse_statements(
             table.statements.block_count = blocks;
             |values|::rewind(@mutable table.expressions, expressions_before);
             |types|::rewind(@mutable table.type_references, types_before);
+            table.statements.dispatches.used = dispatches;
             table.statements.target_count = target;
             table.statements.selector_count = selectors;
             table.statements.generated_names.owned_len = generated;
@@ -99,16 +104,21 @@ data Operand [copy] {
     form: Assignment;
 }
 
+data Continuation [copy] {
+    case Match(operand: Operand, root: u64);
+    case Target(frame: |blocks|::Dispatch);
+}
+
 data Block [copy] {
     site: |input|::ParserCursor;
-    operand: Operand;
+    resume: Continuation;
     opening: |input|::ParserCursor;
-    root: u64;
     first: u32;
     tail: |spans|::PageHandle;
 }
 
 data SequenceStack {
+    pending: |blocks|::Pending;
     published: u32;
     site: |input|::ParserCursor;
     parser: |refs|::Stack;
@@ -146,22 +156,97 @@ machine sequence(
                     stack.site = cursor;
                     match |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE {
                         true -> close_scope(source, stream, generation, table, stack, first, cursor),
-                        false -> statement(source, stream, cursor, generation, table, stack.depth > 0)
+                        false -> statement(source, stream, cursor, generation, table, @mutable stack.pending, stack.depth > 0)
                     }
                 },
-                ExpressionStep::Need { operand } -> {
-                    let start: |input|::ParserCursor = match operand.form {
-                        Assignment::Statement -> operand.site,
-                        _ -> |input|::cursor_advance(stream, operand.site)
-                    };
-                    let request: |expressions|::Step = |expressions|::Step::Operand { cursor: start, depth: stack.parser.expressions.base };
-                    let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
-                    continue_operand(source, stream, generation, table, stack, operand, progress)
-                },
+                ExpressionStep::Need { operand } -> read_operand(source, stream, generation, table, stack, operand),
                 ExpressionStep::Parsed { rest } -> publish(stream, generation, @mutable table.statements, stack, rest),
                 _ -> step
             };
             sequence(source, stream, generation, table, stack, first, next, remaining - 1)
+        }
+    }
+}
+
+machine dispatch_step(
+    step: |blocks|::Result
+) -> ExpressionStep {
+    transition step {
+        |blocks|::Result::Target { dispatch as frame, site } -> need(site, |spans|::PageHandle { .. }, Assignment::Target { frame: frame }),
+        |blocks|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
+        |blocks|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+        |blocks|::Result::Expression { error, site } -> refused(Issue::Expression { error: error }, site),
+        |blocks|::Result::Expected { code, site } -> refused(Issue::Expected { code: code }, site),
+        |blocks|::Result::Invalid { issue, site } -> refused(Issue::Dispatch { error: issue }, site)
+    }
+}
+
+machine read_operand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    operand: Operand
+) -> ExpressionStep
+    crashes? Trap
+{
+    let start: |input|::ParserCursor = match operand.form {
+        Assignment::Statement -> operand.site,
+        Assignment::Target { .. } -> operand.site,
+        _ -> |input|::cursor_advance(stream, operand.site)
+    };
+    transition (operand.form in Assignment::Target) && |input|::cursor_code(stream, start) == |input|::PUNCT_LEFT_BRACE {
+        true -> {
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, start);
+            transition operand.form {
+                Assignment::Target { frame } -> {
+                    transition |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACE {
+                        true ->
+                            dispatch_step(|blocks|::resume_target(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, after),
+                                generation,
+                                table,
+                                @mutable stack.pending,
+                                frame,
+                                |flow|::TransitionTargetNode::Terminal
+                            )),
+                        false -> open_block(stream, table.statements.handle_count, stack, start, Continuation::Target { frame: frame })
+                    }
+                },
+                _ -> ExpressionStep::Stop { result: Result::Incomplete }
+            }
+        },
+        false -> {
+            let request: |expressions|::Step = |expressions|::Step::Operand { cursor: start, depth: stack.parser.expressions.base };
+            let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
+            continue_operand(source, stream, generation, table, stack, operand, progress)
+        }
+    }
+}
+
+machine open_block(
+    stream: @|tokens|::CompactTokenStream,
+    first: u32,
+    stack: @mutable SequenceStack,
+    opening: |input|::ParserCursor,
+    resume: Continuation
+) -> ExpressionStep {
+    let index: u64 = stack.depth;
+    transition index < stack.blocks.length {
+        false -> ExpressionStep::Stop { result: Result::Incomplete },
+        true -> {
+            stack.blocks[index] = Block {
+                site: stack.site,
+                resume: resume,
+                opening: opening,
+                first: first,
+                ..
+            };
+            stack.depth = index + 1;
+            ExpressionStep::Read { cursor: |input|::cursor_advance(stream, opening) }
         }
     }
 }
@@ -174,26 +259,14 @@ machine continue_operand(
     stack: @mutable SequenceStack,
     operand: Operand,
     progress: |refs|::Progress
-) -> ExpressionStep {
+) -> ExpressionStep
+    crashes? Trap
+{
     transition progress {
         |refs|::Progress::Block { opening, depth } -> {
-            let index: u64 = stack.depth;
-            transition index < stack.blocks.length {
-                false -> ExpressionStep::Stop { result: Result::Incomplete },
-                true -> {
-                    stack.blocks[index] = Block {
-                        site: stack.site,
-                        operand: operand,
-                        opening: opening,
-                        root: stack.parser.expressions.base,
-                        first: table.statements.handle_count,
-                        ..
-                    };
-                    stack.depth = index + 1;
-                    stack.parser.expressions.base = depth;
-                    ExpressionStep::Read { cursor: |input|::cursor_advance(stream, opening) }
-                }
-            }
+            let resume: Continuation = Continuation::Match { operand: operand, root: stack.parser.expressions.base };
+            stack.parser.expressions.base = depth;
+            open_block(stream, table.statements.handle_count, stack, opening, resume)
         },
         |refs|::Progress::Done { result } -> {
             transition |refs|::expression_result(result) {
@@ -202,6 +275,10 @@ machine continue_operand(
                 |expressions|::ExpressionResult::Refused { error, site } -> refused(Issue::Expression { error: error }, site),
                 |expressions|::ExpressionResult::Parsed { handle, rest } -> {
                     transition operand.form {
+                        Assignment::Target { frame } -> {
+                            let node: |flow|::TransitionTargetNode = |blocks|::target_node(stream, operand.site, @table.expressions, handle);
+                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.pending, frame, node))
+                        },
                         Assignment::Statement -> expression_statement(source, stream, operand.site, generation, table, handle, rest),
                         _ -> assignment(stream, operand.site, generation, table, operand.target, operand.form, handle, rest)
                     }
@@ -266,6 +343,7 @@ machine block_kind(
     node: |flow|::StatementNode
 ) -> |dispatch|::BlockStatementKind {
     transition node {
+        |flow|::StatementNode::Dispatch { .. } -> |dispatch|::BlockStatementKind::Dispatch,
         |flow|::StatementNode::LocalData { .. } -> |dispatch|::BlockStatementKind::LocalData,
         |flow|::StatementNode::Call { .. } -> |dispatch|::BlockStatementKind::Call,
         |flow|::StatementNode::Assignment { .. } -> |dispatch|::BlockStatementKind::Assignment,
@@ -310,7 +388,9 @@ machine close_scope(
     stack: @mutable SequenceStack,
     first: u32,
     cursor: |input|::ParserCursor
-) -> ExpressionStep {
+) -> ExpressionStep
+    crashes? Trap
+{
     let end: u32 = table.statements.handle_count;
     let depth: u64 = stack.depth;
     transition {
@@ -334,18 +414,26 @@ machine close_scope(
                     stack.depth = depth - 1;
                     stack.site = frame.site;
                     let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-                    let request: |expressions|::Step = |expressions|::resume_match(
-                        source,
-                        stream,
-                        generation,
-                        @mutable table.expressions,
-                        @mutable stack.parser.expressions,
-                        frame.root,
-                        handle,
-                        rest
-                    );
-                    let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
-                    continue_operand(source, stream, generation, table, stack, frame.operand, progress)
+                    transition frame.resume {
+                        Continuation::Target { frame as enclosing } -> {
+                            let node: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
+                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.pending, enclosing, node))
+                        },
+                        Continuation::Match { operand, root } -> {
+                            let request: |expressions|::Step = |expressions|::resume_match(
+                                source,
+                                stream,
+                                generation,
+                                @mutable table.expressions,
+                                @mutable stack.parser.expressions,
+                                root,
+                                handle,
+                                rest
+                            );
+                            let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
+                            continue_operand(source, stream, generation, table, stack, operand, progress)
+                        }
+                    }
                 }
             }
         }
@@ -401,6 +489,7 @@ machine statement(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |blocks|::Pending,
     in_block: bool
 ) -> ExpressionStep
     crashes? Trap
@@ -436,6 +525,7 @@ machine statement(
                         }
                     }
                 },
+                |dispatch|::STATEMENT_WORD_TRANSITION -> dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending)),
                 |dispatch|::STATEMENT_WORD_EXPRESSION -> {
                     transition code == |locals|::KW_LET || |keywords|::lexeme_equals(word, "mutable") {
                         true -> local_or_expression(source, stream, cursor, generation, table),
@@ -644,6 +734,7 @@ machine expression_statement(
 
 data Assignment [copy] {
     case Statement;
+    case Target(frame: |blocks|::Dispatch);
     case Initialize(binding: |flow|::TableLocalData);
     case Direct;
     case Discard;

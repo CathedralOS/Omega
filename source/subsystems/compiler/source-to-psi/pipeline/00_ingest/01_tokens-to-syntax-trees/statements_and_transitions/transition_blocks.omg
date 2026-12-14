@@ -1,0 +1,609 @@
+// transitions/blocks.rs. The statement cursor owns the checkpoint.
+// Keep a row private until its pattern, guard and target all succeed.
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use transitions.omg as construction;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_pattern_rows}/dispatch_subjects.omg as subjects;
+use {stage01_pattern_rows}/pattern_rows.omg as rows;
+use {source_parser_expressions}/parse.omg as expressions;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Issue [copy] {
+    case MissingBlock;
+    case Empty;
+    case Subject;
+    case Pattern;
+    case AnonymousTuple;
+    case Excess(expected: u64);
+    case Arity(expected: u64, actual: u64);
+}
+
+// A suspended dispatch owns a suffix of the statement cursor's pending
+// arms. Only complete dispatches occupy the final, contiguous arm page.
+public data Pending {
+    arms: [|flow|::DispatchArm; 128];
+    count: u32;
+}
+
+public data Dispatch [copy] {
+    start: |input|::ParserCursor;
+    subjects: |spans|::PageHandleSpan;
+    subjects_span: |spans|::SyntaxSourceSpan;
+    first: u32;
+}
+
+public data Result [copy] {
+    case Target(dispatch: Dispatch, site: |input|::ParserCursor);
+    case Parsed(rest: |input|::ParserCursor);
+    case Invalid(issue: Issue, site: |input|::ParserCursor);
+    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+data Row {
+    fields: [|flow|::DispatchPattern; 128];
+    count: u64;
+    guard: |spans|::PageHandle;
+}
+
+machine span(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    rest: |input|::ParserCursor
+) -> |spans|::SyntaxSourceSpan
+    crashes? Trap
+{
+    let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
+    |spans|::SyntaxSourceSpan {
+        source_id: region.source_id as u64,
+        span: |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 }
+    }
+}
+
+public machine parse_transition_block(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    arms: @mutable Pending
+) -> Result
+    crashes? Trap
+{
+    let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let start: |subjects|::SubjectStep = |construction|::begin_transition_subjects(stream, first);
+    mutable pending: [|spans|::PageHandle; 128];
+    mutable dispatch: |flow|::TableDispatch = |flow|::TableDispatch { .. };
+    let result: Result = read_subjects(source, stream, first, generation, tables, start, @mutable pending[..], @mutable dispatch, 129);
+    transition result {
+        Result::Parsed { rest } -> {
+            let frame: Dispatch = Dispatch {
+                start: cursor,
+                subjects: dispatch.subjects,
+                subjects_span: dispatch.subjects_span,
+                first: arms.count
+            };
+            next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, arms, frame)
+        },
+        _ -> result
+    }
+}
+
+machine publish(
+    table: @mutable |flow|::StatementTable,
+    dispatch: |flow|::TableDispatch,
+    generation: u32,
+    rest: |input|::ParserCursor
+) -> Result {
+    let slot: u32 = table.dispatches.used.count;
+    let index: u32 = table.count;
+    transition (slot as u64) < table.dispatches.items.length && slot < 4294967295u32 && (index as u64) < table.statements.length && index < 4294967295u32 {
+        false -> Result::Incomplete,
+        true -> {
+            table.dispatches.items[slot as u64] = dispatch;
+            table.dispatches.used.count = slot + 1u32;
+            let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
+            table.statements[index as u64] = |flow|::StatementNode::Dispatch { handle: handle };
+            table.count = index + 1u32;
+            Result::Parsed { rest: rest }
+        }
+    }
+}
+
+machine read_subjects(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    step: |subjects|::SubjectStep,
+    pending: @mutable [|spans|::PageHandle],
+    dispatch: @mutable |flow|::TableDispatch,
+    remaining: u64
+) -> Result
+    terminates by remaining
+    crashes? Trap
+{
+    transition step {
+        |subjects|::SubjectStep::Full -> Result::Incomplete,
+        |subjects|::SubjectStep::ExpectedBlock -> Result::Invalid { issue: Issue::MissingBlock, site: first },
+        |subjects|::SubjectStep::ExpectedSubject { pos } -> {
+            mutable site: |input|::ParserCursor = first;
+            site.pos = pos;
+            Result::Invalid { issue: Issue::Subject, site: site }
+        },
+        |subjects|::SubjectStep::ExpectedRightParen { pos } -> {
+            mutable site: |input|::ParserCursor = first;
+            site.pos = pos;
+            Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: site }
+        },
+        |subjects|::SubjectStep::Expression { frame,.. } -> {
+            transition |refs|::parse_expression_handle(source, stream, frame.cursor, generation, |expressions|::Goal::NoStructLiteral, tables) {
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    let used: u32 = tables.expressions.subject_count;
+                    let next: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+                        stream,
+                        frame,
+                        handle,
+                        rest.pos,
+                        pending,
+                        @mutable tables.expressions.subjects[..],
+                        used,
+                        generation
+                    );
+                    transition remaining > 0 {
+                        false -> Result::Incomplete,
+                        true -> read_subjects(source, stream, first, generation, tables, next, pending, dispatch, remaining - 1)
+                    }
+                },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete
+            }
+        },
+        |subjects|::SubjectStep::Ready { captures, block_pos } -> {
+            mutable brace: |input|::ParserCursor = first;
+            brace.pos = block_pos;
+            let used: u32 = tables.expressions.subject_count;
+            let offset: u32 = tables.statements.dispatches.used.subjects;
+            let count: u64 = captures.count as u64;
+            transition {
+                count == 0 -> Result::Parsed { rest: brace },
+                count > 4294967295u64 - (used as u64) || count > 4294967295u64 - (offset as u64) -> Result::Incomplete,
+                !copy_subjects(@tables.expressions.subjects[..], used as u64, @mutable tables.statements.dispatches.subjects[..], offset as u64, count) ->
+                    Result::Incomplete,
+                _ -> {
+                    tables.expressions.subject_count = used + captures.count;
+                    tables.statements.dispatches.used.subjects = offset + captures.count;
+                    dispatch.subjects_span = span(stream, first, brace);
+                    dispatch.subjects = |values|::appended_span(offset, generation, count);
+                    Result::Parsed { rest: brace }
+                }
+            }
+        }
+    }
+}
+
+machine copy_subjects(
+    input_values: @[|values|::MatchSubjectCapture],
+    first: u64,
+    page: @mutable [|spans|::PageHandle],
+    base: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        first >= input_values.length || count > input_values.length - first || base >= page.length || count > page.length - base -> false,
+        _ -> {
+            page[base] = input_values[first].subject;
+            copy_subjects(input_values, first + 1, page, base + 1, count - 1)
+        }
+    }
+}
+
+// Only the completed target allocates a slot. A nested dispatch may
+// have filled the next target and arm slots while this row was open.
+public machine resume_target(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable Pending,
+    frame: Dispatch,
+    node: |flow|::TransitionTargetNode
+) -> Result
+    crashes? Trap
+{
+    let count: u64 = pending.count as u64;
+    let slot: u32 = tables.statements.target_count;
+    transition count >(frame.first as u64) && count <= pending.arms.length && (slot as u64) < tables.statements.targets.length && slot < 4294967295u32 {
+        false -> Result::Incomplete,
+        true -> {
+            tables.statements.targets[slot as u64] = node;
+            tables.statements.target_count = slot + 1u32;
+            pending.arms[count - 1].target = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
+            transition |input|::cursor_code(stream, rest) {
+                |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, rest, generation, @mutable tables.statements, pending, frame),
+                |input|::PUNCT_COMMA -> next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, pending, frame),
+                _ -> Result::Expression { error: |expressions|::ExpressionError::ArmComma, site: rest }
+            }
+        }
+    }
+}
+
+machine close_dispatch(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |flow|::StatementTable,
+    pending: @mutable Pending,
+    frame: Dispatch
+) -> Result
+    crashes? Trap
+{
+    let start: u32 = table.dispatches.used.arms;
+    let end: u32 = pending.count;
+    transition {
+        end == frame.first -> Result::Invalid { issue: Issue::Empty, site: cursor },
+        end < frame.first || (end as u64) > pending.arms.length || start == 4294967295u32 -> Result::Incomplete,
+        _ -> {
+            let n: u32 = end - frame.first;
+            transition n <= 4294967295u32 - start && copy_arms(
+                    @pending.arms[frame.first as u64..end as u64],
+                    @mutable table.dispatches.arms[..],
+                    start as u64,
+                    n as u64
+                ) {
+                false -> Result::Incomplete,
+                true -> {
+                    pending.count = frame.first;
+                    table.dispatches.used.arms = start + n;
+                    let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                    let dispatch: |flow|::TableDispatch = |flow|::TableDispatch {
+                        source_span: span(stream, frame.start, rest),
+                        subjects: frame.subjects,
+                        subjects_span: frame.subjects_span,
+                        arms: |spans|::PageHandleSpan {
+                            start: |spans|::PageHandle { arena_index: start + 1u32, generation: generation },
+                            count: n
+                        }
+                    };
+                    publish(table, dispatch, generation, rest)
+                }
+            }
+        }
+    }
+}
+
+machine copy_arms(
+    source: @[|flow|::DispatchArm],
+    slots: @mutable [|flow|::DispatchArm],
+    base: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        count > source.length || base >= slots.length || count > slots.length - base -> false,
+        _ -> {
+            slots[base] = source[0];
+            copy_arms(@source[1..], slots, base + 1, count - 1)
+        }
+    }
+}
+
+machine next_arm(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable Pending,
+    frame: Dispatch
+) -> Result
+    crashes? Trap
+{
+    let subject_count: u32 = frame.subjects.count;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let arrow: |input|::OptionalTokenOffset = |input|::find_top_level_punctuation(stream, cursor, |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW);
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, cursor, generation, @mutable tables.statements, pending, frame),
+        pending.count > frame.first && code == |input|::PUNCT_COMMA -> Result::Expression {
+                error: |expressions|::ExpressionError::ExtraArmComma,
+                site: cursor
+            },
+        !arrow.found -> Result::Expression {
+                error: |expressions|::ExpressionError::MissingArrow,
+                site: cursor
+            },
+        cursor.pos > cursor.end || arrow.offset >= cursor.end - cursor.pos || cursor.end > stream.kinds.length -> Result::Incomplete,
+        _ -> {
+            mutable at: |input|::ParserCursor = cursor;
+            at.pos = cursor.pos + arrow.offset;
+            let head: |input|::ParserCursor = |input|::cursor_slice_before(cursor, at);
+            mutable row: Row;
+            row.count = 0;
+            row.guard = |spans|::PageHandle { .. };
+            let patterns: Result = read_row(source, stream, head, generation, tables, subject_count as u64, @mutable row);
+            transition patterns {
+                Result::Parsed { .. } -> {
+                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, at);
+                    let arrow_span: |spans|::SyntaxSourceSpan = span(stream, at, after);
+                    transition cursor.pos <= at.pos && at.pos <= stream.kinds.length {
+                        false -> Result::Incomplete,
+                        true ->
+                            finish_arm(
+                                source,
+                                @stream.kinds[cursor.pos..at.pos],
+                                head,
+                                frame,
+                                @mutable tables.statements.dispatches,
+                                @mutable row,
+                                generation,
+                                arrow_span,
+                                pending,
+                                after
+                            )
+                    }
+                },
+                _ -> patterns
+            }
+        }
+    }
+}
+
+machine read_row(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    head: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    count: u64,
+    row: @mutable Row
+) -> Result {
+    let tuple: bool = |input|::leading_paren_group_has_top_level_comma(stream, head);
+    let list: bool = match count == 0 {
+        true -> tuple,
+        false -> |input|::cursor_code(stream, head) == |input|::PUNCT_LEFT_PAREN
+    };
+    let first: |input|::ParserCursor = match list {
+        true -> |input|::cursor_advance(stream, head),
+        false -> head
+    };
+    // A positional record pattern needs a capture and binding rewrite.
+    transition count == 1 && list && (tuple || |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN) {
+        true -> Result::Incomplete,
+        false -> {
+            let parts: Result = components(source, stream, first, generation, tables, count, list, row, 129);
+            transition parts {
+                Result::Parsed { rest } -> {
+                    transition {
+                        count == 0 && rest.pos < rest.end -> Result::Invalid { issue: Issue::Pattern, site: rest },
+                        count == 0 && row.count != 1 -> Result::Invalid { issue: Issue::AnonymousTuple, site: head },
+                        count > 1 && list && row.count != count -> Result::Invalid {
+                                issue: Issue::Arity { expected: count, actual: row.count },
+                                site: head
+                            },
+                        rest.pos == rest.end -> parts,
+                        |input|::cursor_code(stream, rest) != |tokens|::KEYWORD_BASE + |keywords|::KW_IF ->
+                            Result::Expression {
+                                error: |expressions|::ExpressionError::PatternTail,
+                                site: rest
+                            },
+                        _ -> {
+                            let guard: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                            transition |refs|::parse_expression_handle(source, stream, guard, generation, |expressions|::Goal::NoStructLiteral, tables) {
+                                |expressions|::ExpressionResult::Parsed { handle, rest as end } -> {
+                                    row.guard = handle;
+                                    transition end.pos == end.end {
+                                        true -> Result::Parsed { rest: end },
+                                        false -> Result::Expression { error: |expressions|::ExpressionError::GuardTail, site: end }
+                                    }
+                                },
+                                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete
+                            }
+                        }
+                    }
+                },
+                _ -> parts
+            }
+        }
+    }
+}
+
+machine components(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    count: u64,
+    list: bool,
+    row: @mutable Row,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let offset: u64 = row.count;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let wildcard: bool = |keywords|::lexeme_equals(word, "_");
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let next: u8 = |input|::cursor_code(stream, after);
+    transition {
+        list && code == |input|::PUNCT_RIGHT_PAREN -> Result::Parsed { rest: after },
+        list && count > 1 && offset >= count -> Result::Invalid { issue: Issue::Excess { expected: count }, site: cursor },
+        offset >= row.fields.length -> Result::Incomplete,
+        // A bare binding is not a reference to a name in the outer scope.
+        count > 0 && !wildcard && code == |tokens|::KIND_IDENTIFIER && (after.pos == after.end || next == |tokens|::KEYWORD_BASE + |keywords|::KW_IF || next == |input|::PUNCT_COMMA || next == |input|::PUNCT_RIGHT_PAREN || next == |input|::PUNCT_LEFT_BRACE) ->
+            Result::Incomplete,
+        _ -> {
+            let component: |expressions|::ExpressionResult = match wildcard {
+                true -> |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after },
+                false -> |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::NoStructLiteral, tables)
+            };
+            transition component {
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    row.fields[offset] = |rows|::value_pattern(handle);
+                    row.count = offset + 1;
+                    let separator: u8 = |input|::cursor_code(stream, rest);
+                    transition {
+                        !list -> Result::Parsed { rest: rest },
+                        separator == |input|::PUNCT_RIGHT_PAREN -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
+                        separator != |input|::PUNCT_COMMA -> Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest },
+                        remaining == 0 -> Result::Incomplete,
+                        _ -> components(source, stream, |input|::cursor_advance(stream, rest), generation, tables, count, list, row, remaining - 1)
+                    }
+                },
+                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Expected { code as expected, site } -> Result::Expected { code: expected, site: site },
+                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete
+            }
+        }
+    }
+}
+
+// transitions/targets.rs. Classify the complete value, not just its head.
+// A bare call can be a successor. A call used in arithmetic yields a value.
+public machine target_node(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @|values|::ExpressionTable,
+    expression: |spans|::PageHandle
+) -> |flow|::TransitionTargetNode {
+    let id: u64 = expression.arena_index as u64;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let value: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: expression };
+    transition id > 0 && id <= table.nodes.length && cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
+        false -> value,
+        true -> {
+            transition table.nodes[id - 1] {
+                |values|::ExpressionNode::Call { value as call } -> {
+                    let named: bool = |tokens|::compact_is_identifier_for_parser(code) && code != |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
+                        && code != |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
+                    let kind: u8 = |construction|::classify_transition_arm_target(
+                        @stream.kinds[cursor.pos..cursor.end],
+                        named,
+                        call.target_is_static && call.machine_arguments.count == 0,
+                        empty_receiver(table, call.receiver)
+                    );
+                    transition kind == |construction|::ARM_TARGET_NAMED_MACHINE {
+                        true -> |flow|::TransitionTargetNode::Named { expression: expression },
+                        false -> value
+                    }
+                },
+                _ -> value
+            }
+        }
+    }
+}
+
+machine empty_receiver(
+    table: @|values|::ExpressionTable,
+    receiver: |spans|::PageHandle
+) -> bool {
+    let index: u64 = receiver.arena_index as u64;
+    transition {
+        index == 0 -> true,
+        index > table.nodes.length -> false,
+        _ -> {
+            transition table.nodes[index - 1] {
+                |values|::ExpressionNode::Name { members, application,.. } -> members.count == 0 && !|values|::has_application(application),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine finish_arm(
+    source: @[u8],
+    kinds: @[u8],
+    head: |input|::ParserCursor,
+    frame: Dispatch,
+    page: @mutable |flow|::DispatchPage,
+    row: @mutable Row,
+    generation: u32,
+    arrow: |spans|::SyntaxSourceSpan,
+    pending: @mutable Pending,
+    rest: |input|::ParserCursor
+) -> Result {
+    let index: u32 = pending.count;
+    let subjects_count: u64 = frame.subjects.count as u64;
+    let used: u32 = page.used.patterns;
+    let count: u64 = row.count;
+    mutable bindings: [|rows|::BindingSubjectEntry; 1];
+    transition count <= row.fields.length && (index as u64) < pending.arms.length && index < 4294967295u32 {
+        false -> Result::Incomplete,
+        true -> {
+            let result: |construction|::TransitionArmResult = |construction|::finish_transition_arm(
+                source,
+                kinds,
+                subjects_count,
+                @mutable row.fields[..count],
+                @bindings[..0],
+                row.guard,
+                used,
+                generation,
+                |spans|::PageHandle { .. },
+                arrow
+            );
+            transition result {
+                |construction|::TransitionArmResult::Refused { row as failure } -> {
+                    transition failure {
+                        |rows|::ParsedRow::ArityMismatch -> Result::Invalid {
+                                issue: Issue::Arity { expected: subjects_count, actual: count },
+                                site: head
+                            },
+                        |rows|::ParsedRow::SubjectlessTuple -> Result::Invalid { issue: Issue::AnonymousTuple, site: head },
+                        |rows|::ParsedRow::ExpectedTransitionPattern -> Result::Invalid { issue: Issue::Pattern, site: head },
+                        _ -> Result::Incomplete
+                    }
+                },
+                |construction|::TransitionArmResult::Ready { arm } -> {
+                    let n: u32 = arm.patterns.count;
+                    transition n <= 4294967295u32 - used && copy_patterns(@row.fields[..count], @mutable page.patterns[..], used as u64, n as u64) {
+                        false -> Result::Incomplete,
+                        true -> {
+                            page.used.patterns = used + n;
+                            pending.arms[index as u64] = arm;
+                            pending.count = index + 1u32;
+                            Result::Target { dispatch: frame, site: rest }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_patterns(
+    fields: @[|flow|::DispatchPattern],
+    page: @mutable [|flow|::DispatchPattern],
+    base: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        count > fields.length || base >= page.length || count > page.length - base -> false,
+        _ -> {
+            page[base] = fields[0];
+            copy_patterns(@fields[1..], page, base + 1, count - 1)
+        }
+    }
+}

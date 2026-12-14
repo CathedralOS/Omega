@@ -1,3 +1,6 @@
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use sequence.omg;
 use compound_assignment.omg as compound;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
@@ -628,4 +631,37 @@ public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     table.count = table.nodes.length;
     assert_true(|compound|::copy_target(@mutable table, first) in |compound|::CopyResult::Full);
     assert_true(table.count == table.nodes.length);
+}
+
+// The dispatch consumes its own braces but leaves the machine delimiter.
+public machine test_dispatch_preserves_the_enclosing_delimiter()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "transition{_->{} }}";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 19u32);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::compact_encode_keyword(|keywords|::KW_TRANSITION), 0u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 10u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW, 12u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 14u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 15u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 16u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 17u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 18u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    match |sequence|::parse_statements(source, @stream, cursor, 9u32, @mutable tables) {
+        |sequence|::Result::Parsed { handles, rest } -> {
+            assert_true(handles.count == 1 && rest.pos == 8 && tables.statements.dispatches.used.arms == 1);
+            assert_true(tables.statements.targets[0] in |control_flow|::TransitionTargetNode::Terminal);
+            assert_true(tables.statements.dispatches.items[0].source_span.span.end == 18);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
 }
