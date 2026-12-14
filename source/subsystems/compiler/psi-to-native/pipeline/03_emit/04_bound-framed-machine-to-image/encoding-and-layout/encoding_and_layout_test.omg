@@ -10,6 +10,17 @@ use spill_reload.omg as sr;
 use aarch64_ldpstp.omg as ldp;
 use post_alloc_decode_and_liveness.omg as pdl;
 use publication_and_control_encoding.omg as pce;
+use resolve_layout.omg as rl;
+use {body_encoding}/body_encoding.omg as body_enc;
+use {encoding_and_layout_body_object_pools}/body_object_pools.omg as body_pools;
+use {encoding_and_layout_code_and_entry_layout}/code_and_entry_layout.omg as code_entry;
+use {exit_contract}/exit_contract.omg as exit_ctr;
+use {fragment_emission}/fragment_emission.omg as frag_emit;
+use {frame_application}/frame_application.omg as frame_app;
+use {ordinary_layout_and_fallthrough}/ordinary_fixups_and_fallthrough.omg as ordinary_fix;
+use {pgo_layout}/branch_flip.omg as pgo_flip;
+use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
+use {encoding_and_layout_text_section_and_imports}/text_section_and_imports.omg as text_sec;
 use {wire}/digest_encoder.omg as de;
 
 public trait EncodingAndLayoutTests {
@@ -1524,4 +1535,208 @@ public machine test_post_alloc_liveness_worklist_matches_fixpoint()
     require_true(wl_out[0u64] == ref_out[0u64] && wl_out[1u64] == ref_out[1u64] && wl_out[2u64] == ref_out[2u64] && wl_out[3u64] == ref_out[3u64]);
     require_true(wl_in[0u64] == ref_in[0u64] && wl_in[1u64] == ref_in[1u64] && wl_in[2u64] == ref_in[2u64] && wl_in[3u64] == ref_in[3u64]);
     require_true(wl_out[0u64] == 29u32 && wl_out[3u64] == 1u32);
+}
+
+public machine test_resolve_layout_stage04_body_and_entry_pipelines()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let header: |resolve_views|::BaselineHeaderInput = |resolve_views|::BaselineHeaderInput {
+        pre_layout_machine: 1u64,
+        input_machine: 1u64,
+        target_arch: |resolve_views|::ARCH_X86_64,
+        physical_arch: |resolve_views|::ARCH_X86_64,
+        function_count: 2u64,
+        alternative_count: 2u64,
+        total_pre_rows: 5u64,
+        duplicate_instruction: false
+    };
+    let per_fn_rows: [u64; 8] = [2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let publish_req: |resolve_views|::BodyPublishRequest = |resolve_views|::BodyPublishRequest {
+        baseline_ok: true,
+        audit_requested: false,
+        audit_valid: true,
+        relaxation_ok: true,
+        relaxation_unsupported_opt: 0u64,
+        placement_contract_matches: true,
+        exits_ok: true,
+        emit_ok: true,
+        retain_original: true,
+        place_ok: true,
+        publish_object_ok: true
+    };
+    let img_fixup: |ordinary_fix|::ImageFixupCheck = |ordinary_fix|::ImageFixupCheck {
+        kind: |ordinary_fix|::IMG_X86_REL32,
+        reference_id: 7u64,
+        expected_reference_id: 7u64,
+        patch_offset: 3u64,
+        page_offset_patch: 0u64
+    };
+    let ret_row: |exit_ctr|::ExitInstRow = |exit_ctr|::ExitInstRow {
+        instruction_id: 1u32,
+        control_kind: 0u8,
+        eff_control: |exit_ctr|::EFF_CTRL_RET_STACK,
+        eff_stack: |exit_ctr|::EFF_STACK_POP_8,
+        eff_memory: |exit_ctr|::EFF_MEM_READ_STACK_8,
+        eff_trap: |exit_ctr|::EFF_TRAP_MAY_FAULT,
+        offset: 15u64,
+        byte_len: 1u64,
+        block_end: 16u64,
+        opcode_tag: 195u32,
+        has_branch: false,
+        has_callback_mem: false,
+        is_syscall: false,
+        has_selector_read: false,
+        writes: |exit_ctr|::unit_mask_empty()
+    };
+    let selected_roster: [u64; 2] = [10u64, 20u64];
+    let layout_roster: [u64; 2] = [10u64, 20u64];
+    let protocol_roster: [u64; 2] = [10u64, 20u64];
+    let protocol_entries: [|frame_app|::MachineProtocolEntry; 2] = [
+        |frame_app|::MachineProtocolEntry { machine_id: 10u32, protocol_index: 1u32 },
+        |frame_app|::MachineProtocolEntry { machine_id: 20u32, protocol_index: 2u32 }
+    ];
+
+    // Positive body publication path across all wired Stage 04 sub-packages.
+    let body_ok: |rl|::BodyPublicationPipelineResult = |rl|::publish_function_body_pipeline(
+        |resolve_views|::FORM_FUNCTION_BODY,
+        true,
+        true,
+        header,
+        per_fn_rows,
+        publish_req,
+        |body_enc|::KIND_INTERNAL_CALL,
+        7u64,
+        img_fixup,
+        |pgo_flip|::PRED_NON_ZERO_V1,
+        0u8,
+        |exit_ctr|::ARCH_X86_64,
+        ret_row,
+        |frag_emit|::CALL_STATE_IMPORT,
+        @selected_roster[..],
+        @layout_roster[..],
+        @protocol_roster[..],
+        @protocol_entries[..],
+        2u64,
+        20u32,
+        |text_sec|::BRANCH_COND_NE,
+        false,
+        0u64,
+        0u64
+    );
+    require_true(body_ok.status == |rl|::STAGE04_OK);
+    require_true(body_ok.published_kind == |resolve_views|::PUBLISHED_FUNCTION_OBJECT);
+    require_true(body_ok.protocol_index == 2u64);
+    require_true(body_ok.row_route == |body_enc|::ROUTE_INTERNAL_CALL);
+    require_true(body_ok.fragment_call_state == |frag_emit|::CALL_STATE_IMPORT);
+    require_true(body_ok.helper_branch_opcode == 0x75u8);
+    require_true(body_ok.inverted_pgo_predicate == |pgo_flip|::PRED_ZERO_V1);
+    require_true(body_ok.zero_reg_len == 2u64);
+
+    // Negative twin: unsealed bound form must be refused before encoding.
+    let body_unsealed: |rl|::BodyPublicationPipelineResult = |rl|::publish_function_body_pipeline(
+        |resolve_views|::FORM_FUNCTION_BODY,
+        false,
+        true,
+        header,
+        per_fn_rows,
+        publish_req,
+        |body_enc|::KIND_INTERNAL_CALL,
+        7u64,
+        img_fixup,
+        |pgo_flip|::PRED_NON_ZERO_V1,
+        0u8,
+        |exit_ctr|::ARCH_X86_64,
+        ret_row,
+        |frag_emit|::CALL_STATE_IMPORT,
+        @selected_roster[..],
+        @layout_roster[..],
+        @protocol_roster[..],
+        @protocol_entries[..],
+        2u64,
+        20u32,
+        |text_sec|::BRANCH_COND_NE,
+        false,
+        0u64,
+        0u64
+    );
+    require_true(body_unsealed.status == |rl|::STAGE04_ERR_UNSEALED_BOUND_FORM);
+
+    // Negative twin: residence observation mismatch must be refused.
+    let body_bad_residence: |rl|::BodyPublicationPipelineResult = |rl|::publish_function_body_pipeline(
+        |resolve_views|::FORM_FUNCTION_BODY,
+        true,
+        true,
+        header,
+        per_fn_rows,
+        publish_req,
+        |body_enc|::KIND_INTERNAL_CALL,
+        7u64,
+        img_fixup,
+        |pgo_flip|::PRED_NON_ZERO_V1,
+        0u8,
+        |exit_ctr|::ARCH_X86_64,
+        ret_row,
+        |frag_emit|::CALL_STATE_IMPORT,
+        @selected_roster[..],
+        @layout_roster[..],
+        @protocol_roster[..],
+        @protocol_entries[..],
+        2u64,
+        20u32,
+        |text_sec|::BRANCH_COND_NE,
+        true,
+        |body_pools|::PROFILE_UEFI_X64,
+        99u64
+    );
+    require_true(body_bad_residence.status == |rl|::STAGE04_ERR_RESIDENCE_PROFILE);
+
+    // Positive entry publication path across entry encoders, hosted fixups, fixed activations, and import templates.
+    let hosted_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8];
+    let hosted_fixups: [|code_entry|::HostedFixup; 0] = [];
+    mutable prologue_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let entry_ok: |rl|::EntryPublicationPipelineResult = |rl|::publish_entry_pipeline(
+        |resolve_views|::FORM_HOSTED_ENTRY,
+        true,
+        true,
+        |resolve_views|::ARCH_X86_64,
+        @hosted_bytes[..],
+        @hosted_fixups[..],
+        0u64,
+        1u8,
+        3u8,
+        @mutable prologue_buf[..],
+        2u32,
+        7u32,
+        0u64,
+        1u64,
+        5u64,
+        8u64
+    );
+    require_true(entry_ok.status == |rl|::STAGE04_OK);
+    require_true(entry_ok.published_kind == |resolve_views|::PUBLISHED_ENTRY_OBJECT);
+    require_true(entry_ok.prologue_next_pos == 1u64 && prologue_buf[0u64] == 0x53u8);
+    require_true(entry_ok.lease_tag == ((2u64 << 32u64) | 7u64));
+    require_true(entry_ok.import_has_body);
+
+    // Negative twin: bad fixed-activation field layout must be refused.
+    let entry_bad_fa: |rl|::EntryPublicationPipelineResult = |rl|::publish_entry_pipeline(
+        |resolve_views|::FORM_HOSTED_ENTRY,
+        true,
+        true,
+        |resolve_views|::ARCH_X86_64,
+        @hosted_bytes[..],
+        @hosted_fixups[..],
+        0u64,
+        1u8,
+        3u8,
+        @mutable prologue_buf[..],
+        2u32,
+        7u32,
+        0u64,
+        0u64,
+        5u64,
+        8u64
+    );
+    require_true(entry_bad_fa.status == |rl|::STAGE04_ERR_FIXED_ACTIVATION_FIELD);
 }
