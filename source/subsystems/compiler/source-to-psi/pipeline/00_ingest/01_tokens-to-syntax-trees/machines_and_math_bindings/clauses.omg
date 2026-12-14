@@ -54,7 +54,7 @@ public machine parse_machine_clauses(
     item.suspend_modality = |semantics|::MODALITY_NEVER;
     item.block_modality = |semantics|::MODALITY_NEVER;
     let first: u32 = page.used;
-    scan(source, stream, cursor, item, page, first)
+    scan(source, stream, cursor, item, page, first, first)
 }
 
 machine scan(
@@ -63,13 +63,13 @@ machine scan(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
-    first: u32
+    first: u32,
+    index: u32
 ) -> Result
-    terminates by 18446744073709551615u64 - cursor.pos
+    terminates by 4294967295u32 - index
     crashes? Trap
 {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let index: u32 = page.used;
     transition {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON -> {
@@ -104,7 +104,7 @@ machine scan(
                         site: |input|::expected_one_of_here(stream, at, 0u8).source_span
                     },
                 Step::Taken { kind, rest } -> {
-                    transition rest.pos > cursor.pos {
+                    transition rest.pos > cursor.pos && index < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
                             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
@@ -116,7 +116,7 @@ machine scan(
                                 }
                             };
                             page.used = index + 1u32;
-                            scan(source, stream, rest, item, page, first)
+                            scan(source, stream, rest, item, page, first, index + 1u32)
                         }
                     }
                 }
