@@ -1,6 +1,6 @@
 // Pass 2 casts, field reads, borrows, M10 ranking capture/checks, and layout accessors.
 use {omega_source}/lexer.omg as lex;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/infix.omg;
+use representations/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -7187,7 +7187,7 @@ public machine pratt_after_atom(
         terminates?
     {
         let sp: u64 = stk.sp;
-        transition sp > 0 && sp <= 32 && stk.frames[sp - 1].kind != |lcor|::FRM_PAREN && stk.frames[sp - 1].bp > 3 {
+        transition sp > 0 && sp <= 32 && stk.frames[sp - 1].kind != |lcor|::FRM_PAREN && stk.frames[sp - 1].bp > |infix|::COMPARISON {
             true -> {
                 let frame: |lcor|::ExprFrame = stk.frames[sp - 1];
                 stk.sp = sp - 1;
@@ -7493,7 +7493,7 @@ public machine pratt_after_atom(
             || (top.op == 0 && k == |lex|::TOK_PIPE2));
         transition {
             // Non-associative comparisons: reject `a < b < c` (wiki/spec/language/expressions.md).
-            top.kind == |lcor|::FRM_CMP && bp == 3 -> fail_st(ir, |lcor|::tok_abs_start(ts, st.tok, base)),
+            top.kind == |lcor|::FRM_CMP && bp == |infix|::COMPARISON -> fail_st(ir, |lcor|::tok_abs_start(ts, st.tok, base)),
             // Chain same-polarity short-circuit &&/|| onto the shared res_p & join_blk (1 block per op).
             same_sc && st.tok < |lex|::TOK_LAST -> shift_sc_chain(st, top.op == 1, bp, top.val_id, |lcor|::tok_abs_start(ts, st.tok, base), stk, ir),
             top.kind == |lcor|::FRM_INDEX && bp == 0 -> fail_st(ir, top.pos),
@@ -7815,7 +7815,7 @@ public machine pratt_after_atom(
             k == |lex|::TOK_PIPE2 && pure_rhs -> shift_log_pure(st, false, bp, op_pos, stk, ir),
             k == |lex|::TOK_AMP2 -> shift_sc(st, true, bp, op_pos, stk, ir),
             k == |lex|::TOK_PIPE2 -> shift_sc(st, false, bp, op_pos, stk, ir),
-            bp == 3 -> shift_cmp(st, k, op_pos, stk, ir),
+            bp == |infix|::COMPARISON -> shift_cmp(st, k, op_pos, stk, ir),
             _ -> shift_arith(prog, st, k, bp, op_pos, stk, ir)
         }
     }
@@ -8010,7 +8010,7 @@ public machine pratt_after_atom(
                 |lcor|::ExprFrame {
                     kind: |lcor|::FRM_CMP,
                     op: op,
-                    bp: 3,
+                    bp: |infix|::COMPARISON,
                     ty: st.type_id,
                     val_id: st.val_id,
                     extra: swap,

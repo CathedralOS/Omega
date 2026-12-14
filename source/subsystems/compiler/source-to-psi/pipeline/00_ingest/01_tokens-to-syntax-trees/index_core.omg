@@ -1,5 +1,5 @@
 // Stage 01 token/span helpers, trivia scanning, and base AST/contract records.
-use pipeline/00_ingest/01_tokens-to-syntax-trees/infix.omg;
+use representations/infix.omg;
 use {omega_source}/lexer.omg as lex;
 use {omega_source}/keywords.omg as kw;
 use {compiler_foundation}/program.omg as arena;
