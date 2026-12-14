@@ -2,7 +2,7 @@
 // source-rust/subsystems/compiler/psi/artifact/wire/src/semantic_module/provider_candidate_wire.rs
 //
 // Encodes and decodes provider-candidate conformance records (format marker
-// 321, vocabulary marker 143, trailing-bytes refusal), InstanceRequirements,
+// 325, vocabulary marker 143, trailing-bytes refusal), InstanceRequirements,
 // RequiredInstance, SignatureParameter, and ParameterRefinement.
 
 public const OK: u32 = 0u32;
@@ -16,7 +16,7 @@ public const ERR_INVALID_TAG: u32 = 7u32;
 public const ERR_INVALID_BOOL: u32 = 8u32;
 public const ERR_COUNT_EXCEEDS_REMAINING: u32 = 9u32;
 
-public const FORMAT_MARKER: u16 = 321u16;
+public const FORMAT_MARKER: u16 = 325u16;
 public const VOCABULARY_MARKER_CURRENT: u16 = 143u16;
 
 // Multiplicity wire tags (matching wire_fields::Multiplicity: 0..=2).
@@ -773,19 +773,24 @@ public machine encode_provider_candidate_record(
 ) -> WireCursor {
     match row.boundary_id == 0u32 || row.candidate_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: 0u64 },
-        false -> {
-            let c_fmt: WireCursor = write_u16_le(buf, 0u64, FORMAT_MARKER);
-            match c_fmt.code != OK {
-                true -> c_fmt,
+        false ->
+            match row.receiving_region_arg_count != 0u32 || row.signature_param_count != 0u32 || row.positional_param_count != 0u32 || row.required_domain_count != 0u32
+                    || row.realized_service_ceiling_count != 0u32 {
+                true -> WireCursor { code: ERR_COUNT_EXCEEDS_REMAINING, offset: 0u64 },
                 false -> {
-                    let c_voc: WireCursor = write_u16_le(buf, c_fmt.offset, VOCABULARY_MARKER_CURRENT);
-                    match c_voc.code != OK {
-                        true -> c_voc,
-                        false -> encode_candidate_fields(buf, c_voc.offset, row)
+                    let c_fmt: WireCursor = write_u16_le(buf, 0u64, FORMAT_MARKER);
+                    match c_fmt.code != OK {
+                        true -> c_fmt,
+                        false -> {
+                            let c_voc: WireCursor = write_u16_le(buf, c_fmt.offset, VOCABULARY_MARKER_CURRENT);
+                            match c_voc.code != OK {
+                                true -> c_voc,
+                                false -> encode_candidate_fields(buf, c_voc.offset, row)
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -937,13 +942,24 @@ public machine decode_provider_candidate_record(
                                     match dec.code != OK {
                                         true -> dec,
                                         false ->
-                                            match dec.offset != buf.length {
-                                                true -> DecodedCandidateRecord {
-                                                        code: ERR_TRAILING_BYTES,
+                                            match dec.row.receiving_region_arg_count != 0u32 || dec.row.signature_param_count != 0u32 || dec.row.positional_param_count != 0u32
+                                                    || dec.row.required_domain_count != 0u32 || dec.row.realized_service_ceiling_count != 0u32 {
+                                                true ->
+                                                    DecodedCandidateRecord {
+                                                        code: ERR_COUNT_EXCEEDS_REMAINING,
                                                         offset: dec.offset,
                                                         row: empty_candidate_record()
                                                     },
-                                                false -> dec
+                                                false ->
+                                                    match dec.offset != buf.length {
+                                                        true ->
+                                                            DecodedCandidateRecord {
+                                                                code: ERR_TRAILING_BYTES,
+                                                                offset: dec.offset,
+                                                                row: empty_candidate_record()
+                                                            },
+                                                        false -> dec
+                                                    }
                                             }
                                     }
                                 }
@@ -951,6 +967,16 @@ public machine decode_provider_candidate_record(
                     }
                 }
             }
+    }
+}
+
+machine first_err_code(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a != OK {
+        true -> a,
+        false -> b
     }
 }
 
@@ -967,12 +993,9 @@ machine decode_candidate_fields(
             let r3: ReadU32 = read_u32_le(buf, r2.offset);
             let r4: ReadU32 = read_u32_le(buf, r3.offset);
             let r5: ReadU32 = read_bounded_count(buf, r4.offset, 4u64);
-            match r1.code != OK || r2.code != OK || r3.code != OK || r4.code != OK || r5.code != OK {
-                true -> DecodedCandidateRecord {
-                        code: ERR_UNEXPECTED_END,
-                        offset: offset,
-                        row: empty_candidate_record()
-                    },
+            let err_15: u32 = first_err_code(first_err_code(first_err_code(r1.code, r2.code), first_err_code(r3.code, r4.code)), r5.code);
+            match err_15 != OK {
+                true -> DecodedCandidateRecord { code: err_15, offset: offset, row: empty_candidate_record() },
                 false -> {
                     let r6: ReadU32 = read_u32_le(buf, r5.offset);
                     let r7: ReadU32 = read_u32_le(buf, r6.offset);
@@ -994,13 +1017,14 @@ machine decode_candidate_fields(
                                         row: empty_candidate_record()
                                     },
                                 false -> {
-                                    let r12: ReadU32 = read_u32_le(buf, r11.offset);
-                                    let r13: ReadU32 = read_u32_le(buf, r12.offset);
-                                    let r14: ReadU32 = read_u32_le(buf, r13.offset);
-                                    let r15: ReadU32 = read_u32_le(buf, r14.offset);
-                                    match r12.code != OK || r13.code != OK || r14.code != OK || r15.code != OK {
+                                    let r12: ReadU32 = read_bounded_count(buf, r11.offset, 18u64);
+                                    let r13: ReadU32 = read_bounded_count(buf, r12.offset, 8u64);
+                                    let r14: ReadU32 = read_bounded_count(buf, r13.offset, 4u64);
+                                    let r15: ReadU32 = read_bounded_count(buf, r14.offset, 4u64);
+                                    let err_1215: u32 = first_err_code(first_err_code(r12.code, r13.code), first_err_code(r14.code, r15.code));
+                                    match err_1215 != OK {
                                         true -> DecodedCandidateRecord {
-                                                code: ERR_UNEXPECTED_END,
+                                                code: err_1215,
                                                 offset: offset,
                                                 row: empty_candidate_record()
                                             },
