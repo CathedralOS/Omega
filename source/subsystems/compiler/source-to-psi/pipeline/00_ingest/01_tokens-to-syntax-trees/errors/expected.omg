@@ -51,6 +51,8 @@ data Reason [copy] {
     case RetiredInvariant;
     case RetiredLibrary;
     case RetiredOperator;
+    case PolicyOperator;
+    case UnknownOperator(symbol_end: u64);
     case RetiredHost;
     case RetiredPlatform;
     case RetiredSatisfies;
@@ -154,6 +156,39 @@ public machine retired_library(
     end: u64
 ) -> ParseError {
     ParseError { start: start, end: end, reason: Reason::RetiredLibrary, .. }
+}
+
+// Rust reports the first token as the site but quotes the entire contiguous symbol.
+public machine operator_spelling(
+    stream: @|tokens|::CompactTokenStream,
+    site: |input|::ParserCursor,
+    symbol_end: u64,
+    policy: bool
+) -> ParseError {
+    let reason: Reason = match policy {
+        true -> Reason::PolicyOperator,
+        false -> Reason::UnknownOperator { symbol_end: symbol_end }
+    };
+    here(stream, site, reason)
+}
+
+machine operator_choices(
+    out: @mutable [u8],
+    used: u64,
+    index: u64
+) -> u64
+    requires used <= out.length, index <= |semantics|::OP_COUNT
+    ensures result <= out.length
+    terminates by |semantics|::OP_COUNT - index
+{
+    transition index == |semantics|::OP_COUNT {
+        true -> used,
+        false -> {
+            let space: u64 = |src|::append_bytes(out, used, " ");
+            let next: u64 = |src|::append_bytes(out, space, |semantics|::operator_symbol(index as u8));
+            operator_choices(out, next, index + 1)
+        }
+    }
 }
 
 public machine retired_operator(
@@ -468,6 +503,23 @@ public machine error_message(
                 0,
                 "`library \"...\" { entry ... }` was removed; declare a `boundary trait` and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`"
             ),
+        Reason::PolicyOperator ->
+            |src|::append_bytes(
+                out,
+                0,
+                "a suffixed policy operator such as `+%`, `+|` or `+!` is a compiler-owned integer primitive; a declaration cannot bind one"
+            ),
+        Reason::UnknownOperator { symbol_end } -> {
+            transition error.start <= symbol_end && symbol_end <= source.length {
+                false -> 0,
+                true -> {
+                    let prefix: u64 = |src|::append_bytes(out, 0, "unknown operator spelling `");
+                    let written: u64 = |src|::append_bytes(out, prefix, @source[error.start..symbol_end]);
+                    let choices: u64 = |src|::append_bytes(out, written, "`; expected one of");
+                    operator_choices(out, choices, 0)
+                }
+            }
+        },
         Reason::RetiredOperator ->
             |src|::append_bytes(
                 out,

@@ -1,3 +1,5 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -343,6 +345,99 @@ public machine test_expression_statement_and_value_target()
     };
     check(|syntax|::parse_text("machine f() { x; 123abc }", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.tables.expressions.count == 0 && text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
+}
+
+public machine test_machine_operator_spelling_and_boundary()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let source: @[u8] = "public boundary machine [..] /*gap*/ Slice::range(x: u8) -> u8; machine + add() {} machine plain() {} machine >> shift() {}";
+    check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 4 && text.roots.used == 5);
+    match text.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.boundary && declaration.is_public && declaration.bodyless);
+            check(declaration.spelling.found && declaration.spelling.op == |semantics|::OP_RANGE);
+            check(declaration.span.span.start == 24 && declaration.span.span.end == 63);
+            check(declaration.path.count == 2 && declaration.entry_name.source_span.span.start == 44);
+            check(declaration.parameters.count == 1 && declaration.return_type.arena_index != 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[1] {
+        |parser|::Root::Machine { declaration } -> {
+            check(!declaration.boundary && !declaration.bodyless);
+            check(declaration.spelling.found && declaration.spelling.op == |semantics|::OP_ADD);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[2] {
+        |parser|::Root::Machine { declaration } -> {
+            check(!declaration.spelling.found);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[3] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.spelling.found && declaration.spelling.op == |semantics|::OP_SHIFT_RIGHT);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine check_operator_error(
+    text: @mutable |syntax|::ParsedText,
+    source: @[u8],
+    start: u64,
+    end: u64,
+    message: @[u8]
+)
+    crashes? Trap
+{
+    match |syntax|::parse_text(source, text) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == start && error.end == end);
+            mutable out: [u8; 256];
+            let count: u64 = |expected|::error_message(source, error, @mutable out[..]);
+            check(count <= out.length && |keywords|::lexeme_equals(@out[0..count], message));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.count == 0 && text.roots.used == 0);
+}
+
+public machine test_machine_operator_refusals_keep_raw_token_boundaries()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check_operator_error(
+        @mutable text,
+        "machine >>>> bind()",
+        8,
+        9,
+        "unknown operator spelling `>>>>`; expected one of + - * / % & | ^ ~ << >> == != < <= > >= [] [..]"
+    );
+    check_operator_error(
+        @mutable text,
+        "machine >>| bind()",
+        8,
+        9,
+        "a suffixed policy operator such as `+%`, `+|` or `+!` is a compiler-owned integer primitive; a declaration cannot bind one"
+    );
+    check_operator_error(@mutable text, "machine ok; machine > /* gap */ > bind()", 32, 33, "expected identifier, found punctuation `>`");
+    check(|syntax|::parse_text("machine |lib|::Type::run() {}", @mutable text) in |syntax|::ParseResult::Incomplete);
 }
 
 public machine test_utf16_arrays_use_disjoint_handle_spans()

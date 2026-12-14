@@ -8,6 +8,8 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as spans;
 use clauses.omg;
+use {stage01_operators_and_postfix}/operators_and_postfix.omg as operators;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_parameters_and_properties}/callable.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -15,6 +17,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 public data MachineResult [copy] {
     case Parsed(declaration: |declarations|::Machine, rest: |input|::ParserCursor);
     case Refused(refusal: |input|::ParseRefusal);
+    case InvalidOperator(site: |input|::ParserCursor, symbol_end: u64, policy: bool);
     case Signature(error: |callable|::Error, site: |input|::ParserCursor);
     case Statement(issue: |body|::Issue, site: |input|::ParserCursor);
     case InvalidClause(issue: |clauses|::Issue, site: |input|::SourceSpan);
@@ -29,6 +32,7 @@ public machine parse_machine(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     is_public: bool,
+    boundary: bool,
     generation: u32,
     members: @mutable [|ids|::Identifier],
     used: u32
@@ -36,10 +40,35 @@ public machine parse_machine(
     crashes? Trap
 {
     let head: u8 = |input|::cursor_code(stream, cursor);
-    // Operators and file-qualified heads need their own spelling parser.
-    transition |tokens|::compact_is_punctuation(head) && head != |input|::PUNCT_SEMICOLON {
-        true -> MachineResult::Incomplete,
-        false -> parse_machine_path(source, page, parameters, table, stream, cursor, cursor, is_public, generation, members, used, used)
+    let pos: u64 = cursor.pos;
+    let end: u64 = cursor.end;
+    let initial: |declarations|::Machine = |declarations|::Machine { is_public: is_public, boundary: boundary, .. };
+    transition {
+        !|tokens|::compact_is_punctuation(head) || head == |input|::PUNCT_SEMICOLON ->
+            parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, used),
+        pos >= end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS -> MachineResult::Incomplete,
+        // The two bars in a file-qualified path are not an operator binding.
+        head == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE && |tokens|::code_at(@stream.kinds[pos..end], 2) == head -> MachineResult::Incomplete,
+        _ -> {
+            let scanned: |operators|::OperatorSliceResult = |operators|::scan_operator_spelling(source, @stream.kinds[pos..end], @stream.starts[pos..end + 1]);
+            let count: u64 = scanned.tokens_consumed;
+            transition {
+                count == 0 || count > end - pos -> MachineResult::Incomplete,
+                scanned.classification != |operators|::OPERATOR_KIND_VALID ->
+                    MachineResult::InvalidOperator {
+                        site: cursor,
+                        symbol_end: scanned.byte_end,
+                        policy: scanned.classification == |operators|::OPERATOR_KIND_POLICY_SUFFIXED
+                    },
+                _ -> {
+                    mutable name: |input|::ParserCursor = cursor;
+                    name.pos = |input|::skip_trivia_within(stream, pos + count, end);
+                    mutable bound: |declarations|::Machine = initial;
+                    bound.spelling = |semantics|::OperatorSpellingResult { found: true, op: scanned.spelling };
+                    parse_machine_path(source, page, parameters, table, stream, cursor, name, bound, generation, members, used, used)
+                }
+            }
+        }
     }
 }
 
@@ -51,7 +80,7 @@ machine parse_machine_path(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
-    is_public: bool,
+    header: |declarations|::Machine,
     generation: u32,
     members: @mutable [|ids|::Identifier],
     first: u32,
@@ -75,20 +104,7 @@ machine parse_machine_path(
                             transition |input|::cursor_code(stream, next) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
                                 true -> MachineResult::Incomplete,
                                 false ->
-                                    parse_machine_path(
-                                        source,
-                                        page,
-                                        parameters,
-                                        table,
-                                        stream,
-                                        start,
-                                        next,
-                                        is_public,
-                                        generation,
-                                        members,
-                                        first,
-                                        index + 1u32
-                                    )
+                                    parse_machine_path(source, page, parameters, table, stream, start, next, header, generation, members, first, index + 1u32)
                             }
                         },
                         false -> {
@@ -100,7 +116,9 @@ machine parse_machine_path(
                                 true -> member,
                                 false -> |ids|::ident_missing()
                             };
-                            let initial: |declarations|::Machine = |declarations|::Machine { path: path, is_public: is_public, entry_name: entry, .. };
+                            mutable initial: |declarations|::Machine = header;
+                            initial.path = path;
+                            initial.entry_name = entry;
                             transition |callable|::parse_signature(source, stream, rest, initial, parameters, table) {
                                 |callable|::Result::Parsed { declaration, after_signature } ->
                                     parse_contracts(source, page, table, stream, start, after_signature, declaration),

@@ -206,8 +206,13 @@ machine parse_input_items(
             let visible: bool = keyword.pos != cursor.pos;
             let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, keyword), spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
+            let boundary_machine: bool = word == |items|::ITEM_WORD_BOUNDARY && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
             transition {
-                word == |items|::ITEM_WORD_MACHINE -> {
+                word == |items|::ITEM_WORD_MACHINE || boundary_machine -> {
+                    let head: |input|::ParserCursor = match boundary_machine {
+                        true -> |input|::cursor_advance(stream, after),
+                        false -> after
+                    };
                     let first: u64 = roots.tables.type_references.count;
                     transition |machines|::parse_machine(
                             source,
@@ -215,8 +220,9 @@ machine parse_input_items(
                             @mutable roots.parameters,
                             @mutable roots.tables,
                             stream,
-                            after,
+                            head,
                             visible,
+                            boundary_machine,
                             generation,
                             @mutable roots.members[..],
                             used
@@ -243,6 +249,10 @@ machine parse_input_items(
                             }
                         },
                         |machines|::MachineResult::Statement { issue, site } -> ParseResult::Refused { error: |expected|::statement_error(stream, site, issue) },
+                        |machines|::MachineResult::InvalidOperator { site, symbol_end, policy } ->
+                            ParseResult::Refused {
+                                error: |expected|::operator_spelling(stream, site, symbol_end, policy)
+                            },
                         |machines|::MachineResult::Signature { error, site } -> ParseResult::Refused { error: |expected|::parameter_error(stream, site, error) },
                         |machines|::MachineResult::InvalidClause { issue, site } -> ParseResult::Refused { error: |expected|::machine_clause(issue, site) },
                         |machines|::MachineResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },
