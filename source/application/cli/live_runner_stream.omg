@@ -494,7 +494,7 @@ public machine os_handle_run_loaded_deferred(
         };
         transition {
             ok -> 0,
-            _ -> |lr_hlp|::report_project_failure("run", path, "psi", pool, prog, @ir, @cs)
+            _ -> |lr_hlp|::report_project_failure("run", path, "psi", |lr_hlp|::project_failure(prog, @ir, @cs), pool, prog, @ir, @cs)
         }
     }
 }

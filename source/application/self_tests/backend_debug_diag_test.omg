@@ -671,6 +671,12 @@ machine m22_project_failure_stage(
     |fix|::require_true(load.stage == |pool|::STREAM_FAIL_LEX && load.code == 6 && load.position == 91);
     let emitted: |runner|::CompilerFailure = |runner|::project_failure(prog, ir, cs);
     |fix|::require_true(emitted.stage == |pool|::STREAM_FAIL_NONE && emitted.code == 0 && emitted.position == 0);
+    let io: |obuf|::EmissionFailure = |obuf|::EmissionFailure { operation: |psi|::OP_IO_CALL, position: 54 };
+    let refused: |runner|::CompilerFailure = |runner|::emission_failure(emitted, io, 80);
+    |fix|::require_true(refused.stage == |pool|::STREAM_FAIL_EMIT && refused.code == |psi|::OP_IO_CALL && refused.position == 54);
+    let name: |runner|::CompilerFailure = |runner|::CompilerFailure { position: 17, .. };
+    |fix|::require_true(|runner|::emission_failure(name, io, 54).position == 17);
+    |fix|::require_true(|runner|::emission_failure(emitted, |obuf|::EmissionFailure { .. }, 80).stage == |pool|::STREAM_FAIL_NONE);
     prog.err_kind = |ptab|::CHK_INVALID_UTF8;
     prog.err_pos = 11;
     let indexed: |runner|::CompilerFailure = |runner|::load_failure(ts, prog);
@@ -683,6 +689,8 @@ machine m22_project_failure_stage(
     cs.err_pos = 47;
     let checked: |runner|::CompilerFailure = |runner|::project_failure(prog, ir, cs);
     |fix|::require_true(checked.stage == |pool|::STREAM_FAIL_CHECK && checked.code == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE && checked.position == 47);
+    let preserved: |runner|::CompilerFailure = |runner|::emission_failure(checked, io, 80);
+    |fix|::require_true(preserved.stage == checked.stage && preserved.code == checked.code && preserved.position == checked.position);
     |runner|::reset_err_state(ts, prog, ir, cs);
 }
 

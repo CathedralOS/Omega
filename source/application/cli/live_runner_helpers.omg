@@ -7,6 +7,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/macho64_common.omg as macho_c;
 use {omega_interpreter}/psi_wire.omg;
@@ -436,6 +437,27 @@ public machine project_failure(
     compiler_failure(index_failure(prog), ir, cs)
 }
 
+// An operation code belongs to emission. Interpreting it as a checker
+// code can name an unrelated diagnostic or even report incompleteness.
+public machine emission_failure(
+    prior: CompilerFailure,
+    rejected: |obuf|::EmissionFailure,
+    length: u64
+) -> CompilerFailure {
+    transition {
+        prior.stage != |pl_pool|::STREAM_FAIL_NONE || rejected.operation == 0 -> prior,
+        _ ->
+            CompilerFailure {
+                stage: |pl_pool|::STREAM_FAIL_EMIT,
+                code: rejected.operation,
+                position: match rejected.position > 0 && rejected.position < length {
+                    true -> rejected.position,
+                    _ -> prior.position
+                }
+            }
+    }
+}
+
 public machine report_compiler_fail(
     cmd_name: @[u8],
     path: @[u8],
@@ -523,7 +545,7 @@ machine write_check_message(
     }
 }
 
-machine write_stream_failure_message(
+machine write_failure_message(
     stage: u8,
     code: u8,
     evidence: |diag|::CheckEvidence
@@ -940,6 +962,7 @@ public machine report_project_failure(
     cmd_name: @[u8],
     path: @[u8],
     fallback_stage: @[u8],
+    failure: CompilerFailure,
     pool: @|pl_pool|::ProjectPool,
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -948,7 +971,6 @@ public machine report_project_failure(
     reaches |process_authority|::StandardError
     terminates?
 {
-    let failure: CompilerFailure = project_failure(prog, ir, cs);
     let site: |diag|::SourceSite = project_site(pool, failure.position);
     // Keep the project borrow inside the arm that proves its bounds.
     match pool.len <= |pl_pool|::POOL_CAP {
@@ -1009,7 +1031,10 @@ public machine report_err_compiler_fail(
         true -> cs.err_inst,
         _ -> 0
     };
-    write_msg(src, |diag|::checked_message(code, prog, ir, cs), ir_diag, chk_inst, chk_op, fallback_stage);
+    transition failure.stage == |pl_pool|::STREAM_FAIL_EMIT {
+        true -> write_failure_message(failure.stage, code, |diag|::CheckEvidence { .. }),
+        _ -> write_msg(src, |diag|::checked_message(code, prog, ir, cs), ir_diag, chk_inst, chk_op, fallback_stage)
+    }
 
     machine write_msg(
         src: @[u8],
@@ -3356,7 +3381,7 @@ public machine report_stream_pass_stats(
         |stderr_svc|::ErrorConsole::write(" pos=");
         write_err_u64(st.fail_pos);
         |stderr_svc|::ErrorConsole::write(" msg=");
-        write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_evidence)
+        write_failure_message(st.fail_stage, st.fail_err_kind, st.fail_evidence)
     }
 }
 
@@ -3386,7 +3411,7 @@ public machine report_stream_fail_error(
     |stderr_svc|::ErrorConsole::write(", pos=");
     write_err_u64(st.fail_pos);
     |stderr_svc|::ErrorConsole::write("): ");
-    write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_evidence);
+    write_failure_message(st.fail_stage, st.fail_err_kind, st.fail_evidence);
     write_project_location(pool, st.fail_file_idx, st.failure_site.line, st.failure_site.col);
 }
 
@@ -3564,7 +3589,7 @@ public machine report_scan_stats(
         |stderr_svc|::ErrorConsole::write(" pos=");
         write_err_u64(st.file_fail_pos[fi]);
         |stderr_svc|::ErrorConsole::write(" msg=");
-        write_stream_failure_message(fst, ek, st.file_fail_evidence[fi])
+        write_failure_message(fst, ek, st.file_fail_evidence[fi])
     }
 }
 
