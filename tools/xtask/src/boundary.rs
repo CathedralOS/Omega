@@ -1552,11 +1552,11 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         ],
         "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
     ),
-    // The parse driver shares the driver's sorted advisory table.
+    // The parse driver shares the advisory table and foundation diagnostic stages.
     (
         "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
-        &["omega", "compiler_driver_advisories"],
-        "the parse batch driver may only depend on omega and driver advisories",
+        &["omega", "compiler_driver_advisories", "omega_diagnostics"],
+        "the parse batch driver may only depend on omega, driver advisories and diagnostics",
     ),
     // Only checked publication imports the artifact writer in source-to-psi.
     (
@@ -3606,8 +3606,14 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            parse_batch.join("batch_paging.omg"),
+            "use {omega_diagnostics}/diagnostic.omg;\n",
+        )
+        .unwrap();
+        fs::write(
             parse_batch.join("build.omg"),
-            "let source = Source::Path { location: \"../advisories\" };\n",
+            "let source = Source::Path { location: \"../advisories\" };\n\
+             let diagnostics = Source::Path { location: \"../../../../../foundation/diagnostics\" };\n",
         )
         .unwrap();
         let representations = source_to_psi.join("representations");
@@ -3680,7 +3686,8 @@ mod tests {
         .unwrap();
         fs::write(
             representations.join("bad_driver_import.omg"),
-            "use {compiler_driver_advisories}/advisories.omg;\n",
+            "use {compiler_driver_advisories}/advisories.omg;\n\
+             use {omega_diagnostics}/diagnostic.omg;\n",
         )
         .unwrap();
         let violations = source_subsystem_violations(&dir);
@@ -3719,6 +3726,13 @@ mod tests {
                 "expected a forbidden driver advisory dependency at {path} in {violations:?}"
             );
         }
+        assert!(
+            violations.iter().any(|violation| {
+                violation.contains("bad_driver_import.omg:2")
+                    && violation.contains("omega_diagnostics")
+            }),
+            "parse driver diagnostics leaked into representations: {violations:?}"
+        );
         assert!(
             violations
                 .iter()

@@ -1,3 +1,4 @@
+use {omega_diagnostics}/diagnostic.omg;
 use batch_paging.omg as paging_mod;
 use toolchain_store.omg;
 use import_advisories.omg as imports;
@@ -91,7 +92,7 @@ public machine test_adjacent_retained_files_split_fresh_pages()
     }
 }
 
-public machine test_batch_directory_and_error_precedence()
+public machine test_batch_directory_overflow()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap
 {
@@ -99,22 +100,48 @@ public machine test_batch_directory_and_error_precedence()
     require_true(!|paging_mod|::page_directory_fits(0u64, 1u64));
     require_true(|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID, 1u64));
     require_true(!|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID, 2u64));
+}
 
-    // Lexical error takes precedence over parse and reuse errors across pages
-    let page_flags: [|paging_mod|::PageErrorFlags; 2] = [
-        |paging_mod|::PageErrorFlags {
-            has_lexical_error: false,
-            has_parse_error: true,
-            has_reuse_error: true
-        },
-        |paging_mod|::PageErrorFlags {
-            has_lexical_error: true,
-            has_parse_error: false,
-            has_reuse_error: false
-        }
+public machine test_page_error_priority_and_stage_attribution()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    // Slot order need not match capture order. The first page has no error.
+    let pages: [|paging_mod|::PageError; 7] = [
+        |paging_mod|::PageError { .. },
+        |paging_mod|::PageError { diagnostic_id: 6, kind: |paging_mod|::PageErrorKind::Reuse },
+        |paging_mod|::PageError { diagnostic_id: 1, kind: |paging_mod|::PageErrorKind::Reuse },
+        |paging_mod|::PageError { diagnostic_id: 5, kind: |paging_mod|::PageErrorKind::Parse },
+        |paging_mod|::PageError { diagnostic_id: 2, kind: |paging_mod|::PageErrorKind::Parse },
+        |paging_mod|::PageError { diagnostic_id: 4, kind: |paging_mod|::PageErrorKind::Lexical },
+        |paging_mod|::PageError { diagnostic_id: 3, kind: |paging_mod|::PageErrorKind::Lexical }
     ];
-    require_true(|paging_mod|::select_page_error_stage(page_flags[0u64..2u64]) == |paging_mod|::ERROR_STAGE_LEXICAL);
-    require_true(|paging_mod|::select_page_error_stage(page_flags[0u64..1u64]) == |paging_mod|::ERROR_STAGE_PARSE);
+    mutable diagnostics: [|diagnostic|::Diagnostic; 6];
+    let empty: |paging_mod|::PageError = |paging_mod|::select_page_error(@pages[0..0]);
+    require_true(empty.diagnostic_id == 0);
+    require_true(|paging_mod|::attribute_page_error(empty, @mutable diagnostics[0..0]));
+    let clean: |paging_mod|::PageError = |paging_mod|::select_page_error(@pages[0..1]);
+    require_true(clean.diagnostic_id == 0);
+
+    let reuse: |paging_mod|::PageError = |paging_mod|::select_page_error(@pages[0..3]);
+    require_true(reuse.diagnostic_id == 6);
+    require_true(!|paging_mod|::attribute_page_error(reuse, @mutable diagnostics[0..5]));
+    require_true(diagnostics[5].stage == |diagnostic|::STAGE_NONE);
+    require_true(|paging_mod|::attribute_page_error(reuse, @mutable diagnostics[..]));
+    require_true(diagnostics[5].stage == |diagnostic|::STAGE_PARSING);
+    let parse: |paging_mod|::PageError = |paging_mod|::select_page_error(@pages[0..5]);
+    require_true(parse.diagnostic_id == 5);
+    require_true(|paging_mod|::attribute_page_error(parse, @mutable diagnostics[..]));
+    require_true(diagnostics[4].stage == |diagnostic|::STAGE_PARSING);
+    let lexical: |paging_mod|::PageError = |paging_mod|::select_page_error(@pages[..]);
+    require_true(lexical.diagnostic_id == 4);
+    require_true(|paging_mod|::attribute_page_error(lexical, @mutable diagnostics[..]));
+    require_true(diagnostics[3].stage == |diagnostic|::STAGE_LEXING);
+    require_true(diagnostics[0].stage == |diagnostic|::STAGE_NONE && diagnostics[1].stage == |diagnostic|::STAGE_NONE && diagnostics[2].stage == |diagnostic|::STAGE_NONE);
+
+    diagnostics[5].stage = |diagnostic|::STAGE_CHECKING;
+    require_true(|paging_mod|::attribute_page_error(reuse, @mutable diagnostics[..]));
+    require_true(diagnostics[5].stage == |diagnostic|::STAGE_CHECKING);
 }
 
 machine slot(

@@ -7,23 +7,27 @@ checking and lexical/parse/reuse error precedence from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
+use {omega_diagnostics}/diagnostic.omg;
+
 public data Layout [copy] {
     case Shared;
     case Independent;
     case Reuse;
 }
 
-public const ERROR_STAGE_NONE: u8 = 0u8;
-public const ERROR_STAGE_LEXICAL: u8 = 1u8;
-public const ERROR_STAGE_PARSE: u8 = 2u8;
-public const ERROR_STAGE_REUSE: u8 = 3u8;
-
 public const MAX_PAGE_ID: u64 = 4294967295u64;
 
-public data PageErrorFlags [copy] {
-    has_lexical_error: bool;
-    has_parse_error: bool;
-    has_reuse_error: bool;
+public data PageErrorKind [copy] {
+    case Lexical;
+    case Parse;
+    case Reuse;
+}
+
+// Each page retains at most one handle into the shared diagnostics.
+// Zero denotes a successful page regardless of the kind field.
+public data PageError [copy] {
+    diagnostic_id: u64;
+    kind: PageErrorKind;
 }
 
 // Uniform plans need no boundary storage. A zero width selects the live
@@ -175,76 +179,62 @@ public machine page_directory_fits(
     }
 }
 
-// Mirrors lexical > parse > reuse error precedence across parsed pages.
-public machine select_page_error_stage(
-    pages: @[PageErrorFlags]
-) -> u8
+// Pages stay in capture order. Only a strictly higher priority can replace
+// the first failure. A lexical failure wins immediately.
+public machine select_page_error(
+    pages: @[PageError]
+) -> PageError
     reaches none
 {
-    match any_lexical(pages, 0u64) {
-        true -> ERROR_STAGE_LEXICAL,
-        false ->
-            match any_parse(pages, 0u64) {
-                true -> ERROR_STAGE_PARSE,
-                false ->
-                    match any_reuse(pages, 0u64) {
-                        true -> ERROR_STAGE_REUSE,
-                        false -> ERROR_STAGE_NONE
+    select(pages, 0, PageError { .. })
+
+    machine select(
+        pages: @[PageError],
+        index: u64,
+        first: PageError
+    ) -> PageError
+        requires index <= pages.length
+        terminates by pages.length - index
+    {
+        transition index < pages.length {
+            false -> first,
+            true -> {
+                let candidate: PageError = pages[index];
+                match candidate.diagnostic_id != 0 && candidate.kind in PageErrorKind::Lexical {
+                    true -> candidate,
+                    false -> {
+                        let beats_reuse: bool = candidate.kind in PageErrorKind::Parse && first.kind in PageErrorKind::Reuse;
+                        let next: PageError = match candidate.diagnostic_id != 0 && (first.diagnostic_id == 0 || beats_reuse) {
+                            true -> candidate,
+                            false -> first
+                        };
+                        select(pages, index + 1, next)
                     }
+                }
             }
-    }
-
-    machine any_lexical(
-        pages: @[PageErrorFlags],
-        page_index: u64
-    ) -> bool
-        reaches none
-        requires page_index <= pages.length
-        terminates by pages.length - page_index
-    {
-        match page_index == pages.length {
-            true -> false,
-            false ->
-                match pages[page_index].has_lexical_error {
-                    true -> true,
-                    false -> any_lexical(pages, page_index + 1u64)
-                }
         }
     }
+}
 
-    machine any_parse(
-        pages: @[PageErrorFlags],
-        page_index: u64
-    ) -> bool
-        reaches none
-        requires page_index <= pages.length
-        terminates by pages.length - page_index
-    {
-        match page_index == pages.length {
-            true -> false,
-            false ->
-                match pages[page_index].has_parse_error {
-                    true -> true,
-                    false -> any_parse(pages, page_index + 1u64)
-                }
-        }
-    }
-
-    machine any_reuse(
-        pages: @[PageErrorFlags],
-        page_index: u64
-    ) -> bool
-        reaches none
-        requires page_index <= pages.length
-        terminates by pages.length - page_index
-    {
-        match page_index == pages.length {
-            true -> false,
-            false ->
-                match pages[page_index].has_reuse_error {
-                    true -> true,
-                    false -> any_reuse(pages, page_index + 1u64)
-                }
+// A failed relocation has lower priority than a fresh parse failure.
+// Both belong to the Parsing stage. Return false for an out-of-range
+// handle. An empty selection is a successful no-op.
+public machine attribute_page_error(
+    error: PageError,
+    diagnostics: @mutable [|diagnostic|::Diagnostic]
+) -> bool
+    reaches none
+{
+    match error.diagnostic_id > 0 && error.diagnostic_id <= diagnostics.length {
+        false -> error.diagnostic_id == 0,
+        true -> {
+            let index: u64 = error.diagnostic_id - 1;
+            let stage: u8 = match error.kind in PageErrorKind::Lexical {
+                true -> |diagnostic|::STAGE_LEXING,
+                false -> |diagnostic|::STAGE_PARSING
+            };
+            diagnostics[index] = |diagnostic|::diagnostic_attribute_stage(diagnostics[index], stage);
+            true
         }
     }
 }

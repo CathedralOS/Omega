@@ -1,7 +1,7 @@
 //! Run stages 00 and 01 for each fresh file and place retained files in the same input order.
 use arena::Arena;
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
-use diagnostics::{Diagnostic, DriverRefusalKind};
+use diagnostics::{Diagnostic, DiagnosticStage, DriverRefusalKind};
 use source_files::LoadedSource;
 use source_files::LoadedSources;
 use source_text::SourcePosition;
@@ -32,12 +32,19 @@ struct PageTimings {
     parse_nodes: u64,
 }
 
+// Ordered by precedence. Reuse is a parsing failure, but a fresh parse
+// failure takes priority even when it occurs on a later page.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PageErrorKind {
+    Lexical,
+    Parse,
+    Reuse,
+}
+
 #[derive(Default)]
 struct ParsedPageSources {
     sources: Vec<ParsedSource>,
-    lexical_error: Option<Diagnostic>,
-    parse_error: Option<Diagnostic>,
-    reuse_error: Option<Diagnostic>,
+    error: Option<(PageErrorKind, Diagnostic)>,
     timings: PageTimings,
 }
 
@@ -101,10 +108,11 @@ pub(super) fn parse(
                     });
                 }
                 Err(reason) => {
-                    page.reuse_error = Some(
+                    page.error = Some((
+                        PageErrorKind::Reuse,
                         Diagnostic::error(reason)
                             .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
-                    )
+                    ));
                 }
             }
             return page;
@@ -186,20 +194,18 @@ pub(super) fn parse(
             );
         }
     }
-    for page in single_page_sources.iter_mut().chain(&mut pages) {
-        if let Some(error) = page.lexical_error.take() {
-            return Err(diagnostics::DiagnosticStage::Lexing.attribute(vec![error]));
-        }
-    }
-    for page in single_page_sources.iter_mut().chain(&mut pages) {
-        if let Some(error) = page.parse_error.take() {
-            return Err(diagnostics::DiagnosticStage::Parsing.attribute(vec![error]));
-        }
-    }
-    for page in single_page_sources.iter_mut().chain(&mut pages) {
-        if let Some(error) = page.reuse_error.take() {
-            return Err(diagnostics::DiagnosticStage::Parsing.attribute(vec![error]));
-        }
+    // min_by_key keeps the first page in capture order on equal priorities.
+    if let Some((kind, error)) = single_page_sources
+        .iter_mut()
+        .chain(&mut pages)
+        .filter_map(|page| page.error.take())
+        .min_by_key(|(kind, _)| *kind)
+    {
+        let stage = match kind {
+            PageErrorKind::Lexical => DiagnosticStage::Lexing,
+            PageErrorKind::Parse | PageErrorKind::Reuse => DiagnosticStage::Parsing,
+        };
+        return Err(stage.attribute(vec![error]));
     }
     let mut parsed = Arena::with_capacity(count);
     let batch = parsed.insert_many(
@@ -326,11 +332,12 @@ fn parse_page(
             let tokens = match source_lexer::lex_unit_reusing(&source.source, &mut scratch) {
                 Ok(tokens) => tokens,
                 Err(error) => {
-                    page.lexical_error = Some(lex_error_diagnostic(source, error));
+                    page.error =
+                        Some((PageErrorKind::Lexical, lex_error_diagnostic(source, error)));
                     break;
                 }
             };
-            if page.parse_error.is_none() {
+            if page.error.is_none() {
                 let path = std::mem::take(&mut source.path);
                 let toolchain = source.origin.map(|origin| origin != Default::default());
                 match source_parser::parse_with_origin(
@@ -352,8 +359,10 @@ fn parse_page(
                     Err(error) => {
                         let position =
                             SourcePosition::of(&source.source, error.source_span.span.start);
-                        page.parse_error =
-                            Some(error.with_location(path, position).into_diagnostic());
+                        page.error = Some((
+                            PageErrorKind::Parse,
+                            error.with_location(path, position).into_diagnostic(),
+                        ));
                     }
                 }
             }
@@ -375,13 +384,13 @@ fn parse_page(
         let tokens = match lexed {
             Ok(tokens) => tokens,
             Err(error) => {
-                page.lexical_error = Some(lex_error_diagnostic(source, error));
+                page.error = Some((PageErrorKind::Lexical, lex_error_diagnostic(source, error)));
                 break;
             }
         };
         let token_count = tokens.len() as u64;
         page.timings.lex_tokens = page.timings.lex_tokens.saturating_add(token_count);
-        if page.parse_error.is_none() {
+        if page.error.is_none() {
             let nodes_before = syntax.syntax_node_count() as u64;
             let parse_start = Instant::now();
             let path = std::mem::take(&mut source.path);
@@ -418,7 +427,10 @@ fn parse_page(
                 }
                 Err(error) => {
                     let position = SourcePosition::of(&source.source, error.source_span.span.start);
-                    page.parse_error = Some(error.with_location(path, position).into_diagnostic());
+                    page.error = Some((
+                        PageErrorKind::Parse,
+                        error.with_location(path, position).into_diagnostic(),
+                    ));
                 }
             }
         }
