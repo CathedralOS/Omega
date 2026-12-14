@@ -511,7 +511,7 @@ machine test_pe64_sums_and_exhaustiveness(
     terminates?
 {
     // Positive: sum `Opt`, layout 16B/align 8, `size_of`/`align_of`, exhaustive `match` + payload binding -> PE32+.
-    let pos: [u8; 214] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some(42); let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
+    let pos: [u8; 220] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some { v: 42 }; let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
     let ok_p: bool = |e2e|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img) && prog.decls[1].byte_size == 16 && prog.decls[1].align == 8
         && img.ok && img.len == 66560;
 
@@ -627,7 +627,7 @@ machine test_pe64_win64_6arg_and_sysv64_8arg(
     terminates?
 {
     // Positive 1: Win64 6-arg call (>4 stack args: rcx, rdx, r8, r9 + [rbp+48], [rbp+56]) + unhoisted sum payload + nested call args -> PE32+.
-    let w6: [u8; 493] = "data Opt [copy] { case None; case Some(v: u64); } machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 20, b <= 20, c <= 20, d <= 20, e <= 20, f <= 20 { a + b + c + d + e + f } machine add2(x: u64, y: u64) -> u64 { (x & 63) + (y & 63) } machine main() -> u8 { let o: Opt = Opt::Some(sum6(1, 2, 3, 4, 5, 6)); let m: u64 = match o { Opt::None -> 0, Opt::Some(v) -> v }; let n: u64 = add2(sum6(1, 2, 3, 4, 5, 6), sum6(1, 1, 1, 1, 1, 1)); ((m & 63) + (n & 63)) as u8 }";
+    let w6: [u8; 499] = "data Opt [copy] { case None; case Some(v: u64); } machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 20, b <= 20, c <= 20, d <= 20, e <= 20, f <= 20 { a + b + c + d + e + f } machine add2(x: u64, y: u64) -> u64 { (x & 63) + (y & 63) } machine main() -> u8 { let o: Opt = Opt::Some { v: sum6(1, 2, 3, 4, 5, 6) }; let m: u64 = match o { Opt::None -> 0, Opt::Some(v) -> v }; let n: u64 = add2(sum6(1, 2, 3, 4, 5, 6), sum6(1, 1, 1, 1, 1, 1)); ((m & 63) + (n & 63)) as u8 }";
     let ok_w6: bool = |e2e|::compile_program_to_pe64_mono(@w6[..], ts, prog, mono, ir, cs, out, img) && img.ok && img.len == 66560 && verify_nested_call_args_ir(ir);
 
     // Positive 2: SysV64 8-arg call (>6 stack args: rdi..r9 + [rbp+16], [rbp+24]) -> ELF64.

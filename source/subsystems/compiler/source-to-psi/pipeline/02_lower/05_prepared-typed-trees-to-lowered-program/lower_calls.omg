@@ -2267,7 +2267,54 @@ public machine lower_inline_record_lit_by_did(
     }
 }
 
-// Lower a sum case expression `Type::Case`, `Type::Case { f: e, ... }`, or `Type::Case(e, ...)` (also qualified).
+// Streamed variants have a restored member type but no type spelling.
+// Resolving the empty span as a return type would select unit.
+machine case_argument_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ty: u16,
+    slot: u64
+) -> |lcor|::ParamTypeInfo
+    requires slot < |arena|::MAX_MEMBERS
+    terminates?
+{
+    let member: |ptab|::Member = prog.members[slot];
+    let stored: u16 = |lcor|::arena_tid_to_ir_tid(prog, member.type_id);
+    let owner: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
+    let instantiated: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].mono_origin_decl > 0 && member.type_id != |psi|::TY_NONE;
+    transition {
+        member.type_len == 0 -> {
+            let tid: u64 = member.type_id as u64;
+            let elem: u16 = match tid > 31 && tid <= prog.type_count && tid < |arena|::MAX_TYPES {
+                true -> |lcor|::arena_tid_to_ir_tid(prog, prog.types[tid].elem_ty),
+                _ -> |psi|::TY_NONE
+            };
+            |lcor|::ParamTypeInfo { type_id: stored, elem_type: elem, is_mut: 0 }
+        },
+        instantiated && owner < |arena|::MAX_DECLS -> {
+            let declared: |lcor|::ParamTypeInfo = |lcac|::resolve_declared_field_type(src, prog, mono, owner, slot);
+            |lcor|::ParamTypeInfo { type_id: stored, elem_type: declared.elem_type, is_mut: declared.is_mut }
+        },
+        _ -> {
+            let caller: u64 = prog.mods.active_fid;
+            let subst: |mcor|::TypeSubst = mono.cur_subst;
+            let depth: u64 = mono.cur_depth;
+            match owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].file_id > 0 {
+                true -> { prog.mods.active_fid = prog.decls[owner].file_id; },
+                _ -> {}
+            };
+            let field: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, member.type_start, member.type_len, @subst, depth);
+            prog.mods.active_fid = caller;
+            match field.type_id == |psi|::TY_NONE {
+                true -> |lcor|::ParamTypeInfo { type_id: stored, elem_type: field.elem_type, is_mut: field.is_mut },
+                _ -> field
+            }
+        }
+    }
+}
+
+// Lower an unqualified or qualified case literal with optional named fields.
 machine lower_nested_inline_sum_case_by_did(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2329,13 +2376,11 @@ machine lower_nested_inline_sum_case_by_did(
             _ -> v_i + 1
         };
         transition {
-            !vi.found || !exp_ok -> |lcor|::err_expr_d(ir, 138, pos),
+            !vi.found || !exp_ok || k_after == |lex|::TOK_LPAREN -> |lcor|::err_expr_d(ir, 138, pos),
             !|ldin|::check_sum_variant_inhabited(prog, vi, pos, ir) -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
             vi.field_count == 0 -> emit_case(src, prog, mono, did, ty, vi.tag, next0, pos, ir),
             vi.field_count > 0 && vi.field_count <= 16 && v_i < 4092 && k_after == |lex|::TOK_LBRACE ->
                 emit_brace_case(src, prog, mono, prov, ts, did, ty, vi, v_i + 2, pos, base, ir),
-            vi.field_count > 0 && vi.field_count <= 16 && v_i < 4092 && k_after == |lex|::TOK_LPAREN ->
-                emit_paren_case(src, prog, mono, prov, ts, did, ty, vi, v_i + 2, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 138, pos)
         }
     }
@@ -2530,31 +2575,8 @@ machine lower_nested_inline_sum_case_by_did(
         terminates?
     {
         let m: |ptab|::Member = prog.members[m_slot];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, m_slot),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
+        let pti: |lcor|::ParamTypeInfo = case_argument_type(src, prog, mono, ty, m_slot);
+        let fty: u16 = pti.type_id;
         let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, expr_i, fty, pti.elem_type, base, ir);
         let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
@@ -2779,138 +2801,6 @@ machine lower_nested_inline_sum_case_by_did(
             )
         }
     }
-    machine emit_paren_case(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        did: u64,
-        ty: u16,
-        vi: |lcor|::VariantInfo,
-        start_i: u64,
-        pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let pid: u64 = |psi|::push_place_sized(
-            ir,
-            |psi|::Place {
-                kind: |psi|::PLACE_LOCAL,
-                mutable_flag: 0,
-                copy_kind: d.copy_kind,
-                lifetime_origin: 0,
-                type_id: ty,
-                elem_type: 0,
-                name_start: 0,
-                name_len: 0,
-                byte_offset: 0,
-                check_slot: 0,
-                field_count: 1
-            },
-            d.byte_size,
-            d.align,
-            pos
-        );
-        mutable arg_vals: [u64; 16];
-        mutable arg_offs: [u64; 16];
-        transition pid > 0 {
-            true -> walk_p(src, prog, mono, prov, ts, start_i, pid, d.copy_kind, ty, vi, 0, @mutable arg_vals, @mutable arg_offs, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 138, pos)
-        }
-    }
-    machine walk_p(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pid: u64,
-        ck: u8,
-        ty: u16,
-        vi: |lcor|::VariantInfo,
-        k: u64,
-        arg_vals: @mutable [u64; 16],
-        arg_offs: @mutable [u64; 16],
-        pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        transition {
-            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && k == vi.field_count && cur < |lex|::TOK_LAST ->
-                commit_inline_mc(src, prog, mono, cur + 1, pid, ck, ty, arg_vals, arg_offs, vi.field_count, vi.tag, pos, ir),
-            k < vi.field_count && k < 16 && cur < 4093 && vi.first_field < |arena|::MAX_MEMBERS && vi.first_field + k < |arena|::MAX_MEMBERS ->
-                step_p(src, prog, mono, prov, ts, cur, pid, ck, ty, vi, k, arg_vals, arg_offs, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 138, pos)
-        }
-    }
-    machine step_p(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pid: u64,
-        ck: u8,
-        ty: u16,
-        vi: |lcor|::VariantInfo,
-        k: u64,
-        arg_vals: @mutable [u64; 16],
-        arg_offs: @mutable [u64; 16],
-        pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires k < 16, cur < 4093, vi.first_field < |arena|::MAX_MEMBERS, vi.first_field + k < |arena|::MAX_MEMBERS
-        terminates?
-    {
-        let m: |ptab|::Member = prog.members[vi.first_field + k];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, vi.first_field + k),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
-        let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, cur, fty, pti.elem_type, base, ir);
-        let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
-        let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
-            true -> e.next_tok + 1,
-            _ -> e.next_tok
-        };
-        arg_vals[k] = e.val_id;
-        arg_offs[k] = m.byte_offset;
-        transition dr_ok {
-            true -> walk_p(src, prog, mono, prov, ts, next_i, pid, ck, ty, vi, k + 1, arg_vals, arg_offs, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 138, pos)
-        }
-    }
     machine commit_inline_mc(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -3043,13 +2933,11 @@ public machine lower_inline_sum_case_by_did(
             _ -> v_i + 1
         };
         transition {
-            !vi.found || !exp_ok -> |lcor|::err_expr_d(ir, 138, pos),
+            !vi.found || !exp_ok || k_after == |lex|::TOK_LPAREN -> |lcor|::err_expr_d(ir, 138, pos),
             !|ldin|::check_sum_variant_inhabited(prog, vi, pos, ir) -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
             vi.field_count == 0 -> emit_case(src, prog, mono, did, ty, vi.tag, next0, pos, ir),
             vi.field_count > 0 && vi.field_count <= 16 && v_i < 4092 && k_after == |lex|::TOK_LBRACE ->
                 emit_brace_case(src, prog, mono, prov, ts, did, ty, vi, v_i + 2, pos, base, ir),
-            vi.field_count > 0 && vi.field_count <= 16 && v_i < 4092 && k_after == |lex|::TOK_LPAREN ->
-                emit_paren_case(src, prog, mono, prov, ts, did, ty, vi, v_i + 2, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 138, pos)
         }
     }
@@ -3244,31 +3132,8 @@ public machine lower_inline_sum_case_by_did(
         terminates?
     {
         let m: |ptab|::Member = prog.members[m_slot];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, m_slot),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
+        let pti: |lcor|::ParamTypeInfo = case_argument_type(src, prog, mono, ty, m_slot);
+        let fty: u16 = pti.type_id;
         let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, expr_i, fty, pti.elem_type, base, ir);
         let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
@@ -3557,138 +3422,6 @@ public machine lower_inline_sum_case_by_did(
                 |lcor|::tok_abs_start(ts, expr_i + 4, base),
                 |lcor|::tok_len(ts, expr_i + 4)
             )
-        }
-    }
-    machine emit_paren_case(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        did: u64,
-        ty: u16,
-        vi: |lcor|::VariantInfo,
-        start_i: u64,
-        pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let pid: u64 = |psi|::push_place_sized(
-            ir,
-            |psi|::Place {
-                kind: |psi|::PLACE_LOCAL,
-                mutable_flag: 0,
-                copy_kind: d.copy_kind,
-                lifetime_origin: 0,
-                type_id: ty,
-                elem_type: 0,
-                name_start: 0,
-                name_len: 0,
-                byte_offset: 0,
-                check_slot: 0,
-                field_count: 1
-            },
-            d.byte_size,
-            d.align,
-            pos
-        );
-        mutable arg_vals: [u64; 16];
-        mutable arg_offs: [u64; 16];
-        transition pid > 0 {
-            true -> walk_p(src, prog, mono, prov, ts, start_i, pid, d.copy_kind, ty, vi, 0, @mutable arg_vals, @mutable arg_offs, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 138, pos)
-        }
-    }
-    machine walk_p(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pid: u64,
-        ck: u8,
-        ty: u16,
-        vi: |lcor|::VariantInfo,
-        k: u64,
-        arg_vals: @mutable [u64; 16],
-        arg_offs: @mutable [u64; 16],
-        pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        transition {
-            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && k == vi.field_count && cur < |lex|::TOK_LAST ->
-                commit_inline_mc(src, prog, mono, cur + 1, pid, ck, ty, arg_vals, arg_offs, vi.field_count, vi.tag, pos, ir),
-            k < vi.field_count && k < 16 && cur < 4093 && vi.first_field < |arena|::MAX_MEMBERS && vi.first_field + k < |arena|::MAX_MEMBERS ->
-                step_p(src, prog, mono, prov, ts, cur, pid, ck, ty, vi, k, arg_vals, arg_offs, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 138, pos)
-        }
-    }
-    machine step_p(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pid: u64,
-        ck: u8,
-        ty: u16,
-        vi: |lcor|::VariantInfo,
-        k: u64,
-        arg_vals: @mutable [u64; 16],
-        arg_offs: @mutable [u64; 16],
-        pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires k < 16, cur < 4093, vi.first_field < |arena|::MAX_MEMBERS, vi.first_field + k < |arena|::MAX_MEMBERS
-        terminates?
-    {
-        let m: |ptab|::Member = prog.members[vi.first_field + k];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, vi.first_field + k),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
-        let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, cur, fty, pti.elem_type, base, ir);
-        let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
-        let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
-            true -> e.next_tok + 1,
-            _ -> e.next_tok
-        };
-        arg_vals[k] = e.val_id;
-        arg_offs[k] = m.byte_offset;
-        transition dr_ok {
-            true -> walk_p(src, prog, mono, prov, ts, next_i, pid, ck, ty, vi, k + 1, arg_vals, arg_offs, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 138, pos)
         }
     }
     machine commit_inline_mc(

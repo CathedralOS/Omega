@@ -663,7 +663,7 @@ machine test_check_sums_and_exhaustiveness_core(
     terminates?
 {
     // Positive: sum `data Opt [copy] { case None; case Some(v: u64); }`, layout 16B/align 8, `size_of`/`align_of`, exhaustive match + payload bind.
-    let pos: [u8; 214] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some(42); let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
+    let pos: [u8; 220] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some { v: 42 }; let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog) && prog.decls[1].byte_size == 16 && prog.decls[1].align == 8 && lower_plain(
         @pos[..],
         prog,
@@ -3642,7 +3642,7 @@ machine test_check_m4_r2_regressions(
     let ok_const_lin: bool = !compile_and_check_mono(neg_const_lin, ts, prog, mono, ir, cs);
 
     // Item 7: `BoxSlice` sum with `@buf[..]` borrow.
-    let pos_box_sl: @[u8] = "data BoxSlice<'a> { case Slice(s: @'a [u8]); case Empty; } machine f() -> u64 { let buf: [u8; 4] = [1, 2, 3, 4]; let b: BoxSlice = BoxSlice::Slice(@buf[..]); match b { BoxSlice::Slice { s } -> s.length, BoxSlice::Empty -> 0 } }";
+    let pos_box_sl: @[u8] = "data BoxSlice<'a> { case Slice(s: @'a [u8]); case Empty; } machine f() -> u64 { let buf: [u8; 4] = [1, 2, 3, 4]; let b: BoxSlice = BoxSlice::Slice { s: @buf[..] }; match b { BoxSlice::Slice { s } -> s.length, BoxSlice::Empty -> 0 } }";
     let ok_box_sl: bool = compile_and_check_mono(pos_box_sl, ts, prog, mono, ir, cs);
 
     // Item 8: `private_progress` with `Atomic<u8>` + `(x & 255u64) as u8` cast.
