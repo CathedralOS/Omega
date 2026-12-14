@@ -10,7 +10,7 @@ impl Program<'_> {
         &self,
         actual: StructuralTypeId,
         expected: StructuralTypeId,
-        length_matches: impl Fn(&ArrayExtent, &ArrayExtent) -> bool,
+        length_matches: impl FnMut(&ArrayExtent, &ArrayExtent) -> bool,
     ) -> bool {
         self.array_storage_matches_by(actual, expected, length_matches, |a, b| a == b)
     }
@@ -21,17 +21,17 @@ impl Program<'_> {
         &self,
         actual: StructuralTypeId,
         expected: StructuralTypeId,
-        length_matches: impl Fn(&ArrayExtent, &ArrayExtent) -> bool,
+        mut length_matches: impl FnMut(&ArrayExtent, &ArrayExtent) -> bool,
         leaf_matches: impl Fn(StructuralTypeId, StructuralTypeId) -> bool,
     ) -> bool {
-        self.array_storage_matches_depth(actual, expected, &length_matches, &leaf_matches, 0)
+        self.array_storage_matches_depth(actual, expected, &mut length_matches, &leaf_matches, 0)
     }
 
     fn array_storage_matches_depth(
         &self,
         mut actual: StructuralTypeId,
         mut expected: StructuralTypeId,
-        length_matches: &impl Fn(&ArrayExtent, &ArrayExtent) -> bool,
+        length_matches: &mut impl FnMut(&ArrayExtent, &ArrayExtent) -> bool,
         leaf_matches: &impl Fn(StructuralTypeId, StructuralTypeId) -> bool,
         depth: usize,
     ) -> bool {

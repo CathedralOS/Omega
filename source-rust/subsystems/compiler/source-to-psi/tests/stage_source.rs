@@ -1232,6 +1232,38 @@ fn a_specialization_publishes_the_bound_array_carrier() {
 }
 
 #[test]
+fn a_generic_call_supplies_its_computed_static_array_lengths() {
+    let package = PackageKeyIdentity::from_digest([0x76; 32]).unwrap();
+    // An ordinary parameter and two static arrays share one computed input.
+    // The caller's N supplies an element, not the callee's length.
+    let shared = "machine take<const N: u64, const A: [u64; N + 1], const B: [u64; N + 1]>(
+        bytes: @[u64; N + 1]) {}
+    machine probe<const N: u64>() {
+        let bytes: [u64; 2] = [1, 2];
+        take::<1, ([N, 5]), ([6, N])>(@bytes);
+    }
+    public machine published() { probe::<4>(); }";
+    // The outer dimension is discovered before the inner dimension.
+    let nested = "machine take<const N: u64, const A: [[u64; N + 1]; N + 2]>() {}
+    machine probe<const N: u64>() { take::<1, ([[N, 5], [4, N], [N, 2]])>(); }
+    public machine published() { probe::<4>(); }";
+    for source in [shared, nested] {
+        let (files, root) = captured(package, source);
+        compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    }
+
+    let oversized = shared.replace("([6, N])", "([6, N, 7])");
+    let (files, root) = captured(package, &oversized);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("supplies 3 elements, but the declared length is 2")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn computed_array_lengths_are_available_to_const_binders() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
     let source = "machine f<const N: u64, const A: [u8; N + 1]>() {}

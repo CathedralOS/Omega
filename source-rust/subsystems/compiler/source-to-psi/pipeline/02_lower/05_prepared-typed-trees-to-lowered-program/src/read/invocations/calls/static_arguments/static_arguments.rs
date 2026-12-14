@@ -1192,7 +1192,8 @@ impl<'t> Program<'t> {
         )?;
         callbacks.extend(self.record_application_arguments(id, callee, &arguments.records)?);
         callbacks.sort_unstable_by_key(|argument| (argument.parameter, argument.requirement));
-        let operands = self.const_operands(id, slots, &arguments.values, source)?;
+        let mut operands = self.const_operands(id, slots, &arguments.values, source)?;
+        self.supply_array_extents(id, callee, &mut operands, source)?;
         let mut read = self.call_of_values(
             id,
             slots,
@@ -1218,6 +1219,82 @@ impl<'t> Program<'t> {
         *static_reach_arguments = callbacks;
         *proof_arguments = arguments.proofs;
         Ok(Some(read))
+    }
+
+    /// The check form takes one extra scalar input per distinct computed
+    /// length. Read it from the applied static array type. The callee's
+    /// requirements still check its defining arithmetic at the call.
+    fn supply_array_extents(
+        &self,
+        caller: MachineId,
+        callee: MachineId,
+        operands: &mut Vec<Expression>,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        use terminal_psi::ArrayExtent;
+
+        let Some(context) = self.machine_context(callee) else {
+            return Ok(());
+        };
+        let extents = &context.open_extents;
+        if extents.is_empty() || context.value_parameters != operands.len() + extents.len() {
+            return Ok(());
+        }
+        let signature = self.machine_signature(callee)?;
+        let first = signature
+            .parameters
+            .len()
+            .checked_sub(context.value_parameters)
+            .ok_or_else(|| identity(caller, "array extent inputs exceed the callee signature"))?;
+        let (formals, lengths) = signature.parameters[first..].split_at(operands.len());
+        let mut supplied = vec![None; extents.len()];
+        for (operand, formal) in operands.iter().zip(formals) {
+            let (Some(ValueType::Record(actual, ..)), ValueType::Record(expected, ..)) =
+                (operand.result, *formal)
+            else {
+                continue;
+            };
+            let mut contributes = false;
+            let compatible =
+                self.array_argument_storage_matches(actual, expected, |actual, expected| {
+                    if let (ArrayExtent::Literal(length), ArrayExtent::Parameter { owner, value }) =
+                        (actual, expected)
+                        && *owner == callee
+                        && let Some(index) =
+                            extents.iter().position(|extent| extent.value == *value)
+                    {
+                        contributes = true;
+                        return supplied[index].get_or_insert(*length) == length;
+                    }
+                    // Ordinary const parameters are checked against their own
+                    // operands by const_array_argument_agrees.
+                    true
+                });
+            if contributes && !compatible {
+                return Err(crate::reject(
+                    caller,
+                    source,
+                    "static array arguments disagree with the computed array type",
+                ));
+            }
+        }
+        for (length, &carrier) in supplied.into_iter().zip(lengths) {
+            let length = length.ok_or_else(|| {
+                refuse_at(
+                    caller,
+                    Unserved::Call("computed array length without a closed static argument"),
+                )
+            })?;
+            operands.push(Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                    u128::from(length),
+                )),
+                result: Some(carrier),
+                source,
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn const_operands(
