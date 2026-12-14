@@ -49,6 +49,109 @@ fn append_bridge(
     );
 }
 
+#[cfg(windows)]
+fn use_msvc_toolchain() -> bool {
+    let cc_env = std::env::var_os("CC");
+    let explicit_msvc = cc_env.as_ref().is_some_and(|cc| {
+        let name = std::path::Path::new(cc)
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .unwrap_or_default();
+        name.eq_ignore_ascii_case("cl") || name.eq_ignore_ascii_case("cl.exe")
+    });
+    let clang_available =
+        cc_env.is_none() && Command::new("clang").arg("--version").output().is_ok();
+    explicit_msvc || (cc_env.is_none() && !clang_available)
+}
+
+#[cfg(not(windows))]
+fn use_msvc_toolchain() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn find_vcvarsall() -> Option<PathBuf> {
+    let vswhere = PathBuf::from(
+        std::env::var_os("ProgramFiles(x86)").unwrap_or_else(|| r"C:\Program Files (x86)".into()),
+    )
+    .join(r"Microsoft Visual Studio\Installer\vswhere.exe");
+    let output = Command::new(vswhere)
+        .args(["-latest", "-products", "*", "-property", "installationPath"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let install = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if install.is_empty() {
+        return None;
+    }
+    let vcvarsall = PathBuf::from(install).join(r"VC\Auxiliary\Build\vcvarsall.bat");
+    vcvarsall.is_file().then_some(vcvarsall)
+}
+
+#[cfg(windows)]
+fn compile_msvc_bridge_executable(
+    directory: &std::path::Path,
+    masm_source: &std::path::Path,
+    c_sources: &[&std::path::Path],
+    defines: &[&str],
+    executable: &std::path::Path,
+) {
+    let compat = directory.join("msvc_compat.h");
+    std::fs::write(
+        &compat,
+        "#include <intrin.h>\n#if defined(_M_AMD64) || defined(_M_IX86)\n#define __builtin_trap() __ud2()\n#else\n#define __builtin_trap() __fastfail(7)\n#endif\n",
+    )
+    .unwrap();
+    let bridge_obj = directory.join("bridge.obj");
+    let mut cl_args = String::from("cl.exe /nologo /std:c11 /O2");
+    for define in defines {
+        cl_args.push_str(&format!(" /D{define}"));
+    }
+    cl_args.push_str(&format!(
+        " \"/FI{}\" \"/Fe{}\"",
+        compat.display(),
+        executable.display()
+    ));
+    for source in c_sources {
+        cl_args.push_str(&format!(" \"{}\"", source.display()));
+    }
+    cl_args.push_str(&format!(" \"{}\"", bridge_obj.display()));
+    let ml_line = format!(
+        "ml64.exe /nologo /c \"/Fo{}\" \"{}\"",
+        bridge_obj.display(),
+        masm_source.display(),
+    );
+    let full_line = if Command::new("cl.exe").arg("/?").output().is_ok()
+        && Command::new("ml64.exe").arg("/?").output().is_ok()
+    {
+        format!("{ml_line} && {cl_args}")
+    } else {
+        let vcvarsall = find_vcvarsall().expect(
+            "Windows C/ASM fixture compiler requires `CC`, `clang`, `cl.exe`+`ml64.exe` on PATH, or Visual Studio Build Tools",
+        );
+        format!(
+            "call \"{}\" x64 >NUL && {ml_line} && {cl_args}",
+            vcvarsall.display(),
+        )
+    };
+    use std::os::windows::process::CommandExt;
+    let output = Command::new("cmd")
+        .current_dir(directory)
+        .arg("/C")
+        .raw_arg(format!("\"{full_line}\""))
+        .output()
+        .expect("Windows MSVC C/ASM toolchain");
+    assert!(
+        output.status.success(),
+        "MSVC build failed; retained at {}:\nstdout:\n{}\nstderr:\n{}",
+        directory.display(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn append_encoded_call(
     assembly: &mut String,
     target: NativeTarget,
@@ -56,6 +159,35 @@ fn append_encoded_call(
     bytes: &[u8],
     call_field: usize,
 ) {
+    let (call_start, call_size, mnemonic) = match target.architecture {
+        Architecture::X86_64 => (call_field - 1, 5, "call"),
+        Architecture::Aarch64 => (call_field, 4, "bl"),
+        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+    };
+    if use_msvc_toolchain() && target.architecture == Architecture::X86_64 {
+        if !assembly.contains(&format!("PUBLIC {symbol}\n")) {
+            writeln!(assembly, "EXTERN {symbol}:PROC").unwrap();
+        }
+        writeln!(assembly, "PUBLIC bridge_{symbol}\nbridge_{symbol} PROC").unwrap();
+        for (part_index, part) in [&bytes[..call_start], &bytes[call_start + call_size..]]
+            .iter()
+            .enumerate()
+        {
+            if part_index == 1 {
+                writeln!(assembly, "  {mnemonic} {symbol}").unwrap();
+            }
+            for chunk in part.chunks(16) {
+                let encoded_bytes = chunk
+                    .iter()
+                    .map(|byte| format!("0{byte:02x}h"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(assembly, "  DB {encoded_bytes}").unwrap();
+            }
+        }
+        writeln!(assembly, "bridge_{symbol} ENDP").unwrap();
+        return;
+    }
     let prefix = if target.object_format == ObjectFormat::MachO {
         "_"
     } else {
@@ -68,11 +200,6 @@ fn append_encoded_call(
     .unwrap();
     // Keep the unresolved ordinary call with the assembler's real relocation.
     // All other instructions are the bytes emitted by the production encoder.
-    let (call_start, call_size, mnemonic) = match target.architecture {
-        Architecture::X86_64 => (call_field - 1, 5, "call"),
-        Architecture::Aarch64 => (call_field, 4, "bl"),
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
-    };
     for part in [&bytes[..call_start], &bytes[call_start + call_size..]]
         .iter()
         .enumerate()
@@ -96,7 +223,12 @@ fn actual_c_retention_stack_float_and_record_calls() {
     let target = NativeTarget::host();
     let word = ValueShape::integer(8, 8);
     let pointer = ValueShape::borrowed_reference(8, 8);
-    let mut assembly = String::from(".text\n");
+    let msvc = use_msvc_toolchain() && target.architecture == Architecture::X86_64;
+    let mut assembly = String::from(if msvc {
+        "_TEXT SEGMENT ALIGN(16) 'CODE'\n"
+    } else {
+        ".text\n"
+    });
     let unsigned = |bits| {
         Some(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
@@ -197,8 +329,13 @@ fn actual_c_retention_stack_float_and_record_calls() {
             bridge.instructions(),
         )
         .unwrap();
-    assembly.push_str(".text\n");
+    if !msvc {
+        assembly.push_str(".text\n");
+    }
     append_encoded_call(&mut assembly, target, "return_owned_job", &bytes, call);
+    if msvc {
+        assembly.push_str("_TEXT ENDS\nEND\n");
+    }
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -206,12 +343,8 @@ fn actual_c_retention_stack_float_and_record_calls() {
     let directory =
         std::env::temp_dir().join(format!("omega-foreign-abi-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
-    std::fs::write(directory.join("bridge.S"), assembly).unwrap();
-    std::fs::write(
-        directory.join("driver.c"),
-        include_str!("native_foreign_bridge.c"),
-    )
-    .unwrap();
+    let driver_path = directory.join("driver.c");
+    std::fs::write(&driver_path, include_str!("native_foreign_bridge.c")).unwrap();
     let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let provider = repository
         .ancestors()
@@ -222,28 +355,43 @@ fn actual_c_retention_stack_float_and_record_calls() {
         })
         .expect("repository fixture provider.c exists");
     let executable = directory.join(if cfg!(windows) { "probe.exe" } else { "probe" });
-    let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| {
-        if cfg!(windows) {
-            "clang".into()
-        } else {
-            "cc".into()
-        }
-    }))
-    .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
-    .arg("-DTEST_RETAINED_JOB=1")
-    .arg(directory.join("driver.c"))
-    .arg(directory.join("bridge.S"))
-    .arg(provider)
-    .arg("-o")
-    .arg(&executable)
-    .output()
-    .expect("host C compiler");
-    assert!(
-        output.status.success(),
-        "C build failed; retained at {}: {}",
-        directory.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    #[cfg(windows)]
+    if msvc {
+        let asm_path = directory.join("bridge.asm");
+        std::fs::write(&asm_path, &assembly).unwrap();
+        compile_msvc_bridge_executable(
+            &directory,
+            &asm_path,
+            &[driver_path.as_path(), provider.as_path()],
+            &["TEST_RETAINED_JOB=1"],
+            &executable,
+        );
+    }
+    if !msvc {
+        std::fs::write(directory.join("bridge.S"), &assembly).unwrap();
+        let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| {
+            if cfg!(windows) {
+                "clang".into()
+            } else {
+                "cc".into()
+            }
+        }))
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg("-DTEST_RETAINED_JOB=1")
+        .arg(&driver_path)
+        .arg(directory.join("bridge.S"))
+        .arg(&provider)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("host C compiler");
+        assert!(
+            output.status.success(),
+            "C build failed; retained at {}: {}",
+            directory.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     let output = Command::new(executable)
         .output()
         .expect("actual C ABI execution");
@@ -727,21 +875,36 @@ fn independently_authored_x86_64_r10_and_stack_policy_and_duplicate_r10_refusal(
 
     if NativeTarget::host().architecture == Architecture::X86_64 {
         let host = NativeTarget::host();
-        let mut assembly = String::from(".text\n");
-        let prefix = if host.object_format == ObjectFormat::MachO {
-            "_"
+        let msvc = use_msvc_toolchain();
+        let mut assembly = String::new();
+        if msvc {
+            assembly.push_str(
+                "_TEXT SEGMENT ALIGN(16) 'CODE'\n\
+                 PUBLIC sub_r10_stack\n\
+                 sub_r10_stack PROC\n\
+                   mov rax, QWORD PTR [rsp+8]\n\
+                   sub r10, rax\n\
+                   mov rax, r10\n\
+                   ret\n\
+                 sub_r10_stack ENDP\n",
+            );
         } else {
-            ""
-        };
-        writeln!(
-            assembly,
-            ".p2align 4\n.globl {prefix}sub_r10_stack\n{prefix}sub_r10_stack:\n\
-             movq 8(%rsp), %rax\n\
-             subq %rax, %r10\n\
-             movq %r10, %rax\n\
-             ret\n"
-        )
-        .unwrap();
+            assembly.push_str(".text\n");
+            let prefix = if host.object_format == ObjectFormat::MachO {
+                "_"
+            } else {
+                ""
+            };
+            writeln!(
+                assembly,
+                ".p2align 4\n.globl {prefix}sub_r10_stack\n{prefix}sub_r10_stack:\n\
+                 movq 8(%rsp), %rax\n\
+                 subq %rax, %r10\n\
+                 movq %r10, %rax\n\
+                 ret\n"
+            )
+            .unwrap();
+        }
         let host_bridge = emit_native_foreign_bridge(NativeForeignBridgeRequest {
             target: host,
             foreign: validate_boundary_entry_plan(
@@ -765,7 +928,9 @@ fn independently_authored_x86_64_r10_and_stack_policy_and_duplicate_r10_refusal(
             host_bridge.bytes(),
             host_bridge.call_field_offset(),
         );
-        if host.object_format == ObjectFormat::Elf {
+        if msvc {
+            assembly.push_str("_TEXT ENDS\nEND\n");
+        } else if host.object_format == ObjectFormat::Elf {
             assembly.push_str(".section .note.GNU-stack,\"\",@progbits\n");
         }
         let driver = r#"
@@ -803,28 +968,43 @@ int main(void) {
             std::process::id()
         ));
         std::fs::create_dir(&directory).unwrap();
-        std::fs::write(directory.join("bridge.S"), assembly).unwrap();
-        std::fs::write(directory.join("driver.c"), driver).unwrap();
+        let driver_path = directory.join("driver.c");
+        std::fs::write(&driver_path, driver).unwrap();
         let executable = directory.join(if cfg!(windows) { "probe.exe" } else { "probe" });
-        let build = Command::new(std::env::var_os("CC").unwrap_or_else(|| {
-            if cfg!(windows) {
-                "clang".into()
-            } else {
-                "cc".into()
-            }
-        }))
-        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
-        .arg(directory.join("driver.c"))
-        .arg(directory.join("bridge.S"))
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .expect("host C compiler");
-        assert!(
-            build.status.success(),
-            "build failed: {}",
-            String::from_utf8_lossy(&build.stderr)
-        );
+        #[cfg(windows)]
+        if msvc {
+            let asm_path = directory.join("bridge.asm");
+            std::fs::write(&asm_path, &assembly).unwrap();
+            compile_msvc_bridge_executable(
+                &directory,
+                &asm_path,
+                &[driver_path.as_path()],
+                &[],
+                &executable,
+            );
+        }
+        if !msvc {
+            std::fs::write(directory.join("bridge.S"), &assembly).unwrap();
+            let build = Command::new(std::env::var_os("CC").unwrap_or_else(|| {
+                if cfg!(windows) {
+                    "clang".into()
+                } else {
+                    "cc".into()
+                }
+            }))
+            .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+            .arg(&driver_path)
+            .arg(directory.join("bridge.S"))
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .expect("host C compiler");
+            assert!(
+                build.status.success(),
+                "build failed: {}",
+                String::from_utf8_lossy(&build.stderr)
+            );
+        }
         let run = Command::new(&executable)
             .output()
             .expect("run r10 + stack probe");

@@ -22,6 +22,96 @@ fn successful(command: &mut Command) {
     );
 }
 
+#[cfg(windows)]
+fn use_msvc_toolchain(cc_env: Option<&std::ffi::OsStr>) -> bool {
+    let explicit_msvc = cc_env.is_some_and(|cc| {
+        let name = std::path::Path::new(cc)
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .unwrap_or_default();
+        name.eq_ignore_ascii_case("cl") || name.eq_ignore_ascii_case("cl.exe")
+    });
+    let clang_available =
+        cc_env.is_none() && Command::new("clang").arg("--version").output().is_ok();
+    explicit_msvc || (cc_env.is_none() && !clang_available)
+}
+
+#[cfg(windows)]
+fn find_vcvarsall() -> Option<PathBuf> {
+    let vswhere = PathBuf::from(
+        std::env::var_os("ProgramFiles(x86)").unwrap_or_else(|| r"C:\Program Files (x86)".into()),
+    )
+    .join(r"Microsoft Visual Studio\Installer\vswhere.exe");
+    let output = Command::new(vswhere)
+        .args(["-latest", "-products", "*", "-property", "installationPath"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let install = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if install.is_empty() {
+        return None;
+    }
+    let vcvarsall = PathBuf::from(install).join(r"VC\Auxiliary\Build\vcvarsall.bat");
+    vcvarsall.is_file().then_some(vcvarsall)
+}
+
+#[cfg(windows)]
+fn compile_msvc(
+    directory: &std::path::Path,
+    output_path: &std::path::Path,
+    source_path: &std::path::Path,
+    shared_library: bool,
+) {
+    let compat = directory.join("msvc_compat.h");
+    if !compat.is_file() {
+        std::fs::write(
+            &compat,
+            "#include <intrin.h>\n#if defined(_M_AMD64) || defined(_M_IX86)\n#define __builtin_trap() __ud2()\n#else\n#define __builtin_trap() __fastfail(7)\n#endif\n",
+        )
+        .unwrap();
+    }
+    if Command::new("cl.exe").arg("/?").output().is_ok() {
+        let mut command = Command::new("cl.exe");
+        command
+            .current_dir(directory)
+            .args(["/nologo", "/std:c11", "/O2"]);
+        if shared_library {
+            command.arg("/LD");
+        }
+        command
+            .arg(format!("/FI{}", compat.display()))
+            .arg(format!("/Fe{}", output_path.display()))
+            .arg(source_path);
+        successful(&mut command);
+        return;
+    }
+    let vcvarsall = find_vcvarsall().expect(
+        "Windows C fixture compiler requires `CC`, `clang`, `cl.exe` on PATH, or Visual Studio Build Tools",
+    );
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let mode = if shared_library { " /LD" } else { "" };
+    let cl_line = format!(
+        "call \"{}\" {arch} >NUL && cl.exe /nologo /std:c11 /O2{mode} \"/FI{}\" \"/Fe{}\" \"{}\"",
+        vcvarsall.display(),
+        compat.display(),
+        output_path.display(),
+        source_path.display(),
+    );
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("cmd");
+    command
+        .current_dir(directory)
+        .arg("/C")
+        .raw_arg(format!("\"{cl_line}\""));
+    successful(&mut command);
+}
+
 #[test]
 fn emitted_adapters_load_and_share_the_real_provider_registration() {
     let profile = TargetProfile::host();
@@ -41,13 +131,7 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         .nth(4)
         .unwrap()
         .join("samples/spec/build/foreign_retained_shared_borrow/fixture");
-    let compiler = std::env::var_os("CC").unwrap_or_else(|| {
-        if cfg!(windows) {
-            "clang".into()
-        } else {
-            "cc".into()
-        }
-    });
+    let cc_env = std::env::var_os("CC");
     let (library, extension) = match target.object_format {
         ObjectFormat::MachO => (directory.join("libomega_retention_fixture.dylib"), "dylib"),
         ObjectFormat::Elf => (directory.join("libomega_retention_fixture.so"), "so"),
@@ -56,33 +140,6 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
             unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
         }
     };
-    let mut compile = Command::new(&compiler);
-    compile.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]);
-    match target.object_format {
-        ObjectFormat::MachO => {
-            compile
-                .arg("-dynamiclib")
-                .arg(format!("-Wl,-install_name,{}", library.display()));
-        }
-        ObjectFormat::Elf => {
-            compile.args(["-shared", "-fPIC"]).arg(format!(
-                "-Wl,--version-script={}",
-                fixture.join("provider.map").display()
-            ));
-        }
-        ObjectFormat::Coff => {
-            compile.arg("-shared");
-        }
-        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
-            unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
-        }
-    }
-    successful(
-        compile
-            .arg(fixture.join("provider.c"))
-            .arg("-o")
-            .arg(&library),
-    );
     let executable = directory.join(if cfg!(windows) {
         "driver.exe"
     } else {
@@ -90,16 +147,58 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
     });
     let driver = directory.join("driver.c");
     std::fs::write(&driver, include_str!("foreign_adapter.c")).unwrap();
-    let mut compile = Command::new(&compiler);
-    compile
-        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
-        .arg(driver)
-        .arg("-o")
-        .arg(&executable);
-    if target.object_format == ObjectFormat::Elf {
-        compile.arg("-ldl");
+    let provider_source = fixture.join("provider.c");
+    #[cfg(windows)]
+    let compiled_with_msvc = if use_msvc_toolchain(cc_env.as_deref()) {
+        compile_msvc(&directory, &library, &provider_source, true);
+        compile_msvc(&directory, &executable, &driver, false);
+        true
+    } else {
+        false
+    };
+    #[cfg(not(windows))]
+    let compiled_with_msvc = false;
+    if !compiled_with_msvc {
+        let compiler = cc_env.unwrap_or_else(|| {
+            if cfg!(windows) {
+                "clang".into()
+            } else {
+                "cc".into()
+            }
+        });
+        let mut compile = Command::new(&compiler);
+        compile.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]);
+        match target.object_format {
+            ObjectFormat::MachO => {
+                compile
+                    .arg("-dynamiclib")
+                    .arg(format!("-Wl,-install_name,{}", library.display()));
+            }
+            ObjectFormat::Elf => {
+                compile.args(["-shared", "-fPIC"]).arg(format!(
+                    "-Wl,--version-script={}",
+                    fixture.join("provider.map").display()
+                ));
+            }
+            ObjectFormat::Coff => {
+                compile.arg("-shared");
+            }
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
+            }
+        }
+        successful(compile.arg(&provider_source).arg("-o").arg(&library));
+        let mut compile = Command::new(&compiler);
+        compile
+            .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+            .arg(&driver)
+            .arg("-o")
+            .arg(&executable);
+        if target.object_format == ObjectFormat::Elf {
+            compile.arg("-ldl");
+        }
+        successful(&mut compile);
     }
-    successful(&mut compile);
     let word = ValueShape::integer(8, 8);
     let pointer = ValueShape::borrowed_reference(8, 8);
     let mut run = Command::new(executable);
