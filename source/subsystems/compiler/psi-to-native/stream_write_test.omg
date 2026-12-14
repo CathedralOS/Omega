@@ -54,7 +54,7 @@ machine word_count(
     }
 }
 
-machine arm64_stream_writes(
+machine native_stream_writes(
     program: @mutable |pops|::ProgramArena,
     body: @mutable |psi|::TerminalMachine,
     checked: @mutable |checked_state|::CheckState,
@@ -72,7 +72,7 @@ machine arm64_stream_writes(
     body.ok = true;
     checked.ok = true;
     checked.err_kind = |checked_state|::CHK_OK;
-    let input: u64 = |psi|::push_place_sized(
+    let input: u64 = |psi|::push_place(
         body,
         |psi|::Place {
             kind: |psi|::PLACE_PARAM,
@@ -87,8 +87,6 @@ machine arm64_stream_writes(
             check_slot: 1,
             field_count: 1
         },
-        8,
-        8,
         0
     );
     let message: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_SLICE, def_inst: 1, src_tok: 0 }, 0);
@@ -143,8 +141,21 @@ machine arm64_stream_writes(
     |buffer|::reset_output(output);
     require_true(|native|::emit_body(2, program, body, checked, output));
     require_true(word_count(output, 0, 0xD4000001u32, 0) == 2);
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(1, program, body, checked, output));
+    |buffer|::reset_output(output);
     body.insts[4].imm = |psi|::IO_CONSOLE_WRITE_LINE;
     require_true(!|native|::emit_body(2, program, body, checked, output));
     body.insts[4].imm = 255;
+    body.insts[4].src_tok = 91;
+    |buffer|::reset_output(output);
     require_true(!|native|::emit_body(2, program, body, checked, output));
+    require_true(output.failure.operation == |psi|::OP_IO_CALL && output.failure.position == 91);
+    |buffer|::reset_output(output);
+    require_true(output.failure.operation == 0 && output.failure.position == 0);
+    body.insts[4].src_tok = 137;
+    require_true(!|native|::emit_body(1, program, body, checked, output));
+    require_true(output.failure.operation == |psi|::OP_IO_CALL && output.failure.position == 137);
+    require_true(!|native|::emit_body(0, program, body, checked, output));
+    require_true(output.failure.operation == 0 && output.failure.position == 0);
 }

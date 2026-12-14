@@ -64,7 +64,13 @@ public machine emit_body_with_plan(
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
     let header: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
-    prepare_hosted_body(header, prog, ir, false, plan) && emit_body_with_ready_plan(target, prog, ir, cs, plan, out)
+    transition prepare_hosted_body(header, prog, ir, false, plan) {
+        true -> emit_body_with_ready_plan(target, prog, ir, cs, plan, out),
+        _ -> {
+            out.failure = |obuf|::EmissionFailure { .. };
+            false
+        }
+    }
 }
 
 public machine emit_body_with_plan_stats(
@@ -97,6 +103,7 @@ public machine emit_body_with_ready_plan(
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
+    out.failure = |obuf|::EmissionFailure { .. };
     transition target {
         1 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
         2 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, out),
@@ -143,6 +150,7 @@ public machine emit_body_pipeline_with_stats(
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool {
+    out.failure = |obuf|::EmissionFailure { .. };
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     transition hdr.ok {
         true ->

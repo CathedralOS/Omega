@@ -66,7 +66,23 @@ public data Fixup [copy] {
     target_id: u32; // BlockId, DeclId, or WIN32_IMP_* ID.
 }
 
+// A refusal before instruction dispatch has no operation or source site.
+public data EmissionFailure [copy] {
+    operation: u8;
+    position: u64;
+}
+
+public machine reject_instruction(
+    out: @mutable OutputBuffer,
+    operation: u8,
+    position: u64
+) -> bool {
+    out.failure = EmissionFailure { operation: operation, position: position };
+    false
+}
+
 public data OutputBuffer {
+    failure: EmissionFailure;
     bytes: [u8; 131072]; // Flat emitted machine code bytes (0..len).
     len: u64; // Bounded by OUT_BUF_CAP unless the PE linker requests a second code window.
     extended_pe: bool;
@@ -124,6 +140,7 @@ public machine progress_entry_matches(
 public machine reset_output(
     out: @mutable OutputBuffer
 ) {
+    out.failure = EmissionFailure { .. };
     let lim: u64 = out.dirty_decl_max;
     out.len = 0;
     out.arm64_prologue_end = 0;
