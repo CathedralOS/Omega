@@ -11,8 +11,10 @@ public const AR_SHAPE_SUM: u8 = 2u8;
 public const AR_SHAPE_FIXED_ARRAY: u8 = 3u8;
 public const AR_SHAPE_REFERENCE: u8 = 4u8;
 
-public const OBS_VOLATILE: u8 = 0u8;
-public const OBS_STABLE: u8 = 1u8;
+// Match access_vocabulary::ObservationModel and validated-placements.
+public const OBS_STABLE: u8 = 0u8;
+public const OBS_EXTERNAL: u8 = 1u8;
+public const OBS_ATOMIC: u8 = 2u8;
 
 public const CODEC_SCALAR: u8 = 0u8;
 public const CODEC_STRUCTURAL: u8 = 1u8;
@@ -25,23 +27,23 @@ public const CORR_REGION_MISMATCH: u8 = 4u8;
 public const CORR_UNSUPPORTED_RESIDENT: u8 = 5u8;
 public const CORR_BAD_SCALAR_ENCODING: u8 = 6u8;
 
-public const NO_TYPE_ID: u32 = 4294967295u32;
+public const NO_TYPE_ID: u64 = 0u64;
 
 public data AccessTypeRow [copy] {
-    type_id: u32;
+    type_id: u64;
     shape: u8;
     access: u8;
-    child_type: u32;
+    child_type: u64;
     array_len: u64;
     byte_length: u64;
 }
 
 public data SchemaFieldRow [copy] {
-    field_id: u32;
+    field_id: u64;
     identity: u32;
     erased: bool;
     is_structural: bool;
-    structural_child: u32;
+    structural_child: u64;
     byte_offset: u64;
     byte_length: u64;
     scalar_byte_width: u16;
@@ -67,11 +69,11 @@ public data PlanFieldRow [copy] {
 
 public data FieldCorrRow [copy] {
     access_slot: u32;
-    source_field: u32;
+    source_field: u64;
     byte_offset: u64;
     transfer_width_bits: u16;
     codec_kind: u8;
-    codec_type: u32;
+    codec_type: u64;
 }
 
 public data PlanCorrResult [copy] {
@@ -94,7 +96,7 @@ public machine check_access_reference_gate(
     ref_type: AccessTypeRow,
     source_access: u8
 ) -> u8 {
-    transition ref_type.shape != AR_SHAPE_REFERENCE {
+    transition ref_type.type_id == NO_TYPE_ID || ref_type.child_type == NO_TYPE_ID || ref_type.shape != AR_SHAPE_REFERENCE {
         true -> CORR_BAD_REF_ACCESS,
         false -> {
             transition access_admits_borrow(ref_type.access, source_access) {
@@ -131,135 +133,88 @@ public machine check_scalar_descriptor_encoding(
     }
 }
 
-machine find_access_type_step(
+// Dense catalogs are indexed directly. Other catalogs keep Rust's
+// first-declaration lookup. Handles are one-based and zero means absent.
+machine dense_types(
     types: @[AccessTypeRow],
-    idx: u64,
-    type_id: u32
-) -> u64
-    requires idx <= types.length
-    terminates by types.length - idx
+    position: u64
+) -> bool
+    requires position <= types.length
+    terminates by types.length - position
 {
-    transition idx == types.length {
-        true -> types.length,
-        false -> {
-            transition types[idx].type_id == type_id {
-                true -> idx,
-                false -> find_access_type_step(types, idx + 1u64, type_id)
-            }
-        }
+    transition {
+        position == types.length -> true,
+        types[position].type_id != position + 1u64 -> false,
+        _ -> dense_types(types, position + 1u64)
     }
 }
 
-machine find_unique_schema_field_step(
+machine type_handle(
+    types: @[AccessTypeRow],
+    dense: bool,
+    type_id: u64,
+    position: u64
+) -> u64
+    requires position <= types.length
+    terminates by types.length - position
+{
+    transition {
+        type_id == NO_TYPE_ID || position == types.length -> 0u64,
+        dense && type_id > types.length -> 0u64,
+        dense -> type_id,
+        types[position].type_id == type_id -> position + 1u64,
+        _ -> type_handle(types, dense, type_id, position + 1u64)
+    }
+}
+
+machine unique_schema_field(
     fields: @[SchemaFieldRow],
-    idx: u64,
     identity: u32,
-    seen: u64,
-    first_idx: u64
+    position: u64,
+    selected: u64
 ) -> u64
-    requires idx <= fields.length
-    terminates by fields.length - idx
+    requires position <= fields.length
+    terminates by fields.length - position
 {
-    transition idx == fields.length {
-        true -> {
-            transition seen == 1u64 {
-                true -> first_idx,
-                false -> fields.length
-            }
-        },
-        false -> {
-            let f: SchemaFieldRow = fields[idx];
-            transition f.identity == identity && !f.erased {
-                false -> find_unique_schema_field_step(fields, idx + 1u64, identity, seen, first_idx),
-                true -> {
-                    transition seen == 0u64 {
-                        true -> find_unique_schema_field_step(fields, idx + 1u64, identity, 1u64, idx),
-                        false -> fields.length
-                    }
-                }
-            }
-        }
+    transition {
+        position == fields.length -> selected,
+        fields[position].erased || fields[position].identity != identity -> unique_schema_field(fields, identity, position + 1u64, selected),
+        selected != 0u64 || fields[position].field_id == 0u64 -> 0u64,
+        _ -> unique_schema_field(fields, identity, position + 1u64, position + 1u64)
     }
 }
 
-public data ResidentResolve [copy] {
-    status: u8;
-    is_structural_resident: bool;
-    resident_type: u32;
-    resident_byte_len: u64;
+data RegionResident [copy] {
+    case Invalid;
+    case Scalar;
+    case Structural(type_id: u64);
 }
 
-// Descends non-empty fixed arrays to find primitive scalar or stable structural resident.
-machine resolve_region_resident_step(
+// A chain longer than the declaration table would revisit an array.
+machine resolve_region_resident(
     types: @[AccessTypeRow],
-    current_type: u32,
+    dense: bool,
+    current: u64,
     observation: u8,
-    depth_left: u64
-) -> ResidentResolve
-    terminates by depth_left
+    remaining: u64
+) -> RegionResident
+    terminates by remaining
 {
-    transition depth_left == 0u64 {
-        true -> ResidentResolve {
-                status: CORR_UNSUPPORTED_RESIDENT,
-                is_structural_resident: false,
-                resident_type: NO_TYPE_ID,
-                resident_byte_len: 0u64
-            },
-        false -> {
-            let pos: u64 = find_access_type_step(types, 0u64, current_type);
-            transition pos < types.length {
-                false ->
-                    ResidentResolve {
-                        status: CORR_UNSUPPORTED_RESIDENT,
-                        is_structural_resident: false,
-                        resident_type: NO_TYPE_ID,
-                        resident_byte_len: 0u64
-                    },
-                true -> {
-                    let row: AccessTypeRow = types[pos];
-                    transition row.shape == AR_SHAPE_FIXED_ARRAY {
-                        true -> {
-                            transition row.array_len == 0u64 {
-                                true ->
-                                    ResidentResolve {
-                                        status: CORR_UNSUPPORTED_RESIDENT,
-                                        is_structural_resident: false,
-                                        resident_type: NO_TYPE_ID,
-                                        resident_byte_len: 0u64
-                                    },
-                                false -> resolve_region_resident_step(types, row.child_type, observation, depth_left - 1u64)
-                            }
-                        },
-                        false -> {
-                            transition row.shape == AR_SHAPE_PRIMITIVE_SCALAR {
-                                true ->
-                                    ResidentResolve {
-                                        status: CORR_OK,
-                                        is_structural_resident: false,
-                                        resident_type: row.type_id,
-                                        resident_byte_len: row.byte_length
-                                    },
-                                false -> {
-                                    let is_struct: bool = row.shape == AR_SHAPE_RECORD || row.shape == AR_SHAPE_SUM;
-                                    transition is_struct && observation == OBS_STABLE {
-                                        true ->
-                                            ResidentResolve {
-                                                status: CORR_OK,
-                                                is_structural_resident: true,
-                                                resident_type: row.type_id,
-                                                resident_byte_len: row.byte_length
-                                            },
-                                        false ->
-                                            ResidentResolve {
-                                                status: CORR_UNSUPPORTED_RESIDENT,
-                                                is_structural_resident: false,
-                                                resident_type: NO_TYPE_ID,
-                                                resident_byte_len: 0u64
-                                            }
-                                    }
-                                }
-                            }
-                        }
+    transition {
+        remaining == 0u64 || observation > OBS_ATOMIC -> RegionResident::Invalid,
+        _ -> {
+            let handle: u64 = type_handle(types, dense, current, 0u64);
+            transition {
+                handle == 0u64 || handle > types.length -> RegionResident::Invalid,
+                _ -> {
+                    let row: AccessTypeRow = types[handle - 1u64];
+                    transition {
+                        row.shape == AR_SHAPE_FIXED_ARRAY && row.array_len != 0u64 ->
+                            resolve_region_resident(types, dense, row.child_type, observation, remaining - 1u64),
+                        row.shape == AR_SHAPE_PRIMITIVE_SCALAR -> RegionResident::Scalar,
+                        observation == OBS_STABLE && (row.shape == AR_SHAPE_RECORD || row.shape == AR_SHAPE_SUM) ->
+                            RegionResident::Structural { type_id: current },
+                        _ -> RegionResident::Invalid
                     }
                 }
             }
@@ -267,171 +222,139 @@ machine resolve_region_resident_step(
     }
 }
 
-machine plan_fields_step(
-    types: @[AccessTypeRow],
-    schema_fields: @[SchemaFieldRow],
-    plan_fields: @[PlanFieldRow],
-    idx: u64,
-    len: u64,
-    out: @mutable [FieldCorrRow],
-    written: u64
-) -> PlanCorrResult
-    requires idx <= len
-    requires len <= plan_fields.length
-    requires written <= out.length
-    terminates by len - idx
-{
-    transition idx == len {
-        true -> PlanCorrResult { status: CORR_OK, field_count: written },
-        false -> {
-            let pf: PlanFieldRow = plan_fields[idx];
-            transition pf.inaccessible {
-                true -> plan_fields_step(types, schema_fields, plan_fields, idx + 1u64, len, out, written),
-                false -> {
-                    let sf_pos: u64 = find_unique_schema_field_step(schema_fields, 0u64, pf.schema_field_identity, 0u64, 0u64);
-                    transition sf_pos < schema_fields.length {
-                        false -> PlanCorrResult { status: CORR_MISSING_UNIQUE_FIELD, field_count: 0u64 },
-                        true -> {
-                            let sf: SchemaFieldRow = schema_fields[sf_pos];
-                            transition pf.has_region {
-                                true -> {
-                                    transition sf.byte_offset != pf.region_byte_offset || sf.byte_length != pf.region_byte_length {
-                                        true -> PlanCorrResult { status: CORR_REGION_MISMATCH, field_count: 0u64 },
-                                        false -> {
-                                            transition !sf.is_structural {
-                                                true -> PlanCorrResult { status: CORR_UNSUPPORTED_RESIDENT, field_count: 0u64 },
-                                                false -> {
-                                                    let res: ResidentResolve = resolve_region_resident_step(
-                                                        types,
-                                                        sf.structural_child,
-                                                        pf.region_observation,
-                                                        16u64
-                                                    );
-                                                    transition res.status != CORR_OK {
-                                                        true -> PlanCorrResult { status: res.status, field_count: 0u64 },
-                                                        false -> {
-                                                            transition res.is_structural_resident {
-                                                                true -> {
-                                                                    transition written < out.length {
-                                                                        false -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
-                                                                        true -> {
-                                                                            out[written] = FieldCorrRow {
-                                                                                access_slot: pf.access_slot,
-                                                                                source_field: sf.field_id,
-                                                                                byte_offset: sf.byte_offset,
-                                                                                transfer_width_bits: pf.region_transfer_width_bits,
-                                                                                codec_kind: CODEC_STRUCTURAL,
-                                                                                codec_type: res.resident_type
-                                                                            };
-                                                                            plan_fields_step(
-                                                                                types,
-                                                                                schema_fields,
-                                                                                plan_fields,
-                                                                                idx + 1u64,
-                                                                                len,
-                                                                                out,
-                                                                                written + 1u64
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition sf.scalar_byte_width > 8191u16 {
-                                                                        true -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
-                                                                        false -> {
-                                                                            let width_bits: u16 = sf.scalar_byte_width * 8u16;
-                                                                            transition !check_scalar_descriptor_encoding(pf, sf.byte_offset, width_bits) {
-                                                                                true -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
-                                                                                false -> {
-                                                                                    transition written < out.length {
-                                                                                        false ->
-                                                                                            PlanCorrResult {
-                                                                                                status: CORR_BAD_SCALAR_ENCODING,
-                                                                                                field_count: 0u64
-                                                                                            },
-                                                                                        true -> {
-                                                                                            out[written] = FieldCorrRow {
-                                                                                                access_slot: pf.access_slot,
-                                                                                                source_field: sf.field_id,
-                                                                                                byte_offset: sf.byte_offset,
-                                                                                                transfer_width_bits: width_bits,
-                                                                                                codec_kind: CODEC_SCALAR,
-                                                                                                codec_type: NO_TYPE_ID
-                                                                                            };
-                                                                                            plan_fields_step(
-                                                                                                types,
-                                                                                                schema_fields,
-                                                                                                plan_fields,
-                                                                                                idx + 1u64,
-                                                                                                len,
-                                                                                                out,
-                                                                                                written + 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition sf.scalar_byte_width == 0u16 || sf.scalar_byte_width > 8191u16 {
-                                        true -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
-                                        false -> {
-                                            let width_bits: u16 = sf.scalar_byte_width * 8u16;
-                                            transition !check_scalar_descriptor_encoding(pf, sf.byte_offset, width_bits) {
-                                                true -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
-                                                false -> {
-                                                    transition written < out.length {
-                                                        false -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
-                                                        true -> {
-                                                            out[written] = FieldCorrRow {
-                                                                access_slot: pf.access_slot,
-                                                                source_field: sf.field_id,
-                                                                byte_offset: sf.byte_offset,
-                                                                transfer_width_bits: width_bits,
-                                                                codec_kind: CODEC_SCALAR,
-                                                                codec_type: NO_TYPE_ID
-                                                            };
-                                                            plan_fields_step(types, schema_fields, plan_fields, idx + 1u64, len, out, written + 1u64)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+data FieldResult [copy] {
+    case Rejected(status: u8);
+    case Matched(field: FieldCorrRow);
+}
+
+machine scalar_correspondence(
+    source: SchemaFieldRow,
+    field: PlanFieldRow
+) -> FieldResult {
+    transition {
+        source.scalar_byte_width == 0u16 || source.scalar_byte_width > 8191u16 -> FieldResult::Rejected { status: CORR_BAD_SCALAR_ENCODING },
+        _ -> {
+            let width: u16 = source.scalar_byte_width * 8u16;
+            match check_scalar_descriptor_encoding(field, source.byte_offset, width) {
+                false -> FieldResult::Rejected { status: CORR_BAD_SCALAR_ENCODING },
+                true ->
+                    FieldResult::Matched {
+                        field: FieldCorrRow {
+                            access_slot: field.access_slot,
+                            source_field: source.field_id,
+                            byte_offset: source.byte_offset,
+                            transfer_width_bits: width,
+                            codec_kind: CODEC_SCALAR,
+                            codec_type: NO_TYPE_ID
                         }
                     }
-                }
+            }
+        }
+    }
+}
+
+machine field_correspondence(
+    types: @[AccessTypeRow],
+    dense: bool,
+    source: SchemaFieldRow,
+    field: PlanFieldRow
+) -> FieldResult {
+    transition {
+        !field.has_region -> scalar_correspondence(source, field),
+        source.byte_offset != field.region_byte_offset || source.byte_length != field.region_byte_length ->
+            FieldResult::Rejected { status: CORR_REGION_MISMATCH },
+        !source.is_structural -> FieldResult::Rejected { status: CORR_UNSUPPORTED_RESIDENT },
+        _ -> {
+            let resident: RegionResident = resolve_region_resident(types, dense, source.structural_child, field.region_observation, types.length);
+            match resident {
+                RegionResident::Invalid -> FieldResult::Rejected { status: CORR_UNSUPPORTED_RESIDENT },
+                RegionResident::Scalar -> scalar_correspondence(source, field),
+                RegionResident::Structural { type_id } ->
+                    FieldResult::Matched {
+                        field: FieldCorrRow {
+                            access_slot: field.access_slot,
+                            source_field: source.field_id,
+                            byte_offset: source.byte_offset,
+                            transfer_width_bits: field.region_transfer_width_bits,
+                            codec_kind: CODEC_STRUCTURAL,
+                            codec_type: type_id
+                        }
+                    }
             }
         }
     }
 }
 
 public machine access_ram_plan_correspondence(
-    plan_schema: u32,
-    source_schema: u32,
+    plan_schema: u64,
+    source_schema: u64,
     source_contains_access_carrier: bool,
     types: @[AccessTypeRow],
     schema_fields: @[SchemaFieldRow],
     plan_fields: @[PlanFieldRow],
-    plan_fields_len: u64,
-    out: @mutable [FieldCorrRow]
-) -> PlanCorrResult
-    requires plan_fields_len <= plan_fields.length
-{
-    transition plan_schema != source_schema || source_contains_access_carrier {
-        true -> PlanCorrResult { status: CORR_SCHEMA_MISMATCH, field_count: 0u64 },
-        false -> plan_fields_step(types, schema_fields, plan_fields, 0u64, plan_fields_len, out, 0u64)
+    output: @mutable [FieldCorrRow]
+) -> PlanCorrResult {
+    transition {
+        plan_schema == NO_TYPE_ID || plan_schema != source_schema || source_contains_access_carrier ->
+            PlanCorrResult { status: CORR_SCHEMA_MISMATCH, field_count: 0u64 },
+        _ -> {
+            let dense: bool = has_region(plan_fields, 0u64) && dense_types(types, 0u64);
+            publish(types, dense, schema_fields, plan_fields, output, 0u64, 0u64)
+        }
+    }
+
+    // Scalar-only plans need no type catalog scan.
+    machine has_region(
+        fields: @[PlanFieldRow],
+        position: u64
+    ) -> bool
+        requires position <= fields.length
+        terminates by fields.length - position
+    {
+        transition {
+            position == fields.length -> false,
+            fields[position].has_region && !fields[position].inaccessible -> true,
+            _ -> has_region(fields, position + 1u64)
+        }
+    }
+
+    machine publish(
+        types: @[AccessTypeRow],
+        dense: bool,
+        schema_fields: @[SchemaFieldRow],
+        plan_fields: @[PlanFieldRow],
+        output: @mutable [FieldCorrRow],
+        position: u64,
+        written: u64
+    ) -> PlanCorrResult
+        requires position <= plan_fields.length && written <= output.length
+        terminates by plan_fields.length - position
+    {
+        transition {
+            position == plan_fields.length -> PlanCorrResult { status: CORR_OK, field_count: written },
+            plan_fields[position].inaccessible -> publish(types, dense, schema_fields, plan_fields, output, position + 1u64, written),
+            _ -> {
+                let field: PlanFieldRow = plan_fields[position];
+                let handle: u64 = unique_schema_field(schema_fields, field.schema_field_identity, 0u64, 0u64);
+                transition {
+                    handle == 0u64 || handle > schema_fields.length -> PlanCorrResult { status: CORR_MISSING_UNIQUE_FIELD, field_count: 0u64 },
+                    _ -> {
+                        let result: FieldResult = field_correspondence(types, dense, schema_fields[handle - 1u64], field);
+                        transition result {
+                            FieldResult::Rejected { status } -> PlanCorrResult { status: status, field_count: 0u64 },
+                            FieldResult::Matched { field as matched } -> {
+                                transition written == output.length {
+                                    true -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
+                                    false -> {
+                                        output[written] = matched;
+                                        publish(types, dense, schema_fields, plan_fields, output, position + 1u64, written + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,8 +1,10 @@
+use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use access_admission::validate_access_resources;
 use access_admission::validate_resource_profile;
 use access_vocabulary::AtomicCapability;
 use access_vocabulary::BoundaryReach;
 use access_vocabulary::ExternalCapability;
+use access_vocabulary::ObservationModel;
 use access_vocabulary::PeerWritability;
 use access_vocabulary::ResourceProfile;
 use access_vocabulary::ResourceRegion;
@@ -61,6 +63,39 @@ pub(crate) fn access_ram_correspondence(
     )
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum RegionResident {
+    Scalar,
+    Structural(StructuralTypeId),
+}
+
+// Each nonempty array contributes one first-element projection. Visiting
+// more declarations than the catalog contains would repeat an array.
+fn resolve_region_resident(
+    types: &StructuralTypeIndex<'_>,
+    mut current: StructuralTypeId,
+    observation: ObservationModel,
+) -> Option<(usize, RegionResident)> {
+    for depth in 0..types.len() {
+        match &types.find(current)?.shape {
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } if *length != 0 => current = *element,
+            StructuralTypeShape::PrimitiveScalar(_) => {
+                return Some((depth, RegionResident::Scalar));
+            }
+            StructuralTypeShape::Record { .. } | StructuralTypeShape::Sum { .. }
+                if observation == ObservationModel::Stable =>
+            {
+                return Some((depth, RegionResident::Structural(current)));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 pub fn access_ram_plan_correspondence(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     plans: &[terminal_psi::TerminalAccessViewPlan],
@@ -73,8 +108,7 @@ pub fn access_ram_plan_correspondence(
     {
         return Err("RAM interpretation must retain its ordinary source schema".to_owned());
     }
-    let type_index =
-        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(declarations);
+    let type_index = StructuralTypeIndex::new(declarations);
     let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |application| {
         Err(crate::StorageGeometryError::UnresolvedExtent(application))
     });
@@ -93,8 +127,7 @@ pub fn access_ram_plan_correspondence(
         return Err("RAM interpretation requires its exact record schema".to_owned());
     };
     let mut fields = Vec::with_capacity(plan.fields.len());
-    let mut path = Vec::new();
-    'fields: for field in &plan.fields {
+    for field in &plan.fields {
         let access = plan
             .placement
             .access()
@@ -112,11 +145,10 @@ pub fn access_ram_plan_correspondence(
         let (Some(source_field), None) = (selected.next(), selected.next()) else {
             return Err("RAM interpretation lost its unique source field".to_owned());
         };
-        path.clear();
-        path.push(StructuralPathSegment::Field(source_field.identity));
-        if let Some(region) = plan.placement.access().field_region(access.key()) {
-            let source_region = geometry
-                .region(source_schema, &path)
+        let field_path = [StructuralPathSegment::Field(source_field.identity)];
+        let source_region = geometry.region(source_schema, &field_path);
+        let source = if let Some(region) = plan.placement.access().field_region(access.key()) {
+            let source_region = source_region
                 .ok_or_else(|| "RAM array source has no complete storage region".to_owned())?;
             if source_region.byte_offset != region.byte_offset()
                 || source_region.byte_length != region.byte_length()
@@ -125,58 +157,46 @@ pub fn access_ram_plan_correspondence(
                     "RAM placement region differs from its initialized source array".to_owned(),
                 );
             }
-            let mut child = source_field
+            let child = source_field
                 .field_type
                 .as_structural()
                 .ok_or_else(|| "RAM region source is not structural".to_owned())?;
-            loop {
-                match type_index.find(child).map(|row| &row.shape) {
-                    Some(StructuralTypeShape::FixedArray {
-                        element,
-                        length: terminal_psi::ArrayExtent::Literal(length),
-                    }) if *length != 0 => {
-                        path.push(StructuralPathSegment::FixedIndex(0));
-                        child = *element;
-                    }
-                    Some(StructuralTypeShape::PrimitiveScalar(_)) => break,
-                    Some(StructuralTypeShape::Record { .. } | StructuralTypeShape::Sum { .. })
-                        if region.observation() == access_vocabulary::ObservationModel::Stable =>
-                    {
-                        let leaf = geometry.region(source_schema, &path).ok_or_else(|| {
-                            "RAM resident has no contiguous structural storage".to_owned()
-                        })?;
-                        if leaf.byte_length
-                            != geometry
-                                .layout(child)
-                                .ok()
-                                .ok_or_else(|| {
-                                    "RAM resident has no complete structural value".to_owned()
-                                })?
-                                .0
-                        {
-                            return Err(
-                                "RAM placement changes the resident's representation".to_owned()
-                            );
-                        }
-                        fields.push(AccessRamFieldCorrespondence {
-                            access_slot: field.access_slot,
-                            source_field: source_field.id,
-                            byte_offset: leaf.byte_offset,
-                            transfer_width_bits: region.transfer_width_bits(),
-                            codec: terminal_psi::AccessRamFieldCodec::Structural(child),
-                        });
-                        continue 'fields;
-                    }
-                    _ => return Err("RAM region has no supported resident value".to_owned()),
+            let (depth, resident) =
+                resolve_region_resident(&type_index, child, region.observation())
+                    .ok_or_else(|| "RAM region has no supported resident value".to_owned())?;
+            let leaf = if depth == 0 {
+                Some(source_region)
+            } else {
+                let first_elements =
+                    std::iter::repeat_n(&StructuralPathSegment::FixedIndex(0), depth);
+                geometry.region_from_steps(source_schema, field_path.iter().chain(first_elements))
+            };
+            if let RegionResident::Structural(resident_type) = resident {
+                let leaf = leaf.ok_or_else(|| {
+                    "RAM resident has no contiguous structural storage".to_owned()
+                })?;
+                let (size, _) = geometry
+                    .layout(resident_type)
+                    .map_err(|_| "RAM resident has no complete structural value".to_owned())?;
+                if leaf.byte_length != size {
+                    return Err("RAM placement changes the resident's representation".to_owned());
                 }
+                fields.push(AccessRamFieldCorrespondence {
+                    access_slot: field.access_slot,
+                    source_field: source_field.id,
+                    byte_offset: leaf.byte_offset,
+                    transfer_width_bits: region.transfer_width_bits(),
+                    codec: terminal_psi::AccessRamFieldCodec::Structural(resident_type),
+                });
+                continue;
             }
-        }
-        let source = geometry
-            .region(source_schema, &path)
-            .and_then(|region| region.scalar)
-            .ok_or_else(|| {
-                "RAM source field has no complete scalar storage projection".to_owned()
-            })?;
+            leaf
+        } else {
+            source_region
+        };
+        let source = source.and_then(|region| region.scalar).ok_or_else(|| {
+            "RAM source field has no complete scalar storage projection".to_owned()
+        })?;
         let source_width = u16::from(
             crate::reference_storage_byte_width(source.stored_scalar)
                 .ok_or_else(|| "RAM source scalar has no fixed byte width".to_owned())?,
@@ -241,4 +261,67 @@ pub fn access_ram_plan_correspondence(
         required_base: resources.base_congruence(),
         fields,
     })
+}
+
+#[test]
+fn ram_resident_descent_uses_the_catalog_and_preserves_full_ids() {
+    use terminal_psi::{ArrayExtent, StructuralMultiplicity, StructuralTypeDeclaration};
+    let id = |raw| StructuralTypeId::new(raw).unwrap();
+    let array = |element, length| StructuralTypeShape::FixedArray {
+        element,
+        length: ArrayExtent::Literal(length),
+    };
+    let depth = 32;
+    let high = (1_u64 << 32) + 1;
+    let mut types: Vec<_> = (1..=depth + 1)
+        .map(|number| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: id(if number > depth { high } else { number }),
+            identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: array(id(if number == depth { high } else { number + 1 }), 1),
+        })
+        .collect();
+    let resolve = |rows: &[StructuralTypeDeclaration], observation| {
+        resolve_region_resident(&StructuralTypeIndex::new(rows), id(1), observation)
+    };
+    let last = depth as usize;
+    assert_eq!(resolve(&types[..last], ObservationModel::Stable), None);
+    types[last].shape = StructuralTypeShape::Sum { cases: Vec::new() };
+    assert_eq!(
+        resolve(&types, ObservationModel::Stable),
+        Some((last, RegionResident::Structural(id(high))))
+    );
+    assert_eq!(resolve(&types, ObservationModel::External), None);
+    types[last].shape =
+        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean);
+    assert_eq!(
+        resolve(&types, ObservationModel::External),
+        Some((last, RegionResident::Scalar))
+    );
+    let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |application| {
+        Err(crate::StorageGeometryError::UnresolvedExtent(application))
+    });
+    let steps = std::iter::repeat_n(&StructuralPathSegment::FixedIndex(0), last);
+    let leaf = geometry.region_from_steps(id(1), steps).unwrap();
+    assert_eq!(leaf.byte_offset, 0);
+    assert!(leaf.scalar.is_some());
+    assert_eq!(
+        geometry.region(id(1), &vec![StructuralPathSegment::FixedIndex(0); last]),
+        Some(leaf)
+    );
+
+    types[last].shape = array(id(1), 1);
+    assert_eq!(resolve(&types, ObservationModel::Stable), None);
+    types[last].shape = StructuralTypeShape::Sum { cases: Vec::new() };
+    types[0].shape = array(id(high), 0);
+    assert_eq!(resolve(&types, ObservationModel::Stable), None);
 }
