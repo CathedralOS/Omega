@@ -14,6 +14,6 @@
     "files": [
       "levels.omg"
     ],
-    "root": "source/subsystems/compiler/math-kernel"
+    "root": "tests/fixtures/bootstrap/kernel_terms/kernel"
   }
 ]
