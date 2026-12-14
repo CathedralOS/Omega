@@ -22,27 +22,33 @@ machine needs_typing(
 
 // Use the validated literal span. The FloatSpelling default format is
 // not a suffix, and a trailing exponent does not land the literal.
+data FloatSuffix [copy] {
+    case Anonymous;
+    case F32;
+    case F64;
+}
+
 machine float_suffix(
     source: @[u8],
     spelling: @|floats|::FloatSpelling
-) -> @[u8] {
+) -> FloatSuffix {
     let start: u64 = spelling.span_start as u64;
     let end: u64 = spelling.span_end as u64;
     let n: u64 = spelling.owned_len;
     transition {
-        spelling.kind == |floats|::FLOAT_KIND_SOURCE_BACKED && start + 3 < end && end <= source.length -> float_type_name(@source[end - 3..end]),
-        spelling.kind == |floats|::FLOAT_KIND_OWNED && n > 3 && n <= spelling.owned_bytes.length -> float_type_name(@spelling.owned_bytes[n - 3..n]),
-        _ -> ""
+        spelling.kind == |floats|::FLOAT_KIND_SOURCE_BACKED && start + 3 < end && end <= source.length -> suffix_kind(@source[end - 3..end]),
+        spelling.kind == |floats|::FLOAT_KIND_OWNED && n > 3 && n <= spelling.owned_bytes.length -> suffix_kind(@spelling.owned_bytes[n - 3..n]),
+        _ -> FloatSuffix::Anonymous
     }
 }
 
-machine float_type_name(
+machine suffix_kind(
     suffix: @[u8]
-) -> @[u8] {
+) -> FloatSuffix {
     transition {
-        |keywords|::lexeme_equals(suffix, "f32") -> "f32",
-        |keywords|::lexeme_equals(suffix, "f64") -> "f64",
-        _ -> ""
+        |keywords|::lexeme_equals(suffix, "f32") -> FloatSuffix::F32,
+        |keywords|::lexeme_equals(suffix, "f64") -> FloatSuffix::F64,
+        _ -> FloatSuffix::Anonymous
     }
 }
 
@@ -94,10 +100,10 @@ public machine initializer_shown_type(
                     }
                 },
                 |values|::ExpressionNode::Float { spelling } -> {
-                    let name: @[u8] = float_suffix(source, @spelling);
-                    transition name.length == 0 {
-                        true -> Result::Anonymous,
-                        false -> named(@mutable tables.type_references, value.generation, region, name)
+                    transition float_suffix(source, @spelling) {
+                        FloatSuffix::Anonymous -> Result::Anonymous,
+                        FloatSuffix::F32 -> named(@mutable tables.type_references, value.generation, region, "f32"),
+                        FloatSuffix::F64 -> named(@mutable tables.type_references, value.generation, region, "f64")
                     }
                 },
                 |values|::ExpressionNode::Binary { .. } -> {
@@ -130,7 +136,7 @@ machine wholly_anonymous(
             let node: |values|::ExpressionNode = expressions.nodes[index];
             let anonymous: bool = match node {
                 |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
-                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, @spelling).length == 0,
+                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, @spelling) in FloatSuffix::Anonymous,
                 |values|::ExpressionNode::Unary { .. } -> true,
                 |values|::ExpressionNode::Binary { .. } -> true,
                 _ -> false
