@@ -63,7 +63,7 @@ machine take_view(
         false -> Result::Parsed { rest: cursor },
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |paths|::parse_path_handle_span(source, stream, start, generation, @mutable table.expressions) {
+            transition |paths|::parse_path_handle_span(source, stream, start, generation, @mutable table.expressions, |paths|::PathSpelling::LastMember) {
                 |paths|::PathResult::Full -> Result::Incomplete,
                 |paths|::PathResult::Expected { expected, site } -> Result::Expected { code: expected, site: site },
                 |paths|::PathResult::Parsed { members, rest,.. } -> {

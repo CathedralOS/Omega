@@ -12,29 +12,6 @@ pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     followed_by: Option<PunctuationKind>,
 ) -> Option<(StaticMachineArgument, Input<'tokens, 'source>)> {
-    if !input.at_path_head() {
-        return None;
-    }
-    // Plain paths and direct calls belong to the primary and postfix
-    // parsers. Avoid building and discarding a selection for either one.
-    let (_, mut after_name) = input.take_path_head().ok()?;
-    while after_name.at_path_member() {
-        (_, after_name) = after_name
-            .take_path_separator()
-            .ok()?
-            .take_identifier()
-            .ok()?;
-    }
-    if !after_name.at_expression_arguments() {
-        return None;
-    }
-    let after_arguments = after_name
-        .take_punctuation(PunctuationKind::ColonColon, "::")
-        .ok()?
-        .after_static_argument_list()?;
-    if after_arguments.at_punctuation(PunctuationKind::LeftParen) {
-        return None;
-    }
     let checkpoint = syntax.append_checkpoint();
     let accepted = (|| {
         let (selection, rest) =
@@ -65,22 +42,8 @@ pub(crate) fn spanned(
     expression
 }
 
-pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
-    syntax: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-) -> Option<(TypeReferenceHandle, Input<'tokens, 'source>)> {
-    if !input.at_path_head() {
-        return None;
-    }
-    let (_, after_name) = input.take_path_head().ok()?;
-    if !after_name.at_path_member() && !after_name.at_expression_arguments() {
-        return None;
-    }
-    probe_applied_requirement_head(syntax, input)
-}
-
 #[inline(never)]
-fn probe_applied_requirement_head<'tokens, 'source>(
+pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> Option<(TypeReferenceHandle, Input<'tokens, 'source>)> {
@@ -90,20 +53,7 @@ fn probe_applied_requirement_head<'tokens, 'source>(
         // consumes its member. A full type can itself include that member.
         let receiver_checkpoint = syntax.append_checkpoint();
         let (name, rest) = crate::types::references::parse_static_name(input).ok()?;
-        if !rest.at_expression_arguments() {
-            return None;
-        }
-        let arguments_start = rest
-            .take_punctuation(PunctuationKind::ColonColon, "::")
-            .ok()?;
-        // An applied head is followed by `::member`. Find the list's end
-        // before parsing it, so a list that is not a head is not read twice.
-        let after_arguments = arguments_start.after_static_argument_list()?;
-        if !after_arguments.at_punctuation(PunctuationKind::ColonColon)
-            || after_arguments.at_expression_arguments()
-        {
-            return None;
-        }
+        let arguments_start = rest.take_path_separator().ok()?;
         let (reference, rest) = crate::types::references::parse_named_type_reference(
             syntax,
             name,

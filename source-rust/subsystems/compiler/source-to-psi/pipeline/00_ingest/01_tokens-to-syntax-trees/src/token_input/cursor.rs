@@ -730,29 +730,60 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Ok((head, rest))
     }
 
+    /// Locate the end of the first `::<...>` without recording a file use
+    /// or spelling a qualified head. Direct calls belong to the postfix parser.
+    pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
+        let mut cursor = if self.at_punctuation(PunctuationKind::Pipe) {
+            self.file_qualified_declaration().ok()?.1
+        } else {
+            self
+        };
+        loop {
+            if !cursor.at_name_like() {
+                return None;
+            }
+            cursor = cursor.advanced_range(cursor.start + 1, cursor.end);
+            if !cursor.at_path_member() {
+                break;
+            }
+            cursor = cursor.take_path_separator().ok()?;
+        }
+        if !cursor.at_expression_arguments() {
+            return None;
+        }
+        let after = cursor
+            .take_path_separator()
+            .ok()?
+            .after_static_argument_list()?;
+        (!after.at_punctuation(PunctuationKind::LeftParen)).then_some(after)
+    }
+
+    /// Return the alias and declaration cursors for a file selector.
+    fn file_qualified_declaration(self) -> Result<(Self, Self), ParseError> {
+        let alias = self.take_punctuation(PunctuationKind::Pipe, "|")?;
+        let (_, rest) = alias.take_identifier()?;
+        let rest = rest.take_punctuation(PunctuationKind::Pipe, "|")?;
+        Ok((alias, rest.take_path_separator()?))
+    }
+
     /// The carrier lookup uses the full selection. A domain declared on it
     /// uses the selected member's own spelling in the declaring file.
     pub(crate) fn take_file_qualified_head(
         self,
     ) -> Result<(Identifier, Identifier, Self), ParseError> {
-        let after_bar = self.take_punctuation(PunctuationKind::Pipe, "|")?;
-        let (alias, rest) = after_bar.take_identifier()?;
-        let rest = rest.take_punctuation(PunctuationKind::Pipe, "|")?;
-        let declaration_start = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
+        let (alias_start, declaration_start) = self.file_qualified_declaration()?;
         let (declaration, rest) = declaration_start.take_identifier()?;
         let head_span = self.source_span_until(rest);
+        let alias = self.stream.spelling(alias_start.start as usize);
         if let Some(uses) = self.file_qualifiers() {
-            uses.record(
-                head_span.span.start,
-                after_bar.stream.spelling(after_bar.start as usize),
-            );
+            uses.record(head_span.span.start, alias);
         }
         // The four tokens before the declaration are `|`, the alias, `|` and
         // `::`. Trivia after the declaration is outside the retained span.
         let head = if declaration_start.start - self.start == 4 {
             Identifier::source_backed(self.source_owner, head_span)
         } else {
-            let name = format!("|{}|::{}", alias.as_str(&self), declaration.as_str(&self));
+            let name = format!("|{alias}|::{}", declaration.as_str(&self));
             Identifier::new(name, head_span)
         };
         Ok((head, declaration, rest))

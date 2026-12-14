@@ -1359,7 +1359,10 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         context: ExpressionContext,
     ) -> StepResult<'tokens, 'source> {
         let start = input;
-        if let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None) {
+        let after_application = start.after_uninvoked_application();
+        if after_application.is_some()
+            && let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None)
+        {
             if context.allows_struct_literal() && rest.at_punctuation(PunctuationKind::LeftBrace) {
                 let constructor = path
                     .selected_name(syntax_trees)
@@ -1390,7 +1393,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 .set_source_span(expression, start.source_span_until(rest));
             return Ok(Step::Value(expression, rest));
         }
-        if let Some((application, rest)) = try_applied_requirement_head(syntax_trees, start) {
+        if after_application.is_some_and(|rest| rest.at_path_member())
+            && let Some((application, rest)) = try_applied_requirement_head(syntax_trees, start)
+        {
             let receiver = syntax_trees
                 .expressions
                 .insert(ExpressionNode::TypeExpression(application));

@@ -9,6 +9,13 @@ use {syntax_trees_text}/relocation.omg as rel;
 
 const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
 
+// Only expression names need a combined spelling. Other consumers keep
+// the member span and may use the last identifier for its source range.
+public data PathSpelling [copy] {
+    case FullName;
+    case LastMember;
+}
+
 public data PathResult [copy] {
     case Parsed(name: |ids|::Identifier, members: |rel|::PageHandleSpan, rest: |input|::ParserCursor);
     case Expected(expected: u8, site: |input|::ParserCursor);
@@ -20,7 +27,8 @@ public machine parse_path_handle_span(
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |values|::ExpressionTable
+    table: @mutable |values|::ExpressionTable,
+    requested: PathSpelling
 ) -> PathResult {
     let base: u32 = table.path_count;
     transition head_start(stream, start, generation, table) {
@@ -28,7 +36,7 @@ public machine parse_path_handle_span(
         Head::Expected { expected, site } -> PathResult::Expected { expected: expected, site: site },
         Head::Found { cursor, head_tokens } -> {
             transition head_tokens <= 5 {
-                true -> append_members(source, stream, start, cursor, generation, table, base, head_tokens, |tokens|::COMPACT_MAX_TOKENS),
+                true -> append_members(source, stream, start, cursor, generation, table, base, head_tokens, requested, |tokens|::COMPACT_MAX_TOKENS),
                 false -> PathResult::Full
             }
         }
@@ -124,6 +132,7 @@ machine append_members(
     table: @mutable |values|::ExpressionTable,
     base: u32,
     head_tokens: u64,
+    requested: PathSpelling,
     remaining: u64
 ) -> PathResult
     requires head_tokens <= 5
@@ -162,6 +171,7 @@ machine append_members(
                                         table,
                                         base,
                                         head_tokens,
+                                        requested,
                                         remaining - 1
                                     )
                             }
@@ -170,7 +180,7 @@ machine append_members(
                             let extra: u64 = (slot - base) as u64;
                             let head: |ids|::Identifier = table.path_members[base as u64];
                             let name: |ids|::Identifier = match {
-                                slot == base -> part,
+                                slot == base || requested in PathSpelling::LastMember -> part,
                                 head.kind == |ids|::IDENT_KIND_OWNED ->
                                     append_spelling(source, stream, spelling_start, cursor, 2 * extra, head, @mutable table.path_text),
                                 _ -> spelling(source, stream, spelling_start, cursor, generation, head_tokens + 2 * extra, @mutable table.path_text)

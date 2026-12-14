@@ -134,6 +134,67 @@ fn uninvoked_names_keep_their_arguments_and_source_spans() {
 }
 
 #[test]
+fn application_lookahead_leaves_qualified_names_to_the_parser() {
+    for (source, selected) in [
+        ("| lib | :: A :: go", false),
+        ("| lib | :: A :: go::<T>()", false),
+        ("| lib | :: A :: go::<T>::field", true),
+        ("| lib | :: A :: go::<T", false),
+        ("| lib | :: A ::", false),
+    ] {
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let file = crate::FileContext::default();
+        let mut input = Input::new(source_id, &tokens, &mut syntax);
+        input.file = Some(&file);
+        assert_eq!(
+            input.after_uninvoked_application().is_some(),
+            selected,
+            "{source}"
+        );
+        assert!(
+            file.qualifiers
+                .take_occurrences(&syntax, &Default::default())
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn static_paths_keep_qualified_heads_and_individual_members() {
+    let source = "machine f() { Owner::<| lib | :: A :: go>::field :: value } use lib.omg;";
+    let parsed = crate::tests::parse_source(source);
+    let expressions = &parsed.expressions;
+    let (handle, owner) = expressions
+        .iter_expressions()
+        .find_map(|(handle, node)| {
+            let ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } = node
+            else {
+                return None;
+            };
+            Some((handle, application))
+        })
+        .unwrap();
+    let span = expressions.source_span(handle).span;
+    assert_eq!((span.start, span.end), (14, 57));
+    let argument = &owner.arguments[0].path;
+    assert_eq!(argument.len(), 2);
+    assert_eq!(argument[0].as_str(&parsed), "|lib|::A");
+    assert_eq!(argument[0].source_span().span.start, 22);
+    assert_eq!(argument[1].as_str(&parsed), "go");
+    let leaf = expressions.static_member(owner.member).unwrap();
+    assert_eq!(leaf.path.len(), 2);
+    assert_eq!(leaf.path[0].as_str(&parsed), "field");
+    assert_eq!(leaf.path[1].as_str(&parsed), "value");
+}
+
+#[test]
 fn selected_members_keep_each_application_on_its_own_path() {
     let source = "machine f() { consume(A::Owner::<'a, T>::Group::<'b, U>::field::value, Buffer::<u32>::used) }";
     let parsed = crate::tests::parse_source(source);
