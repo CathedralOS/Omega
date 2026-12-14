@@ -96,17 +96,28 @@ fn a_calculated_number_is_held_to_the_helper_s_requirement_by_its_value() {
 
 #[test]
 fn a_calculation_with_no_single_value_is_refused_and_never_accepted() {
-    for (name, argument) in [
+    for (name, argument, expected_refusal) in [
         // Two integer types: no carrier the calculation lands in.
-        ("mixed", "(8u64 + 9u32)"),
+        (
+            "mixed",
+            "(8u64 + 9u32)",
+            "this literal has scalar carrier `u32` but its context requires `u64`",
+        ),
         // The sum does not fit the type its operands state.
-        ("wide", "(18446744073709551615u64 + 1u64)"),
+        (
+            "wide",
+            "(18446744073709551615u64 + 1u64)",
+            "may overflow `u64`",
+        ),
     ] {
         let (compiled, stderr) = check(
             name,
             &format!("    configure::<true, {argument}>(builder);\n"),
         );
         assert!(!compiled, "{argument}");
-        assert!(stderr.contains("not supported yet"), "{argument}: {stderr}");
+        assert!(
+            stderr.contains(expected_refusal),
+            "{argument}: expected `{expected_refusal}` in {stderr}"
+        );
     }
 }
