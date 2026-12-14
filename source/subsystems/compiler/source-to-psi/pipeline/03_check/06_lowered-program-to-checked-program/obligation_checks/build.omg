@@ -6,6 +6,6 @@ use obligations_test.omg as test_mod;
 machine build(
     builder: @mutable BuildPlan
 ) {
-    builder.product = BuildProduct::Package { name: "stage06_obligations" };
+    builder.product = BuildProduct::Package { name: "stage06_obligation_checks" };
     _ = builder.tests.group::<|test_mod|::Stage06ObligationsTests::run>();
 }
