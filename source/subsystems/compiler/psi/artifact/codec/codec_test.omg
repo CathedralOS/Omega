@@ -3519,3 +3519,200 @@ public machine test_canonical_publish_floor_structural_capacity(
         }
     }
 }
+
+public machine test_canonical_publish_scalar_spec_helpers(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let unit: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() };
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(29u8),
+        promises: |canon|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: unit
+    };
+    bufs.input.machine_count = 1u64;
+
+    let n_rec: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::FloatRec");
+    let n_f0: u64 = |canon|::push_name_bytes(@mutable bufs.input, "a");
+    let n_f1: u64 = |canon|::push_name_bytes(@mutable bufs.input, "b");
+    let n_f2: u64 = |canon|::push_name_bytes(@mutable bufs.input, "c");
+    let n_pf32: u64 = |canon|::push_name_bytes(@mutable bufs.input, "$prim::f32");
+    let n_pf64: u64 = |canon|::push_name_bytes(@mutable bufs.input, "$prim::f64");
+    let n_paddr: u64 = |canon|::push_name_bytes(@mutable bufs.input, "$prim::addr64");
+    let n_svc: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Math");
+    let n_bm: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Math::eval");
+    require_ok(n_bm < |canon|::CANONICAL_MAX_NAMES);
+
+    let sp_f32: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_F32, width: 32u16 };
+    let sp_f64: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_F64, width: 64u16 };
+    let sp_addr: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_ADDRESS, width: 64u16 };
+    let sp_none: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_NONE, width: 0u16 };
+    let sp_zero_u: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 0u16 };
+    let sp_zero_i: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 0u16 };
+
+    bufs.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_f0,
+        name_len: 1u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |canon|::field_type_scalar(sp_f32)
+    };
+    bufs.input.structural_fields[1] = |canon|::PublishedStructuralField {
+        id: 2u64,
+        name_start: n_f1,
+        name_len: 1u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |canon|::field_type_scalar(sp_f64)
+    };
+    bufs.input.structural_fields[2] = |canon|::PublishedStructuralField {
+        id: 3u64,
+        name_start: n_f2,
+        name_len: 1u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |canon|::field_type_scalar(sp_addr)
+    };
+    bufs.input.structural_field_count = 3u64;
+
+    mutable rec_spec: |canon|::PublishedStructuralTypeSpec;
+    rec_spec.id = 1u64;
+    rec_spec.name_start = n_rec;
+    rec_spec.name_len = 13u64;
+    rec_spec.multiplicity = 1u8;
+    rec_spec.owns_linear_claim = false;
+    rec_spec.no_code_affine_cleanup = true;
+    rec_spec.descriptor_cleanup = true;
+    rec_spec.shape_tag = |stype|::TAG_RECORD_PACKED;
+    rec_spec.first_field = 0u64;
+    rec_spec.field_count = 3u64;
+    bufs.input.structural_types[0] = rec_spec;
+    bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(2u64, n_pf32, 10u64, sp_f32);
+    bufs.input.structural_types[2] = |canon|::make_primitive_scalar_type_spec(3u64, n_pf64, 10u64, sp_f64);
+    bufs.input.structural_types[3] = |canon|::make_primitive_scalar_type_spec(4u64, n_paddr, 13u64, sp_addr);
+    bufs.input.structural_type_count = 4u64;
+
+    require_ok(|canon|::structural_type_is_primitive_scalar(@bufs.input.structural_types[1], sp_f32));
+    require_ok(!|canon|::structural_type_is_primitive_scalar(@bufs.input.structural_types[1], sp_f64));
+    require_ok(!|canon|::structural_type_is_primitive_scalar(@bufs.input.structural_types[1], sp_none));
+    require_ok(|canon|::structural_type_is_primitive_scalar(@bufs.input.structural_types[2], sp_f64));
+    require_ok(|canon|::structural_type_is_primitive_scalar(@bufs.input.structural_types[3], sp_addr));
+
+    // Boundary scalar spec parameter helpers: refuse invalid specs, accept f32 + address.
+    require_ok(!|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, sp_none));
+    require_ok(!|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, sp_zero_u));
+    require_ok(|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, sp_f32));
+    require_ok(|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, sp_addr));
+    bufs.input.boundary_param_order[0] = |acall|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order[1] = |acall|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order_count = 2u64;
+
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: n_svc,
+        name_len: 9u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    bufs.input.service_count = 1u64;
+    bufs.input.boundary_service_ids[0] = 1u64;
+    bufs.input.boundary_service_id_count = 1u64;
+    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+        id: 1u64,
+        name_start: n_bm,
+        name_len: 15u64,
+        owner_start: n_svc,
+        owner_len: 9u64,
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: true,
+        has_attachment: false,
+        attachment: 0u64,
+        first_param_order: 0u64,
+        param_order_count: 2u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 2u64,
+        first_struct_param: 0u64,
+        struct_param_count: 0u64,
+        result: |canon|::boundary_call_result_scalar_spec(sp_f64),
+        first_require: 0u64,
+        require_count: 0u64,
+        first_fixed_reach: 0u64,
+        fixed_reach_count: 1u64,
+        service_reach_is_installation_bound: false,
+        has_owning_service: true,
+        owning_service: 1u64,
+        first_service_ceiling: 0u64,
+        service_ceiling_count: 1u64,
+        first_sync_entry: 0u64,
+        sync_entry_count: 0u64
+    };
+    bufs.input.boundary_machine_count = 1u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[sem_start..sem_start + sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(module.counts.structural_type_count == 4u64 && module.counts.native_layout_record_count == 1u64 && module.counts.boundary_machine_count == 1u64);
+    require_ok(tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && tables.structural_types[1].header.no_code_affine_cleanup
+        && tables.structural_types[1].header.descriptor_cleanup);
+    require_ok(tables.structural_types[2].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
+    require_ok(tables.structural_types[3].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
+    require_ok(tables.boundary_machines[0].scalar_parameter_count == 2u64 && tables.boundary_machines[0].result_tag == 1u8);
+
+    // Negative twin 1: invalid scalar in record field fails closed during build_identities.
+    bufs.input.structural_fields[0].field_type = |canon|::field_type_scalar(sp_none);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[0].field_type = |canon|::field_type_scalar(sp_f32);
+
+    // Negative twin 2: invalid scalar in TAG_PRIMITIVE_SCALAR fails closed.
+    bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(2u64, n_pf32, 10u64, sp_none);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    // Negative twin 3: zero-width signed scalar in TAG_PRIMITIVE_SCALAR fails closed.
+    bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(2u64, n_pf32, 10u64, sp_zero_i);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(2u64, n_pf32, 10u64, sp_f32);
+
+    // Restored fixture publishes cleanly.
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}

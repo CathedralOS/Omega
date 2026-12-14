@@ -31,6 +31,7 @@ public data CanonicalStage03Module {
     decl_to_service_id: [u64; 4096];
     decl_to_boundary_id: [u64; 4096];
     domain_bit_to_id: [u64; 64];
+    decl_type_count: u64;
     declarations_collected: bool;
     // Registration assigns forward-call identities. Assembly consumes the
     // same sequence exactly once under one progress and provider snapshot.
@@ -79,7 +80,7 @@ data LoweredFieldType [copy] {
 
 data LoweredScalar [copy] {
     ok: bool;
-    scalar_type: |scalar|::ScalarType;
+    spec: |canon|::PublishedScalarSpec;
 }
 
 data BoundaryStructParamRef [copy] {
@@ -122,6 +123,7 @@ public machine canonical_stage03_init(
     clear_decl_map(@mutable module.decl_to_service_id, 0u64);
     clear_decl_map(@mutable module.decl_to_boundary_id, 0u64);
     clear_domain_map(@mutable module.domain_bit_to_id, 0u64);
+    module.decl_type_count = 0u64;
     module.declarations_collected = false;
     module.assembled = 0;
     module.last_decl_id = 0;
@@ -318,11 +320,83 @@ machine append_declaration_path(
     }
 }
 
+machine append_u64_decimal(
+    input: @mutable |canon|::CanonicalPublishInput,
+    value: u64
+) -> bool {
+    mutable buf: [u8; 20];
+    let start: u64 = fill_digits(@mutable buf, value, 20u64);
+    |canon|::push_name_bytes(input, @buf[start..20u64]) < |canon|::CANONICAL_MAX_NAMES
+
+    machine fill_digits(
+        buf: @mutable [u8; 20],
+        rem: u64,
+        pos: u64
+    ) -> u64
+        requires pos >= 1u64, pos <= 20u64
+        ensures result < 20u64
+        terminates by pos
+    {
+        let next_pos: u64 = pos - 1u64;
+        let digit: u64 = rem % 10u64;
+        let q: u64 = rem / 10u64;
+        buf[next_pos] = (48u64 + digit) as u8;
+        transition q == 0u64 || next_pos == 0u64 {
+            true -> next_pos,
+            _ -> fill_digits(buf, q, next_pos)
+        }
+    }
+}
+
 machine is_omega_pkg_decl(
     prog: @|pops|::ProgramArena,
     d: |ptab|::Decl
 ) -> bool {
     d.file_id > 0u64 && d.file_id < |ptab|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA
+}
+
+machine clear_decl_bits(
+    bits: @mutable [u64; 64],
+    word: u64
+)
+    requires word <= 64u64
+    terminates by 64u64 - word
+{
+    transition word < 64u64 {
+        true -> {
+            bits[word] = 0u64;
+            clear_decl_bits(bits, word + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine is_decl_bit_set(
+    bits: @[u64; 64],
+    did: u64
+) -> bool {
+    let word: u64 = did >>% 6u64;
+    let mask: u64 = 1u64 <<% did;
+    transition did < |arena|::MAX_DECLS && word < 64u64 {
+        true -> (bits[word] & mask) != 0u64,
+        _ -> false
+    }
+}
+
+machine mark_decl_bit_new(
+    bits: @mutable [u64; 64],
+    did: u64
+) -> bool {
+    let word: u64 = did >>% 6u64;
+    let mask: u64 = 1u64 <<% did;
+    transition did < |arena|::MAX_DECLS && word < 64u64 {
+        false -> false,
+        _ -> {
+            let was_set: bool = (bits[word] & mask) != 0u64;
+            bits[word] = bits[word] | mask;
+            !was_set
+        }
+    }
 }
 
 machine map_data_multiplicity(
@@ -336,22 +410,144 @@ machine map_data_multiplicity(
     }
 }
 
-machine plain_scalar_field_type(
+machine plain_scalar_spec(
     type_id: u16
-) -> |scalar|::ScalarType {
+) -> |canon|::PublishedScalarSpec {
     transition {
-        type_id == |psi|::TY_BOOL -> |scalar|::boolean_type(),
-        type_id == |psi|::TY_U8 -> |scalar|::unsigned_type(8u16),
-        type_id == |psi|::TY_U16 -> |scalar|::unsigned_type(16u16),
-        type_id == |psi|::TY_U32 -> |scalar|::unsigned_type(32u16),
-        type_id == |psi|::TY_U64 -> |scalar|::unsigned_type(64u16),
-        type_id == |psi|::TY_I8 -> |scalar|::signed_type(8u16),
-        type_id == |psi|::TY_I16 -> |scalar|::signed_type(16u16),
-        type_id == |psi|::TY_I32 -> |scalar|::signed_type(32u16),
-        type_id == |psi|::TY_I64 -> |scalar|::signed_type(64u16),
-        type_id > |psi|::TY_UINT_BASE && type_id <= |psi|::TY_UINT_BASE + |psi|::TY_INT_WIDTH_MAX -> |scalar|::unsigned_type(type_id - |psi|::TY_UINT_BASE),
-        type_id > |psi|::TY_SINT_BASE && type_id <= |psi|::TY_SINT_BASE + |psi|::TY_INT_WIDTH_MAX -> |scalar|::signed_type(type_id - |psi|::TY_SINT_BASE),
-        _ -> |scalar|::unknown_type()
+        type_id == |psi|::TY_BOOL -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 0u16 },
+        type_id == |psi|::TY_U8 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 8u16 },
+        type_id == |psi|::TY_U16 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 16u16 },
+        type_id == |psi|::TY_U32 || type_id == |psi|::TY_U32_WRAP -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 },
+        type_id == |psi|::TY_U64 || type_id == |psi|::TY_U64_WRAP -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64u16 },
+        type_id == |psi|::TY_I8 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 8u16 },
+        type_id == |psi|::TY_I16 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 16u16 },
+        type_id == |psi|::TY_I32 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 32u16 },
+        type_id == |psi|::TY_I64 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 64u16 },
+        type_id == |psi|::TY_ADDRESS -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_ADDRESS, width: 64u16 },
+        type_id == |psi|::TY_F32 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_F32, width: 32u16 },
+        type_id == |psi|::TY_F64 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_F64, width: 64u16 },
+        type_id > |psi|::TY_UINT_BASE && type_id <= |psi|::TY_UINT_BASE + |psi|::TY_INT_WIDTH_MAX ->
+            |canon|::PublishedScalarSpec {
+                kind: |canon|::SCALAR_KIND_UNSIGNED,
+                width: type_id - |psi|::TY_UINT_BASE
+            },
+        type_id > |psi|::TY_SINT_BASE && type_id <= |psi|::TY_SINT_BASE + |psi|::TY_INT_WIDTH_MAX ->
+            |canon|::PublishedScalarSpec {
+                kind: |canon|::SCALAR_KIND_SIGNED,
+                width: type_id - |psi|::TY_SINT_BASE
+            },
+        _ -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_NONE, width: 0u16 }
+    }
+}
+
+machine validate_qual_domain_mask(
+    domain_bit_to_id: @[u64; 64],
+    prog: @|pops|::ProgramArena,
+    mask: u64
+) -> bool {
+    transition mask == 0u64 || (mask & 9223372036854775808u64) != 0u64 || |arena|::has_policy_conflict(mask) {
+        true -> false,
+        _ -> scan_bits(domain_bit_to_id, prog, mask, 4u64)
+    }
+
+    machine scan_bits(
+        domain_bit_to_id: @[u64; 64],
+        prog: @|pops|::ProgramArena,
+        mask: u64,
+        b: u64
+    ) -> bool
+        requires b >= 4u64, b <= 63u64
+        terminates by 63u64 - b
+    {
+        transition b == 63u64 {
+            true -> true,
+            _ -> {
+                let b_mask: u64 = |arena|::bit_u64(b as u8);
+                transition (mask & b_mask) == 0u64 {
+                    true -> scan_bits(domain_bit_to_id, prog, mask, b + 1u64),
+                    _ -> {
+                        let lowered_user: bool = domain_bit_to_id[b] != 0u64;
+                        let omega_ok: bool = !lowered_user && b <= prog.domain_count && is_supported_omega_domain(prog, prog.domains[b]);
+                        transition lowered_user || omega_ok {
+                            true -> scan_bits(domain_bit_to_id, prog, mask, b + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_supported_omega_domain(
+        prog: @|pops|::ProgramArena,
+        de: |ptab|::DomainEntry
+    ) -> bool {
+        let did: u64 = de.decl_id;
+        did > 0u64 && did <= prog.decl_count && did < |arena|::MAX_DECLS && de.is_alias == 0u8 && de.cleanup_decl == 0u64 && de.cleanup_len == 0u64
+            && is_omega_pkg_decl(prog, prog.decls[did])
+    }
+}
+
+machine qual_type_index(
+    type_id: u16
+) -> u64 {
+    match type_id >= |psi|::TY_QUAL_BASE {
+        true -> (type_id - |psi|::TY_QUAL_BASE) as u64,
+        _ -> 0u64
+    }
+}
+
+machine unwrap_qual_type_id(
+    domain_bit_to_id: @[u64; 64],
+    prog: @|pops|::ProgramArena,
+    type_id: u16
+) -> u16 {
+    transition |psi|::is_qual_type(type_id) {
+        false -> 0u16,
+        _ -> {
+            let qid: u64 = qual_type_index(type_id);
+            transition qid > 0u64 && qid <= prog.qual_type_count && qid < |arena|::MAX_QUAL_TYPES {
+                false -> 0u16,
+                _ -> {
+                    let qe: |ptab|::QualTypeEntry = prog.qual_types[qid];
+                    transition qe.base_ty != 0u16 && qe.base_ty != type_id && qe.cleanup_decl == 0u64 && validate_qual_domain_mask(
+                            domain_bit_to_id,
+                            prog,
+                            qe.domain_mask
+                        ) {
+                        true -> qe.base_ty,
+                        _ -> 0u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unwrap_qual_type_entry(
+    domain_bit_to_id: @[u64; 64],
+    prog: @|pops|::ProgramArena,
+    te: |ptab|::TypeEntry,
+    self_tid: u16
+) -> u16 {
+    let decl_ok: bool = match te.decl_id == 0u64 {
+        true -> true,
+        _ ->
+            match te.decl_id < 65536u64 && |psi|::is_qual_type(te.decl_id as u16) {
+                true -> {
+                    let qid: u64 = qual_type_index(te.decl_id as u16);
+                    qid > 0u64 && qid <= prog.qual_type_count && qid < |arena|::MAX_QUAL_TYPES && prog.qual_types[qid].cleanup_decl == 0u64
+                },
+                _ -> false
+            }
+    };
+    transition te.kind == |arena|::TYK_QUAL && te.lifetime_id == 0u8 && te.elem_ty != 0u16 && te.elem_ty != self_tid && decl_ok && validate_qual_domain_mask(
+            domain_bit_to_id,
+            prog,
+            te.array_len
+        ) {
+        true -> te.elem_ty,
+        _ -> 0u16
     }
 }
 
@@ -377,8 +573,649 @@ machine resolve_domain_carrier_type_id(
     }
 }
 
+machine lower_plain_scalar(
+    domain_bit_to_id: @[u64; 64],
+    prog: @|pops|::ProgramArena,
+    type_id: u16,
+    depth: u64
+) -> LoweredScalar
+    terminates by depth
+{
+    let fail: LoweredScalar = LoweredScalar {
+        ok: false,
+        spec: |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_NONE, width: 0u16 }
+    };
+    let sp: |canon|::PublishedScalarSpec = plain_scalar_spec(type_id);
+    transition {
+        depth == 0u64 -> fail,
+        sp.kind != |canon|::SCALAR_KIND_NONE -> LoweredScalar { ok: true, spec: sp },
+        |psi|::is_qual_type(type_id) -> {
+            let base_ty: u16 = unwrap_qual_type_id(domain_bit_to_id, prog, type_id);
+            transition base_ty != 0u16 {
+                true -> lower_plain_scalar(domain_bit_to_id, prog, base_ty, depth - 1u64),
+                _ -> fail
+            }
+        },
+        type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES -> {
+            let te: |ptab|::TypeEntry = prog.types[type_id as u64];
+            transition te.kind == |arena|::TYK_QUAL {
+                true -> {
+                    let inner: u16 = unwrap_qual_type_entry(domain_bit_to_id, prog, te, type_id);
+                    transition inner != 0u16 {
+                        true -> lower_plain_scalar(domain_bit_to_id, prog, inner, depth - 1u64),
+                        _ -> fail
+                    }
+                },
+                _ -> {
+                    let bw: u64 = te.bit_width;
+                    let bad_flags: u8 = |arena|::TYF_WRAP | |arena|::TYF_MUT | |arena|::TYF_BOOL | |arena|::TYF_UNIT | |arena|::TYF_NEVER | |arena|::TYF_WRITE | |arena|::TYF_ERASED;
+                    transition {
+                        te.kind == |arena|::TYK_PRIM && te.lifetime_id == 0u8 && te.flags == |arena|::TYF_BOOL && bw == 1u64 ->
+                            LoweredScalar {
+                                ok: true,
+                                spec: |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 0u16 }
+                            },
+                        te.kind == |arena|::TYK_PRIM && te.lifetime_id == 0u8 && (te.flags & bad_flags) == 0u8 && bw >= 1u64 && bw <= 64u64 -> {
+                            let width: u16 = bw as u16;
+                            let kind: u8 = match (te.flags & |arena|::TYF_SIGNED) != 0u8 {
+                                true -> |canon|::SCALAR_KIND_SIGNED,
+                                _ -> |canon|::SCALAR_KIND_UNSIGNED
+                            };
+                            LoweredScalar {
+                                ok: true,
+                                spec: |canon|::PublishedScalarSpec { kind: kind, width: width }
+                            }
+                        },
+                        _ -> fail
+                    }
+                }
+            }
+        },
+        _ -> fail
+    }
+}
+
+machine type_contains_linear(
+    prog: @|pops|::ProgramArena,
+    tid: u16,
+    depth: u64
+) -> bool
+    terminates by depth
+{
+    transition {
+        depth == 0u64 || tid == 0u16 -> false,
+        |psi|::is_data_type(tid) -> {
+            let did: u64 = |psi|::data_decl_id(tid);
+            did > 0u64 && did < |arena|::MAX_DECLS && prog.decls[did].copy_kind == |arena|::COPY_LINEAR
+        },
+        |psi|::is_qual_type(tid) -> {
+            let qid: u64 = qual_type_index(tid);
+            transition qid > 0u64 && qid <= prog.qual_type_count && qid < |arena|::MAX_QUAL_TYPES {
+                true -> type_contains_linear(prog, prog.qual_types[qid].base_ty, depth - 1u64),
+                _ -> false
+            }
+        },
+        tid > |psi|::TY_BUILTIN_MAX && (tid as u64) <= prog.type_count && (tid as u64) < |arena|::MAX_TYPES -> {
+            let te: |ptab|::TypeEntry = prog.types[tid as u64];
+            transition {
+                te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM ->
+                    te.decl_id > 0u64 && te.decl_id < |arena|::MAX_DECLS && prog.decls[te.decl_id].copy_kind == |arena|::COPY_LINEAR,
+                te.kind == |arena|::TYK_ARRAY && te.copy_kind == |arena|::COPY_LINEAR -> true,
+                te.kind == |arena|::TYK_ARRAY -> type_contains_linear(prog, te.elem_ty, depth - 1u64),
+                te.kind == |arena|::TYK_QUAL -> type_contains_linear(prog, te.elem_ty, depth - 1u64),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine member_slice_has_linear(
+    prog: @|pops|::ProgramArena,
+    first: u64,
+    count: u64
+) -> bool {
+    transition {
+        count == 0u64 -> false,
+        first == 0u64 || first > prog.member_count || first >= |arena|::MAX_MEMBERS -> false,
+        count - 1u64 > prog.member_count - first || count > |arena|::MAX_MEMBERS - first -> false,
+        _ -> walk(prog, first, count, 0u64)
+    }
+
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first < |arena|::MAX_MEMBERS, count <= |arena|::MAX_MEMBERS - first
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> false,
+            _ -> {
+                let slot: u64 = first + offset;
+                let lin: bool = (prog.member_flags[slot] & |arena|::MEMBER_ERASED) == 0u8 && prog.members[slot].kind == |arena|::MEMBER_FIELD
+                    && type_contains_linear(prog, prog.members[slot].type_id, 8u64);
+                transition lin {
+                    true -> true,
+                    _ -> walk(prog, first, count, offset + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine variant_slice_has_linear(
+    prog: @|pops|::ProgramArena,
+    first: u64,
+    count: u64
+) -> bool {
+    transition {
+        count == 0u64 -> false,
+        first == 0u64 || first > prog.variant_count || first >= |arena|::MAX_VARIANTS -> false,
+        count - 1u64 > prog.variant_count - first || count > |arena|::MAX_VARIANTS - first -> false,
+        _ -> walk(prog, first, count, 0u64)
+    }
+
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first < |arena|::MAX_VARIANTS, count <= |arena|::MAX_VARIANTS - first
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> false,
+            _ -> {
+                let v: |ptab|::Variant = prog.variants[first + offset];
+                transition member_slice_has_linear(prog, v.first_field, v.field_count) {
+                    true -> true,
+                    _ -> walk(prog, first, count, offset + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine intern_primitive_scalar_type(
+    module: @mutable CanonicalStage03Module,
+    spec: |canon|::PublishedScalarSpec
+) -> u64 {
+    let start: u64 = module.decl_type_count;
+    let count: u64 = module.input.structural_type_count;
+    transition start <= count && count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        false -> 0u64,
+        _ -> {
+            let existing: u64 = find_prim(module, spec, start);
+            transition {
+                existing != 0u64 -> existing,
+                count >= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES -> 0u64,
+                _ -> {
+                    let name_start: u64 = module.input.name_len;
+                    let named: bool = append_prim_name(@mutable module.input, spec);
+                    let name_end: u64 = module.input.name_len;
+                    transition named && name_end > name_start {
+                        true -> {
+                            let new_id: u64 = count + 1u64;
+                            module.input.structural_types[count] = |canon|::make_primitive_scalar_type_spec(new_id, name_start, name_end - name_start, spec);
+                            module.input.structural_type_count = new_id;
+                            new_id
+                        },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_prim(
+        module: @CanonicalStage03Module,
+        spec: |canon|::PublishedScalarSpec,
+        idx: u64
+    ) -> u64
+        requires idx <= module.input.structural_type_count, module.input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by module.input.structural_type_count - idx
+    {
+        transition idx == module.input.structural_type_count {
+            true -> 0u64,
+            _ ->
+                match |canon|::structural_type_is_primitive_scalar(@module.input.structural_types[idx], spec) {
+                    true -> module.input.structural_types[idx].id,
+                    _ -> find_prim(module, spec, idx + 1u64)
+                }
+        }
+    }
+
+    machine append_prim_name(
+        input: @mutable |canon|::CanonicalPublishInput,
+        spec: |canon|::PublishedScalarSpec
+    ) -> bool {
+        transition {
+            spec.kind == |canon|::SCALAR_KIND_BOOL -> |canon|::push_name_bytes(input, "$prim::bool") < |canon|::CANONICAL_MAX_NAMES,
+            spec.kind == |canon|::SCALAR_KIND_SIGNED ->
+                |canon|::push_name_bytes(input, "$prim::i") < |canon|::CANONICAL_MAX_NAMES && append_u64_decimal(input, spec.width as u64),
+            spec.kind == |canon|::SCALAR_KIND_UNSIGNED ->
+                |canon|::push_name_bytes(input, "$prim::u") < |canon|::CANONICAL_MAX_NAMES && append_u64_decimal(input, spec.width as u64),
+            spec.kind == |canon|::SCALAR_KIND_ADDRESS ->
+                |canon|::push_name_bytes(input, "$prim::addr") < |canon|::CANONICAL_MAX_NAMES && append_u64_decimal(input, spec.width as u64),
+            spec.kind == |canon|::SCALAR_KIND_F32 -> |canon|::push_name_bytes(input, "$prim::f32") < |canon|::CANONICAL_MAX_NAMES,
+            spec.kind == |canon|::SCALAR_KIND_F64 -> |canon|::push_name_bytes(input, "$prim::f64") < |canon|::CANONICAL_MAX_NAMES,
+            _ -> false
+        }
+    }
+}
+
+machine intern_fixed_array_type(
+    module: @mutable CanonicalStage03Module,
+    elem_stid: u64,
+    array_len: u64,
+    mult: u8
+) -> u64 {
+    let start: u64 = module.decl_type_count;
+    let count: u64 = module.input.structural_type_count;
+    transition elem_stid != 0u64 && array_len > 0u64 && mult >= 1u8 && mult <= 3u8 && start <= count && count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        false -> 0u64,
+        _ -> {
+            let existing: u64 = find_array(module, elem_stid, array_len, mult, start);
+            transition {
+                existing != 0u64 -> existing,
+                count >= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES -> 0u64,
+                _ -> {
+                    let name_start: u64 = module.input.name_len;
+                    let named: bool = |canon|::push_name_bytes(@mutable module.input, "$arr[") < |canon|::CANONICAL_MAX_NAMES && append_u64_decimal(
+                        @mutable module.input,
+                        elem_stid
+                    ) && |canon|::push_name_bytes(@mutable module.input, ";") < |canon|::CANONICAL_MAX_NAMES && append_u64_decimal(
+                        @mutable module.input,
+                        array_len
+                    ) && |canon|::push_name_bytes(@mutable module.input, "]") < |canon|::CANONICAL_MAX_NAMES;
+                    let name_end: u64 = module.input.name_len;
+                    transition named && name_end > name_start {
+                        true -> {
+                            let new_id: u64 = count + 1u64;
+                            mutable spec: |canon|::PublishedStructuralTypeSpec;
+                            spec.id = new_id;
+                            spec.name_start = name_start;
+                            spec.name_len = name_end - name_start;
+                            spec.multiplicity = mult;
+                            spec.owns_linear_claim = false;
+                            spec.no_code_affine_cleanup = mult != 3u8;
+                            spec.descriptor_cleanup = mult != 3u8;
+                            spec.shape_tag = |stype|::TAG_FIXED_ARRAY;
+                            spec.target_type = elem_stid;
+                            spec.array_length = array_len;
+                            module.input.structural_types[count] = spec;
+                            module.input.structural_type_count = new_id;
+                            new_id
+                        },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_array(
+        module: @CanonicalStage03Module,
+        elem_stid: u64,
+        array_len: u64,
+        mult: u8,
+        idx: u64
+    ) -> u64
+        requires idx <= module.input.structural_type_count, module.input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by module.input.structural_type_count - idx
+    {
+        transition idx == module.input.structural_type_count {
+            true -> 0u64,
+            _ -> {
+                let row: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[idx];
+                transition row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == elem_stid && row.array_length == array_len && row.multiplicity == mult {
+                    true -> row.id,
+                    _ -> find_array(module, elem_stid, array_len, mult, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine intern_reference_type(
+    module: @mutable CanonicalStage03Module,
+    target_stid: u64,
+    access: u8,
+    mult: u8
+) -> u64 {
+    let start: u64 = module.decl_type_count;
+    let count: u64 = module.input.structural_type_count;
+    transition target_stid != 0u64 && access >= 2u8 && access <= 4u8 && mult >= 1u8 && mult <= 2u8 && start <= count && count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        false -> 0u64,
+        _ -> {
+            let existing: u64 = find_ref(module, target_stid, access, start);
+            transition {
+                existing != 0u64 -> existing,
+                count >= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES -> 0u64,
+                _ -> {
+                    let name_start: u64 = module.input.name_len;
+                    let named: bool = append_ref_name(@mutable module.input, target_stid, access);
+                    let name_end: u64 = module.input.name_len;
+                    transition named && name_end > name_start {
+                        true -> {
+                            let new_id: u64 = count + 1u64;
+                            mutable spec: |canon|::PublishedStructuralTypeSpec;
+                            spec.id = new_id;
+                            spec.name_start = name_start;
+                            spec.name_len = name_end - name_start;
+                            spec.multiplicity = mult;
+                            spec.owns_linear_claim = false;
+                            spec.no_code_affine_cleanup = true;
+                            spec.descriptor_cleanup = true;
+                            spec.shape_tag = |stype|::TAG_REFERENCE;
+                            spec.target_type = target_stid;
+                            spec.target_access = access;
+                            spec.has_target_access = true;
+                            module.input.structural_types[count] = spec;
+                            module.input.structural_type_count = new_id;
+                            new_id
+                        },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_ref(
+        module: @CanonicalStage03Module,
+        target_stid: u64,
+        access: u8,
+        idx: u64
+    ) -> u64
+        requires idx <= module.input.structural_type_count, module.input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by module.input.structural_type_count - idx
+    {
+        transition idx == module.input.structural_type_count {
+            true -> 0u64,
+            _ -> {
+                let row: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[idx];
+                transition row.shape_tag == |stype|::TAG_REFERENCE && row.target_type == target_stid && row.target_access == access {
+                    true -> row.id,
+                    _ -> find_ref(module, target_stid, access, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine append_ref_name(
+        input: @mutable |canon|::CanonicalPublishInput,
+        target_stid: u64,
+        access: u8
+    ) -> bool {
+        let pfx_ok: bool = match {
+            access == |sfield|::TAG_ACCESS_SHARED_BORROW -> |canon|::push_name_bytes(input, "$ref@") < |canon|::CANONICAL_MAX_NAMES,
+            access == |sfield|::TAG_ACCESS_MUTABLE_BORROW -> |canon|::push_name_bytes(input, "$ref@mut:") < |canon|::CANONICAL_MAX_NAMES,
+            access == |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW -> |canon|::push_name_bytes(input, "$ref@write:") < |canon|::CANONICAL_MAX_NAMES,
+            _ -> false
+        };
+        pfx_ok && append_u64_decimal(input, target_stid)
+    }
+}
+
+machine intern_element_view_type(
+    module: @mutable CanonicalStage03Module,
+    elem_stid: u64,
+    access: u8,
+    mult: u8
+) -> u64 {
+    let start: u64 = module.decl_type_count;
+    let count: u64 = module.input.structural_type_count;
+    transition elem_stid != 0u64 && access >= 2u8 && access <= 4u8 && mult >= 1u8 && mult <= 2u8 && start <= count && count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        false -> 0u64,
+        _ -> {
+            let existing: u64 = find_view(module, elem_stid, access, start);
+            transition {
+                existing != 0u64 -> existing,
+                count >= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES -> 0u64,
+                _ -> {
+                    let name_start: u64 = module.input.name_len;
+                    let named: bool = append_view_name(@mutable module.input, elem_stid, access);
+                    let name_end: u64 = module.input.name_len;
+                    transition named && name_end > name_start {
+                        true -> {
+                            let new_id: u64 = count + 1u64;
+                            mutable spec: |canon|::PublishedStructuralTypeSpec;
+                            spec.id = new_id;
+                            spec.name_start = name_start;
+                            spec.name_len = name_end - name_start;
+                            spec.multiplicity = mult;
+                            spec.owns_linear_claim = false;
+                            spec.no_code_affine_cleanup = true;
+                            spec.descriptor_cleanup = true;
+                            spec.shape_tag = |stype|::TAG_ELEMENT_VIEW;
+                            spec.target_type = elem_stid;
+                            spec.target_access = access;
+                            spec.has_target_access = true;
+                            module.input.structural_types[count] = spec;
+                            module.input.structural_type_count = new_id;
+                            new_id
+                        },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_view(
+        module: @CanonicalStage03Module,
+        elem_stid: u64,
+        access: u8,
+        idx: u64
+    ) -> u64
+        requires idx <= module.input.structural_type_count, module.input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by module.input.structural_type_count - idx
+    {
+        transition idx == module.input.structural_type_count {
+            true -> 0u64,
+            _ -> {
+                let row: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[idx];
+                transition row.shape_tag == |stype|::TAG_ELEMENT_VIEW && row.target_type == elem_stid && row.has_target_access && row.target_access == access {
+                    true -> row.id,
+                    _ -> find_view(module, elem_stid, access, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine append_view_name(
+        input: @mutable |canon|::CanonicalPublishInput,
+        elem_stid: u64,
+        access: u8
+    ) -> bool {
+        let pfx_ok: bool = match {
+            access == |sfield|::TAG_ACCESS_SHARED_BORROW -> |canon|::push_name_bytes(input, "$view@[") < |canon|::CANONICAL_MAX_NAMES,
+            access == |sfield|::TAG_ACCESS_MUTABLE_BORROW -> |canon|::push_name_bytes(input, "$view@mut[") < |canon|::CANONICAL_MAX_NAMES,
+            access == |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW -> |canon|::push_name_bytes(input, "$view@write[") < |canon|::CANONICAL_MAX_NAMES,
+            _ -> false
+        };
+        pfx_ok && append_u64_decimal(input, elem_stid) && |canon|::push_name_bytes(input, "]") < |canon|::CANONICAL_MAX_NAMES
+    }
+}
+
+data UnwoundStructuralType [copy] {
+    ok: bool;
+    leaf_stid: u64;
+    top: u64;
+}
+
+machine intern_structural_type_for_ty(
+    module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    type_id: u16,
+    depth: u64
+) -> u64 {
+    mutable chain: [u16; 16];
+    let unwound: UnwoundStructuralType = unwind(module, prog, @mutable chain, 0u64, type_id, depth);
+    transition unwound.ok && unwound.top <= 16u64 {
+        true -> rewrap(module, prog, @chain, unwound.top, unwound.leaf_stid),
+        _ -> 0u64
+    }
+
+    machine unwind(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        chain: @mutable [u16; 16],
+        top: u64,
+        cur_tid: u16,
+        rem_depth: u64
+    ) -> UnwoundStructuralType
+        requires top <= 16u64
+        terminates by rem_depth
+    {
+        let fail: UnwoundStructuralType = UnwoundStructuralType { ok: false, leaf_stid: 0u64, top: 0u64 };
+        transition rem_depth == 0u64 || cur_tid == 0u16 {
+            true -> fail,
+            _ -> {
+                let sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, cur_tid, rem_depth);
+                transition {
+                    sc.ok -> {
+                        let stid: u64 = intern_primitive_scalar_type(module, sc.spec);
+                        UnwoundStructuralType { ok: stid != 0u64, leaf_stid: stid, top: top }
+                    },
+                    |psi|::is_data_type(cur_tid) -> {
+                        let did: u64 = |psi|::data_decl_id(cur_tid);
+                        let stid: u64 = match did > 0u64 && did < |arena|::MAX_DECLS {
+                            true -> module.decl_to_type_id[did],
+                            _ -> 0u64
+                        };
+                        UnwoundStructuralType { ok: stid != 0u64, leaf_stid: stid, top: top }
+                    },
+                    |psi|::is_qual_type(cur_tid) -> {
+                        let base_ty: u16 = unwrap_qual_type_id(@module.domain_bit_to_id, prog, cur_tid);
+                        transition base_ty != 0u16 {
+                            true -> unwind(module, prog, chain, top, base_ty, rem_depth - 1u64),
+                            _ -> fail
+                        }
+                    },
+                    cur_tid > |psi|::TY_BUILTIN_MAX && (cur_tid as u64) <= prog.type_count && (cur_tid as u64) < |arena|::MAX_TYPES -> {
+                        let te: |ptab|::TypeEntry = prog.types[cur_tid as u64];
+                        transition {
+                            te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM -> {
+                                let stid: u64 = match te.lifetime_id == 0u8 && te.flags == 0u8 && te.decl_id > 0u64 && te.decl_id < |arena|::MAX_DECLS {
+                                    true -> module.decl_to_type_id[te.decl_id],
+                                    _ -> 0u64
+                                };
+                                UnwoundStructuralType { ok: stid != 0u64, leaf_stid: stid, top: top }
+                            },
+                            te.kind == |arena|::TYK_QUAL -> {
+                                let inner: u16 = unwrap_qual_type_entry(@module.domain_bit_to_id, prog, te, cur_tid);
+                                transition inner != 0u16 {
+                                    true -> unwind(module, prog, chain, top, inner, rem_depth - 1u64),
+                                    _ -> fail
+                                }
+                            },
+                            te.kind == |arena|::TYK_ARRAY -> {
+                                let mult: u8 = map_data_multiplicity(te.copy_kind);
+                                let elem_lin: bool = type_contains_linear(prog, te.elem_ty, rem_depth - 1u64);
+                                transition top < 16u64 && te.flags == 0u8 && te.lifetime_id == 0u8 && te.array_len > 0u64 && te.elem_ty != 0u16
+                                        && te.elem_ty != cur_tid && mult != 0u8 && (!elem_lin || mult == 3u8) {
+                                    true -> {
+                                        chain[top] = cur_tid;
+                                        unwind(module, prog, chain, top + 1u64, te.elem_ty, rem_depth - 1u64)
+                                    },
+                                    _ -> fail
+                                }
+                            },
+                            te.kind == |arena|::TYK_BORROW || te.kind == |arena|::TYK_SLICE -> {
+                                let valid_flags: bool = te.flags == 0u8 || te.flags == |arena|::TYF_MUT || te.flags == |arena|::TYF_WRITE;
+                                transition top < 16u64 && te.lifetime_id == 0u8 && valid_flags && te.elem_ty != 0u16 && te.elem_ty != cur_tid {
+                                    true -> {
+                                        chain[top] = cur_tid;
+                                        unwind(module, prog, chain, top + 1u64, te.elem_ty, rem_depth - 1u64)
+                                    },
+                                    _ -> fail
+                                }
+                            },
+                            _ -> fail
+                        }
+                    },
+                    _ -> fail
+                }
+            }
+        }
+    }
+
+    machine rewrap(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        chain: @[u16; 16],
+        top: u64,
+        cur_stid: u64
+    ) -> u64
+        requires top <= 16u64
+        terminates by top
+    {
+        transition top == 0u64 || cur_stid == 0u64 {
+            true -> cur_stid,
+            _ -> {
+                let w_tid: u16 = chain[top - 1u64];
+                transition w_tid > |psi|::TY_BUILTIN_MAX && (w_tid as u64) <= prog.type_count && (w_tid as u64) < |arena|::MAX_TYPES {
+                    false -> 0u64,
+                    _ -> {
+                        let te: |ptab|::TypeEntry = prog.types[w_tid as u64];
+                        let next_stid: u64 = match {
+                            te.kind == |arena|::TYK_ARRAY -> {
+                                let mult: u8 = map_data_multiplicity(te.copy_kind);
+                                match mult != 0u8 && te.array_len > 0u64 {
+                                    true -> intern_fixed_array_type(module, cur_stid, te.array_len, mult),
+                                    _ -> 0u64
+                                }
+                            },
+                            te.kind == |arena|::TYK_BORROW -> {
+                                let access: u8 = match {
+                                    te.flags == 0u8 -> |sfield|::TAG_ACCESS_SHARED_BORROW,
+                                    te.flags == |arena|::TYF_MUT -> |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+                                    te.flags == |arena|::TYF_WRITE -> |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW,
+                                    _ -> 0u8
+                                };
+                                let mult: u8 = match access == |sfield|::TAG_ACCESS_SHARED_BORROW {
+                                    true -> 1u8,
+                                    _ -> 2u8
+                                };
+                                match access != 0u8 {
+                                    true -> intern_reference_type(module, cur_stid, access, mult),
+                                    _ -> 0u64
+                                }
+                            },
+                            te.kind == |arena|::TYK_SLICE -> {
+                                let access: u8 = match {
+                                    te.flags == 0u8 -> |sfield|::TAG_ACCESS_SHARED_BORROW,
+                                    te.flags == |arena|::TYF_MUT -> |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+                                    te.flags == |arena|::TYF_WRITE -> |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW,
+                                    _ -> 0u8
+                                };
+                                let mult: u8 = match access == |sfield|::TAG_ACCESS_SHARED_BORROW {
+                                    true -> 1u8,
+                                    _ -> 2u8
+                                };
+                                match access != 0u8 {
+                                    true -> intern_element_view_type(module, cur_stid, access, mult),
+                                    _ -> 0u64
+                                }
+                            },
+                            _ -> 0u64
+                        };
+                        rewrap(module, prog, chain, top - 1u64, next_stid)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine lower_field_type(
-    decl_to_type_id: @[u64; 4096],
+    module: @mutable CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
     type_id: u16
 ) -> LoweredFieldType {
@@ -386,116 +1223,71 @@ machine lower_field_type(
         ok: false,
         field_type: |sfield|::FieldType::Structural { type_id: 0u64 }
     };
-    let st: |scalar|::ScalarType = plain_scalar_field_type(type_id);
-    transition {
-        st.tag != 0u8 -> LoweredFieldType {
-                ok: true,
-                field_type: |sfield|::FieldType::Scalar { value: |scalar|::scalar_type_to_wire(st) }
-            },
-        |psi|::is_data_type(type_id) -> lookup_data_field(decl_to_type_id, |psi|::data_decl_id(type_id), fail),
-        type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES ->
-            lower_interned_field_type(decl_to_type_id, prog.types[type_id as u64], fail),
-        _ -> fail
-    }
-
-    machine lookup_data_field(
-        decl_to_type_id: @[u64; 4096],
-        target_did: u64,
-        fail: LoweredFieldType
-    ) -> LoweredFieldType {
-        transition target_did > 0u64 && target_did < |arena|::MAX_DECLS {
-            true -> {
-                let tid: u64 = decl_to_type_id[target_did];
-                transition tid != 0u64 {
-                    true -> LoweredFieldType {
-                            ok: true,
-                            field_type: |sfield|::FieldType::Structural { type_id: tid }
-                        },
-                    _ -> fail
-                }
-            },
-            _ -> fail
-        }
-    }
-
-    machine lower_interned_field_type(
-        decl_to_type_id: @[u64; 4096],
-        te: |ptab|::TypeEntry,
-        fail: LoweredFieldType
-    ) -> LoweredFieldType {
-        let bad_flags: u8 = |arena|::TYF_WRAP | |arena|::TYF_MUT | |arena|::TYF_BOOL | |arena|::TYF_UNIT | |arena|::TYF_NEVER | |arena|::TYF_WRITE | |arena|::TYF_ERASED;
-        transition {
-            te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM -> lookup_data_field(decl_to_type_id, te.decl_id, fail),
-            te.kind == |arena|::TYK_PRIM && (te.flags & bad_flags) == 0u8 && te.bit_width >= 1u64 && te.bit_width <= 64u64 -> {
-                let width: u16 = te.bit_width as u16;
-                let wst: |scalar|::ScalarType = match (te.flags & |arena|::TYF_SIGNED) != 0u8 {
-                    true -> |scalar|::signed_type(width),
-                    _ -> |scalar|::unsigned_type(width)
-                };
-                LoweredFieldType {
-                    ok: true,
-                    field_type: |sfield|::FieldType::Scalar { value: |scalar|::scalar_type_to_wire(wst) }
-                }
-            },
-            _ -> fail
-        }
-    }
-}
-
-machine lower_plain_scalar(
-    prog: @|pops|::ProgramArena,
-    type_id: u16
-) -> LoweredScalar {
-    let st: |scalar|::ScalarType = plain_scalar_field_type(type_id);
-    transition {
-        st.tag != 0u8 -> LoweredScalar { ok: true, scalar_type: st },
-        type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES -> {
-            let te: |ptab|::TypeEntry = prog.types[type_id as u64];
-            let bw: u64 = te.bit_width;
-            let bad_flags: u8 = |arena|::TYF_WRAP | |arena|::TYF_MUT | |arena|::TYF_BOOL | |arena|::TYF_UNIT | |arena|::TYF_NEVER | |arena|::TYF_WRITE | |arena|::TYF_ERASED;
-            transition te.kind == |arena|::TYK_PRIM && te.lifetime_id == 0u8 && (te.flags & bad_flags) == 0u8 && bw >= 1u64 && bw <= 64u64 {
-                true -> {
-                    let width: u16 = bw as u16;
-                    let wst: |scalar|::ScalarType = match (te.flags & |arena|::TYF_SIGNED) != 0u8 {
-                        true -> |scalar|::signed_type(width),
-                        _ -> |scalar|::unsigned_type(width)
-                    };
-                    LoweredScalar { ok: true, scalar_type: wst }
-                },
-                _ -> LoweredScalar { ok: false, scalar_type: |scalar|::unknown_type() }
+    let sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, type_id, 8u64);
+    transition sc.ok {
+        true -> LoweredFieldType { ok: true, field_type: |canon|::field_type_scalar(sc.spec) },
+        _ -> {
+            let stid: u64 = intern_structural_type_for_ty(module, prog, type_id, 8u64);
+            transition stid != 0u64 {
+                true -> LoweredFieldType {
+                        ok: true,
+                        field_type: |sfield|::FieldType::Structural { type_id: stid }
+                    },
+                _ -> fail
             }
-        },
-        _ -> LoweredScalar { ok: false, scalar_type: |scalar|::unknown_type() }
+        }
     }
 }
 
 machine resolve_boundary_struct_target(
-    decl_to_type_id: @[u64; 4096],
+    module: @CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
-    type_id: u16
-) -> LoweredBoundaryStructTarget {
+    type_id: u16,
+    depth: u64
+) -> LoweredBoundaryStructTarget
+    terminates by depth
+{
     let fail: LoweredBoundaryStructTarget = LoweredBoundaryStructTarget { ok: false, type_id: 0u64, multiplicity: 0u8 };
-    let target_did: u64 = match {
-        |psi|::is_data_type(type_id) -> |psi|::data_decl_id(type_id),
-        type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES -> {
-            let te: |ptab|::TypeEntry = prog.types[type_id as u64];
-            match (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.lifetime_id == 0u8 && te.flags == 0u8 {
-                true -> te.decl_id,
-                _ -> 0u64
-            }
-        },
-        _ -> 0u64
-    };
-    transition target_did > 0u64 && target_did < |arena|::MAX_DECLS {
-        true -> {
-            let tid: u64 = decl_to_type_id[target_did];
-            let mult: u8 = map_data_multiplicity(prog.decls[target_did].copy_kind);
-            transition tid != 0u64 && mult != 0u8 {
-                true -> LoweredBoundaryStructTarget { ok: true, type_id: tid, multiplicity: mult },
+    transition {
+        depth == 0u64 -> fail,
+        |psi|::is_qual_type(type_id) -> {
+            let base_ty: u16 = unwrap_qual_type_id(@module.domain_bit_to_id, prog, type_id);
+            transition base_ty != 0u16 {
+                true -> resolve_boundary_struct_target(module, prog, base_ty, depth - 1u64),
                 _ -> fail
             }
         },
-        _ -> fail
+        type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES && prog.types[type_id as u64].kind == |arena|::TYK_QUAL -> {
+            let inner: u16 = unwrap_qual_type_entry(@module.domain_bit_to_id, prog, prog.types[type_id as u64], type_id);
+            transition inner != 0u16 {
+                true -> resolve_boundary_struct_target(module, prog, inner, depth - 1u64),
+                _ -> fail
+            }
+        },
+        _ -> {
+            let target_did: u64 = match {
+                |psi|::is_data_type(type_id) -> |psi|::data_decl_id(type_id),
+                type_id > |psi|::TY_BUILTIN_MAX && (type_id as u64) <= prog.type_count && (type_id as u64) < |arena|::MAX_TYPES -> {
+                    let te: |ptab|::TypeEntry = prog.types[type_id as u64];
+                    match (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.lifetime_id == 0u8 && te.flags == 0u8 {
+                        true -> te.decl_id,
+                        _ -> 0u64
+                    }
+                },
+                _ -> 0u64
+            };
+            transition target_did > 0u64 && target_did < |arena|::MAX_DECLS {
+                true -> {
+                    let tid: u64 = module.decl_to_type_id[target_did];
+                    let mult: u8 = map_data_multiplicity(prog.decls[target_did].copy_kind);
+                    transition tid != 0u64 && mult != 0u8 {
+                        true -> LoweredBoundaryStructTarget { ok: true, type_id: tid, multiplicity: mult },
+                        _ -> fail
+                    }
+                },
+                _ -> fail
+            }
+        }
     }
 }
 
@@ -538,7 +1330,7 @@ machine classify_boundary_struct_param(
 }
 
 machine lower_boundary_result(
-    decl_to_type_id: @[u64; 4096],
+    module: @CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
     d: |ptab|::Decl,
     did: u64
@@ -554,14 +1346,14 @@ machine lower_boundary_result(
         },
         rty == |psi|::TY_NONE -> LoweredBoundaryResult { ok: false, result: res },
         _ -> {
-            let sc: LoweredScalar = lower_plain_scalar(prog, rty);
+            let sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, rty, 8u64);
             transition sc.ok {
                 true -> LoweredBoundaryResult {
                         ok: true,
-                        result: |canon|::boundary_call_result_scalar(sc.scalar_type)
+                        result: |canon|::boundary_call_result_scalar_spec(sc.spec)
                     },
                 _ -> {
-                    let st: LoweredBoundaryStructTarget = resolve_boundary_struct_target(decl_to_type_id, prog, rty);
+                    let st: LoweredBoundaryStructTarget = resolve_boundary_struct_target(module, prog, rty, 8u64);
                     transition st.ok {
                         true -> {
                             res.tag = CALL_RESULT_STRUCTURAL;
@@ -592,7 +1384,11 @@ public machine canonical_stage03_collect_declarations(
         },
         _ -> {
             let ref_svc_mask: u64 = compute_referenced_service_mask(prog);
-            let reserved_ok: bool = reserve_decls(module, prog, ref_svc_mask, 1u64) && reserve_domains(module, prog, 1u64);
+            mutable ref_data: [u64; 64];
+            compute_referenced_data_set(prog, @mutable ref_data);
+            let decls_ok: bool = reserve_decls(module, prog, ref_svc_mask, @ref_data, 1u64);
+            module.decl_type_count = module.input.structural_type_count;
+            let reserved_ok: bool = decls_ok && reserve_domains(module, prog, 1u64);
             let populated_ok: bool = reserved_ok && populate_types(module, src, prog, 1u64) && populate_domains(module, src, prog, 1u64) && populate_services(
                 module,
                 src,
@@ -602,6 +1398,294 @@ public machine canonical_stage03_collect_declarations(
             module.declarations_collected = true;
             module.ok = populated_ok;
             populated_ok
+        }
+    }
+
+    machine compute_referenced_data_set(
+        prog: @|pops|::ProgramArena,
+        ref_data: @mutable [u64; 64]
+    ) {
+        clear_decl_bits(ref_data, 0u64);
+        scan_user_decls(prog, ref_data, 1u64);
+        scan_user_domains(prog, ref_data, 1u64);
+        expand_omega_data(prog, ref_data, 64u64);
+
+        machine mark_type_refs(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            tid: u16,
+            depth: u64
+        ) -> bool
+            terminates by depth
+        {
+            transition {
+                depth == 0u64 || tid == 0u16 -> false,
+                |psi|::is_data_type(tid) -> {
+                    let did: u64 = |psi|::data_decl_id(tid);
+                    transition did > 0u64 && did <= prog.decl_count && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DATA
+                            && (prog.decls[did].flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0u8 {
+                        true -> mark_decl_bit_new(ref_data, did),
+                        _ -> false
+                    }
+                },
+                |psi|::is_qual_type(tid) -> {
+                    let qid: u64 = qual_type_index(tid);
+                    transition qid > 0u64 && qid <= prog.qual_type_count && qid < |arena|::MAX_QUAL_TYPES {
+                        true -> mark_type_refs(prog, ref_data, prog.qual_types[qid].base_ty, depth - 1u64),
+                        _ -> false
+                    }
+                },
+                tid > |psi|::TY_BUILTIN_MAX && (tid as u64) <= prog.type_count && (tid as u64) < |arena|::MAX_TYPES -> {
+                    let te: |ptab|::TypeEntry = prog.types[tid as u64];
+                    transition {
+                        te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM -> {
+                            let did: u64 = te.decl_id;
+                            transition did > 0u64 && did <= prog.decl_count && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DATA
+                                    && (prog.decls[did].flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0u8 {
+                                true -> mark_decl_bit_new(ref_data, did),
+                                _ -> false
+                            }
+                        },
+                        te.kind == |arena|::TYK_ARRAY || te.kind == |arena|::TYK_BORROW || te.kind == |arena|::TYK_SLICE || te.kind == |arena|::TYK_QUAL ->
+                            mark_type_refs(prog, ref_data, te.elem_ty, depth - 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine mark_member_slice(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            first: u64,
+            count: u64
+        ) -> bool {
+            transition {
+                count == 0u64 -> false,
+                first == 0u64 || first > prog.member_count || first >= |arena|::MAX_MEMBERS -> false,
+                count - 1u64 > prog.member_count - first || count > |arena|::MAX_MEMBERS - first -> false,
+                _ -> walk_m(prog, ref_data, first, count, 0u64, false)
+            }
+
+            machine walk_m(
+                prog: @|pops|::ProgramArena,
+                ref_data: @mutable [u64; 64],
+                first: u64,
+                count: u64,
+                offset: u64,
+                changed: bool
+            ) -> bool
+                requires offset <= count, first < |arena|::MAX_MEMBERS, count <= |arena|::MAX_MEMBERS - first
+                terminates by count - offset
+            {
+                transition offset == count {
+                    true -> changed,
+                    _ -> {
+                        let slot: u64 = first + offset;
+                        let added: bool = match (prog.member_flags[slot] & |arena|::MEMBER_ERASED) == 0u8 && prog.members[slot].kind == |arena|::MEMBER_FIELD {
+                            true -> mark_type_refs(prog, ref_data, prog.members[slot].type_id, 16u64),
+                            _ -> false
+                        };
+                        walk_m(prog, ref_data, first, count, offset + 1u64, changed || added)
+                    }
+                }
+            }
+        }
+
+        machine mark_variant_slice(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            first: u64,
+            count: u64
+        ) -> bool {
+            transition {
+                count == 0u64 -> false,
+                first == 0u64 || first > prog.variant_count || first >= |arena|::MAX_VARIANTS -> false,
+                count - 1u64 > prog.variant_count - first || count > |arena|::MAX_VARIANTS - first -> false,
+                _ -> walk_v(prog, ref_data, first, count, 0u64, false)
+            }
+
+            machine walk_v(
+                prog: @|pops|::ProgramArena,
+                ref_data: @mutable [u64; 64],
+                first: u64,
+                count: u64,
+                offset: u64,
+                changed: bool
+            ) -> bool
+                requires offset <= count, first < |arena|::MAX_VARIANTS, count <= |arena|::MAX_VARIANTS - first
+                terminates by count - offset
+            {
+                transition offset == count {
+                    true -> changed,
+                    _ -> {
+                        let v: |ptab|::Variant = prog.variants[first + offset];
+                        let added: bool = mark_member_slice(prog, ref_data, v.first_field, v.field_count);
+                        walk_v(prog, ref_data, first, count, offset + 1u64, changed || added)
+                    }
+                }
+            }
+        }
+
+        machine mark_data_decl_body(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            d: |ptab|::Decl
+        ) -> bool {
+            transition (d.flags & |arena|::FLAG_IS_SUM) == 0u8 {
+                true -> mark_member_slice(prog, ref_data, d.first_member, d.member_count),
+                _ -> mark_variant_slice(prog, ref_data, d.first_member, d.member_count)
+            }
+        }
+
+        machine mark_param_slice(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            first: u64,
+            count: u64
+        ) {
+            transition {
+                count == 0u64 -> {},
+                first == 0u64 || first > prog.param_count || first >= |arena|::MAX_PARAMS -> {},
+                count - 1u64 > prog.param_count - first || count > |arena|::MAX_PARAMS - first -> {},
+                _ -> walk_p(prog, ref_data, first, count, 0u64)
+            }
+
+            machine walk_p(
+                prog: @|pops|::ProgramArena,
+                ref_data: @mutable [u64; 64],
+                first: u64,
+                count: u64,
+                offset: u64
+            )
+                requires offset <= count, first < |arena|::MAX_PARAMS, count <= |arena|::MAX_PARAMS - first
+                terminates by count - offset
+            {
+                transition offset == count {
+                    true -> {},
+                    _ -> {
+                        let slot: u64 = first + offset;
+                        let p: |ptab|::Param = prog.params[slot];
+                        match (prog.param_flags[slot] & |arena|::PARAM_ERASED) == 0u8 {
+                            true -> {
+                                _ = mark_type_refs(prog, ref_data, p.type_id, 16u64);
+                                match p.elem_type != 0u16 {
+                                    true -> {
+                                        _ = mark_type_refs(prog, ref_data, p.elem_type, 16u64);
+                                    },
+                                    _ -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                        walk_p(prog, ref_data, first, count, offset + 1u64)
+                    }
+                }
+            }
+        }
+
+        machine scan_user_decls(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            did: u64
+        )
+            requires did <= |arena|::MAX_DECLS
+            terminates by |arena|::MAX_DECLS - did
+        {
+            transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+                true -> {},
+                _ -> {
+                    let d: |ptab|::Decl = prog.decls[did];
+                    let skip: bool = is_omega_pkg_decl(prog, d) || (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0u8;
+                    match {
+                        skip -> {},
+                        d.kind == |arena|::DECL_DATA -> {
+                            _ = mark_data_decl_body(prog, ref_data, d);
+                        },
+                        d.kind == |arena|::DECL_MACHINE -> {
+                            mark_param_slice(prog, ref_data, d.first_param, d.param_count);
+                            _ = mark_type_refs(prog, ref_data, prog.callables.ret_ty[did], 16u64);
+                        },
+                        _ -> {}
+                    };
+                    scan_user_decls(prog, ref_data, did + 1u64)
+                }
+            }
+        }
+
+        machine scan_user_domains(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            bit: u64
+        )
+            requires bit <= |ptab|::MAX_DOMAINS
+            terminates by |ptab|::MAX_DOMAINS - bit
+        {
+            transition bit > prog.domain_count || bit >= |ptab|::MAX_DOMAINS {
+                true -> {},
+                _ -> {
+                    let entry: |ptab|::DomainEntry = prog.domains[bit];
+                    let did: u64 = entry.decl_id;
+                    match did > 0u64 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                        true -> {
+                            let d: |ptab|::Decl = prog.decls[did];
+                            let skip: bool = is_omega_pkg_decl(prog, d) || (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0u8;
+                            match !skip && d.kind == |arena|::DECL_DOMAIN {
+                                true -> {
+                                    _ = mark_type_refs(prog, ref_data, entry.carrier_ty, 16u64);
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                    scan_user_domains(prog, ref_data, bit + 1u64)
+                }
+            }
+        }
+
+        machine expand_omega_data(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            remaining: u64
+        )
+            terminates by remaining
+        {
+            transition remaining == 0u64 {
+                true -> {},
+                _ -> {
+                    let changed: bool = scan_omega_once(prog, ref_data, 1u64, false);
+                    transition changed {
+                        true -> expand_omega_data(prog, ref_data, remaining - 1u64),
+                        _ -> {}
+                    }
+                }
+            }
+        }
+
+        machine scan_omega_once(
+            prog: @|pops|::ProgramArena,
+            ref_data: @mutable [u64; 64],
+            did: u64,
+            changed: bool
+        ) -> bool
+            requires did <= |arena|::MAX_DECLS
+            terminates by |arena|::MAX_DECLS - did
+        {
+            transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+                true -> changed,
+                _ -> {
+                    let d: |ptab|::Decl = prog.decls[did];
+                    let is_marked_omega_data: bool = is_omega_pkg_decl(prog, d) && d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0u8
+                        && is_decl_bit_set(ref_data, did);
+                    let added: bool = match is_marked_omega_data {
+                        true -> mark_data_decl_body(prog, ref_data, d),
+                        _ -> false
+                    };
+                    scan_omega_once(prog, ref_data, did + 1u64, changed || added)
+                }
+            }
         }
     }
 
@@ -685,8 +1769,14 @@ public machine canonical_stage03_collect_declarations(
     ) -> bool
         requires did < |arena|::MAX_DECLS
     {
-        let hdr_ok: bool = d.name_len > 0u64 && d.parent_decl == 0u64 && d.alias_type_len == 0u64 && d.const_val == 0u64 && (d.flags & |arena|::FLAG_BOUNDARY_OP) == 0u8;
-        let shape_ok: bool = d.contract_count == 0u64 && d.req_count == 0u64 && d.lifetime_count == 0u64 && d.gparam_count == 0u64 && d.mono_origin_decl == 0u64;
+        let hdr_ok: bool = d.name_len > 0u64 && d.parent_decl == 0u64 && d.alias_type_len == 0u64 && d.const_val == 0u64 && (d.flags & |arena|::FLAG_BOUNDARY_OP) == 0u8
+            && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0u8;
+        let mono_ok: bool = match d.mono_origin_decl == 0u64 {
+            true -> d.gparam_count == 0u64,
+            _ ->
+                d.mono_origin_decl <= prog.decl_count && d.mono_origin_decl < |arena|::MAX_DECLS && d.mono_origin_decl != did && prog.decls[d.mono_origin_decl].kind == |arena|::DECL_DATA
+        };
+        let shape_ok: bool = d.contract_count == 0u64 && d.req_count == 0u64 && d.lifetime_count == 0u64 && mono_ok;
         let aux_ok: bool = prog.some_tbl.some_count[did] == 0u8 && prog.layout_plans.decl_layout_plan[did] == 0u16 && map_data_multiplicity(d.copy_kind) != 0u8;
         hdr_ok && shape_ok && aux_ok
     }
@@ -749,6 +1839,7 @@ public machine canonical_stage03_collect_declarations(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
         ref_svc_mask: u64,
+        ref_data: @[u64; 64],
         did: u64
     ) -> bool
         requires did <= |arena|::MAX_DECLS
@@ -763,6 +1854,7 @@ public machine canonical_stage03_collect_declarations(
                 let skip_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0u8;
                 let omega_svc_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
                 let admit_omega_svc: bool = is_omega && !skip_tpl && d.kind == |arena|::DECL_BOUNDARY && omega_svc_mask != 0u64 && (ref_svc_mask & omega_svc_mask) != 0u64;
+                let admit_omega_data: bool = is_omega && !skip_tpl && d.kind == |arena|::DECL_DATA && is_decl_bit_set(ref_data, did);
                 transition {
                     admit_omega_svc -> {
                         let count: u64 = module.input.service_count;
@@ -771,12 +1863,24 @@ public machine canonical_stage03_collect_declarations(
                                 let assigned: u64 = count + 1u64;
                                 module.input.service_count = assigned;
                                 module.decl_to_service_id[did] = assigned;
-                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
+                                reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
                         }
                     },
-                    is_omega -> reserve_decls(module, prog, ref_svc_mask, did + 1u64),
+                    admit_omega_data -> {
+                        let count: u64 = module.input.structural_type_count;
+                        transition data_decl_supported(prog, did, d) && count < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                            true -> {
+                                let assigned: u64 = count + 1u64;
+                                module.input.structural_type_count = assigned;
+                                module.decl_to_type_id[did] = assigned;
+                                reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
+                            },
+                            _ -> false
+                        }
+                    },
+                    is_omega -> reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64),
                     is_bnd_op -> {
                         let count: u64 = module.input.boundary_machine_count;
                         transition boundary_op_decl_supported(module, prog, did, d) && count < |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
@@ -784,12 +1888,12 @@ public machine canonical_stage03_collect_declarations(
                                 let assigned: u64 = count + 1u64;
                                 module.input.boundary_machine_count = assigned;
                                 module.decl_to_boundary_id[did] = assigned;
-                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
+                                reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
                         }
                     },
-                    skip_tpl -> reserve_decls(module, prog, ref_svc_mask, did + 1u64),
+                    skip_tpl -> reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64),
                     d.kind == |arena|::DECL_DATA -> {
                         let count: u64 = module.input.structural_type_count;
                         transition data_decl_supported(prog, did, d) && count < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
@@ -797,7 +1901,7 @@ public machine canonical_stage03_collect_declarations(
                                 let assigned: u64 = count + 1u64;
                                 module.input.structural_type_count = assigned;
                                 module.decl_to_type_id[did] = assigned;
-                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
+                                reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
                         }
@@ -809,12 +1913,12 @@ public machine canonical_stage03_collect_declarations(
                                 let assigned: u64 = count + 1u64;
                                 module.input.service_count = assigned;
                                 module.decl_to_service_id[did] = assigned;
-                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
+                                reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
                         }
                     },
-                    _ -> reserve_decls(module, prog, ref_svc_mask, did + 1u64)
+                    _ -> reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                 }
             }
         }
@@ -909,7 +2013,11 @@ public machine canonical_stage03_collect_declarations(
         let d: |ptab|::Decl = prog.decls[did];
         let mult: u8 = map_data_multiplicity(d.copy_kind);
         let name_start: u64 = module.input.name_len;
-        let named: bool = append_declaration_path(@mutable module.input, src, prog, did, d.file_id);
+        let base_named: bool = append_declaration_path(@mutable module.input, src, prog, did, d.file_id);
+        let named: bool = match base_named && d.mono_origin_decl != 0u64 {
+            true -> |canon|::push_name_bytes(@mutable module.input, "#mono") < |canon|::CANONICAL_MAX_NAMES && append_u64_decimal(@mutable module.input, did),
+            _ -> base_named
+        };
         let name_end: u64 = module.input.name_len;
         transition !named || name_end <= name_start || mult == 0u8 || type_id == 0u64 || type_id > |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
             true -> false,
@@ -935,8 +2043,9 @@ public machine canonical_stage03_collect_declarations(
     ) -> bool
         requires type_id >= 1u64, type_id <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     {
+        let has_lin: bool = member_slice_has_linear(prog, d.first_member, d.member_count);
         let first_field: u64 = module.input.structural_field_count;
-        let ok: bool = lower_field_slice(module, src, prog, d.first_member, d.member_count);
+        let ok: bool = (mult == 3u8 || !has_lin) && lower_field_slice(module, src, prog, d.first_member, d.member_count);
         let end_field: u64 = module.input.structural_field_count;
         transition ok && end_field >= first_field && end_field - first_field <= |canon|::CANONICAL_MAX_RECORD_FIELDS {
             true -> {
@@ -945,9 +2054,9 @@ public machine canonical_stage03_collect_declarations(
                 spec.name_start = name_start;
                 spec.name_len = name_len;
                 spec.multiplicity = mult;
-                spec.owns_linear_claim = false;
-                spec.no_code_affine_cleanup = false;
-                spec.descriptor_cleanup = false;
+                spec.owns_linear_claim = mult == 3u8 && !has_lin;
+                spec.no_code_affine_cleanup = mult != 3u8;
+                spec.descriptor_cleanup = mult != 3u8;
                 spec.shape_tag = |stype|::TAG_RECORD_PACKED;
                 spec.first_field = first_field;
                 spec.field_count = end_field - first_field;
@@ -970,8 +2079,9 @@ public machine canonical_stage03_collect_declarations(
     ) -> bool
         requires type_id >= 1u64, type_id <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     {
+        let has_lin: bool = variant_slice_has_linear(prog, d.first_member, d.member_count);
         let first_case: u64 = module.input.structural_case_count;
-        let ok: bool = d.member_count > 0u64 && lower_case_slice(module, src, prog, d.first_member, d.member_count);
+        let ok: bool = (mult == 3u8 || !has_lin) && d.member_count > 0u64 && lower_case_slice(module, src, prog, d.first_member, d.member_count);
         let end_case: u64 = module.input.structural_case_count;
         transition ok && end_case > first_case {
             true -> {
@@ -980,9 +2090,9 @@ public machine canonical_stage03_collect_declarations(
                 spec.name_start = name_start;
                 spec.name_len = name_len;
                 spec.multiplicity = mult;
-                spec.owns_linear_claim = false;
-                spec.no_code_affine_cleanup = false;
-                spec.descriptor_cleanup = false;
+                spec.owns_linear_claim = mult == 3u8 && !has_lin;
+                spec.no_code_affine_cleanup = mult != 3u8;
+                spec.descriptor_cleanup = mult != 3u8;
                 spec.shape_tag = |stype|::TAG_SUM;
                 spec.first_case = first_case;
                 spec.case_count = end_case - first_case;
@@ -1040,7 +2150,7 @@ public machine canonical_stage03_collect_declarations(
                     transition erased || m.kind != |arena|::MEMBER_FIELD || fidx >= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
                         true -> false,
                         _ -> {
-                            let ft: LoweredFieldType = lower_field_type(@module.decl_to_type_id, prog, m.type_id);
+                            let ft: LoweredFieldType = lower_field_type(module, prog, m.type_id);
                             let fname_start: u64 = push_source_span(@mutable module.input, src, m.name_start, m.name_len);
                             transition ft.ok && fname_start < |canon|::CANONICAL_MAX_NAMES {
                                 true -> {
@@ -1533,7 +2643,7 @@ public machine canonical_stage03_collect_declarations(
                 let end_po: u64 = module.input.boundary_param_order_count;
                 let end_sc: u64 = module.input.boundary_scalar_param_count;
                 let end_st: u64 = module.input.boundary_struct_param_count;
-                let res: LoweredBoundaryResult = lower_boundary_result(@module.decl_to_type_id, prog, d, did);
+                let res: LoweredBoundaryResult = lower_boundary_result(module, prog, d, did);
                 let reaches_mask: u64 = prog.effects.decl_reaches[did];
                 let derived_r: u64 = prog.effects.derived_reaches[did];
                 let is_bound_u8: u8 = prog.effects.decl_reach_is_bound[did];
@@ -1646,13 +2756,13 @@ public machine canonical_stage03_collect_declarations(
             transition erased || p.pending_element || p.lifetime_id != 0u8 || p.type_id == 0u16 {
                 true -> fail,
                 _ -> {
-                    let sc: LoweredScalar = lower_plain_scalar(prog, p.type_id);
+                    let sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, p.type_id, 8u64);
                     transition sc.ok {
                         true -> {
                             let pidx: u64 = module.input.boundary_param_order_count;
-                            transition pidx < |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER && |canon|::push_boundary_scalar_param(
+                            transition pidx < |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER && |canon|::push_boundary_scalar_spec_param(
                                     @mutable module.input,
-                                    sc.scalar_type
+                                    sc.spec
                                 ) {
                                 true -> {
                                     module.input.boundary_param_order[pidx] = |acall|::PARAMETER_KIND_SCALAR;
@@ -1677,7 +2787,7 @@ public machine canonical_stage03_collect_declarations(
             fail: BoundaryParamStep
         ) -> BoundaryParamStep {
             let pref: BoundaryStructParamRef = classify_boundary_struct_param(prog, p);
-            let st: LoweredBoundaryStructTarget = resolve_boundary_struct_target(@module.decl_to_type_id, prog, pref.pointee_tid);
+            let st: LoweredBoundaryStructTarget = resolve_boundary_struct_target(module, prog, pref.pointee_tid, 8u64);
             let pidx: u64 = module.input.boundary_param_order_count;
             let stidx: u64 = module.input.boundary_struct_param_count;
             transition pref.access != 0u8 && st.ok && struct_idx < |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS && param_offset < |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER {

@@ -384,6 +384,112 @@ public machine push_name_bytes(
     }
 }
 
+public const SCALAR_KIND_NONE: u8 = 0u8;
+public const SCALAR_KIND_BOOL: u8 = 1u8;
+public const SCALAR_KIND_SIGNED: u8 = 2u8;
+public const SCALAR_KIND_UNSIGNED: u8 = 3u8;
+public const SCALAR_KIND_ADDRESS: u8 = 4u8;
+public const SCALAR_KIND_F32: u8 = 5u8;
+public const SCALAR_KIND_F64: u8 = 6u8;
+
+public data PublishedScalarSpec [copy] {
+    kind: u8;
+    width: u16;
+}
+
+machine scalar_spec_to_wire(
+    spec: PublishedScalarSpec
+) -> |places|::ScalarTypeWire {
+    transition {
+        spec.kind == SCALAR_KIND_BOOL -> |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_BOOLEAN,
+                sub_tag: 0u8,
+                width_bits: 0u16,
+                contract_id: 0u64
+            },
+        spec.kind == SCALAR_KIND_SIGNED -> |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: 1u8,
+                width_bits: spec.width,
+                contract_id: 0u64
+            },
+        spec.kind == SCALAR_KIND_UNSIGNED -> |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: 2u8,
+                width_bits: spec.width,
+                contract_id: 0u64
+            },
+        spec.kind == SCALAR_KIND_ADDRESS -> |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: 3u8,
+                width_bits: spec.width,
+                contract_id: 0u64
+            },
+        spec.kind == SCALAR_KIND_F32 ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_IEEE_FLOAT,
+                sub_tag: |places|::FLOAT_BINARY32,
+                width_bits: 0u16,
+                contract_id: 0u64
+            },
+        spec.kind == SCALAR_KIND_F64 ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_IEEE_FLOAT,
+                sub_tag: |places|::FLOAT_BINARY64,
+                width_bits: 0u16,
+                contract_id: 0u64
+            },
+        _ -> |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 }
+    }
+}
+
+public machine field_type_scalar(
+    spec: PublishedScalarSpec
+) -> |sfield|::FieldType {
+    |sfield|::FieldType::Scalar { value: scalar_spec_to_wire(spec) }
+}
+
+public machine make_primitive_scalar_type_spec(
+    id: u64,
+    name_start: u64,
+    name_len: u64,
+    spec: PublishedScalarSpec
+) -> PublishedStructuralTypeSpec {
+    mutable out: PublishedStructuralTypeSpec;
+    out.id = id;
+    out.name_start = name_start;
+    out.name_len = name_len;
+    out.multiplicity = 1u8;
+    out.owns_linear_claim = false;
+    out.no_code_affine_cleanup = true;
+    out.descriptor_cleanup = true;
+    out.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    out.primitive_scalar = scalar_spec_to_wire(spec);
+    out
+}
+
+machine is_valid_scalar_wire(
+    scalar: |places|::ScalarTypeWire
+) -> bool {
+    transition scalar.tag == |places|::SCALAR_CALLABLE {
+        true -> false,
+        _ -> {
+            mutable tmp: [u8; 16];
+            mutable wr: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+            |places|::encode_scalar_type_wire(@mutable wr, @mutable tmp[..], scalar) == |decl_err|::CODEC_OK
+        }
+    }
+}
+
+public machine structural_type_is_primitive_scalar(
+    row: @PublishedStructuralTypeSpec,
+    want: PublishedScalarSpec
+) -> bool {
+    let w: |places|::ScalarTypeWire = scalar_spec_to_wire(want);
+    row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(w) && row.primitive_scalar.tag == w.tag && row.primitive_scalar.sub_tag == w.sub_tag
+        && row.primitive_scalar.width_bits == w.width_bits && row.primitive_scalar.contract_id == w.contract_id
+}
+
 public machine push_boundary_scalar_param(
     input: @mutable CanonicalPublishInput,
     st: |scalar|::ScalarType
@@ -399,12 +505,37 @@ public machine push_boundary_scalar_param(
     }
 }
 
+public machine push_boundary_scalar_spec_param(
+    input: @mutable CanonicalPublishInput,
+    spec: PublishedScalarSpec
+) -> bool {
+    let w: |places|::ScalarTypeWire = scalar_spec_to_wire(spec);
+    let sidx: u64 = input.boundary_scalar_param_count;
+    transition sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && is_valid_scalar_wire(w) {
+        true -> {
+            input.boundary_scalar_params[sidx] = w;
+            input.boundary_scalar_param_count = sidx + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
 public machine boundary_call_result_scalar(
     st: |scalar|::ScalarType
 ) -> |acall|::BoundaryCallResultWire {
     mutable res: |acall|::BoundaryCallResultWire;
     res.tag = |decl_tags|::CALL_RESULT_SCALAR;
     res.scalar_type = |scalar|::scalar_type_to_wire(st);
+    res
+}
+
+public machine boundary_call_result_scalar_spec(
+    spec: PublishedScalarSpec
+) -> |acall|::BoundaryCallResultWire {
+    mutable res: |acall|::BoundaryCallResultWire;
+    res.tag = |decl_tags|::CALL_RESULT_SCALAR;
+    res.scalar_type = scalar_spec_to_wire(spec);
     res
 }
 
@@ -972,6 +1103,7 @@ machine build_identities(
                     false -> false,
                     _ -> {
                         let type_ok: bool = match f.field_type {
+                            |sfield|::FieldType::Scalar { value } -> validate_boundary_scalar_type(value),
                             |sfield|::FieldType::Structural { type_id } -> has_structural_type_id(input, type_id, 0u64),
                             |sfield|::FieldType::Erased { identity as _ } -> false,
                             |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> false,
@@ -1079,7 +1211,7 @@ machine build_identities(
                                     _ -> false
                                 }
                             },
-                            6u8 -> true,
+                            6u8 -> validate_boundary_scalar_type(spec.primitive_scalar),
                             7u8 ->
                                 (has_structural_type_id(input, spec.target_type, 0u64) || has_structural_referent_id(input, spec.target_type, 0u64))
                                     && spec.target_access >= 2u8 && spec.target_access <= 4u8,
@@ -1717,14 +1849,7 @@ machine build_identities(
     machine validate_boundary_scalar_type(
         scalar: |places|::ScalarTypeWire
     ) -> bool {
-        transition scalar.tag == |places|::SCALAR_CALLABLE {
-            true -> false,
-            _ -> {
-                mutable tmp: [u8; 16];
-                mutable wr: |decl_wire|::WireWriter = |decl_wire|::writer_new();
-                |places|::encode_scalar_type_wire(@mutable wr, @mutable tmp[..], scalar) == |decl_err|::CODEC_OK
-            }
-        }
+        is_valid_scalar_wire(scalar)
     }
 
     machine validate_boundary_param_order(
