@@ -671,7 +671,7 @@ mod tests {
         let root = PackageSourceBinding::new(root_id, "root", parent.canonical_live_root().into())
             .with_captured_source(parent.tree().clone())
             .unwrap();
-        let kit = PackageSourceBinding::new(kit_id, "kit", child)
+        let kit = PackageSourceBinding::new(kit_id, "kit", selected.canonical_live_root().into())
             .with_captured_source(selected.tree().clone())
             .unwrap();
         let graph = |kit| {

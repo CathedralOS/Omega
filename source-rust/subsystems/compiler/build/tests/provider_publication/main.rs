@@ -890,7 +890,8 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
         "folded constant normalized plan input differs from its retained commitment"
     );
 
-    let windows = folded_product(&sample.join("main.omg"), TargetProfile::WindowsX64);
+    std::fs::write(&build, &original_build).unwrap();
+    let windows = folded_product(&root, TargetProfile::WindowsX64);
     let observation = terminal_runtime::execute(terminal_runtime::TerminalRuntimeRequest {
         entry: None,
         filesystem: Default::default(),
@@ -2691,7 +2692,20 @@ fn selected_applied_provider_review_preserves_provider_static_arguments() {
     use review_evidence::record::PackagePolicyBaseline;
 
     let source = fixture_repository::root().join("samples/spec/support/reading_provider");
-    let build = source.join("build.omg");
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "reading-provider",
+        false,
+    )
+    .unwrap();
+    std::fs::create_dir_all(temporary.path().join("main")).unwrap();
+    for relative_path in ["build.omg", "main.omg", "main/provider.omg"] {
+        std::fs::copy(
+            source.join(relative_path),
+            temporary.path().join(relative_path),
+        )
+        .unwrap();
+    }
+    let build = temporary.path().join("build.omg");
     for (target, expected_provider, expected_element) in [
         (
             TargetProfile::WindowsX64,

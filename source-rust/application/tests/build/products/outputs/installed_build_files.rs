@@ -20,11 +20,30 @@ fn copy_directory(source: &Path, destination: &Path) {
     }
 }
 
+fn copy_sample_sources(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name == "omega.lock" || name == "build" {
+            continue;
+        }
+        let target = destination.join(name);
+        if entry.file_type().unwrap().is_dir() {
+            copy_sample_sources(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 #[test]
 fn check_prints_each_activations_log_once_in_order() {
-    let sample = support::repository_root().join("samples/spec/build/build_log_observability");
+    let source = support::repository_root().join("samples/spec/build/build_log_observability");
+    let scratch = TemporaryDirectory::create("build-log-observability", false).unwrap();
+    copy_sample_sources(&source, scratch.path());
     let output = project::omega(
-        &sample,
+        scratch.path(),
         &[
             "--check",
             "--build-input",
