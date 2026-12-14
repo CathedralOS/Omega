@@ -156,6 +156,12 @@ public machine test_token_stream_storage_and_equality(
     bufs.stream_b.starts[2] = 7u32;
     require_true(!|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
     bufs.stream_b.starts[2] = 6u32;
+    // Same decoded bytes, different partition between the two literals.
+    bufs.stream_b.decoded_entries[0].byte_end = 0u32;
+    require_true(!|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
+    let leading_empty: |tokens|::LiteralBytesSlice = |tokens|::stream_literal_bytes(@bufs.stream_b, 3u64);
+    require_true(leading_empty.found && leading_empty.byte_start == 0u32 && leading_empty.byte_end == 0u32);
+    bufs.stream_b.decoded_entries[0].byte_end = 2u32;
     bufs.stream_b.decoded_bytes[1] = 128u8;
     require_true(!|ts|::stream_eq(source, @bufs.stream_a, source, @bufs.stream_b));
 

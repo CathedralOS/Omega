@@ -7,7 +7,7 @@ use punctuation.omg;
 
 public const COMPACT_MAX_TOKENS: u64 = 128u64;
 public const COMPACT_MAX_STARTS: u64 = 129u64;
-public const COMPACT_MAX_LITERALS: u64 = 16u64;
+public const COMPACT_MAX_LITERALS: u64 = 24u64;
 public const COMPACT_MAX_LITERAL_BYTES: u64 = 256u64;
 
 public const KIND_IDENTIFIER: u8 = 0u8;
@@ -129,9 +129,10 @@ public machine contains_spelling(
     }
 }
 
+// Decoded bytes are contiguous. The previous end (zero for the first
+// entry) is the start, so an empty literal simply repeats the end.
 public data DecodedLiteralEntry [copy] {
     token_index: u32;
-    byte_start: u32;
     byte_end: u32;
 }
 
@@ -148,7 +149,7 @@ public data CompactTokenStream {
     kinds: [u8; 128];
     starts: [u32; 129];
     decoded_len: u64;
-    decoded_entries: [DecodedLiteralEntry; 16];
+    decoded_entries: [DecodedLiteralEntry; 24];
     decoded_byte_len: u64;
     decoded_bytes: [u8; 256];
 }
@@ -430,7 +431,6 @@ public machine stream_finish_string_literal(
         _ -> {
             stream.decoded_entries[decoded_count] = DecodedLiteralEntry {
                 token_index: token_count as u32,
-                byte_start: decoded_byte_count as u32,
                 byte_end: (decoded_byte_count + byte_length) as u32
             };
             stream.decoded_len = decoded_count + 1u64;
@@ -474,63 +474,43 @@ public machine stream_literal_bytes(
     stream: @CompactTokenStream,
     token_index: u64
 ) -> LiteralBytesSlice {
-    let token_count: u64 = match stream.token_len <= COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> COMPACT_MAX_TOKENS
-    };
-    let decoded_count: u64 = match stream.decoded_len <= COMPACT_MAX_LITERALS {
-        true -> stream.decoded_len,
-        _ -> COMPACT_MAX_LITERALS
-    };
-    transition token_index < token_count && decoded_count > 0u64 {
-        false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
-        _ -> {
-            transition stream.kinds[token_index] == KIND_STRING_LITERAL {
-                false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
-                _ -> search_decoded_entries(stream, 0u64, decoded_count, token_index as u32)
-            }
-        }
+    transition {
+        stream.token_len > COMPACT_MAX_TOKENS || token_index >= stream.token_len -> missing(),
+        stream.decoded_len > COMPACT_MAX_LITERALS || stream.decoded_byte_len > COMPACT_MAX_LITERAL_BYTES -> missing(),
+        stream.kinds[token_index] != KIND_STRING_LITERAL -> missing(),
+        _ -> search(stream, token_index as u32, 0u64, stream.decoded_len)
     }
 
-    machine search_decoded_entries(
+    machine missing(
+    ) -> LiteralBytesSlice {
+        LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 }
+    }
+
+    machine search(
         stream: @CompactTokenStream,
-        low_index: u64,
-        remaining_span: u64,
-        target_token_index: u32
+        target: u32,
+        low: u64,
+        count: u64
     ) -> LiteralBytesSlice
-        requires low_index <= COMPACT_MAX_LITERALS && remaining_span <= COMPACT_MAX_LITERALS - low_index
-        terminates by remaining_span
+        requires low <= COMPACT_MAX_LITERALS && count <= COMPACT_MAX_LITERALS - low
+        terminates by count
     {
-        transition remaining_span == 0u64 {
-            true -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
-            false -> {
-                let remaining_after_mid: u64 = remaining_span - 1u64;
-                let half_span: u64 = remaining_span / 2u64;
-                transition half_span <= remaining_after_mid && half_span <= COMPACT_MAX_LITERALS - low_index {
-                    false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
-                    true -> {
-                        let middle_index: u64 = low_index + half_span;
-                        transition middle_index >= COMPACT_MAX_LITERALS {
-                            true -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
-                            false -> {
-                                let entry_token_index: u32 = stream.decoded_entries[middle_index].token_index;
-                                transition entry_token_index == target_token_index {
-                                    true ->
-                                        LiteralBytesSlice {
-                                            found: true,
-                                            byte_start: stream.decoded_entries[middle_index].byte_start,
-                                            byte_end: stream.decoded_entries[middle_index].byte_end
-                                        },
-                                    _ -> {
-                                        transition entry_token_index < target_token_index {
-                                            true -> search_decoded_entries(stream, middle_index + 1u64, remaining_after_mid - half_span, target_token_index),
-                                            _ -> search_decoded_entries(stream, low_index, half_span, target_token_index)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        let half: u64 = count / 2u64;
+        let middle: u64 = low + half;
+        transition {
+            count == 0u64 || middle >= COMPACT_MAX_LITERALS -> missing(),
+            half > count - 1u64 -> missing(),
+            stream.decoded_entries[middle].token_index < target -> search(stream, target, middle + 1u64, count - 1u64 - half),
+            stream.decoded_entries[middle].token_index > target -> search(stream, target, low, half),
+            _ -> {
+                let start: u32 = match middle == 0u64 {
+                    true -> 0u32,
+                    false -> stream.decoded_entries[middle - 1u64].byte_end
+                };
+                let end: u32 = stream.decoded_entries[middle].byte_end;
+                match start <= end && (end as u64) <= stream.decoded_byte_len {
+                    true -> LiteralBytesSlice { found: true, byte_start: start, byte_end: end },
+                    false -> missing()
                 }
             }
         }

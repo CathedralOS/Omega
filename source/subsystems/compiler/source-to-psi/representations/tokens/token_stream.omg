@@ -28,12 +28,15 @@ public machine stream_eq(
 ) -> bool {
     let count: u64 = left.token_len;
     let literals: u64 = left.decoded_len;
+    let bytes: u64 = left.decoded_byte_len;
     transition {
         !left.finished || !right.finished || count != right.token_len || count > |compact|::COMPACT_MAX_TOKENS -> false,
         left_source.length != (left.source_len as u64) || right_source.length != (right.source_len as u64) -> false,
         literals != right.decoded_len || literals > |compact|::COMPACT_MAX_LITERALS -> false,
+        bytes != right.decoded_byte_len || bytes > |compact|::COMPACT_MAX_LITERAL_BYTES -> false,
         !|keywords|::lexeme_equals(left_source, right_source) -> false,
-        _ -> same_tokens(left, right, count) && same_literals(left, right, literals)
+        !same_tokens(left, right, count) || !same_literals(left, right, 0u64, 0u64) -> false,
+        _ -> |keywords|::lexeme_equals(@left.decoded_bytes[0u64..bytes], @right.decoded_bytes[0u64..bytes])
     }
 
     machine same_tokens(
@@ -55,26 +58,21 @@ public machine stream_eq(
     machine same_literals(
         left: @|compact|::CompactTokenStream,
         right: @|compact|::CompactTokenStream,
-        count: u64
+        index: u64,
+        start: u64
     ) -> bool
-        requires count <= |compact|::COMPACT_MAX_LITERALS
-        terminates by count
+        requires index <= left.decoded_len && left.decoded_len <= |compact|::COMPACT_MAX_LITERALS
+        terminates by left.decoded_len - index
     {
-        transition count == 0u64 {
-            true -> true,
-            false -> {
-                let first: |compact|::DecodedLiteralEntry = left.decoded_entries[count - 1u64];
-                let second: |compact|::DecodedLiteralEntry = right.decoded_entries[count - 1u64];
-                let left_start: u64 = first.byte_start as u64;
-                let left_end: u64 = first.byte_end as u64;
-                let right_start: u64 = second.byte_start as u64;
-                let right_end: u64 = second.byte_end as u64;
+        transition {
+            index == left.decoded_len -> start == left.decoded_byte_len,
+            _ -> {
+                let first: |compact|::DecodedLiteralEntry = left.decoded_entries[index];
+                let second: |compact|::DecodedLiteralEntry = right.decoded_entries[index];
                 transition {
-                    first.token_index != second.token_index -> false,
-                    left_start > left_end || left_end > left.decoded_byte_len || left_end > |compact|::COMPACT_MAX_LITERAL_BYTES -> false,
-                    right_start > right_end || right_end > right.decoded_byte_len || right_end > |compact|::COMPACT_MAX_LITERAL_BYTES -> false,
-                    !|keywords|::lexeme_equals(@left.decoded_bytes[left_start..left_end], @right.decoded_bytes[right_start..right_end]) -> false,
-                    _ -> same_literals(left, right, count - 1u64)
+                    first.token_index != second.token_index || first.byte_end != second.byte_end -> false,
+                    (first.byte_end as u64) < start -> false,
+                    _ -> same_literals(left, right, index + 1u64, first.byte_end as u64)
                 }
             }
         }
