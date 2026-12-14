@@ -20,61 +20,6 @@ machine assert_true(
     };
 }
 
-public machine test_starts_positional_arm_disambiguation()
-    satisfies Stage01PatternRowsTests::run
-    crashes? Trap
-{
-    // `(a, b) ->` -> positional arm
-    let pair_arm: [u8; 6] = [
-        |pr|::TOK_LPAREN,
-        |pr|::TOK_OTHER,
-        |pr|::TOK_COMMA,
-        |pr|::TOK_OTHER,
-        |pr|::TOK_RPAREN,
-        |pr|::TOK_ARROW
-    ];
-    assert_true(|pr|::starts_positional_arm(@pair_arm[..], 0u64));
-
-    // `(..)` at end of arm -> positional arm
-    let rest_only: [u8; 3] = [|pr|::TOK_LPAREN, |pr|::TOK_DOT_DOT, |pr|::TOK_RPAREN];
-    assert_true(|pr|::starts_positional_arm(@rest_only[..], 0u64));
-
-    // `() if` -> empty positional arm followed by guard
-    let empty_with_guard: [u8; 3] = [|pr|::TOK_LPAREN, |pr|::TOK_RPAREN, |pr|::TOK_IF];
-    assert_true(|pr|::starts_positional_arm(@empty_with_guard[..], 0u64));
-
-    // `(value) ->` -> parenthesized expression, NOT positional arm
-    let grouped_value: [u8; 4] = [
-        |pr|::TOK_LPAREN,
-        |pr|::TOK_OTHER,
-        |pr|::TOK_RPAREN,
-        |pr|::TOK_ARROW
-    ];
-    assert_true(!|pr|::starts_positional_arm(@grouped_value[..], 0u64));
-
-    // `(low..high) ->` -> parenthesized range, NOT positional arm
-    let grouped_range: [u8; 6] = [
-        |pr|::TOK_LPAREN,
-        |pr|::TOK_OTHER,
-        |pr|::TOK_DOT_DOT,
-        |pr|::TOK_OTHER,
-        |pr|::TOK_RPAREN,
-        |pr|::TOK_ARROW
-    ];
-    assert_true(!|pr|::starts_positional_arm(@grouped_range[..], 0u64));
-
-    // `(a, b) + c` -> followed by non-arm token, NOT positional arm
-    let followed_by_other: [u8; 6] = [
-        |pr|::TOK_LPAREN,
-        |pr|::TOK_OTHER,
-        |pr|::TOK_COMMA,
-        |pr|::TOK_OTHER,
-        |pr|::TOK_RPAREN,
-        |pr|::TOK_OTHER
-    ];
-    assert_true(!|pr|::starts_positional_arm(@followed_by_other[..], 0u64));
-}
-
 public machine test_dispatch_row_routing_and_binding_subject_collisions()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap

@@ -10,10 +10,13 @@
 //! components."
 
 use crate::token_input::cursor::{Input, ParseResult};
+use crate::token_input::delimiters::{
+    LEFT_BRACE, LEFT_BRACKET, LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN,
+};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{MatchFieldAction, TableMatchField};
 use syntax_trees::identifier::Identifier;
-use tokens::PunctuationKind;
+use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 
 pub(crate) struct PositionalPattern {
     /// The components in written order, then the `..` row when there is one.
@@ -27,47 +30,48 @@ pub(crate) struct PositionalPattern {
 /// comma between components, a lone `..` or an empty group makes the
 /// parentheses a pattern.
 pub(crate) fn starts_positional_arm(input: Input<'_, '_>) -> bool {
-    if !input.at_punctuation(PunctuationKind::LeftParen) {
+    const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
+    const REST: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::DotDot);
+    const ARROW: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Arrow);
+    const IF: u8 = CompactTokenKind::encode_keyword(KeywordKind::If);
+
+    let [LEFT_PAREN, body @ ..] = input.compact_kinds() else {
         return false;
+    };
+    enum GroupContents {
+        Empty,
+        OnlyRest,
+        Grouped,
+        Separated,
     }
+
+    let mut contents = GroupContents::Empty;
     let mut depth = 0usize;
-    let mut separated = false;
-    let mut rest_markers = 0usize;
-    let mut semantic = 0usize;
-    let mut remaining = input.iter_tokens().filter(|token| !token.is_trivia());
-    for token in remaining.by_ref() {
-        match token.punctuation() {
-            Some(
-                PunctuationKind::LeftParen
-                | PunctuationKind::LeftBracket
-                | PunctuationKind::LeftBrace,
-            ) => depth += 1,
-            Some(
-                PunctuationKind::RightParen
-                | PunctuationKind::RightBracket
-                | PunctuationKind::RightBrace,
-            ) => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    break;
+    let mut remaining = body
+        .iter()
+        .copied()
+        .filter(|&code| !CompactTokenKind(code).is_trivia());
+    for code in remaining.by_ref() {
+        match code {
+            RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE if depth == 0 => break,
+            COMMA if depth == 0 => contents = GroupContents::Separated,
+            REST if matches!(contents, GroupContents::Empty) => contents = GroupContents::OnlyRest,
+            _ => {
+                if !matches!(contents, GroupContents::Separated) {
+                    contents = GroupContents::Grouped;
+                }
+                match code {
+                    LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE => depth += 1,
+                    RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE => depth -= 1,
+                    _ => {}
                 }
             }
-            Some(PunctuationKind::Comma) if depth == 1 => separated = true,
-            Some(PunctuationKind::DotDot) if depth == 1 => rest_markers += 1,
-            _ => {}
         }
-        semantic += 1;
     }
-    // `semantic` counts the opening parenthesis and what it encloses.
-    let empty = semantic == 1;
-    let only_rest = semantic == 2 && rest_markers == 1;
-    (separated || empty || only_rest)
-        && remaining.next().is_none_or(|token| {
-            matches!(
-                token.punctuation(),
-                Some(PunctuationKind::Arrow | PunctuationKind::Comma | PunctuationKind::RightParen)
-            ) || token.keyword() == Some(tokens::KeywordKind::If)
-        })
+    !matches!(contents, GroupContents::Grouped)
+        && remaining
+            .next()
+            .is_none_or(|code| matches!(code, ARROW | COMMA | RIGHT_PAREN | IF))
 }
 
 /// The components between `(` and `)`. Each is a binding name or `_`, and a
@@ -175,4 +179,45 @@ fn component<'tokens, 'source>(
         )));
     }
     Ok((MatchFieldAction::Bind(binding), rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend_fixture::Lexer;
+    use source_text::SourceId;
+
+    #[test]
+    fn positional_lookahead_respects_outer_separators_and_arm_boundaries() {
+        for (source, expected) in [
+            ("(a, b) ->", true),
+            ("(..)", true),
+            (" /* lead */ () /* guard */ if", true),
+            ("(value) ->", false),
+            ("(low..high) ->", false),
+            ("(a, b) + c", false),
+            ("([a, b]) ->", false),
+            ("(a, [b, c]),", true),
+            ("( /* gap */ .. ) )", true),
+            ("(.. ..)", false),
+            ("(a,", true),
+            ("(a", false),
+        ] {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            let source_id = SourceId(7);
+            let mut syntax = SyntaxTrees::new(source_id);
+            let input = Input::new(source_id, &tokens, &mut syntax);
+            assert_eq!(starts_positional_arm(input), expected, "{source}");
+        }
+
+        let tokens = Lexer::new("(a,b)+c").tokenize().unwrap();
+        let source_id = SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        assert!(!starts_positional_arm(input));
+        assert!(starts_positional_arm(
+            input.slice_before(input.restarted_from(5))
+        ));
+        assert!(!starts_positional_arm(input.slice_before(input)));
+    }
 }
