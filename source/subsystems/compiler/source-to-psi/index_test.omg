@@ -1969,6 +1969,20 @@ machine index_selection_owners(
     crashes? Trap
     terminates?
 {
+    let named: @[u8] = "machine Backend::write() {} trait Host { machine write(); } Worker satisfies Host { Host::write = Backend::write; }";
+    require_true(|index|::scan_file(named, ts, prog) && prog.sat_row_count == 1 && prog.sat_rows[1].impl_decl == 1);
+    let qualified: @[u8] = "Worker satisfies |p|::Host { |p|::Host::write = |ops|::Backend::write; }";
+    require_true(|index|::parse_file(qualified, ts, prog) && prog.sat_row_count == 1);
+    let row: |tables|::SatisfiesRow = prog.sat_rows[1];
+    require_true(row.owner_start == 29 && row.owner_len == 9 && row.op_name_start == 40 && row.op_name_len == 5 && row.sel_name_start == 48 && row.sel_name_len == 21);
+    require_true(|index|::parse_file("Worker satisfies Host { Host::read = write; Host::write = |io|::write; }", ts, prog));
+    require_true(!|index|::parse_file("Worker satisfies Host { write = emit; }", ts, prog));
+    require_true(!|index|::parse_file("Worker satisfies Host { run = emit; }", ts, prog));
+    require_true(!|index|::parse_file("Worker satisfies Host { Host::self = emit; }", ts, prog));
+    require_true(!|index|::parse_file("Worker satisfies Host { Host::run = |self|::emit; }", ts, prog));
+    require_true(!|index|::parse_file("Worker satisfies Host { Host::run = Backend::; }", ts, prog));
+    require_true(!|index|::parse_file("Worker satisfies Host { Host::run = Backend::|io|::emit; }", ts, prog));
+
     let right: @[u8] = "trait Step { machine run(); } trait Other { machine run(); } machine work() {} Worker satisfies Step { Step::run = work; }";
     let wrong: @[u8] = "trait Step { machine run(); } trait Other { machine run(); } machine work() {} Worker satisfies Step { Other::run = work; }";
     require_true(|index|::scan_file(right, ts, prog));

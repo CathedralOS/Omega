@@ -3217,7 +3217,7 @@ machine test_check_m3_track_b_and_hooks(
     // 4. Ranked field write positive & negative twin, plus array field + `222 == b.arr[1]`.
     let rank_pos: @[u8] = "data Progress [copy] { inner: u64; } machine countdown(p: Progress) -> u64 terminates by p.inner { transition p.inner == 0 { true -> 0, _ -> { mutable np: Progress = Progress { inner: p.inner }; np.inner = p.inner - 1; countdown(np) } } }";
     let rank_neg: @[u8] = "data Progress [copy] { inner: u64; } machine countdown(p: Progress) -> u64 terminates by p.inner { transition p.inner == 0 { true -> 0, _ -> { mutable np: Progress = Progress { inner: p.inner }; np.inner = 200; countdown(np) } } }";
-    let box_cmp: [u8; 179] = "data Box<T> { pad: u64; arr: [u64; 3]; } machine f(xs: [u64; 3]) -> bool { mutable b: Box<u64> = Box<u64> { pad: 1, arr: [1, 2, 3] }; b.arr[1] = 222; b.arr = xs; 222 == b.arr[1] }";
+    let box_cmp: [u8; 181] = "data Box<T> { pad: u64; arr: [u64; 3]; } machine f(xs: [u64; 3]) -> bool { mutable b: Box<u64> = Box::<u64> { pad: 1, arr: [1, 2, 3] }; b.arr[1] = 222; b.arr = xs; 222 == b.arr[1] }";
     let ok_rank: bool = |index|::scan_file(rank_pos, ts, prog) && lower_plain(rank_pos, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
         && cs.ok && |index|::scan_file(rank_neg, ts, prog) && lower_plain(rank_neg, prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE && |index|::scan_file(@box_cmp[..], ts, prog) && lower_plain(@box_cmp[..], prog, mono, 2, ts, ir)
@@ -3225,7 +3225,7 @@ machine test_check_m3_track_b_and_hooks(
 
     // 5. `const F: Ops::op` resolution (`FastOps::op`, `SAT_ROW_SELECT`, wrong trait `BadOps::op`, unbound machine).
     let cf_sat_pos: @[u8] = "trait Ops { machine op(x: u64) -> u64; } FastOps satisfies Ops { machine op(x: u64) -> u64 { x } } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<FastOps::op>(42) }";
-    let cf_sel_pos: @[u8] = "trait Ops { machine op(x: u64) -> u64; } machine my_op(x: u64) -> u64 { x } FastOps satisfies Ops { op = my_op; } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<FastOps::op>(42) }";
+    let cf_sel_pos: @[u8] = "trait Ops { machine op(x: u64) -> u64; } machine my_op(x: u64) -> u64 { x } FastOps satisfies Ops { Ops::op = my_op; } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<FastOps::op>(42) }";
     let cf_bad_neg: @[u8] = "trait Ops { machine op(x: u64) -> u64; } trait Other { machine op(x: u64) -> u64; } BadOps satisfies Other { machine op(x: u64) -> u64 { x } } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<BadOps::op>(42) }";
     let cf_unb_neg: @[u8] = "trait Ops { machine op(x: u64) -> u64; } machine bare_op(x: u64) -> u64 { x } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<bare_op>(42) }";
     let ok_cf_sat: bool = compile_and_check_mono(cf_sat_pos, ts, prog, mono, ir, cs) && cs.ok && compile_and_check_mono(cf_sel_pos, ts, prog, mono, ir, cs)
