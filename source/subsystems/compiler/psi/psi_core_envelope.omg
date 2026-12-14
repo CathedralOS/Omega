@@ -1,0 +1,370 @@
+use {psi_semantics}/default_integer_layouts.omg as pc_90;
+use {psi_access_capabilities}/capabilities.omg as pc_00;
+use {psi_access_extents}/extents.omg as pc_01;
+use {psi_access_policies}/fields.omg as pc_02;
+use {psi_validated_placements}/access_fields.omg as pc_03;
+use {psi_artifact_authorization}/selection_questions.omg as pc_04;
+use {psi_callable_encoding_catalogs}/catalogs.omg as pc_05;
+use {psi_callable_encoding_evidence_signatures}/evidence.omg as pc_06;
+use {psi_callable_encoding_reach_and_proof_declarations}/proof_decl_and_formals_codec.omg as pc_07;
+use {psi_declaration_encoding_order_and_domains}/domain_and_quotient_wire.omg as pc_08;
+use {psi_declaration_encoding_term_tables_and_access}/access_views_and_structural_paths.omg as pc_09;
+use {psi_wire_assembly_exit}/assembly_exit.omg as pc_10;
+use {psi_wire_atomic_operations}/atomic_operations.omg as pc_11;
+use {psi_wire_block_wire}/block_wire.omg as pc_12;
+use {psi_wire_boundary_application_wire}/boundary_application_wire.omg as pc_13;
+use {psi_wire_byte_sequences}/byte_sequences.omg as pc_14;
+use {psi_wire_call_foundations}/call_foundations.omg as pc_15;
+use {psi_wire_call_operations}/call_operations.omg as pc_16;
+use {psi_wire_callable_contracts}/callable_contracts.omg as pc_17;
+use {psi_wire_calling_signatures}/calling_signatures.omg as pc_18;
+use {psi_wire_canonical_order}/canonical_order.omg as pc_19;
+use {psi_wire_case_path_foundations}/case_path_foundations.omg as pc_20;
+use {psi_wire_contract_forms}/contract_forms.omg as pc_21;
+use {psi_wire_element_views}/element_views.omg as pc_22;
+use {psi_wire_external_provider_wire}/external_provider_wire.omg as pc_23;
+use {psi_wire_identity_formations}/identity_formations.omg as pc_24;
+use {psi_wire_machine_foundations}/machine_foundations.omg as pc_25;
+use {psi_wire_machine_wire}/machine_wire.omg as pc_26;
+use {psi_wire_module_wire}/module_wire.omg as pc_27;
+use {psi_wire_native_layouts}/native_layouts.omg as pc_28;
+use {psi_wire_obligation_evidence}/obligation_evidence.omg as pc_29;
+use {psi_wire_opaque_representations}/opaque_representations.omg as pc_30;
+use {psi_wire_operation_validation}/operation_validation.omg as pc_31;
+use {psi_wire_proof_params_and_borrows}/proof_params_and_borrows.omg as pc_32;
+use {psi_wire_proof_scope_wire}/proof_scope_wire.omg as pc_33;
+use {psi_wire_provider_candidate_wire}/provider_candidate_wire.omg as pc_34;
+use {psi_wire_scalar_applications}/scalar_applications.omg as pc_35;
+use {psi_wire_scalar_boundary_contracts}/scalar_boundary_contracts.omg as pc_36;
+use {psi_wire_scalar_condition_wire}/scalar_condition_wire.omg as pc_37;
+use {psi_wire_scalar_fields}/scalar_fields.omg as pc_38;
+use {psi_wire_scalar_observations}/scalar_observations.omg as pc_39;
+use {psi_wire_scalar_predicate_wire}/scalar_predicate_wire.omg as pc_40;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as pc_41;
+use {psi_wire_storage_foundations}/storage_foundations.omg as pc_42;
+use {psi_wire_storage_operations}/storage_operations.omg as pc_43;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as pc_44;
+use {psi_wire_structural_fields}/structural_fields.omg as pc_45;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as pc_46;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as pc_47;
+use {psi_wire_structural_signature_wire}/structural_signature_wire.omg as pc_48;
+use {psi_wire_structural_transfers}/structural_transfers.omg as pc_49;
+use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as pc_50;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as pc_51;
+use {psi_wire_suspension_wire}/suspension_wire.omg as pc_52;
+use {psi_wire_terminator_wire}/terminator_wire.omg as pc_53;
+use {psi_wire_theorem_citations}/theorem_citations.omg as pc_54;
+use {psi_wire_unoptimized_behavior}/unoptimized_behavior.omg as pc_55;
+use {psi_wire_value_foundations}/value_foundations.omg as pc_56;
+use {psi_entry_memory}/entry_memory.omg as pc_57;
+use {psi_provider_selections}/logical_reach.omg as pc_58;
+use {psi_scalar_applications}/conditions.omg as pc_59;
+use {psi_execution}/callable_reach.omg as pc_60;
+use {psi_application_identity_const_and_framing}/const_value_framing.omg as pc_61;
+use {psi_application_identity_display_and_package_apps}/callable_display_parser.omg as pc_62;
+use {psi_application_identity_type_identity_grammar}/type_identity_grammar.omg as pc_63;
+use {psi_application_identity_type_identity_index}/type_identity_index.omg as pc_64;
+use {psi_identities_table}/table.omg as pc_65;
+use {psi_interfaces_boundary_machines}/boundary_machines.omg as pc_66;
+use {psi_interfaces_callbacks}/callback_declarations.omg as pc_67;
+use {psi_interfaces_provider_contracts}/providers.omg as pc_68;
+use {psi_interfaces_service_contracts}/non_observation.omg as pc_69;
+use {psi_service_surface}/identities.omg as pc_70;
+use {psi_layouts_native_layouts}/native_layouts.omg as pc_71;
+use {psi_layouts_overlays}/overlay.omg as pc_72;
+use {psi_machine_calls}/call_contexts.omg as pc_73;
+use {psi_machines_core}/machine.omg as pc_74;
+use {psi_machine_operations}/operands.omg as pc_75;
+use {psi_machine_primitives}/atomic.omg as pc_76;
+use {psi_proof_applications}/proof_applications.omg as pc_77;
+use {psi_proofs_evidence}/declarations.omg as pc_78;
+use {psi_proof_evidence}/proof_evidence.omg as pc_79;
+use {psi_proofs_theorems}/proof_application_scope.omg as pc_80;
+use {psi_scalars}/scalar_applications.omg as pc_81;
+use {psi_descriptor_locations}/descriptor_locations.omg as pc_82;
+use {psi_types_portable_propositions}/portable_propositions.omg as pc_83;
+use {psi_types_qualifications}/qualifications.omg as pc_84;
+use {psi_schema_reflection}/nodes.omg as pc_85;
+use {psi_representation_views}/scalars.omg as pc_86;
+use {psi_home_layout}/home_layout.omg as pc_87;
+use {psi_types_structural_queries}/fields.omg as pc_88;
+use {psi_types_values}/places.omg as pc_89;
+use {psi_declaration_encoding}/wire.omg as pc_46_u_wire;
+
+public const PSI_CORE_OK: u64 = 0u64;
+public const PSI_CORE_ERR_ALIGN: u64 = 1u64;
+
+public data PsiCoreEnvelopeResult [copy] {
+    status: u64;
+    alignment_valid: bool;
+    checked_subpackages: u64;
+}
+
+machine touch_psi_sem_u16(
+    value: u16
+) -> u16 {
+    value
+}
+
+public machine validate_psi_core_envelope(
+    alignment: u64
+) -> PsiCoreEnvelopeResult {
+    let align_ok: bool = |pc_03|::is_power_of_two_u64(alignment);
+    transition !align_ok {
+        true -> {
+            PsiCoreEnvelopeResult {
+                status: PSI_CORE_ERR_ALIGN,
+                alignment_valid: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |pc_00|::access_tag_admits(0u8, 0u8);
+            _ = |pc_01|::extent_identity_tag_valid(0u8);
+            _ = |pc_02|::atomic_perms_empty();
+            _ = |pc_04|::text_span_empty();
+            _ = |pc_05|::empty_invocation();
+            _ = |pc_06|::empty_owner();
+            _ = |pc_07|::validate_scalar_predicate_telescope(false, 0u64, false);
+            _ = |pc_08|::decode_optional_byte_predicate(0u8);
+            _ = |pc_09|::decode_accessor_kind(0u8);
+            _ = |pc_10|::validate_exit_wire_tag(0u8);
+            _ = |pc_11|::is_valid_memory_ordering(0u8);
+            _ = |pc_12|::is_assigned_operation_tag(0u8);
+            _ = |pc_13|::validate_candidate_selection(0u32, false, 0u32);
+            _ = |pc_14|::validate_byte_descriptor_source(0u32, false, 0u64, 0u64, 0u32, false);
+            _ = |pc_15|::validate_call_unit(0u8, false, 0u8, 0u64, 0u64);
+            _ = |pc_16|::empty_row();
+            _ = |pc_17|::validate_effect_ceilings_and_decl_contract(
+                |pc_17|::EffectCeilingSpec {
+                    has_declared_reach: false,
+                    declared_reach_hash: 0u64,
+                    published_reach_hash: 0u64,
+                    has_declared_sync: false,
+                    declared_sync_hash: 0u64,
+                    published_sync_hash: 0u64,
+                    crash_routes_match: false,
+                    has_fixed_suspend: false,
+                    fixed_suspend: false,
+                    published_may_suspend: false,
+                    has_fixed_block: false,
+                    fixed_block: false,
+                    published_may_block: false
+                },
+                |pc_17|::DeclContractSpec {
+                    id: 0u64,
+                    has_declaration: false,
+                    commitment_nonzero: false,
+                    decl_may_suspend: false,
+                    decl_may_block: false,
+                    contract_may_suspend: false,
+                    contract_may_block: false,
+                    decl_param_type_count: 0u64,
+                    parameter_order_len: 0u64,
+                    erased_scalar_len: 0u64,
+                    erased_value_proof_len: 0u64
+                }
+            );
+            _ = |pc_18|::validate_calling_policy_instance(|pc_18|::PolicyInstanceSpec {
+                has_policy_decl: false,
+                policy_decl_known: false,
+                policy_decl_id: 0u64,
+                policy_decl_refusal_nonempty: false,
+                has_policy_callable: false,
+                policy_callable_known: false,
+                policy_callable_decl_id: 0u64,
+                policy_callable_refusal_nonempty: false,
+                has_declaring_application: false,
+                signatures_ok: false
+            });
+            let e_19_0: [u64; 0] = [];
+            _ = |pc_19|::strictly_increasing_u64(@e_19_0[..]);
+            _ = |pc_20|::outcome_ok(false);
+            _ = |pc_21|::formal_same_location_view(0u32, 0u64);
+            _ = |pc_22|::validate_element_view_length(0u32, false, 0u32, false);
+            mutable m_23_0: [u8; 0] = [];
+            _ = |pc_23|::write_u8(@mutable m_23_0[..], 0u64, 0u8);
+            let id_ok: u64 = |pc_24|::ID_OK;
+            let e_25_3: [bool; 0] = [];
+            _ = |pc_25|::validate_privilege_exit(false, false, 0u64, @e_25_3[..], false, false, 0u32);
+            mutable m_26_0: [u8; 0] = [];
+            _ = |pc_26|::write_u8(@mutable m_26_0[..], 0u64, 0u8);
+            _ = |pc_27|::validate_mathematical_carrier(0u32, 0u32, 0u32, false);
+            let e_28_0: [u64; 0] = [];
+            let e_28_1: [u64; 0] = [];
+            _ = |pc_28|::validate_ordered_record_inventory(@e_28_0[..], @e_28_1[..]);
+            _ = |pc_29|::site_eq(|pc_29|::ExecutionSite { kind: 0u8, id: 0u64 }, |pc_29|::ExecutionSite { kind: 0u8, id: 0u64 });
+            let e_30_0: [|pc_30|::OpaqueRelationSpec; 0] = [];
+            _ = |pc_30|::validate_opaque_relations(@e_30_0[..]);
+            _ = |pc_31|::validate_activation_op(0u8, 0u8, 0u8, 0u8, false, false);
+            _ = |pc_32|::is_valid_cc_param_kind(0u8);
+            _ = |pc_33|::validate_declaration_tag(0u8);
+            _ = |pc_34|::empty_required_instance();
+            let e_35_0: [|pc_35|::ScalarAppSpec; 0] = [];
+            _ = |pc_35|::validate_scalar_application_catalog(@e_35_0[..]);
+            let e_36_0: [|pc_36|::BoundaryScalarSpec; 0] = [];
+            let e_36_1: [u64; 0] = [];
+            let e_36_2: [|pc_36|::ScalarReqRow; 0] = [];
+            let e_36_3: [|pc_36|::ScalarDomainRow; 0] = [];
+            let e_36_4: [|pc_36|::QualSetRow; 0] = [];
+            let e_36_5: [u64; 0] = [];
+            _ = |pc_36|::validate_declarations(@e_36_0[..], @e_36_1[..], @e_36_2[..], @e_36_3[..], @e_36_4[..], @e_36_5[..]);
+            _ = |pc_37|::validate_role_tag(0u8);
+            let e_38_0: [|pc_38|::FieldQualRow; 0] = [];
+            _ = |pc_38|::find_field_qual_row(@e_38_0[..], 0u64);
+            let e_39_4: [|pc_39|::PathSegSpec; 0] = [];
+            let e_39_8: [|pc_39|::ScalarParamSpec; 0] = [];
+            let e_39_9: [|pc_39|::StructuralParamSpec; 0] = [];
+            let e_39_11: [|pc_39|::PublishedWriteSpec; 0] = [];
+            let e_39_12: [u64; 0] = [];
+            _ = |pc_39|::match_returned_stored_scalar(
+                false,
+                0u32,
+                0u64,
+                0u32,
+                @e_39_4[..],
+                0u32,
+                0u64,
+                0u32,
+                @e_39_8[..],
+                @e_39_9[..],
+                false,
+                @e_39_11[..],
+                @e_39_12[..]
+            );
+            _ = |pc_40|::validate_operator_tag(0u8);
+            _ = |pc_41|::strict_carry_policy();
+            _ = |pc_42|::validate_unsigned_result(false, false, 0u16, 0u16);
+            _ = |pc_43|::select_optional_step_opcode(0u8, 0u8, 0u32);
+            _ = |pc_44|::is_valid_field_type_tag(0u8);
+            _ = |pc_45|::validate_structural_case_membership(false, false, false);
+            mutable qm_46_0: |pc_46_u_wire|::WireWriter;
+            mutable m_46_1: [u8; 0] = [];
+            mutable z_46_2: |pc_46|::StructuralArgument;
+            _ = |pc_46|::encode_structural_argument(@mutable qm_46_0, @mutable m_46_1[..], @z_46_2);
+            _ = |pc_47|::evaluate_reference_source_entry(false, false, 0u8, 0u8, 0u8, 0u64, 0u64, false, 0u64);
+            _ = |pc_48|::is_valid_activation_op(0u8);
+            _ = |pc_49|::validate_move_structural_value(|pc_49|::MoveStructuralSpec {
+                has_structural_result: false,
+                source_slot: 0u64,
+                result_slot: 0u64,
+                source_access: 0u32,
+                source_path_empty: false,
+                result_multiplicity: 0u32,
+                result_has_empty_path_claim: false,
+                result_has_establishments: false,
+                source_is_param: false,
+                source_param_access: 0u32,
+                has_whole_multiplicity: false,
+                whole_multiplicity: 0u32,
+                has_root: false,
+                has_static_projection: false,
+                selected_type: 0u64,
+                result_type: 0u64,
+                has_projected_override: false,
+                projected_override_type: 0u64,
+                is_fresh_op_result: false,
+                has_declared_contract: false,
+                move_preserves_quals: false,
+                moved_owner_carries: false,
+                current_source_memberships_ok: false,
+                byte_transfer_ok: false
+            });
+            _ = |pc_50|::valid_authored_alignment(0u64);
+            _ = |pc_51|::is_ordinary_record_storage_tag(0u8);
+            _ = |pc_52|::validate_call_target_tag(0u8);
+            _ = |pc_53|::empty_case_successor();
+            let tc_cap: u8 = |pc_54|::STATUS_CAPACITY_EXCEEDED;
+            _ = |pc_55|::same_contribution(
+                |pc_55|::UnoptimizedOp { kind: 0u8, site_role: 0u8, target_id: 0u64 },
+                |pc_55|::UnoptimizedOp { kind: 0u8, site_role: 0u8, target_id: 0u64 }
+            );
+            _ = |pc_56|::validate_establish_scalar_array(false, false, 0u64, false, 0u8, false, false, false, false, false, 0u64, false, false);
+            _ = |pc_57|::observation_magic();
+            _ = |pc_58|::invoked_machine_set_new();
+            _ = |pc_59|::unique_id_list_new();
+            _ = |pc_60|::possibilities_empty();
+            let e_61_0: [u8; 0] = [];
+            _ = |pc_61|::parse_canonical_lowercase_hex(@e_61_0[..], 0u64);
+            let e_62_0: [u8; 0] = [];
+            _ = |pc_62|::parse_call_bounds(@e_62_0[..]);
+            let e_63_0: [u8; 0] = [];
+            _ = |pc_63|::validate_source_type_description(@e_63_0[..]);
+            let e_64_0: [u8; 0] = [];
+            _ = |pc_64|::parse_array_length(@e_64_0[..]);
+            _ = |pc_65|::table_new_portable();
+            _ = |pc_66|::fnv1a_byte(0u64, 0u8);
+            _ = |pc_67|::default_callback_requirement();
+            _ = |pc_68|::provider_signature_empty();
+            _ = |pc_69|::write_only_bytes(0u8, false, 0u8);
+            _ = |pc_70|::provider_id_invalid();
+            let e_71_0: [|pc_71|::NativeRecordLayout; 0] = [];
+            _ = |pc_71|::find_native_record(@e_71_0[..], 0u64, 0u64);
+            _ = |pc_72|::direct_bit_address(0u64, 8u64, true, 0u64);
+            _ = |pc_73|::call_acknowledgement_generated();
+            let e_74_0: [|pc_74|::BlockSummary; 0] = [];
+            _ = |pc_74|::machine_block_index(@e_74_0[..], 0u64, 0u32);
+            _ = |pc_75|::store_disposition_required_access(0u8);
+            _ = |pc_76|::ordering_valid_for_load(0u8);
+            _ = |pc_77|::span_empty();
+            _ = |pc_78|::proof_declaration_slot(0u32, 0u64);
+            _ = |pc_79|::proof_system_marker_valid(0u16);
+            _ = |pc_80|::callable_header_is_ready(|pc_80|::ProofCallableHeaderRow {
+                declaration_id: 0u32,
+                has_callable: false,
+                callable_identity: 0u64,
+                product_eligible: false,
+                supplies_checked_body: false,
+                type_parameter_count: 0u64,
+                has_compiler_evaluation: false,
+                has_synchronous_invocations: false
+            });
+            _ = |pc_81|::missing_application();
+            _ = |pc_82|::seg_extent();
+            let e_83_1: [|pc_83|::StructuralTypeEntry; 0] = [];
+            let e_83_3: [|pc_83|::IdentityText; 0] = [];
+            _ = |pc_83|::encode_type_id(0u64, @e_83_1[..], 0u64, @e_83_3[..], 0u64, false, 0u64);
+            _ = |pc_84|::route_identity(|pc_84|::StructuralEstablishmentRoute {
+                kind: 0u8,
+                declaration_owner: 0u32,
+                declaration_item: 0u32,
+                target_identity: 0u32
+            });
+            _ = |pc_85|::text_none();
+            _ = |pc_86|::scalar_type_eq(
+                |pc_86|::ScalarTypeDesc {
+                    kind: 0u8,
+                    is_address: false,
+                    is_signed: false,
+                    bits: 0u16,
+                    callable_id: 0u32
+                },
+                |pc_86|::ScalarTypeDesc {
+                    kind: 0u8,
+                    is_address: false,
+                    is_signed: false,
+                    bits: 0u16,
+                    callable_id: 0u32
+                }
+            );
+            _ = |pc_87|::is_fixed_native_integer(false, false, 0u8);
+            _ = |pc_88|::carrier_none();
+            _ = |pc_89|::resolved_segment_cmp(
+                |pc_89|::ResolvedSegment { kind: 0u8, a: 0u64, b: 0u64, has_b: false },
+                |pc_89|::ResolvedSegment { kind: 0u8, a: 0u64, b: 0u64, has_b: false }
+            );
+            _ = touch_psi_sem_u16(|pc_90|::MAX_ADMITTED_INTEGER_BITS);
+            PsiCoreEnvelopeResult {
+                status: PSI_CORE_OK,
+                alignment_valid: true,
+                checked_subpackages: 91u64
+            }
+        }
+    }
+}
+
+public machine psi_core_envelope_ready(
+) -> bool {
+    let res: PsiCoreEnvelopeResult = validate_psi_core_envelope(8u64);
+    res.status == PSI_CORE_OK && res.alignment_valid && res.checked_subpackages == 91u64
+}

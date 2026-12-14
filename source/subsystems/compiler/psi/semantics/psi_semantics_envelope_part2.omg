@@ -1,0 +1,242 @@
+use {psi_semantics_byte_sequence_predicates}/byte_predicate_set.omg as sem_p2_000;
+use {psi_semantics_call_projection}/boundary_results.omg as sem_p2_001;
+use {psi_semantics_content_ancestry}/arrivals_and_retirement.omg as sem_p2_002;
+use {psi_semantics_content_domain_and_correspondence}/boundary_correspondence.omg as sem_p2_003;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as sem_p2_004;
+use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as sem_p2_005;
+use {psi_semantics_content_partition_returns}/partition_casts_and_bounds.omg as sem_p2_006;
+use {psi_semantics_content_quotient_operations}/quotient_operations_and_catalog.omg as sem_p2_007;
+use {psi_semantics_content_transformations_core}/forwarding_and_declarations.omg as sem_p2_008;
+use {psi_semantics_default_bindings}/caller_matching.omg as sem_p2_009;
+use {psi_semantics_descriptor_contents}/contents.omg as sem_p2_010;
+use {psi_semantics_descriptor_definitions}/definitions.omg as sem_p2_011;
+use {psi_semantics_descriptor_lifetimes_index}/step_index_and_reborrow.omg as sem_p2_012;
+use {psi_semantics_descriptor_lifetimes_transport}/flat_interner_and_overflow.omg as sem_p2_013;
+use {psi_semantics_descriptor_live_positions}/live_positions.omg as sem_p2_014;
+use {psi_semantics_descriptor_loan_choices}/flat_loan_choice_nodes.omg as sem_p2_015;
+use {psi_semantics_descriptor_residences}/arrivals.omg as sem_p2_016;
+use {psi_semantics_descriptor_terminal_flow}/block_lookup_and_privacy.omg as sem_p2_017;
+use {psi_semantics_element_effects}/access_policies.omg as sem_p2_018;
+use {psi_semantics_evaluation_scope}/evaluation_crashes.omg as sem_p2_019;
+use {psi_semantics_fixed_image}/fixed_image.omg as sem_p2_020;
+use {psi_semantics_logical_providers}/conservation.omg as sem_p2_021;
+use {psi_semantics_membership_presentations}/byte_carriers.omg as sem_p2_022;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg as sem_p2_023;
+use {psi_semantics_numeric_primitives}/numeric_primitives.omg as sem_p2_024;
+use {psi_semantics_operation_cohorts}/proof_bearing_scalar.omg as sem_p2_025;
+use {psi_semantics_operation_rows}/byte_sequence_predicates.omg as sem_p2_026;
+use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as sem_p2_027;
+use {psi_semantics_package_construction}/construction.omg as sem_p2_028;
+use {psi_semantics_package_opening}/opening.omg as sem_p2_029;
+use {psi_semantics_package_restoration}/fields.omg as sem_p2_030;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as sem_p2_031;
+use {psi_semantics_payload_contracts}/predicates.omg as sem_p2_032;
+use {psi_semantics_payload_entry}/entry.omg as sem_p2_033;
+use {psi_semantics_payload_history}/contract_at_cut.omg as sem_p2_034;
+use {psi_semantics_payload_retirement}/entry_snapshots.omg as sem_p2_035;
+use {psi_semantics_payload_versions}/scalar_captures.omg as sem_p2_036;
+use {psi_semantics_plain_affine_claims_and_indices}/claims_plan_tables.omg as sem_p2_037;
+use {psi_semantics_plain_affine_regions_and_access}/residence_and_decomposition.omg as sem_p2_038;
+use {psi_semantics_private_cell_control_and_effects}/control_coverage_and_frontier.omg as sem_p2_039;
+use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as sem_p2_040;
+use {psi_semantics_private_cell_waits_and_continuations}/continuation_and_readiness.omg as sem_p2_041;
+use {psi_semantics_private_storage_contents_and_views}/stored_contents_and_defaults.omg as sem_p2_042;
+use {psi_semantics_private_storage_locations_and_lock_checks}/storage_locations.omg as sem_p2_043;
+use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as sem_p2_044;
+use {psi_semantics_proofs}/psi_semantics_proofs.omg as sem_p2_045;
+use {psi_semantics_provider_candidates}/provider_candidates.omg as sem_p2_046;
+use {psi_semantics_provider_invocations}/provider.omg as sem_p2_047;
+use {psi_semantics_reference_views}/entry_values.omg as sem_p2_048;
+use {psi_semantics_resident_references}/resident_references.omg as sem_p2_049;
+use {psi_semantics_returned_addresses}/returned_addresses.omg as sem_p2_050;
+use {psi_semantics_scalar_arrays}/scalar_array.omg as sem_p2_051;
+use {psi_semantics_scalar_observations}/scalar_observations.omg as sem_p2_052;
+use {psi_semantics_scalar_origins}/atomic_update.omg as sem_p2_053;
+use {psi_semantics_scalar_producers}/atomic_update.omg as sem_p2_054;
+use {psi_semantics_scalar_qualifications}/scalar_field_requirements.omg as sem_p2_055;
+use {psi_semantics_scalar_requirements}/arrival_storage.omg as sem_p2_056;
+use {psi_semantics_scalar_target_ranges}/calls.omg as sem_p2_057;
+use {psi_semantics_shared_mutation}/decoded_record.omg as sem_p2_058;
+use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as sem_p2_059;
+use {psi_semantics_spin_orbits_and_subjects}/spin_cases_and_subjects.omg as sem_p2_060;
+use {psi_semantics_spin_predicates_and_resident_custody}/observation_predicate_dag.omg as sem_p2_061;
+use {psi_semantics_storage_bounds}/storage_bounds.omg as sem_p2_062;
+use {psi_semantics_storage_collections}/backing.omg as sem_p2_063;
+use {psi_semantics_storage_dependencies}/storage_dependencies.omg as sem_p2_064;
+use {psi_semantics_storage_entry}/calling_storage.omg as sem_p2_065;
+use {psi_semantics_structural_effects}/byte_predicate.omg as sem_p2_066;
+use {psi_semantics_structural_projections}/static_path.omg as sem_p2_067;
+use {psi_semantics_structural_qualifications}/default_requirements.omg as sem_p2_068;
+use {psi_semantics_structural_store}/atomic_cell.omg as sem_p2_069;
+use {psi_semantics_structural_substitution}/structural_claims.omg as sem_p2_070;
+use {psi_semantics_substitution_clauses}/clauses.omg as sem_p2_071;
+use {psi_semantics_supply_contracts}/body_services.omg as sem_p2_072;
+use {psi_semantics_supply_packages_and_issuance}/package_requirements_and_owned.omg as sem_p2_073;
+use {psi_semantics_supply_services_and_package_fields}/package_field_access_gates.omg as sem_p2_074;
+use {psi_semantics_sync_component_and_owned_steps}/component_translation.omg as sem_p2_075;
+use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as sem_p2_076;
+use {psi_semantics_sync_progress_and_reachability}/progress_comparison_and_conditions.omg as sem_p2_077;
+use {reference_call_results}/reference_call_results.omg as sem_p2_078;
+use {reference_completion}/reference_completion.omg as sem_p2_079;
+use {reference_ends}/reference_ends.omg as sem_p2_080;
+use {reference_loan_sources}/reference_loan_sources.omg as sem_p2_081;
+use {reference_origins}/reference_origins.omg as sem_p2_082;
+use {reference_storage_geometry}/reference_storage_geometry.omg as sem_p2_083;
+use {representation_geometry}/representation_geometry.omg as sem_p2_084;
+use {run_custody_crashes}/run_custody_crashes.omg as sem_p2_085;
+use {scalar_evaluation_roots}/scalar_evaluation_roots.omg as sem_p2_086;
+use {scalar_ordering}/scalar_ordering.omg as sem_p2_087;
+use {spin_conditions}/spin_conditions.omg as sem_p2_088;
+use {spin_trace_and_cycles}/spin_trace_and_cycles.omg as sem_p2_089;
+use {static_reach}/static_reach.omg as sem_p2_090;
+use {storage_regions}/storage_regions.omg as sem_p2_091;
+use {suspension_frontier}/suspension_frontier.omg as sem_p2_092;
+use {suspension_loans}/suspension_loans.omg as sem_p2_093;
+use {synchronization}/kernel.omg as sem_p2_094;
+use {synchronous_calls}/synchronous_calls.omg as sem_p2_095;
+use {terminal_flow_storage_and_writes}/storage_and_writes.omg as sem_p2_096;
+use {terminal_work}/attribution.omg as sem_p2_097;
+use {theorem_data_subjects}/theorem_data_subjects.omg as sem_p2_098;
+use {theorems}/theorems.omg as sem_p2_099;
+use {type_graph}/type_graph.omg as sem_p2_100;
+use {value_identity}/csr_acyclic.omg as sem_p2_101;
+use {zeroed_structural}/zeroed_structural.omg as sem_p2_102;
+
+public const SEM_P2_OK: u64 = 0u64;
+
+public data PsiSemanticsEnvelopePart2Result [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_u32(
+    value: u32
+) -> u32 {
+    value
+}
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+machine touch_u8(
+    value: u8
+) -> u8 {
+    value
+}
+
+public machine validate_psi_semantics_part2(
+    enabled: bool
+) -> PsiSemanticsEnvelopePart2Result {
+    transition !enabled {
+        true -> {
+            PsiSemanticsEnvelopePart2Result { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u8(|sem_p2_000|::THEORY_NONE);
+            _ = touch_u8(|sem_p2_001|::B_ACCESS_NONE);
+            _ = touch_u64(|sem_p2_002|::TRAVERSAL_INLINE_LIMIT);
+            _ = touch_u64(0u64);
+            _ = touch_u64(0u64);
+            _ = touch_u64(|sem_p2_005|::BOUNDS_ORDER_INLINE_LIMIT);
+            _ = touch_u64(|sem_p2_006|::PC_MAX_CASTS);
+            _ = |sem_p2_007|::outcome_valid();
+            _ = |sem_p2_008|::forwarding_operation_admitted(0u64, false, false);
+            _ = touch_u8(|sem_p2_009|::OWNER_PACKAGE);
+            _ = touch_u8(|sem_p2_010|::STEP_ADDRESS);
+            _ = touch_u8(|sem_p2_011|::PLACE_PARAM);
+            _ = |sem_p2_012|::should_build_step_index(0u64, 0u64, 0u64, 0u64);
+            _ = touch_u64(|sem_p2_013|::LOC_LINEAR_LIMIT);
+            _ = touch_u64(|sem_p2_014|::OCCURRENCE_EMPTY_KEY);
+            _ = touch_u8(|sem_p2_015|::FLAT_NODE_INSERTED);
+            _ = touch_u8(|sem_p2_016|::STEP_ADDR_FIELD);
+            _ = touch_u32(|sem_p2_017|::LOOKUP_MODE_LINEAR);
+            _ = touch_u8(|sem_p2_018|::ATOM_BOOL);
+            _ = touch_u8(|sem_p2_019|::CRASH_OK);
+            _ = touch_u8(|sem_p2_020|::SEALED_NONE);
+            _ = touch_u8(|sem_p2_021|::CONS_OK);
+            _ = touch_u8(|sem_p2_022|::LEAF_BOOL);
+            _ = |sem_p2_023|::status_ok();
+            _ = touch_u8(|sem_p2_024|::FMT_F32);
+            _ = touch_u8(|sem_p2_025|::COHORT_OK);
+            _ = touch_u8(|sem_p2_026|::CARRIER_SHAPE_BYTE_SEQ);
+            _ = touch_u8(|sem_p2_027|::CAT_OK);
+            _ = touch_u8(|sem_p2_028|::ACCESS_OWNED);
+            _ = touch_u8(|sem_p2_029|::ACCESS_OWNED);
+            _ = touch_u8(|sem_p2_030|::FIELD_SCALAR_PLAIN);
+            _ = touch_u64(|sem_p2_031|::PLACE_OTHER);
+            _ = touch_u8(|sem_p2_032|::INTRO_NONE);
+            _ = touch_u8(|sem_p2_033|::SHAPE_SCALAR);
+            _ = touch_u8(|sem_p2_034|::CUT_BEFORE_OP);
+            _ = touch_u8(|sem_p2_035|::ACCESS_OWNED);
+            _ = touch_u8(|sem_p2_036|::CAP_OK);
+            _ = touch_u8(|sem_p2_037|::SITE_OPERATION);
+            _ = touch_u64(|sem_p2_038|::MAX_PATH_SEGMENTS);
+            _ = touch_u64(|sem_p2_039|::COV_ALL);
+            _ = touch_u64(|sem_p2_040|::CALL_NONE);
+            _ = touch_u64(|sem_p2_041|::CYCLE_NONE);
+            _ = touch_u64(|sem_p2_042|::FILL_ZERO);
+            _ = touch_u64(|sem_p2_043|::ALLOC_PRIVATE);
+            _ = touch_u8(|sem_p2_044|::SIGN_UNSIGNED);
+            _ = touch_u64(|sem_p2_045|::PROOFS_OK);
+            _ = touch_u8(|sem_p2_046|::SELECT_OK);
+            _ = touch_u8(|sem_p2_047|::SLOT_VIEWS);
+            _ = touch_u8(|sem_p2_048|::ACC_OP_READ);
+            _ = touch_u8(|sem_p2_049|::FIELD_SCALAR_OTHER);
+            _ = touch_u64(|sem_p2_050|::MAX_MACHINES);
+            _ = touch_u8(|sem_p2_051|::SIGN_UNSIGNED);
+            _ = touch_u8(|sem_p2_052|::SCALAR_BOOLEAN);
+            _ = touch_u8(|sem_p2_053|::RMW_FETCH_ADD);
+            _ = touch_u8(|sem_p2_054|::ATOMIC_FETCH_ADD);
+            _ = touch_u8(|sem_p2_055|::FIELD_PLAIN_SCALAR);
+            _ = touch_u8(|sem_p2_056|::ARR_ACCESS_NONE);
+            _ = touch_u8(|sem_p2_057|::TERM_VALUE);
+            _ = touch_u8(|sem_p2_058|::DECODED_OK);
+            _ = touch_u64(|sem_p2_059|::TERM_RETURN_UNIT);
+            _ = touch_u64(|sem_p2_060|::OUTCOME_EXCHANGED);
+            _ = touch_u64(|sem_p2_061|::OBS_FALSE);
+            _ = touch_u64(|sem_p2_062|::U64_MAX);
+            _ = touch_u8(|sem_p2_063|::STORAGE_INLINE);
+            _ = touch_u8(|sem_p2_064|::SHAPE_OTHER);
+            _ = touch_u8(|sem_p2_065|::CS_SHAPE_SCALAR_OR_REF);
+            _ = touch_u8(|sem_p2_066|::OPERAND_WHOLE);
+            _ = touch_u8(|sem_p2_067|::SP_SEG_FIELD);
+            _ = touch_u8(|sem_p2_068|::DEMAND_SNAPSHOT);
+            _ = touch_u8(|sem_p2_069|::CELL_SHAPE_ATOMIC);
+            _ = touch_u8(|sem_p2_070|::SEG_FIELD);
+            _ = touch_u8(|sem_p2_071|::CASE_HOLDS_FALSE);
+            _ = touch_u8(|sem_p2_072|::BS_OK);
+            _ = touch_u64(|sem_p2_073|::LENDER_INLINE_LIMIT);
+            _ = touch_u64(|sem_p2_074|::FIELD_KIND_SCALAR_OTHER);
+            _ = touch_u64(|sem_p2_075|::SHAPE_ATOMIC_CELL);
+            _ = touch_u64(|sem_p2_076|::REACH_UNREACHABLE);
+            _ = touch_u64(|sem_p2_077|::ORDER_LESS);
+            _ = touch_u8(|sem_p2_078|::ACCESS_OWNED);
+            _ = touch_u64(|sem_p2_079|::ERR_OK);
+            _ = touch_u32(|sem_p2_080|::ERR_OK);
+            _ = touch_u8(|sem_p2_081|::ACCESS_OWNED);
+            _ = touch_u8(|sem_p2_082|::PROJ_FIELD);
+            _ = touch_u64(|sem_p2_083|::U64_MAX);
+            _ = touch_u64(|sem_p2_084|::ACCESS_OWNED);
+            _ = touch_u64(|sem_p2_085|::OP_EMPTY_RUN_RELEASE);
+            _ = touch_u8(|sem_p2_086|::APP_MISSING);
+            _ = touch_u64(|sem_p2_087|::MAX_NODES);
+            _ = touch_u8(|sem_p2_088|::ORDER_LESS);
+            _ = touch_u8(|sem_p2_089|::TERM_RETURN);
+            _ = touch_u64(|sem_p2_090|::MAX_MACHINES);
+            _ = touch_u64(|sem_p2_091|::MAX_TYPES);
+            _ = touch_u64(|sem_p2_092|::MAX_BLOCKS);
+            _ = touch_u8(|sem_p2_093|::SEG_FIELD);
+            _ = touch_u32(|sem_p2_094|::RES_OK);
+            _ = touch_u8(|sem_p2_095|::CALLABLE_MACHINE);
+            _ = touch_u8(|sem_p2_096|::ACCESS_OWNED);
+            _ = touch_u64(|sem_p2_097|::DENSE_SITE_CAP);
+            _ = touch_u8(|sem_p2_098|::SUBJ_SCALAR);
+            _ = touch_u8(|sem_p2_099|::SCALAR_BOOLEAN);
+            _ = touch_u64(|sem_p2_100|::MAX_TYPES);
+            _ = touch_u64(|sem_p2_101|::CSR_MAX_OFFSETS);
+            _ = touch_u64(|sem_p2_102|::MAX_TYPES);
+            PsiSemanticsEnvelopePart2Result { status: SEM_P2_OK, checked_subpackages: 103u64 }
+        }
+    }
+}

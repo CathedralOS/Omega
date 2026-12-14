@@ -1,0 +1,240 @@
+use {access_referent}/access_referent.omg as sem_p1_000;
+use {access_view_plans}/access_view_plans.omg as sem_p1_001;
+use {activation_demand}/activation_demand.omg as sem_p1_002;
+use {activation_lease_park}/activation_lease_park.omg as sem_p1_003;
+use {activation_progress}/activation_progress.omg as sem_p1_004;
+use {activation_step_resume}/activation_step_resume.omg as sem_p1_005;
+use {body_services}/body_services.omg as sem_p1_006;
+use {borrowed_call_frame}/borrowed_call_frame.omg as sem_p1_007;
+use {borrowed_result_leaves}/borrowed_result_leaves.omg as sem_p1_008;
+use {boundary_results}/boundary_results.omg as sem_p1_009;
+use {call_composition_and_layout_target}/call_composition_and_layout_target.omg as sem_p1_010;
+use {call_composition_views}/call_composition_views.omg as sem_p1_011;
+use {callable_envelopes}/callable_envelopes.omg as sem_p1_012;
+use {callable_reachable}/callable_reachable.omg as sem_p1_013;
+use {callable_refinement}/callable_refinement.omg as sem_p1_014;
+use {callable_solver}/callable_solver.omg as sem_p1_015;
+use {callable_values_core_and_validation}/callable_values_core_and_validation.omg as sem_p1_016;
+use {callable_values_sources}/callable_values_sources.omg as sem_p1_017;
+use {callable_values_terminal}/callable_values_terminal.omg as sem_p1_018;
+use {callable_values_terminal_projection}/callable_values_terminal.omg as sem_p1_019;
+use {caller_matching}/caller_matching.omg as sem_p1_020;
+use {calls}/calls.omg as sem_p1_021;
+use {closed_conformances}/closed_conformances.omg as sem_p1_022;
+use {closed_reach}/closed_reach.omg as sem_p1_023;
+use {complete_claims}/complete_claims.omg as sem_p1_024;
+use {content_quotient_opacity}/content_quotient_opacity.omg as sem_p1_025;
+use {declared_results}/declared_results.omg as sem_p1_026;
+use {descriptor_flow_edge}/descriptor_flow_edge.omg as sem_p1_027;
+use {descriptor_invocations}/descriptor_invocations.omg as sem_p1_028;
+use {descriptor_regions}/descriptor_regions.omg as sem_p1_029;
+use {descriptor_results_core}/descriptor_results_core.omg as sem_p1_030;
+use {descriptor_source_origins}/descriptor_source_origins.omg as sem_p1_031;
+use {evidence_calls}/evidence_calls.omg as sem_p1_032;
+use {fixed_index_symmetry}/fixed_index_symmetry.omg as sem_p1_033;
+use {inhabitation}/inhabitation.omg as sem_p1_034;
+use {isolated_requirements}/isolated_requirements.omg as sem_p1_035;
+use {leaf_operations}/leaf_operations.omg as sem_p1_036;
+use {loan_choices}/loan_choices.omg as sem_p1_037;
+use {lock_order_analyzer_calls_cleanup}/lock_order_calls_cleanup.omg as sem_p1_038;
+use {lock_order_analyzer_engine}/lock_order_analyzer_engine.omg as sem_p1_039;
+use {lock_order_analyzer_helpers}/lock_order_analyzer_helpers.omg as sem_p1_040;
+use {lock_order_checks}/lock_order_checks.omg as sem_p1_041;
+use {lock_order_execution_and_preemption}/lock_order_execution.omg as sem_p1_042;
+use {lock_order_orchestration}/lock_order_orchestration.omg as sem_p1_043;
+use {lock_order_transfer}/lock_order_transfer.omg as sem_p1_044;
+use {lock_order_types}/lock_order_types.omg as sem_p1_045;
+use {membership_analysis}/membership_analysis.omg as sem_p1_046;
+use {membership_contracts}/membership_contracts.omg as sem_p1_047;
+use {membership_inputs}/membership_inputs.omg as sem_p1_048;
+use {membership_promises}/membership_promises.omg as sem_p1_049;
+use {membership_state}/membership_state.omg as sem_p1_050;
+use {membership_validation}/membership_validation.omg as sem_p1_051;
+use {native_borrows}/native_borrows.omg as sem_p1_052;
+use {normal_completion}/normal_completion.omg as sem_p1_053;
+use {operational_dependencies}/operational_dependencies.omg as sem_p1_054;
+use {owned_shape_transfers}/owned_shape_transfers.omg as sem_p1_055;
+use {package_field_paths}/package_field_paths.omg as sem_p1_056;
+use {package_returned}/package_returned.omg as sem_p1_057;
+use {package_substitution}/package_substitution.omg as sem_p1_058;
+use {package_witnesses}/package_witnesses.omg as sem_p1_059;
+use {packages}/packages.omg as sem_p1_060;
+use {partial_affine}/partial_affine.omg as sem_p1_061;
+use {payload_premises}/payload_premises.omg as sem_p1_062;
+use {payload_reachability}/entry_reachability_and_homes.omg as sem_p1_063;
+use {plain_affine}/fences.omg as sem_p1_064;
+use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as sem_p1_065;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as sem_p1_066;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as sem_p1_067;
+use {primitive_store_memberships}/primitive_store_memberships.omg as sem_p1_068;
+use {private_cell_operands_and_sequence}/private_cell_operands_sequence.omg as sem_p1_069;
+use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as sem_p1_070;
+use {private_cells_aggregate_and_opaque}/private_cells_aggregate_and_opaque.omg as sem_p1_071;
+use {private_cells_engine}/private_cells_engine.omg as sem_p1_072;
+use {private_cells_storage_and_dispatch}/private_cells_storage_and_dispatch.omg as sem_p1_073;
+use {private_cells_storage_location}/private_cells_storage_location.omg as sem_p1_074;
+use {private_parameters}/private_parameters.omg as sem_p1_075;
+use {program_launcher}/program_launcher.omg as sem_p1_076;
+use {psi_closed_predicates}/budget.omg as sem_p1_077;
+use {psi_descriptor_dataflow_analysis}/storage_and_results.omg as sem_p1_078;
+use {psi_descriptor_dataflow_case_flow}/flat_result_cases_and_equivalents.omg as sem_p1_079;
+use {psi_descriptor_dataflow_case_flow_core}/case_set_and_survival.omg as sem_p1_080;
+use {psi_descriptor_dataflow_contents_queries}/flat_payload_targets_and_replacements.omg as sem_p1_081;
+use {psi_descriptor_dataflow_engine}/engine_dispatch.omg as sem_p1_082;
+use {psi_descriptor_dataflow_location_map}/paging_and_chunks.omg as sem_p1_083;
+use {psi_descriptor_dataflow_prepared_worker}/prepared_worker.omg as sem_p1_084;
+use {psi_descriptor_dataflow_slot_inventory}/slot_kind_and_keys.omg as sem_p1_085;
+use {psi_descriptor_dataflow_state_write_frames}/root_destinations.omg as sem_p1_086;
+use {psi_descriptor_dataflow_states_summaries}/pending_ranks_and_edges.omg as sem_p1_087;
+use {psi_descriptor_dataflow_storage_resolution}/read_slot_and_backing.omg as sem_p1_088;
+use {psi_descriptor_dataflow_summaries}/input_debts_and_provider.omg as sem_p1_089;
+use {psi_descriptor_dataflow_transfer}/overlap_tracker.omg as sem_p1_090;
+use {psi_semantics_access_lifecycles}/access_lifecycles.omg as sem_p1_091;
+use {psi_semantics_access_policies}/access_policies.omg as sem_p1_092;
+use {psi_semantics_access_ram}/access_ram_correspondence.omg as sem_p1_093;
+use {psi_semantics_accessor_boundaries}/accessor_scalar_boundaries.omg as sem_p1_094;
+use {psi_semantics_activation_storage}/activation_storage.omg as sem_p1_095;
+use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as sem_p1_096;
+use {psi_semantics_arrival_calling_storage}/arrival_storage.omg as sem_p1_097;
+use {psi_semantics_borrowed_storage_write_frames}/claims_and_alias_tables.omg as sem_p1_098;
+use {psi_semantics_boundary_access_permissions}/isolated_exposure_and_tables.omg as sem_p1_099;
+use {psi_semantics_boundary_invocations}/boundary.omg as sem_p1_100;
+use {psi_semantics_byte_operations}/byte_carriers.omg as sem_p1_101;
+
+public const SEM_P1_OK: u64 = 0u64;
+
+public data PsiSemanticsEnvelopePart1Result [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_u32(
+    value: u32
+) -> u32 {
+    value
+}
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+machine touch_u8(
+    value: u8
+) -> u8 {
+    value
+}
+
+public machine validate_psi_semantics_part1(
+    enabled: bool
+) -> PsiSemanticsEnvelopePart1Result {
+    transition !enabled {
+        true -> {
+            PsiSemanticsEnvelopePart1Result { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u8(|sem_p1_000|::SHAPE_SCALAR);
+            _ = touch_u64(|sem_p1_001|::MAX_TYPES);
+            _ = touch_u64(|sem_p1_002|::PARAM_SCALAR);
+            _ = touch_u64(|sem_p1_003|::OP_PREPARE);
+            _ = touch_u64(|sem_p1_004|::OP_OTHER);
+            _ = touch_u64(|sem_p1_005|::ACCESS_NONE);
+            _ = touch_u8(|sem_p1_006|::DAG_OK);
+            _ = touch_u8(|sem_p1_007|::SCALAR_BOOL);
+            _ = touch_u8(|sem_p1_008|::ACCESS_NONE);
+            _ = touch_u64(|sem_p1_009|::SEG_FIELD);
+            _ = touch_u64(|sem_p1_010|::ACCESS_SHARED);
+            _ = touch_u8(|sem_p1_011|::ACCESS_OWNED);
+            _ = touch_u32(|sem_p1_012|::SHAPE_RECORD);
+            _ = touch_u64(|sem_p1_013|::MAX_MACHINES);
+            _ = touch_u64(|sem_p1_014|::CRASH_POLICY_OPEN);
+            _ = touch_u64(|sem_p1_015|::EMPTY_ORDINAL);
+            _ = touch_u32(|sem_p1_016|::ERR_OK);
+            _ = touch_u32(|sem_p1_017|::ERR_OK);
+            _ = touch_u8(|sem_p1_018|::TARGET_NONE);
+            _ = touch_u64(|sem_p1_019|::REACH_TARGET_MACHINE);
+            _ = touch_u64(|sem_p1_020|::OWNER_PACKAGE);
+            _ = touch_u64(|sem_p1_021|::MAX_TYPES);
+            _ = touch_u8(|sem_p1_022|::SCHEMA_NONGENERIC);
+            _ = touch_u8(|sem_p1_023|::PARAM_TYPE);
+            _ = touch_u32(|sem_p1_024|::ERR_OK);
+            _ = touch_u8(|sem_p1_025|::SHAPE_AGGREGATE);
+            _ = touch_u64(|sem_p1_026|::SEG_FIELD);
+            _ = touch_u8(|sem_p1_027|::ACCESS_OWNED);
+            _ = touch_u8(|sem_p1_028|::ACCESS_OWNED);
+            _ = touch_u8(|sem_p1_029|::ACCESS_OWNED);
+            _ = touch_u8(|sem_p1_030|::MULT_COPYABLE);
+            _ = touch_u8(|sem_p1_031|::SLOT_VIEWS);
+            _ = touch_u8(|sem_p1_032|::SITE_OPERATION);
+            _ = touch_u64(|sem_p1_033|::MAX_CLASSES);
+            _ = touch_u64(|sem_p1_034|::MAX_TYPES);
+            _ = touch_u8(|sem_p1_035|::SEG_FIELD);
+            _ = touch_u8(|sem_p1_036|::RESULT_DECLARED_INTEGER);
+            _ = touch_u64(|sem_p1_037|::MAX_NODES);
+            _ = touch_u64(|sem_p1_038|::MUTATION_REJECT);
+            _ = touch_u64(|sem_p1_039|::MASK_MASKED);
+            _ = touch_u64(|sem_p1_040|::SCALAR_KIND_UINT);
+            _ = touch_u64(|sem_p1_041|::MAX_WORKERS);
+            _ = touch_u64(|sem_p1_042|::MAX_PENDING_WORKERS);
+            _ = touch_u8(|sem_p1_043|::FAILURE_NONE);
+            _ = touch_u8(|sem_p1_044|::SHAPE_OWNED_LEAF);
+            _ = touch_u8(|sem_p1_045|::SEG_FIELD);
+            _ = touch_u64(|sem_p1_046|::MAX_NODES);
+            _ = touch_u8(|sem_p1_047|::BIND_UNIT);
+            _ = touch_u64(|sem_p1_048|::MAX_SELECTED_ALTERNATIVES);
+            _ = touch_u8(|sem_p1_049|::DOM_SCALAR);
+            _ = touch_u64(|sem_p1_050|::MAX_PATH);
+            _ = touch_u8(|sem_p1_051|::BIND_NON_VALUE);
+            _ = touch_u64(|sem_p1_052|::DEF_STORAGE);
+            _ = touch_u32(|sem_p1_053|::ACCESS_OWNED);
+            _ = touch_u64(|sem_p1_054|::AXIS_SUSPENSION);
+            _ = touch_u8(|sem_p1_055|::SHAPE_OWNED_LEAF);
+            _ = touch_u8(|sem_p1_056|::SHAPE_SCALAR);
+            _ = touch_u8(|sem_p1_057|::FIELD_PRIMITIVE);
+            _ = touch_u8(|sem_p1_058|::SHAPE_OTHER);
+            _ = touch_u64(|sem_p1_059|::ERR_OK);
+            _ = touch_u64(|sem_p1_060|::MAX_WITNESSES);
+            _ = touch_u64(|sem_p1_061|::MAX_SEGMENT_BUFFER);
+            _ = touch_u64(|sem_p1_062|::ALL_ONES);
+            _ = touch_u64(|sem_p1_063|::ER_MAX_POSITIONS);
+            _ = touch_u32(|sem_p1_064|::FENCE_NONE);
+            _ = touch_u64(|sem_p1_065|::FENCE_NONE);
+            _ = touch_u64(|sem_p1_066|::U64_MAX);
+            _ = touch_u64(|sem_p1_067|::ACCESS_SHARED);
+            _ = touch_u64(|sem_p1_068|::STORE_RESTR_OK_UNCONSTRAINED);
+            _ = touch_u8(|sem_p1_069|::STORED_UNKNOWN);
+            _ = touch_u64(|sem_p1_070|::MAX_CERTAIN_BLOCK_REVISITS);
+            _ = touch_u64(|sem_p1_071|::STATUS_NONE);
+            _ = touch_u8(|sem_p1_072|::SCOPE_EXECUTABLE);
+            _ = touch_u64(|sem_p1_073|::INDEX_NONE);
+            _ = touch_u8(|sem_p1_074|::ALLOC_PRIVATE);
+            _ = touch_u8(|sem_p1_075|::SEG_FIELD);
+            _ = touch_u64(|sem_p1_076|::SCALAR_OTHER);
+            _ = touch_u64(|sem_p1_077|::NODE_LIMIT);
+            _ = touch_u64(|sem_p1_078|::FLOW_TABLE_INLINE_LIMIT);
+            _ = touch_u64(|sem_p1_079|::RC_MAX_FACTS);
+            _ = |sem_p1_080|::classify_survival(false, 0u64, false);
+            _ = |sem_p1_081|::live_storage_key(0u64);
+            _ = touch_u64(|sem_p1_082|::PRUNED_EDGE_INLINE_LIMIT);
+            _ = |sem_p1_083|::roots_per_page();
+            _ = touch_u8(|sem_p1_084|::WORKER_SUMMARY_ACCEPTED);
+            _ = |sem_p1_085|::tracks_views(0u64);
+            _ = touch_u64(|sem_p1_086|::RD_MAX_SEGMENTS);
+            _ = |sem_p1_087|::edge_is_passthrough(0u64, 0u64, 0u64);
+            _ = |sem_p1_088|::classify_root_aliasing(false, false, false);
+            _ = touch_u64(|sem_p1_089|::ACCESS_OWNED);
+            _ = touch_u64(|sem_p1_090|::OVERLAP_INDEX_THRESHOLD);
+            _ = touch_u8(|sem_p1_091|::OP_VIEW);
+            _ = touch_u8(|sem_p1_092|::SCALAR_BOOL);
+            _ = touch_u8(|sem_p1_093|::AR_ACCESS_OWNED);
+            _ = touch_u8(|sem_p1_094|::ACCESSOR_READ);
+            _ = touch_u8(|sem_p1_095|::ACT_OK);
+            _ = touch_u64(|sem_p1_096|::ACTION_RETIRE_HOME);
+            _ = touch_u8(|sem_p1_097|::ACCESS_NONE);
+            _ = touch_u64(|sem_p1_098|::CA_MAX_ROWS);
+            _ = touch_u64(|sem_p1_099|::IE_MAX_NODES);
+            _ = touch_u8(|sem_p1_100|::EFFECT_NONE);
+            _ = touch_u8(|sem_p1_101|::FIELD_INT);
+            PsiSemanticsEnvelopePart1Result { status: SEM_P1_OK, checked_subpackages: 102u64 }
+        }
+    }
+}
