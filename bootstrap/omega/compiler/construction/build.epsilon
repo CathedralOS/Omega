@@ -633,14 +633,26 @@ machine OmegaScalarCompiler::bound_entry_matches(@mutable self, source: @[u8], t
     }
 }
 
-// The invocation supplies a validated temporary scope row at config. Parse
+// Only the deployment walk holds an already validated Product and graph.
+// Direct calls validate the whole set, even on a reused compiler.
+data OmegaBuildScope {
+    case Standalone;
+    case CheckedProduct;
+}
+
+// The caller has appended one temporary scope row at config. Parse
 // the Product and Build separately, then rejoin each inert occurrence using
 // the ordinary Product visibility resolver in the Build's file scope.
 machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u8], config: i32,
     entry_unit: i32, requested: OmegaRelativeSpan, application: i32, target: i32) -> i32 {
+    return self.check_build_scope(source, config, entry_unit, requested, application, target, OmegaBuildScope::Standalone);
+}
+
+machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], config: i32,
+    entry_unit: i32, requested: OmegaRelativeSpan, application: i32, target: i32, validation: OmegaBuildScope) -> i32 {
     self.build.checking_scope = 1;
     self.build.join_test_operands = 1;
-    let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application, target);
+    let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application, target, validation);
     self.build.join_test_operands = 0;
     self.build.checking_scope = 0;
     self.parser.sources.demand_active = 0;
@@ -648,7 +660,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
 }
 
 machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, source: @[u8], config: i32,
-    entry_unit: i32, requested: OmegaRelativeSpan, application: i32, selected_target: i32) -> i32 {
+    entry_unit: i32, requested: OmegaRelativeSpan, application: i32, selected_target: i32, validation: OmegaBuildScope) -> i32 {
     self.construction.active = 0;
     self.build.is_application = application;
     self.build.preparing_stage = 0;
@@ -672,9 +684,19 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.primitive_definition.end = 0;
     transition (selected_target >= 0) && (selected_target <= 12) &&
         (config > 0) && (config < 2048) && (entry_unit >= 0) && (entry_unit < config) &&
-        (self.parser.sources.unit_count == config + 1) && (self.parser.sources.valid(source) == 1) {
-        true -> products()
+        (self.parser.sources.unit_count == config + 1) {
+        true -> validate_scope()
         _ -> return 0
+    }
+    machine validate_scope() {
+        transition validation {
+            OmegaBuildScope::Standalone -> checked(self.parser.sources.valid(source))
+            OmegaBuildScope::CheckedProduct -> checked(self.parser.sources.valid_unit(source,
+                self.parser.sources.units[config - 1].end, self.parser.sources.units[config]))
+        }
+    }
+    machine checked(valid: i32) {
+        transition valid { 1 -> products() _ -> return 0 }
     }
     machine products() {
         self.build.product_subject_package = self.parser.sources.units[entry_unit].package;
