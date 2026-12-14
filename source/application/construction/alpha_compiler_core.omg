@@ -80,6 +80,11 @@ public const SCALAR_BOOL: u64 = 24;
 // of a parsed type hold the storage size before field alignment.
 public const ARRAY_U8: u64 = 34;
 public const ARRAY_BOOL: u64 = 38;
+// A small positive literal stored as u64 has no wider minimum carrier,
+// but its value still excludes zero.
+const POSITIVE_BYTE_U64: u64 = 39;
+// Minus consumes the literal privilege even when the value stays zero.
+const NEGATED_ZERO: u64 = 40;
 const MAX_RECORD_BYTES: u64 = 999992;
 
 // Token kinds.
@@ -282,6 +287,7 @@ public data CompilerState {
     last_origin: u64;
     last_explicit: u8;
     need_bias: u8;
+    unsigned_division_entry: u64;
     need_one: u8;
     need_offset: [u8; 17];
 }
@@ -1109,7 +1115,7 @@ public machine integer_kind(
 machine small_literal(
     kind: u64
 ) -> bool {
-    kind == EXPR_LITERAL_ZERO || kind == EXPR_INTEGER
+    kind == EXPR_LITERAL_ZERO || kind == NEGATED_ZERO || kind == EXPR_INTEGER
 }
 
 machine can_negate(
@@ -1126,7 +1132,7 @@ machine negate_operand(
     // in the signed minimum. A call's return type alone gives no lower bound.
     transition {
         kind == EXPR_LITERAL_ZERO -> {
-            st.last_expr_kind = EXPR_INTEGER;
+            st.last_expr_kind = NEGATED_ZERO;
         },
         kind == EXPR_I32_BOUNDARY -> {
             st.last_expr_kind = MINIMUM_I32;
@@ -1893,12 +1899,12 @@ public machine scalar_shape(
     kind: u64
 ) -> u64 {
     transition {
-        kind == EXPR_LITERAL_ZERO || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> EXPR_INTEGER,
+        kind == EXPR_LITERAL_ZERO || kind == NEGATED_ZERO || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> EXPR_INTEGER,
         kind == WIDE_LITERAL -> WIDE_INTEGER,
         kind == EXPR_I32_BOUNDARY -> UNSIGNED_WIDE,
         kind == NEGATED_I32 || kind == MINIMUM_I32 || kind == NEGATABLE_I32 || kind == ABOVE_BYTE_I32 -> SCALAR_I32,
         kind == ABOVE_BYTE_U32 || kind == ABOVE_I32_U32 -> SCALAR_U32,
-        kind == ABOVE_BYTE_U64 || kind == ABOVE_I32_U64 || kind == ABOVE_U32_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
+        kind == POSITIVE_BYTE_U64 || kind == ABOVE_BYTE_U64 || kind == ABOVE_I32_U64 || kind == ABOVE_U32_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
         kind >= EXPR_INTEGER && kind <= SCALAR_BOOL -> kind,
         _ -> 0
     }
@@ -2817,18 +2823,9 @@ machine apply_binop(
         },
         _ -> {}
     };
-    match k == OPK_DIV {
+    match k == OPK_DIV || k == OPK_MOD {
         true -> {
-            emit_rr(st, OP_DIV, 1, 0);
-            emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = result;
-        },
-        _ -> {}
-    };
-    match k == OPK_MOD {
-        true -> {
-            emit_rr(st, OP_MOD, 1, 0);
-            emit_rr(st, OP_MOV, 0, 1);
+            emit_division(st, k, left, right);
             st.last_expr_kind = result;
         },
         _ -> {}
@@ -2837,6 +2834,92 @@ machine apply_binop(
         true -> emit_comparison(st, k, left, right),
         _ -> {}
     };
+}
+
+machine emit_division(
+    st: @mutable CompilerState,
+    operation: u64,
+    left: u64,
+    right: u64
+) {
+    let dividend: u64 = scalar_shape(left);
+    let divisor: u64 = scalar_shape(right);
+    let wide: bool = dividend == SCALAR_U64 || divisor == SCALAR_U64;
+    let positive: bool = right == EXPR_INTEGER || right == POSITIVE_BYTE_U64 || minimum_carrier(right) != 0;
+    let lhs_ok: bool = dividend == SCALAR_U64 || small_literal(left) || left == WIDE_LITERAL || dividend == UNSIGNED_WIDE;
+    let rhs_ok: bool = divisor == SCALAR_U64 || right == EXPR_INTEGER || right == WIDE_LITERAL || divisor == UNSIGNED_WIDE;
+    transition {
+        right == EXPR_LITERAL_ZERO || right == NEGATED_ZERO -> set_err(st, ERR_TYPING),
+        !wide -> {
+            let opcode: u8 = match operation == OPK_DIV {
+                true -> OP_DIV,
+                _ -> OP_MOD
+            };
+            emit_rr(st, opcode, 1, 0);
+            emit_rr(st, OP_MOV, 0, 1);
+        },
+        !positive || !lhs_ok || !rhs_ok -> set_err(st, ERR_TYPING),
+        _ -> {
+            match st.unsigned_division_entry == 0 {
+                true -> emit_unsigned_division(st),
+                _ -> {}
+            };
+            let entry: u64 = st.unsigned_division_entry;
+            _ = emit_call(st, entry);
+            let selected: u8 = match operation == OPK_DIV {
+                true -> 2,
+                _ -> 1
+            };
+            emit_rr(st, OP_MOV, 0, selected);
+        }
+    }
+}
+
+// Emit one private routine at first use. Register 1 holds the dividend
+// and 0 holds the positive divisor. Return the quotient in 2 and the
+// remainder in 1. The signed Alpha operations suffice below bit 63.
+machine emit_unsigned_division(
+    st: @mutable CompilerState
+) {
+    let skip: u64 = emit_jmp(st, 0);
+    st.unsigned_division_entry = st.out_len;
+    st.need_bias = 1;
+    st.need_one = 1;
+    emit_imm(st, 2, 0);
+    let large_divisor: u64 = emit_jcmp(st, OP_JLT, 0, REG_ZERO, 0);
+    emit_rr(st, OP_MOV, 2, 1);
+    let large_dividend: u64 = emit_jcmp(st, OP_JLT, 1, REG_ZERO, 0);
+    emit_rr(st, OP_DIV, 2, 0);
+    emit_rr(st, OP_MOD, 1, 0);
+    emit_u8(st, OP_RET);
+
+    // For a high dividend n, halve the low 63 bits and add 2^62.
+    // Twice floor(floor(n/2) / d) is exact or one short.
+    patch_here(st, large_dividend);
+    emit_rr(st, OP_ADD, 2, REG_BIAS);
+    emit_imm(st, 3, 2);
+    emit_rr(st, OP_DIV, 2, 3);
+    emit_imm(st, 3, 4611686018427387904);
+    emit_rr(st, OP_ADD, 2, 3);
+    emit_rr(st, OP_DIV, 2, 0);
+    emit_rr(st, OP_ADD, 2, 2);
+    emit_rr(st, OP_MOV, 3, 2);
+    emit_rr(st, OP_MUL, 3, 0);
+    emit_rr(st, OP_SUB, 1, 3);
+
+    // For d >= 2^63 the quotient is at most one. Both paths need
+    // the same unsigned comparison and at most one subtraction.
+    patch_here(st, large_divisor);
+    emit_rr(st, OP_MOV, 3, 1);
+    emit_rr(st, OP_ADD, 3, REG_BIAS);
+    emit_rr(st, OP_MOV, 4, 0);
+    emit_rr(st, OP_ADD, 4, REG_BIAS);
+    let done: u64 = emit_jcmp(st, OP_JLT, 3, 4, 0);
+    emit_rr(st, OP_SUB, 1, 0);
+    emit_rr(st, OP_ADD, 2, REG_ONE);
+    patch_here(st, done);
+    emit_u8(st, OP_RET);
+    patch_here(st, skip);
 }
 
 // Capture the result while last_callee still names this operand. A
@@ -3113,6 +3196,7 @@ machine cast_kind(
         signed && target != SCALAR_I32 -> 0,
         signed -> source,
         target < minimum || (target == SCALAR_U8 && source == WIDE_INTEGER) -> 0,
+        target == SCALAR_U64 && (source == EXPR_INTEGER || source == POSITIVE_BYTE_U64) -> POSITIVE_BYTE_U64,
         minimum == SCALAR_U64 -> ABOVE_U32_U64,
         minimum == SCALAR_U32 && target == SCALAR_U32 -> ABOVE_I32_U32,
         minimum == SCALAR_U32 -> ABOVE_I32_U64,
