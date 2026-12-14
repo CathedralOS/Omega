@@ -25,6 +25,7 @@ public const PRED_I64_LESS_THAN_V1: u8 = 6u8;
 public const PRED_I64_GREATER_OR_EQUAL_V1: u8 = 7u8;
 public const PRED_U64_LESS_OR_EQUAL_V1: u8 = 8u8;
 public const PRED_U64_GREATER_THAN_V1: u8 = 9u8;
+public const PRED_INVALID: u8 = 255u8;
 
 // MachineAlternativeFamily tags matching conditional branch predicates.
 public const FAMILY_CONDITIONAL_BRANCH_NON_ZERO: u8 = 0u8;
@@ -37,6 +38,7 @@ public const FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL: u8 = 6u8;
 public const FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL: u8 = 7u8;
 public const FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL: u8 = 8u8;
 public const FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN: u8 = 9u8;
+public const FAMILY_INVALID: u8 = 255u8;
 
 public data EncodedBranchAlternative [copy] {
     alternative_family: u8;
@@ -119,7 +121,8 @@ public machine invert_predicate(
         6u8 -> PRED_I64_GREATER_OR_EQUAL_V1,
         7u8 -> PRED_I64_LESS_THAN_V1,
         8u8 -> PRED_U64_GREATER_THAN_V1,
-        _ -> PRED_U64_LESS_OR_EQUAL_V1
+        9u8 -> PRED_U64_LESS_OR_EQUAL_V1,
+        _ -> PRED_INVALID
     }
 }
 
@@ -136,7 +139,8 @@ public machine family_for_predicate(
         5u8 -> FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL,
         7u8 -> FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL,
         8u8 -> FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL,
-        _ -> FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN
+        9u8 -> FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN,
+        _ -> FAMILY_INVALID
     }
 }
 
@@ -268,34 +272,39 @@ public machine invert_control_alternatives(
     flipped_predicate: u8
 ) -> OptControlAlternatives {
     let flipped_family: u8 = family_for_predicate(flipped_predicate);
-    let flipped_baseline: OptBranchAlternative = invert_branch_alternative(architecture, original.baseline, flipped_family);
-    transition !flipped_baseline.some {
+    transition flipped_family == FAMILY_INVALID {
         true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
-        _ -> {
-            let flipped_widened: OptBranchAlternative = match original.has_widened {
-                true -> invert_branch_alternative(architecture, original.widened, flipped_family),
-                _ -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
-            };
-            transition !flipped_widened.some {
+        false -> {
+            let flipped_baseline: OptBranchAlternative = invert_branch_alternative(architecture, original.baseline, flipped_family);
+            transition !flipped_baseline.some {
                 true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
                 _ -> {
-                    let flipped_shortened: OptBranchAlternative = match original.has_shortened {
-                        true -> invert_branch_alternative(architecture, original.shortened, flipped_family),
+                    let flipped_widened: OptBranchAlternative = match original.has_widened {
+                        true -> invert_branch_alternative(architecture, original.widened, flipped_family),
                         _ -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
                     };
-                    transition !flipped_shortened.some {
+                    transition !flipped_widened.some {
                         true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
-                        _ ->
-                            OptControlAlternatives {
-                                some: true,
-                                alternatives: EncodedControlAlternatives {
-                                    baseline: flipped_baseline.alternative,
-                                    has_widened: original.has_widened,
-                                    widened: flipped_widened.alternative,
-                                    has_shortened: original.has_shortened,
-                                    shortened: flipped_shortened.alternative
-                                }
+                        _ -> {
+                            let flipped_shortened: OptBranchAlternative = match original.has_shortened {
+                                true -> invert_branch_alternative(architecture, original.shortened, flipped_family),
+                                _ -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
+                            };
+                            transition !flipped_shortened.some {
+                                true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
+                                _ ->
+                                    OptControlAlternatives {
+                                        some: true,
+                                        alternatives: EncodedControlAlternatives {
+                                            baseline: flipped_baseline.alternative,
+                                            has_widened: original.has_widened,
+                                            widened: flipped_widened.alternative,
+                                            has_shortened: original.has_shortened,
+                                            shortened: flipped_shortened.alternative
+                                        }
+                                    }
                             }
+                        }
                     }
                 }
             }

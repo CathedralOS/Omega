@@ -22,6 +22,7 @@ public const COND_LO: u8 = 6u8;
 public const COND_HS: u8 = 7u8;
 public const COND_LS: u8 = 8u8;
 public const COND_HI: u8 = 9u8;
+public const COND_INVALID: u8 = 255u8;
 
 public data ArmInst [copy] {
     is_pure_gpr64: bool;
@@ -116,7 +117,11 @@ public machine invert_select_condition(
                                                                 _ ->
                                                                     match cond == COND_LS {
                                                                         true -> COND_HI,
-                                                                        _ -> COND_LS
+                                                                        _ ->
+                                                                            match cond == COND_HI {
+                                                                                true -> COND_LS,
+                                                                                _ -> COND_INVALID
+                                                                            }
                                                                     }
                                                             }
                                                     }
@@ -475,7 +480,7 @@ public machine find_trailing_flag_group_start(
                             arm_read_registers,
                             arm_read_count
                         ),
-                    _ -> false
+                    _ -> true
                 };
                 transition row_conflicts {
                     true -> true,
@@ -600,7 +605,7 @@ public machine collect_resolved_subst_targets_mask(
                         let resolved: u32 = resolve_subst_vreg(targets, raw_target);
                         match resolved < 64u32 {
                             true -> acc_mask | (1u64 << (resolved as u64)),
-                            false -> acc_mask
+                            false -> 18446744073709551615u64
                         }
                     }
                 };

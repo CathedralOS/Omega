@@ -216,6 +216,26 @@ public machine test_trailing_flag_group_hoisting()
     // 5. Empty header -> rejected.
     let empty_res: |ic|::TrailingFlagGroupResult = |ic|::find_trailing_flag_group_start(@blocked_tail[..], 0u64, @empty_defs[..], @empty_reads[..], 0u64);
     require_true(!empty_res.found);
+
+    // 6. Negative twin: out-of-bounds defined_register_start/count fails closed (treated as conflict).
+    let oob_header: [|ic|::TrailingHeaderInstruction; 2] = [
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: true,
+            can_step_past: false,
+            defined_register_start: 0u64,
+            defined_register_count: 0u64
+        },
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: false,
+            can_step_past: true,
+            defined_register_start: 10u64,
+            defined_register_count: 1u64
+        }
+    ];
+    let oob_res: |ic|::TrailingFlagGroupResult = |ic|::find_trailing_flag_group_start(@oob_header[..], 2u64, @consumer_defs[..], @disjoint_arm_reads[..], 2u64);
+    require_true(!oob_res.found);
+    require_true(|ic|::invert_select_condition(99u8) == |ic|::COND_INVALID);
+    require_true(|ic|::invert_select_condition(|ic|::COND_HI) == |ic|::COND_LS);
 }
 
 public machine test_origin_vregs_and_branch_extraction()
@@ -314,10 +334,25 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
 
     let shared_mask: u64 = (1u64 << 5u64) | (1u64 << 6u64);
     let res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 3u64, shared_mask, @origins, 1u64, 20u32);
-    require_true(res.out_count == 2u64 && res.elided_count == 3u64 && res.merged_provenance_mask == 5u64 && res.out_instructions[0u64].instruction_id == 11u32
+    require_true(!res.overflow && res.out_count == 2u64 && res.elided_count == 3u64 && res.merged_provenance_mask == 5u64 && res.out_instructions[0u64].instruction_id == 11u32
         && res.out_instructions[0u64].use_0 == 1u32 && res.out_instructions[0u64].def_vreg == 20u32 && res.out_instructions[1u64].instruction_id == 12u32
         && res.out_instructions[1u64].def_vreg == 21u32 && res.remap_valid[6u64] && res.remap_vreg[6u64] == 20u32 && res.remap_valid[5u64] && res.remap_vreg[5u64] == 21u32
         && res.next_vreg_id == 22u32);
+
+    // Negative twin 1: untracked instruction_id >= MAX_TRACKED_INSTS conservatively blocks copy elision.
+    insts[0u64].instruction_id = 40u32;
+    let untracked_res: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 1u64, shared_mask, @origins, 1u64, 20u32);
+    require_true(!untracked_res.overflow && untracked_res.out_count == 1u64 && untracked_res.out_instructions[0u64].def_vreg == 20u32);
+
+    // Negative twin 2: next_vreg_id == u32::MAX sets overflow instead of aliasing u32::MAX across defs.
+    let vreg_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 1u64, shared_mask, @origins, 1u64, 4294967295u32);
+    require_true(vreg_ov.overflow);
+
+    // Negative twin 3: untracked def_vreg >= MAX_VREGS sets overflow instead of silently skipping shared-def tracking.
+    insts[0u64].instruction_id = 10u32;
+    insts[0u64].def_vreg = 35u32;
+    let def_ov: |al|::LowerArmSharedDefsResult = |al|::lower_arm_shared_defs(@insts, 1u64, shared_mask, @origins, 1u64, 20u32);
+    require_true(def_ov.overflow);
 }
 
 public machine test_resolved_subst_targets_mask_tracks_chain_endpoints()
@@ -333,4 +368,8 @@ public machine test_resolved_subst_targets_mask_tracks_chain_endpoints()
     let mask: u64 = |ic|::collect_resolved_subst_targets_mask(@subst[..], 10u64);
     // Endpoints are v7 (1 << 7 = 128) and v9 (1 << 9 = 512) => 640.
     require_true(mask == 640u64);
+
+    // Out-of-mask resolved target (>= 64) conservatively poisons all mask bits instead of silently dropping it.
+    let big_subst: [u32; 2] = [none, 64u32];
+    require_true(|ic|::collect_resolved_subst_targets_mask(@big_subst[..], 2u64) == 18446744073709551615u64);
 }
