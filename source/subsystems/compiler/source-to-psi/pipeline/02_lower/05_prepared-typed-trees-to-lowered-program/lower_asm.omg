@@ -1697,24 +1697,8 @@ machine compute_x86_flags(
 
 // --- TerminalMachine Emission Helpers (all flat top-level machines) ---
 
-machine emit_havoc_val(
-    ty: u16,
-    pos: u64,
-    ir: @mutable |psi|::TerminalMachine
-) -> u64
-    terminates?
-{
-    let z: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, 0, 0, 0, pos, ir);
-    let o: u64 = match z > 0 {
-        true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, 0, 0, 1, pos, ir),
-        _ -> 0
-    };
-    match o > 0 {
-        true -> |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, ty, z, o, |psi|::ARITH_WRAP, pos, ir),
-        _ -> 0
-    }
-}
-
+// Forget the incoming register values before assuming the loop invariant.
+// A wrapping subtraction is an exact expression, even when it underflows.
 machine havoc_all_regs(
     pos: u64,
     reg: @AsmRegion,
@@ -1737,7 +1721,7 @@ machine havoc_all_regs(
                 let ty: u16 = reg.reg_ty[rid];
                 transition pid > 0 {
                     true -> {
-                        let hv: u64 = emit_havoc_val(ty, pos, ir);
+                        let hv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_HAVOC_INT, ty, 0, 0, 0, pos, ir);
                         let ok: bool = hv > 0 && |psi|::push_inst(
                             ir,
                             |psi|::Inst {
@@ -2141,7 +2125,8 @@ machine store_asm_rflags(
 {
     let fv: u64 = match both_c {
         true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, compute_x86_flags(a, b, is_add, is_64), ipos, ir),
-        _ -> emit_havoc_val(|psi|::TY_U64, ipos, ir)
+        // A runtime flags snapshot needs a computed image. A proof-only value cannot supply it.
+        _ -> 0
     };
     fv > 0 && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: rf_pid, arg0: fv, arg1: 0, imm: 0, src_tok: ipos }, ipos) > 0
 }

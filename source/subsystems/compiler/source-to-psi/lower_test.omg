@@ -1182,6 +1182,43 @@ machine test_layouts_and_foreign_contracts(
     ok_geom && ok_sum && ok_rank && ok_dom && ok_cl && ok_neg && ok_neg_cl
 }
 
+machine lower_checked_asm_cycle_entry(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: @[u8] = "machine f(seed: u32) -> u32 requires seed == 2 { mutable out: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp lp; asm machine lp requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz lp; transition -> dn; } asm machine dn requires eax == 0 { mov out, eax } } out }";
+    let invalid: @[u8] = "machine f(seed: u32) -> u32 requires seed == 2 { mutable out: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp lp; asm machine lp requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz lp; transition -> dn; } asm machine dn requires eax == 1 { mov out, eax } } out }";
+    require_true(|index|::scan_file(valid, ts, prog) && lower_plain(valid, prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(remove_erasure(ir, 1) && !|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_BAD_IR);
+    require_true(|index|::scan_file(invalid, ts, prog) && lower_plain(invalid, prog, mono, 1, ts, ir) && !|chk|::check_machine(prog, ir, @mutable cs)
+        && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let dynamic: @[u8] = "machine f(x: u32) -> u64 { mutable snapshot: u64 = 0; asm clobbers rax, rflags, r10, r15 { mov eax, x; add eax, 1; pushfq snapshot } snapshot }";
+    require_true(|index|::scan_file(dynamic, ts, prog) && !lower_plain(dynamic, prog, mono, 1, ts, ir));
+
+    machine remove_erasure(
+        ir: @mutable |psi|::TerminalMachine,
+        idx: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            idx > ir.inst_count || idx >= |psi|::MAX_INSTS -> false,
+            ir.insts[idx].op == |psi|::OP_HAVOC_INT -> {
+                ir.inst_flags[idx] = 0;
+                true
+            },
+            _ -> remove_erasure(ir, idx + 1)
+        }
+    }
+}
+
 machine lower_checked_asm_cfg_and_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
