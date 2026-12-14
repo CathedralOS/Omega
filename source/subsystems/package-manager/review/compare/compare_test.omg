@@ -51,8 +51,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -182,6 +181,38 @@ public machine test_merge_rows_context_change_and_decision_flags(
     assert_true(bufs.changes[0u64].change_kind == |mrg|::CHANGE_CHANGED);
     // New package (`existing_package == false`) uses initial_requires_decision (true on key 'd').
     assert_true(bufs.changes[3u64].change_kind == |mrg|::CHANGE_ADDED && bufs.changes[3u64].requires_decision);
+
+    // Oversized lengths fail closed in bytes_cmp_bounded, acceptance_row_eq, and append_rows instead of clamping to EQUAL.
+    mutable bad_row: |mrg|::AcceptanceRowRecord = make_row(1u8, 97u8, 10u8, true, true, false);
+    bad_row.canonical_bytes_len = |mrg|::MAX_CANONICAL_LEN + 1u64;
+    assert_true(|mrg|::bytes_cmp_bounded(@bad_row.canonical_bytes[..], bad_row.canonical_bytes_len, @bad_row.canonical_bytes[..], bad_row.canonical_bytes_len) == |mrg|::BYTES_CMP_INVALID);
+    assert_true(!|mrg|::acceptance_row_eq(@bad_row, @bad_row));
+    bufs.base_rows[0u64] = bad_row;
+    let bad_row_res: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @bufs.base_rows[0u64..1u64],
+        @bufs.cand_rows[0u64..1u64],
+        true,
+        ctx_a,
+        ctx_a,
+        @mutable bufs.budget,
+        @mutable bufs.changes[..],
+        0u64
+    );
+    assert_true(bad_row_res.status == |lim|::CMP_ERR_INVALID_INPUT && bad_row_res.written == 0u64);
+
+    mutable bad_ctx: |mrg|::CheckedContextSummary = ctx_a;
+    bad_ctx.target_len = |mrg|::MAX_TARGET_LEN + 1u64;
+    let bad_ctx_res: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @bufs.cand_rows[0u64..1u64],
+        @bufs.cand_rows[0u64..1u64],
+        true,
+        bad_ctx,
+        ctx_a,
+        @mutable bufs.budget,
+        @mutable bufs.changes[..],
+        0u64
+    );
+    assert_true(bad_ctx_res.status == |lim|::CMP_ERR_INVALID_INPUT && bad_ctx_res.written == 0u64);
 }
 
 public machine test_source_replacements_and_blake3_fingerprints(
@@ -250,6 +281,21 @@ public machine test_source_replacements_and_blake3_fingerprints(
     assert_true(bufs.replacements[0u64].site_kind == |fp|::SITE_ROOT);
     assert_true(bufs.replacements[1u64].site_kind == |fp|::SITE_DEPENDENCY && bufs.replacements[1u64].alias[0u64] == 97u8);
     assert_true(|rep|::digest32_cmp(@bufs.replacements[0u64].fingerprint, @bufs.replacements[1u64].fingerprint) != 0i8);
+
+    // Oversized dependency alias_len fails closed with CMP_ERR_INVALID_INPUT instead of truncating into fingerprints.
+    bufs.old_deps[1u64].alias_len = |rep|::MAX_ALIAS_LEN + 1u64;
+    let bad_rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements(
+        true,
+        root_old,
+        root_new,
+        @bufs.old_deps[0u64..2u64],
+        @bufs.new_deps[0u64..2u64],
+        @ctx_fp,
+        @mutable bufs.budget,
+        @mutable bufs.enc,
+        @mutable bufs.replacements[..]
+    );
+    assert_true(bad_rep_res.status == |lim|::CMP_ERR_INVALID_INPUT && bad_rep_res.count == 0u64);
 
     // Stamp row-change fingerprints and confirm distinct changes produce distinct BLAKE3 digests.
     let pkg_fp1: [u8; 32] = |fp|::package_change_fingerprint(@mutable bufs.enc, @ctx_fp, @req_pkg, true, false, true);
