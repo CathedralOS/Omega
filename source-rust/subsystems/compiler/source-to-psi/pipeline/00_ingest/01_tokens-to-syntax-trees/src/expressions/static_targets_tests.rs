@@ -50,6 +50,69 @@ fn evidence_projections_retain_identifiers_without_a_path() {
 }
 
 #[test]
+fn nested_static_arguments_keep_each_list_contiguous() {
+    let source = "machine f() { g::<'outer, L, Outer<'inner, Inner<T>, U>, Tool::<V>, R>(x) }";
+    let syntax = crate::tests::parse_source(source);
+    let call = syntax
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "outer");
+    let [left, outer, tool, right] = &*call.machine_arguments else {
+        panic!("four direct arguments");
+    };
+    assert_eq!(left.path[0].as_str(&syntax), "L");
+    assert_eq!(right.path[0].as_str(&syntax), "R");
+    assert_eq!(outer.path[0].as_str(&syntax), "Outer");
+    let application = outer.application.as_ref().unwrap();
+    assert_eq!(application.lifetime_arguments[0].as_str(&syntax), "inner");
+    let [inner, second] = &*application.arguments else {
+        panic!("two nested arguments");
+    };
+    assert_eq!(inner.path[0].as_str(&syntax), "Inner");
+    assert_eq!(
+        inner.application.as_ref().unwrap().arguments[0].path[0].as_str(&syntax),
+        "T"
+    );
+    assert_eq!(second.path[0].as_str(&syntax), "U");
+    assert_eq!(
+        tool.application.as_ref().unwrap().arguments[0].path[0].as_str(&syntax),
+        "V"
+    );
+    assert_eq!(call.arguments.count(), 1);
+    let syntax = crate::tests::parse_source("machine f() { g::<Owner<T>::Group<U>::field, R>() }");
+    let call = syntax
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .unwrap();
+    let [owner, right] = &*call.machine_arguments else {
+        panic!("two direct arguments");
+    };
+    assert_eq!(right.path[0].as_str(&syntax), "R");
+    let group = syntax
+        .expressions
+        .static_member(owner.application.as_ref().unwrap().member)
+        .unwrap();
+    assert_eq!(group.path[0].as_str(&syntax), "Group");
+    let field = syntax
+        .expressions
+        .static_member(group.application.as_ref().unwrap().member)
+        .unwrap();
+    assert_eq!(field.path[0].as_str(&syntax), "field");
+    assert!(field.application.is_none());
+    crate::tests::parse_error("machine f() { g::<Outer<T, 'late>>() }");
+    crate::tests::parse_error("machine f() { g::<Outer<T>, 'late>() }");
+}
+
+#[test]
 fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
     for (literal, omission, fields) in [
         ("Item { left: 7u32, right: 0u32 }", false, 2),
