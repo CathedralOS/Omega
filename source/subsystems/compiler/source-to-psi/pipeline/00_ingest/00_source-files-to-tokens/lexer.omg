@@ -2,7 +2,8 @@
 // source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs::lex_unit_reusing.
 // Input is admitted UTF-8. The next token start (or EOF) closes each span.
 use {omega_source}/source.omg as src;
-use {omega_source}/lexer.omg as numbers;
+use {source_lexer_literals}/identifiers.omg;
+use {source_lexer_literals}/numbers.omg;
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -129,7 +130,7 @@ machine scan_token(
                 }
             }
         },
-        byte_class == 2u8 -> push(tokens, |tokens_ir|::KIND_WHITESPACE, start, run_end(source, position, true)),
+        byte_class == 2u8 -> push(tokens, |tokens_ir|::KIND_WHITESPACE, start, whitespace_end(source, position)),
         first == 47u8 && position < source.length && source[position] == 47u8 ->
             push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan|::find_nl_simd(source, position + 1u64, source.length)),
         first == 47u8 && position < source.length && source[position] == 42u8 -> {
@@ -155,7 +156,7 @@ machine scan_token(
                         span_end: raw
                     },
                 false -> {
-                    let end: u64 = run_end(source, position, false);
+                    let end: u64 = |identifiers|::identifier_end(source, position);
                     let keyword: |keywords|::KeywordMatch = |keywords|::keyword_from_lexeme(@source[start..end]);
                     let code: u8 = match keyword.found {
                         true -> |tokens_ir|::compact_encode_keyword(keyword.kind),
@@ -165,7 +166,7 @@ machine scan_token(
                 }
             }
         },
-        byte_class == 1u8 || (first == 46u8 && position < source.length && source[position] >= 48u8 && source[position] <= 57u8) -> {
+        byte_class == 1u8 || (first == 46u8 && position < source.length && |identifiers|::is_digit(source[position])) -> {
             let number: |numbers|::NumericSpan = |numbers|::scan_number(source, start);
             let suffix: bool = number.suffix_start < number.end_offset;
             let base: u8 = match number.radix {
@@ -174,7 +175,7 @@ machine scan_token(
                 16u8 -> |tokens_ir|::NUM_BASE_HEXADECIMAL,
                 _ -> |tokens_ir|::NUM_BASE_DECIMAL
             };
-            let code: u8 = match number.kind == |numbers|::TOK_FLOAT {
+            let code: u8 = match number.is_float {
                 true -> |tokens_ir|::compact_encode_float(number.has_exponent, number.empty_exponent, suffix),
                 false -> |tokens_ir|::compact_encode_int(base, number.empty_digits, suffix)
             };
@@ -194,24 +195,17 @@ machine scan_token(
     }
 }
 
-machine run_end(
+machine whitespace_end(
     source: @[u8],
-    position: u64,
-    whitespace: bool
+    position: u64
 ) -> u64
     requires position <= source.length
     ensures result >= position, result <= source.length
     terminates by source.length - position
 {
-    transition position < source.length {
-        false -> position,
-        true -> {
-            let byte_class: u8 = |tables|::BYTE_CLASS[source[position] as u64];
-            transition (whitespace && byte_class == 2u8) || (!whitespace && byte_class <= 1u8) {
-                true -> run_end(source, position + 1u64, whitespace),
-                false -> position
-            }
-        }
+    transition position < source.length && |tables|::BYTE_CLASS[source[position] as u64] == 2u8 {
+        true -> whitespace_end(source, position + 1u64),
+        false -> position
     }
 }
 

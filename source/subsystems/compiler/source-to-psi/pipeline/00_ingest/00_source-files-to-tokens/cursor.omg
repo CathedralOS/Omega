@@ -12,6 +12,8 @@ in 100% pure, proof-checked Omega (0 Unsafe, 0 inline asm):
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg as int_ops;
+use {source_lexer_literals}/identifiers.omg;
+use {source_lexer_literals}/numbers.omg;
 use {omega_source}/lexer.omg as lex;
 use representations/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
@@ -48,24 +50,6 @@ public machine cursor_init(
     src: @[u8]
 ) -> |ing|::TokenCursor {
     cursor_init_range(0, src.length)
-}
-
-machine is_ident_start(
-    b: u8
-) -> bool {
-    |ftab|::BYTE_CLASS[b as u64] == 0u8
-}
-
-machine is_digit(
-    b: u8
-) -> bool {
-    b >= 48u8 && b <= 57u8
-}
-
-machine is_ident_cont(
-    b: u8
-) -> bool {
-    |ftab|::BYTE_CLASS[b as u64] <= 1u8
 }
 
 data RawStep [copy] {
@@ -192,7 +176,7 @@ machine scan_one_raw(
         requires start < end, i > start, i <= end, end <= src.length
         terminates by end - i
     {
-        transition i < end && is_ident_cont(src[i]) {
+        transition i < end && |identifiers|::is_ident_cont(src[i]) {
             true -> scan_ident(src, start, i + 1u64, end),
             _ -> finish_ident(src, start, i)
         }
@@ -234,7 +218,7 @@ machine scan_one_raw(
     ) -> RawStep
         requires start < end, i > start, i <= end, end <= src.length
     {
-        transition i < end && is_ident_start(src[i]) {
+        transition i < end && |identifiers|::is_ident_start(src[i]) {
             true -> scan_tick_rest(src, start, i + 1u64, end),
             _ -> fail_step(start)
         }
@@ -249,7 +233,7 @@ machine scan_one_raw(
         requires start < end, i > start, i <= end, end <= src.length
         terminates by end - i
     {
-        transition i < end && is_ident_cont(src[i]) {
+        transition i < end && |identifiers|::is_ident_cont(src[i]) {
             true -> scan_tick_rest(src, start, i + 1u64, end),
             _ -> ok_step(|lex|::TOK_TICK_IDENT, start, i)
         }
@@ -264,9 +248,17 @@ machine scan_number(
     requires i < end && end <= src.length
 {
     let bounded: @[u8] = @src[0u64..end];
-    let number: |lex|::NumericSpan = |lex|::scan_number(bounded, i);
+    let number: |numbers|::NumericSpan = |numbers|::scan_number(bounded, i);
     transition i < number.end_offset && number.end_offset <= end {
-        true -> ok_step(number.kind, i, number.end_offset),
+        true ->
+            ok_step(
+                match number.is_float {
+                    true -> |lex|::TOK_FLOAT,
+                    false -> |lex|::TOK_INT
+                },
+                i,
+                number.end_offset
+            ),
         _ -> fail_step(i)
     }
 }
@@ -344,7 +336,7 @@ machine scan_punctuation(
     let triple: u16 = triple_kind(first, second, third);
     let pair: u16 = pair_kind(first, second);
     transition {
-        first == 46u8 && is_digit(second) -> scan_number(src, i, end),
+        first == 46u8 && |identifiers|::is_digit(second) -> scan_number(src, i, end),
         triple != |lex|::TOK_EOF && i + 1u64 < end && i + 2u64 < end -> ok_step(triple, i, i + 3u64),
         pair != |lex|::TOK_EOF && i + 1u64 < end -> ok_step(pair, i, i + 2u64),
         _ -> ok_step(|ftab|::SINGLE_TOK_KIND[first as u64] as u16, i, i + 1u64)
@@ -424,9 +416,9 @@ machine has_split_radix(
             let candidate: u64 = (pos + 72u64) - (72u64 - lane);
             let split: bool = match candidate < bounded.length {
                 true -> {
-                    let number: |lex|::NumericSpan = |lex|::scan_number(bounded, candidate);
+                    let number: |numbers|::NumericSpan = |numbers|::scan_number(bounded, candidate);
                     let offset: u64 = number.end_offset;
-                    offset < bounded.length && is_digit(bounded[offset])
+                    offset < bounded.length && |identifiers|::is_digit(bounded[offset])
                 },
                 _ -> false
             };

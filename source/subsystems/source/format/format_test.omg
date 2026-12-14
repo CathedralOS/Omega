@@ -137,6 +137,17 @@ machine fmt_zero_arg_and_single_arg_machines(
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 
+machine fmt_numeric_boundaries(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+{
+    let input: @[u8] = "machine f(){let a:u64=0xFF_0au64;let b:f64=.5e-2f64;let c:u64=1.abs();let d:u64=0O755;}";
+    let expected: @[u8] = "machine f() {\n    let a: u64 = 0xFF_0au64;\n    let b: f64 = .5e-2f64;\n    let c: u64 = 1.abs();\n    let d: u64 = 0O755;\n}\n";
+    require_true(check_format_exact(bufs, input, expected));
+}
+
 // 1:1 port of `preserves_comments_literals_and_touching_right_shift_operators`
 machine fmt_preserves_comments_literals_and_right_shifts(
     bufs: @mutable FormatTestBufs

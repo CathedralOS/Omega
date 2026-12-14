@@ -1,3 +1,4 @@
+use {source_lexer_literals}/numbers.omg;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use keywords.omg as kw;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -510,29 +511,6 @@ public data ParsedFloat [copy] {
     ok: bool;
 }
 
-machine is_radix_digit(
-    b: u8,
-    radix: u64
-) -> bool {
-    transition {
-        radix == 2 -> (b == 48 || b == 49),
-        radix == 8 -> (b >= 48 && b <= 55),
-        radix == 16 -> is_hex_digit(b),
-        _ -> is_digit(b)
-    }
-}
-
-public machine hex_digit_val(
-    b: u8
-) -> u64 {
-    transition {
-        b >= 48 && b <= 57 -> (b - 48) as u64,
-        b >= 65 && b <= 70 -> (b - 55) as u64,
-        b >= 97 && b <= 102 -> (b - 87) as u64,
-        _ -> 16
-    }
-}
-
 // The source spelling can name any positive u64 width. Length zero means
 // no valid suffix. With a suffix, width zero denotes bare u or i.
 public data IntegerSuffix [copy] {
@@ -658,25 +636,12 @@ public machine integer_suffix_length(
     suffix.length
 }
 
-machine prefix_radix(
-    p: u8
-) -> u64
-    ensures result <= 16
-{
-    transition {
-        p == 120 || p == 88 -> 16,
-        p == 98 || p == 66 -> 2,
-        p == 111 || p == 79 -> 8,
-        _ -> 10
-    }
-}
-
 machine acc_radix_byte(
     acc: u64,
     radix: u64,
     b: u8
 ) -> ParsedInt {
-    let d: u64 = hex_digit_val(b);
+    let d: u64 = |numbers|::digit_value(b);
     transition {
         radix == 16 && d < 16 && acc <= 1152921504606846975 -> ParsedInt { val: acc * 16 + d, suf_kind: INT_SUF_NONE, ok: true },
         radix == 10 && d < 10 && acc < 1844674407370955161 -> ParsedInt { val: acc * 10 + d, suf_kind: INT_SUF_NONE, ok: true },
@@ -747,7 +712,7 @@ public machine parse_int_span(
     ) -> ParsedInt
         requires start < end, start + 1 < end, end <= src.length
     {
-        let radix: u64 = prefix_radix(src[start + 1]);
+        let radix: u64 = |numbers|::prefix_radix(src[start + 1]);
         transition radix == 10 {
             true -> walk(src, start, end, 10, 0, false),
             _ -> walk(src, start + 2, end, radix, 0, false)
@@ -1738,10 +1703,6 @@ const STEP_EMIT: u8 = 0;
 const STEP_SKIP: u8 = 1;
 const STEP_FAIL: u8 = 2;
 
-const NUMBER_WHOLE: u8 = 0;
-const NUMBER_FRACTION: u8 = 1;
-const NUMBER_EXPONENT: u8 = 2;
-
 data LexStep [copy] {
     status: u8;
     kind: u16;
@@ -1892,85 +1853,6 @@ machine ident_end(
             }
         },
         _ -> idx
-    }
-}
-
-// A bounded cursor and the hosted lexer consume the same spelling. The
-// cursor needs the token even when the parser will reject its contents.
-// suffix_start == end_offset denotes an unsuffixed literal.
-public data NumericSpan [copy] {
-    suffix_start: u64;
-    end_offset: u64;
-    kind: u16;
-    radix: u8;
-    has_exponent: bool;
-    empty_exponent: bool;
-    empty_digits: bool;
-}
-
-// The caller has already recognized a digit or a dot followed by a digit.
-public machine scan_number(
-    src: @[u8],
-    start: u64
-) -> NumericSpan
-    requires start < src.length
-{
-    let first: u8 = src[start];
-    transition {
-        first == 46 -> number_digits(src, start + 1, 10, NUMBER_FRACTION, false),
-        first == 48 && start + 1 < src.length -> {
-            let radix: u64 = prefix_radix(src[start + 1]);
-            transition radix == 10 {
-                true -> number_digits(src, start + 1, 10, NUMBER_WHOLE, true),
-                _ -> number_digits(src, start + 2, radix, NUMBER_WHOLE, false)
-            }
-        },
-        _ -> number_digits(src, start + 1, 10, NUMBER_WHOLE, true)
-    }
-
-    // Scan each part once. Stop before a digit outside the radix, a
-    // selector or a range. Once a suffix starts it owns the whole word.
-    machine number_digits(
-        src: @[u8],
-        i: u64,
-        radix: u64,
-        part: u8,
-        seen: bool
-    ) -> NumericSpan
-        requires i <= src.length, radix <= 16
-        terminates by src.length - i
-    {
-        transition {
-            i < src.length && is_radix_digit(src[i], radix) -> number_digits(src, i + 1, radix, part, true),
-            i < src.length && src[i] == 95 -> number_digits(src, i + 1, radix, part, seen),
-            radix == 10 && part == NUMBER_WHOLE && i < src.length && src[i] == 46 && (i + 1 == src.length || (i + 1 < src.length && src[i + 1] != 46 && BYTE_CLASS[src[i + 1] as u64] != 0)) ->
-                number_digits(src, i + 1, 10, NUMBER_FRACTION, false),
-            radix == 10 && part != NUMBER_EXPONENT && i < src.length && (src[i] == 101 || src[i] == 69) -> {
-                transition i + 1 < src.length && (src[i + 1] == 43 || src[i + 1] == 45) {
-                    true -> number_digits(src, i + 2, 10, NUMBER_EXPONENT, false),
-                    _ -> number_digits(src, i + 1, 10, NUMBER_EXPONENT, false)
-                }
-            },
-            _ -> {
-                let end: u64 = match i < src.length && BYTE_CLASS[src[i] as u64] == 0 {
-                    true -> ident_end(src, i + 1),
-                    _ -> i
-                };
-                let kind: u16 = match part == NUMBER_WHOLE {
-                    true -> TOK_INT,
-                    _ -> TOK_FLOAT
-                };
-                NumericSpan {
-                    suffix_start: i,
-                    end_offset: end,
-                    kind: kind,
-                    radix: radix as u8,
-                    has_exponent: part == NUMBER_EXPONENT,
-                    empty_exponent: part == NUMBER_EXPONENT && !seen,
-                    empty_digits: part == NUMBER_WHOLE && !seen
-                }
-            }
-        }
     }
 }
 
@@ -2308,7 +2190,7 @@ machine scan(
     ) -> LexStep
         requires start < src.length
     {
-        let number: NumericSpan = scan_number(src, start);
+        let number: |numbers|::NumericSpan = |numbers|::scan_number(src, start);
         let i: u64 = number.suffix_start;
         let end: u64 = number.end_offset;
         let issue: u16 = match {
@@ -2316,7 +2198,7 @@ machine scan(
             number.empty_digits -> ERR_INTEGER,
             number.empty_exponent -> ERR_FLOAT,
             i >= end -> 0,
-            number.kind == TOK_INT -> {
+            !number.is_float -> {
                 let suffix: IntegerSuffix = suffix_at(src, i, end);
                 match suffix.length > 0 {
                     true -> 0,
@@ -2326,7 +2208,15 @@ machine scan(
             _ -> float_suffix_error(src, i, end)
         };
         transition issue == 0 {
-            true -> emit_step(start, end, number.kind),
+            true ->
+                emit_step(
+                    start,
+                    end,
+                    match number.is_float {
+                        true -> TOK_FLOAT,
+                        false -> TOK_INT
+                    }
+                ),
             _ -> LexStep { status: STEP_FAIL, kind: issue, start: start, end: end }
         }
     }

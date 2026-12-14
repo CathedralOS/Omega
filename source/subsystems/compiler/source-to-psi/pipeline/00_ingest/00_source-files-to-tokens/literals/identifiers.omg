@@ -1,0 +1,32 @@
+// ASCII identifier rules shared by ordinary names and numeric suffixes.
+public machine is_ident_start(
+    b: u8
+) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
+}
+
+public machine is_digit(
+    b: u8
+) -> bool {
+    b >= 48 && b <= 57
+}
+
+public machine is_ident_cont(
+    b: u8
+) -> bool {
+    is_ident_start(b) || is_digit(b)
+}
+
+public machine identifier_end(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= src.length
+    ensures result >= pos, result <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length && is_ident_cont(src[pos]) {
+        true -> identifier_end(src, pos + 1),
+        false -> pos
+    }
+}

@@ -161,7 +161,7 @@ CLI_DEPENDENCIES = {
         'package_manager_transaction_review_and_state', 'package_review_decision', 'pm_dependency_declarations_edit',
         'pm_dependency_graph_reconcile', 'pm_project_services_and_command_state',
         'pm_publication_transaction', 'pm_reviewed_host_packages', 'source_acquisition_selection', 'wire',),
-    'omega_source': ('omega_source_text', 'wire',),
+    'omega_source': ('omega_source_text', 'source_lexer_literals', 'wire',),
     'backend_calling_conventions': ('backend_target', 'compiler_foundation', 'compiler_psi', 'wire',),
     'backend_isa_aarch64': ('backend_calling_conventions', 'backend_target', 'backend_target_aarch64',
         'compiler_foundation', 'compiler_psi', 'selected_instruction_operations', 'wire',),
