@@ -69,6 +69,7 @@ public const C_SYMBOL_ERR_INVALID_COORDINATE: u8 = 2u8;
 // HostContext creation statuses (`HostContext::new`).
 public const HOST_CONTEXT_OK: u8 = 0u8;
 public const HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR: u8 = 1u8;
+public const HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND: u8 = 2u8;
 
 // Builtin realization dispatch outcomes.
 public const BUILTIN_ROUTE_BUFFERED_OUTPUT: u8 = 0u8;
@@ -554,20 +555,30 @@ public machine validate_host_context_init(
     has_native_provider: bool,
     has_native_services: bool
 ) -> HostContextInitResult {
-    match filesystem_kind == CONTEXT_FS_MAPPED && (has_native_provider || has_native_services) {
+    match filesystem_kind > CONTEXT_FS_PRIVATE {
         true ->
             HostContextInitResult {
-                status: HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR,
+                status: HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND,
                 sets_sponsor_current_dir: false,
                 has_host_directory: false,
                 has_mapped_directories: false
             },
         false ->
-            HostContextInitResult {
-                status: HOST_CONTEXT_OK,
-                sets_sponsor_current_dir: has_native_provider && filesystem_kind == CONTEXT_FS_HOST_DIRECTORY,
-                has_host_directory: filesystem_kind == CONTEXT_FS_HOST_DIRECTORY,
-                has_mapped_directories: filesystem_kind == CONTEXT_FS_MAPPED
+            match filesystem_kind == CONTEXT_FS_MAPPED && (has_native_provider || has_native_services) {
+                true ->
+                    HostContextInitResult {
+                        status: HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR,
+                        sets_sponsor_current_dir: false,
+                        has_host_directory: false,
+                        has_mapped_directories: false
+                    },
+                false ->
+                    HostContextInitResult {
+                        status: HOST_CONTEXT_OK,
+                        sets_sponsor_current_dir: has_native_provider && filesystem_kind == CONTEXT_FS_HOST_DIRECTORY,
+                        has_host_directory: filesystem_kind == CONTEXT_FS_HOST_DIRECTORY,
+                        has_mapped_directories: filesystem_kind == CONTEXT_FS_MAPPED
+                    }
             }
     }
 }
@@ -716,7 +727,7 @@ public machine dispatch_foreign_host_import_slot(
     requires adapter_probes.length == PROBE_TABLE_LENGTH
 {
     // Step 1: ProgramLauncher is checked BEFORE host provision lookup.
-    match has_demanded_import && program_launcher_probe == PROBE_ERROR {
+    match has_demanded_import && program_launcher_probe != PROBE_NONE && program_launcher_probe != PROBE_ADMITTED {
         true -> ForeignDispatchOutcome {
                 status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
                 selected_adapter: ADAPTER_NONE,
@@ -785,20 +796,21 @@ public machine dispatch_foreign_host_import_slot(
             true -> {
                 let probe_state: u8 = probes[probe_index];
                 let adapter_id: u8 = (probe_index + 2u64) as u8;
-                match probe_state == PROBE_ERROR {
+                match probe_state == PROBE_ADMITTED {
                     true -> ForeignDispatchOutcome {
-                            status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
-                            selected_adapter: ADAPTER_NONE,
-                            failed_adapter: adapter_id
+                            status: DISPATCH_STATUS_ADMITTED,
+                            selected_adapter: adapter_id,
+                            failed_adapter: ADAPTER_NONE
                         },
                     false ->
-                        match probe_state == PROBE_ADMITTED {
-                            true -> ForeignDispatchOutcome {
-                                    status: DISPATCH_STATUS_ADMITTED,
-                                    selected_adapter: adapter_id,
-                                    failed_adapter: ADAPTER_NONE
-                                },
-                            false -> dispatch_priority_range(probes, probe_index + 1u64, pre_fs_limit, fs_failed, fs_descriptor_io, mapped_fs)
+                        match probe_state == PROBE_NONE {
+                            true -> dispatch_priority_range(probes, probe_index + 1u64, pre_fs_limit, fs_failed, fs_descriptor_io, mapped_fs),
+                            false ->
+                                ForeignDispatchOutcome {
+                                    status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
+                                    selected_adapter: ADAPTER_NONE,
+                                    failed_adapter: adapter_id
+                                }
                         }
                 }
             },
@@ -815,24 +827,24 @@ public machine dispatch_foreign_host_import_slot(
                         match fs_descriptor_io {
                             true -> {
                                 let sponsor_probe: u8 = probes[9u64];
-                                match sponsor_probe == PROBE_ERROR {
+                                match sponsor_probe == PROBE_ADMITTED {
                                     true ->
                                         ForeignDispatchOutcome {
-                                            status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
-                                            selected_adapter: ADAPTER_NONE,
-                                            failed_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO
+                                            status: DISPATCH_STATUS_ADMITTED,
+                                            selected_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO,
+                                            failed_adapter: ADAPTER_NONE
                                         },
                                     false ->
-                                        match sponsor_probe == PROBE_ADMITTED {
+                                        match sponsor_probe == PROBE_NONE {
                                             true ->
                                                 ForeignDispatchOutcome {
-                                                    status: DISPATCH_STATUS_ADMITTED,
-                                                    selected_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO,
-                                                    failed_adapter: ADAPTER_NONE
+                                                    status: DISPATCH_STATUS_ERR_DESCRIPTOR_IO_NEEDS_SPONSOR,
+                                                    selected_adapter: ADAPTER_NONE,
+                                                    failed_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO
                                                 },
                                             false ->
                                                 ForeignDispatchOutcome {
-                                                    status: DISPATCH_STATUS_ERR_DESCRIPTOR_IO_NEEDS_SPONSOR,
+                                                    status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
                                                     selected_adapter: ADAPTER_NONE,
                                                     failed_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO
                                                 }
@@ -858,20 +870,21 @@ public machine dispatch_foreign_host_import_slot(
             true -> {
                 let probe_state: u8 = probes[probe_index];
                 let adapter_id: u8 = (probe_index + 2u64) as u8;
-                match probe_state == PROBE_ERROR {
+                match probe_state == PROBE_ADMITTED {
                     true -> ForeignDispatchOutcome {
-                            status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
-                            selected_adapter: ADAPTER_NONE,
-                            failed_adapter: adapter_id
+                            status: DISPATCH_STATUS_ADMITTED,
+                            selected_adapter: adapter_id,
+                            failed_adapter: ADAPTER_NONE
                         },
                     false ->
-                        match probe_state == PROBE_ADMITTED {
-                            true -> ForeignDispatchOutcome {
-                                    status: DISPATCH_STATUS_ADMITTED,
-                                    selected_adapter: adapter_id,
-                                    failed_adapter: ADAPTER_NONE
-                                },
-                            false -> dispatch_post_filesystem(probes, probe_index + 1u64, mapped_fs)
+                        match probe_state == PROBE_NONE {
+                            true -> dispatch_post_filesystem(probes, probe_index + 1u64, mapped_fs),
+                            false ->
+                                ForeignDispatchOutcome {
+                                    status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
+                                    selected_adapter: ADAPTER_NONE,
+                                    failed_adapter: adapter_id
+                                }
                         }
                 }
             },

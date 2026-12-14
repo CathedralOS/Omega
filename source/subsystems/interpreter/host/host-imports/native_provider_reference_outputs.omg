@@ -63,7 +63,7 @@ public machine access_admits_referent(
                 false ->
                     match required_access == ACCESS_WRITE_ONLY_BORROW {
                         true -> captured_access == ACCESS_WRITE_ONLY_BORROW || captured_access == ACCESS_MUTABLE_BORROW || captured_access == ACCESS_OWNED,
-                        false -> captured_access == ACCESS_OWNED
+                        false -> required_access == ACCESS_OWNED && captured_access == ACCESS_OWNED
                     }
             }
     }

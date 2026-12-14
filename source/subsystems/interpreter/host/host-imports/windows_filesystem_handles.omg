@@ -64,9 +64,9 @@ public machine translate_windows_guest_handle(
                                         native_handle: slot.native_handle
                                     },
                                 false ->
-                                    match slot.state == HANDLE_SLOT_UNCERTAIN {
-                                        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNCERTAIN, native_handle: -1i64 },
-                                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 }
+                                    match slot.state == HANDLE_SLOT_EMPTY {
+                                        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 },
+                                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNCERTAIN, native_handle: -1i64 }
                                     }
                             }
                         },
@@ -191,7 +191,7 @@ public machine mark_windows_handle_uncertain(
     slots: @mutable [WindowsHandleSlot],
     active_length: u64,
     guest_handle: i64
-)
+) -> bool
     requires active_length <= slots.length
 {
     match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
@@ -200,14 +200,13 @@ public machine mark_windows_handle_uncertain(
             match slot_index < active_length {
                 true -> {
                     slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_UNCERTAIN, native_handle: 0i64 };
+                    true
                 },
-                false -> {
-                }
-            };
+                false -> false
+            }
         },
-        false -> {
-        }
-    };
+        false -> false
+    }
 }
 
 public machine validate_open_relative_attributes(

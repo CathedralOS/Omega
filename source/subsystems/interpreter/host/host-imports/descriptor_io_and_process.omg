@@ -57,7 +57,7 @@ public machine validate_descriptor_transfer_count(
 ) -> bool {
     match abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_LINUX_LIBC {
         true -> byte_count <= LINUX_VFS_MAX_TRANSFER_BYTES,
-        false -> true
+        false -> abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM
     }
 }
 

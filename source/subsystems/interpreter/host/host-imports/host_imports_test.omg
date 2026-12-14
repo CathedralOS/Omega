@@ -1039,7 +1039,9 @@ public machine test_windows_filesystem_handles_and_nt_open_relative()
     require_true(h0.succeeded && h0.guest_handle == 3i64 && h1.succeeded && h1.guest_handle == 4i64);
 
     // Uncertain tombstone on 4 blocks reuse and rejects translation; closing 3 reuses 3.
-    |wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 4i64);
+    require_true(|wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 4i64));
+    require_true(!|wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 99i64));
+    require_true(!|wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 2i64));
     let st_closed: |wfh|::WindowsHandleTableState = |wfh|::close_windows_handle_succeeded(@mutable slots[..], h1.table_state, 3i64);
     let h2: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], st_closed, 408i64);
     let h3: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], h2.table_state, 412i64);
@@ -1053,6 +1055,8 @@ public machine test_windows_filesystem_handles_and_nt_open_relative()
     require_true(t_uncertain.status == |wfh|::HANDLE_TRANSLATE_UNCERTAIN);
     let t_unknown: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 99i64);
     require_true(t_unknown.status == |wfh|::HANDLE_TRANSLATE_UNKNOWN);
+    mutable corrupt_win_slots: [|wfh|::WindowsHandleSlot; 1] = [|wfh|::WindowsHandleSlot { state: 99u8, native_handle: 123i64 }];
+    require_true(|wfh|::translate_windows_guest_handle(@corrupt_win_slots[..], 1u64, 3i64).status == |wfh|::HANDLE_TRANSLATE_UNCERTAIN);
 
     // NtOpenFile object attributes, UNICODE_STRING, operands, and WCHAR NUL terminator checks.
     require_true(|wfh|::validate_open_relative_attributes(48u32, 3i64, 4096u32, 0u64, 0u64));
@@ -1772,4 +1776,74 @@ public machine test_native_provider_original_homes_and_parameter_admission()
         24u64,
         8u64
     ));
+}
+
+public machine test_host_imports_fail_closed_invariants()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+{
+    // Unknown clock namespace rejected even for selector 0.
+    require_true(!|cwh|::clock_selector_is_valid(99u8, 0u64));
+
+    // Unknown descriptor ABI rejected in transfer-count validation.
+    require_true(!|dip|::validate_descriptor_transfer_count(99u8, 16u64));
+
+    // Unknown required_access tag rejected even when captured_access is ACCESS_OWNED.
+    require_true(!|npro|::access_admits_referent(99u8, |npro|::ACCESS_OWNED));
+
+    // Duplicate request path key rejected even when placements are strictly sorted.
+    let dup_requests: [|npc|::SemanticFieldRequest; 2] = [
+        |npc|::SemanticFieldRequest {
+            canonical_path_key: 10u64,
+            expected_logical_carrier_tag: 1u32
+        },
+        |npc|::SemanticFieldRequest {
+            canonical_path_key: 10u64,
+            expected_logical_carrier_tag: 1u32
+        }
+    ];
+    let sorted_placements: [|npc|::FieldPlacementEntry; 2] = [
+        |npc|::FieldPlacementEntry {
+            canonical_path_key: 10u64,
+            logical_carrier_tag: 1u32,
+            byte_offset: 0u64
+        },
+        |npc|::FieldPlacementEntry {
+            canonical_path_key: 20u64,
+            logical_carrier_tag: 1u32,
+            byte_offset: 8u64
+        }
+    ];
+    require_true(|npc|::match_sorted_field_placements(@dup_requests[..], 2u64, @sorted_placements[..], 2u64) == |npc|::PLACEMENT_MATCH_DUPLICATE_PATH);
+
+    // Invalid multiplicity rejected when minting opaque address occurrence.
+    mutable occ_slots: [|srna|::AddressOccurrenceSlot; 2];
+    require_true(!|srna|::mint_opaque_address_occurrence(@mutable occ_slots[..], 0u64, 7u64, 99u8, 1u32).succeeded);
+
+    // drop_provider_lease fails closed on released_queue_count overflow instead of saturating.
+    mutable lease_ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger {
+        active_lease_count: 1u64,
+        released_queue_count: 18446744073709551615u64,
+        has_sponsor_failure: false,
+        has_live_process: true
+    };
+    require_true(|nps|::drop_provider_lease(@mutable lease_ledger) == |nps|::LEASE_STATUS_OVERFLOW);
+    require_true(lease_ledger.active_lease_count == 1u64);
+
+    // resolve_scalar_repetition_offset rejects OOB path_position, zero element_length, and duplicate path_position.
+    let exp_seg: [u64; 2] = [0u64, 0u64];
+    let act_seg: [u64; 2] = [0u64, 0u64];
+    let dim_oob: [|nps|::RepetitionDimension; 1] = [|nps|::RepetitionDimension { path_position: 5u64, element_length: 2u64, byte_stride: 8u64 }];
+    let dim_zero: [|nps|::RepetitionDimension; 1] = [|nps|::RepetitionDimension { path_position: 0u64, element_length: 0u64, byte_stride: 8u64 }];
+    let dim_dup: [|nps|::RepetitionDimension; 2] = [
+        |nps|::RepetitionDimension { path_position: 0u64, element_length: 2u64, byte_stride: 8u64 },
+        |nps|::RepetitionDimension { path_position: 0u64, element_length: 2u64, byte_stride: 8u64 }
+    ];
+    require_true(|nps|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_seg[..], @act_seg[..], 2u64, @dim_oob[..], 1u64).status == |nps|::SCALAR_OFFSET_MISMATCH);
+    require_true(|nps|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_seg[..], @act_seg[..], 2u64, @dim_zero[..], 1u64).status == |nps|::SCALAR_OFFSET_MISMATCH);
+    require_true(|nps|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_seg[..], @act_seg[..], 2u64, @dim_dup[..], 2u64).status == |nps|::SCALAR_OFFSET_MISMATCH);
+
+    // Non-power-of-two alignments fail closed in verify_original_loan_geometry.
+    require_true(!|nps|::verify_original_loan_geometry(0u64, 8u64, 4u64, 64u64, 6u64));
+    require_true(!|nps|::verify_original_loan_geometry(0u64, 8u64, 3u64, 64u64, 8u64));
 }

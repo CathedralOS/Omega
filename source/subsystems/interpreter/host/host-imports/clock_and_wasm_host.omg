@@ -94,15 +94,21 @@ public machine clock_selector_is_valid(
     namespace: u8,
     selector_bits: u64
 ) -> bool {
-    match selector_bits == 0u64 {
-        true -> true,
-        false ->
-            match namespace == CLOCK_NAMESPACE_DARWIN {
-                true -> (selector_bits == 4u64) || (selector_bits == 5u64) || (selector_bits == 6u64) || (selector_bits == 8u64) || (selector_bits == 9u64),
+    let valid_namespace: bool = (namespace == CLOCK_NAMESPACE_DARWIN) || (namespace == CLOCK_NAMESPACE_LINUX) || (namespace == CLOCK_NAMESPACE_WINDOWS);
+    match valid_namespace {
+        false -> false,
+        true ->
+            match selector_bits == 0u64 {
+                true -> true,
                 false ->
-                    match namespace == CLOCK_NAMESPACE_LINUX {
-                        true -> (selector_bits == 1u64) || (selector_bits == 4u64) || (selector_bits == 7u64),
-                        false -> (namespace == CLOCK_NAMESPACE_WINDOWS) && (selector_bits == 1u64)
+                    match namespace == CLOCK_NAMESPACE_DARWIN {
+                        true ->
+                            (selector_bits == 4u64) || (selector_bits == 5u64) || (selector_bits == 6u64) || (selector_bits == 8u64) || (selector_bits == 9u64),
+                        false ->
+                            match namespace == CLOCK_NAMESPACE_LINUX {
+                                true -> (selector_bits == 1u64) || (selector_bits == 4u64) || (selector_bits == 7u64),
+                                false -> (namespace == CLOCK_NAMESPACE_WINDOWS) && (selector_bits == 1u64)
+                            }
                     }
             }
     }
