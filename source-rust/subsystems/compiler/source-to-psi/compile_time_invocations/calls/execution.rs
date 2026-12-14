@@ -3,8 +3,28 @@ use super::target::{InvocationTarget, complete_invocation_scalar_applications};
 use super::{PreparedBuildMachineEntry, source_selection};
 use crate::compile_time_invocations::{BuildTimeValue, SourceCompletionAccounting};
 use checked_program_to_psi as production;
+use semantic_vocabulary::ScalarApplicationId;
 use source_completion_accounting::RecordedSourceInvocation;
 use std::sync::Arc;
+
+// execution_requirements sorts and deduplicates applications and emits
+// conditions once per declaration, in ID order. Reuse either allocation.
+fn merge_requested_scalars(
+    mut applications: Vec<ScalarApplicationId>,
+    mut entry_conditions: Vec<ScalarApplicationId>,
+) -> Vec<ScalarApplicationId> {
+    if applications.is_empty() {
+        return entry_conditions;
+    }
+    if entry_conditions.is_empty() {
+        return applications;
+    }
+    if entry_conditions.capacity() > applications.capacity() {
+        std::mem::swap(&mut applications, &mut entry_conditions);
+    }
+    terminal_psi::effect_contracts::union_sorted_dependencies(&mut applications, &entry_conditions);
+    applications
+}
 
 impl PreparedBuildMachineEntry {
     pub fn invoke_recorded(
@@ -293,18 +313,10 @@ impl PreparedBuildMachineEntry {
         admitted.require_invocation(produced.view(), admitted.target(), selected)?;
         let view = produced.view();
         let providers = admitted.providers();
-        let mut requested = requirements.scalar_applications;
-        if !requirements.scalar_entry_conditions.is_empty() {
-            requested.extend(requirements.scalar_entry_conditions);
-        }
-        if requested.len() > 1 {
-            if !requested.windows(2).all(|pair| pair[0] <= pair[1]) {
-                requested.sort_unstable();
-                requested.dedup();
-            } else if !requested.windows(2).all(|pair| pair[0] < pair[1]) {
-                requested.dedup();
-            }
-        }
+        let requested = merge_requested_scalars(
+            requirements.scalar_applications,
+            requirements.scalar_entry_conditions,
+        );
         let scalars = if requested.is_empty() {
             None
         } else {
@@ -389,5 +401,45 @@ fn map_terminal_interpret_error(
             terminal_interpreter::TerminalUnsupportedCapability::NativeCodeLayout { .. },
         ) => "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation".to_owned(),
         other => format!("{context}: {other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_requests_merge_in_id_order_across_overlapping_inputs() {
+        let ids = [1, 3, 5, u32::MAX as u64, (1 << 32) + 1, u64::MAX]
+            .map(|raw| ScalarApplicationId::new(raw).unwrap());
+        let selected = |mask: usize| {
+            ids.iter()
+                .enumerate()
+                .filter_map(|(index, &id)| (mask & (1 << index) != 0).then_some(id))
+                .collect::<Vec<_>>()
+        };
+        for applications in 0..1 << ids.len() {
+            for conditions in 0..1 << ids.len() {
+                assert_eq!(
+                    merge_requested_scalars(selected(applications), selected(conditions)),
+                    selected(applications | conditions)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scalar_requests_reuse_the_available_input_storage() {
+        let [first, second, third] = [1, 2, 3].map(|id| ScalarApplicationId::new(id).unwrap());
+        let mut conditions = Vec::with_capacity(3);
+        conditions.extend([first, third]);
+        let storage = conditions.as_ptr();
+        let merged = merge_requested_scalars(vec![second], conditions);
+        assert_eq!(merged, [first, second, third]);
+        assert_eq!(merged.as_ptr(), storage);
+        let merged = merge_requested_scalars(merged, vec![first, third]);
+        assert_eq!(merged.as_ptr(), storage);
+        let conditions_only = merge_requested_scalars(Vec::new(), merged);
+        assert_eq!(conditions_only.as_ptr(), storage);
     }
 }
