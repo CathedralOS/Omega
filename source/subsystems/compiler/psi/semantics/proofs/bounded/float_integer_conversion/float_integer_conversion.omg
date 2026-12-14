@@ -242,7 +242,7 @@ public machine closed_ieee_float_integer_exact(
                     match exp == 0u64 {
                         true ->
                             match frac == 0u64 {
-                                true -> !neg,
+                                true -> !neg && carrier_admits_signed_mag(target, false, 0u64),
                                 _ -> false
                             },
                         _ ->
@@ -292,7 +292,7 @@ public machine closed_ieee_float_integer_exact(
                     match exp == 0u64 {
                         true ->
                             match frac == 0u64 {
-                                true -> !neg,
+                                true -> !neg && carrier_admits_signed_mag(target, false, 0u64),
                                 _ -> false
                             },
                         _ ->

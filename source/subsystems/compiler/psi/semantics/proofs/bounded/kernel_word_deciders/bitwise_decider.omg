@@ -35,16 +35,14 @@ machine preload_constants(
     terminates by tape.length - slot
 {
     match slot == tape.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let node: BitwiseTapeNode = tape[slot];
             match node.kind {
                 BitwiseOpKind::Constant -> {
                     values[slot] = node.constant_val & mask;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             preload_constants(tape, values, mask, slot + 1u64)
         }
@@ -54,11 +52,12 @@ machine preload_constants(
 machine eval_tape_row(
     tape: @[BitwiseTapeNode],
     values: @mutable [u64],
+    atom_count: u8,
     row: u64,
     mask: u64,
     slot: u64
 ) -> bool
-    requires slot <= tape.length && tape.length <= values.length
+    requires slot <= tape.length && tape.length <= values.length && atom_count <= 10u8
     terminates by tape.length - slot
 {
     match slot == tape.length {
@@ -68,7 +67,7 @@ machine eval_tape_row(
             let ok: bool = match node.kind {
                 BitwiseOpKind::Constant -> true,
                 BitwiseOpKind::Atom ->
-                    match node.arg_a >= 64u64 {
+                    match node.arg_a >= (atom_count as u64) {
                         true -> false,
                         false -> {
                             let bit: u64 = 1u64 << (node.arg_a as u8);
@@ -113,7 +112,7 @@ machine eval_tape_row(
                     }
             };
             match ok {
-                true -> eval_tape_row(tape, values, row, mask, slot + 1u64),
+                true -> eval_tape_row(tape, values, atom_count, row, mask, slot + 1u64),
                 false -> false
             }
         }
@@ -125,6 +124,7 @@ machine scan_rows(
     values: @mutable [u64],
     left_slot: u64,
     right_slot: u64,
+    atom_count: u8,
     goal: BitwiseGoalKind,
     mask: u64,
     bias: u64,
@@ -133,7 +133,7 @@ machine scan_rows(
     may_be_greater: u64,
     must_be_less: u64
 ) -> BitwiseDecision
-    requires row <= total_rows && tape.length <= values.length && left_slot < tape.length && right_slot < tape.length
+    requires row <= total_rows && tape.length <= values.length && left_slot < tape.length && right_slot < tape.length && atom_count <= 10u8
     terminates by total_rows - row
 {
     match row == total_rows {
@@ -146,7 +146,7 @@ machine scan_rows(
             BitwiseDecision { holds: holds, rows_evaluated: row }
         },
         false ->
-            match !eval_tape_row(tape, values, row, mask, 0u64) {
+            match !eval_tape_row(tape, values, atom_count, row, mask, 0u64) {
                 true -> BitwiseDecision { holds: false, rows_evaluated: row },
                 false -> {
                     let lhs: u64 = values[left_slot] ^ bias;
@@ -156,14 +156,28 @@ machine scan_rows(
                         BitwiseGoalKind::Equal ->
                             match lhs != rhs {
                                 true -> BitwiseDecision { holds: false, rows_evaluated: evaluated },
-                                false -> scan_rows(tape, values, left_slot, right_slot, goal, mask, bias, total_rows, evaluated, may_be_greater, must_be_less)
+                                false ->
+                                    scan_rows(
+                                        tape,
+                                        values,
+                                        left_slot,
+                                        right_slot,
+                                        atom_count,
+                                        goal,
+                                        mask,
+                                        bias,
+                                        total_rows,
+                                        evaluated,
+                                        may_be_greater,
+                                        must_be_less
+                                    )
                             },
                         BitwiseGoalKind::LessThan -> {
                             let next_gt: u64 = may_be_greater | (lhs & (~rhs));
                             let next_lt: u64 = must_be_less & ((~lhs) & rhs);
                             match next_gt > next_lt || next_lt == 0u64 {
                                 true -> BitwiseDecision { holds: false, rows_evaluated: evaluated },
-                                false -> scan_rows(tape, values, left_slot, right_slot, goal, mask, bias, total_rows, evaluated, next_gt, next_lt)
+                                false -> scan_rows(tape, values, left_slot, right_slot, atom_count, goal, mask, bias, total_rows, evaluated, next_gt, next_lt)
                             }
                         },
                         BitwiseGoalKind::LessOrEqual -> {
@@ -171,7 +185,7 @@ machine scan_rows(
                             let next_lt: u64 = must_be_less & ((~lhs) & rhs);
                             match next_gt > next_lt {
                                 true -> BitwiseDecision { holds: false, rows_evaluated: evaluated },
-                                false -> scan_rows(tape, values, left_slot, right_slot, goal, mask, bias, total_rows, evaluated, next_gt, next_lt)
+                                false -> scan_rows(tape, values, left_slot, right_slot, atom_count, goal, mask, bias, total_rows, evaluated, next_gt, next_lt)
                             }
                         }
                     }
@@ -203,7 +217,7 @@ public machine decide_bitwise_relation(
             };
             let total_rows: u64 = 1u64 << atom_count;
             preload_constants(tape, values, mask, 0u64);
-            scan_rows(tape, values, left_slot, right_slot, goal, mask, bias, total_rows, 0u64, 0u64, mask)
+            scan_rows(tape, values, left_slot, right_slot, atom_count, goal, mask, bias, total_rows, 0u64, 0u64, mask)
         }
     }
 }
