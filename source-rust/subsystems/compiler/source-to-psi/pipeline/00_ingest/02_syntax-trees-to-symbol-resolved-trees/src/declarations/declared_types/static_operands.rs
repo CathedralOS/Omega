@@ -15,6 +15,15 @@ use syntax_trees::expression::{
 };
 use syntax_trees::statement::{StatementHandle, StatementNode};
 
+// Only a named operand or its nested application can be rewritten as an alias.
+// The ordinary expression visitor handles existing type references in place.
+pub(super) fn call_needs_static_rewrite(arguments: &[StaticMachineArgument]) -> bool {
+    arguments.iter().any(|argument| {
+        !argument.type_reference.is_valid()
+            && (!argument.path.is_empty() || argument.application.is_some())
+    })
+}
+
 impl Expansion<'_, '_> {
     pub(super) fn statement_static_operands(
         &mut self,
@@ -146,30 +155,17 @@ impl Expansion<'_, '_> {
                 self.predicate_type_operand(syntax, right, bound)?;
             }
             if let ExpressionNode::Call(call) = syntax.expressions.expression(expression)
-                && !call.machine_arguments.is_empty()
+                && call_needs_static_rewrite(&call.machine_arguments)
             {
-                if call
-                    .machine_arguments
-                    .iter()
-                    .all(|argument| argument.type_reference.is_valid())
-                {
-                    references.clear();
-                    references.extend(
-                        call.machine_arguments
-                            .iter()
-                            .map(|argument| argument.type_reference),
-                    );
-                    for &reference in &references {
-                        self.reference(syntax, reference, bound)?;
-                    }
-                } else {
-                    let mut call = call.clone();
-                    if self.static_arguments_tracked(syntax, &mut call.machine_arguments, bound)? {
-                        syntax
-                            .expressions
-                            .replace_expression(expression, ExpressionNode::Call(call));
-                    }
+                let mut call = call.clone();
+                if self.static_arguments_tracked(syntax, &mut call.machine_arguments, bound)? {
+                    syntax
+                        .expressions
+                        .replace_expression(expression, ExpressionNode::Call(call));
                 }
+                // The rewrite already visited every type input of this call, including
+                // nested applications and their selected members.
+                continue;
             }
             references.clear();
             visit_expression_type_inputs(syntax, expression, &mut |reference| {
