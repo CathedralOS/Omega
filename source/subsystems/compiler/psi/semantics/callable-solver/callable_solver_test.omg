@@ -362,3 +362,62 @@ public machine test_reverse_dependent_query_worklist_and_bottom_escalation()
     // Bottom cycle 3 <-> 4 escalates to contract ceilings 5 (bit 5 = 32) and 6 (bit 6 = 64) -> 96!
     require_true(values[3u64].ceilings_mask == 96u64 && values[4u64].ceilings_mask == 96u64);
 }
+
+public machine test_callable_solver_fail_closed_invalid_inputs()
+    satisfies CallableSolverTests::run
+    crashes? Trap
+{
+    let segs: [|cs|::PathSeg; 0] = [];
+    let reached: [|cs|::Possibilities; 1] = [|cs|::empty_possibilities()];
+    mutable slots: [|cs|::QuerySlot; 4] = [
+        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() },
+        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() },
+        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() },
+        |cs|::QuerySlot { def_idx: 0u64, value: |cs|::empty_possibilities() }
+    ];
+    mutable lookup: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // 1. Unknown src.kind (99u8) fails closed with SOLVE_CAPACITY_OR_INVALID instead of forging SRC_CEILING.
+    let def_basic: [|cs|::QueryDef; 1] = [|cs|::QueryDef { key: |cs|::QueryKey { kind: |cs|::QUERY_SCALAR, machine: 0u64, node_id: 1u64, root: 0u64, path_start: 0u64, path_len: 0u64, contract: 1u64 }, sources_start: 0u64, sources_len: 1u64 }];
+    let bad_kind_src: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: 99u8, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 0u64 }];
+    let r_bad_kind: |cs|::SolveResult = |cs|::resolve_callable_value(
+        @def_basic[..],
+        @bad_kind_src[..],
+        @segs[..],
+        0u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(r_bad_kind.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+
+    // 2. descriptor_bit >= 64 fails closed instead of silently vanishing into 0u64.
+    let bad_desc_bit: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: |cs|::SRC_CONSTRUCTED, target_query_idx: 0u64, descriptor_contract: 1u64, descriptor_bit: 64u64, input_bit: 0u64 }];
+    let r_bad_desc: |cs|::SolveResult = |cs|::resolve_callable_value(
+        @def_basic[..],
+        @bad_desc_bit[..],
+        @segs[..],
+        0u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(r_bad_desc.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+
+    // 3. OOB input_bit with use_reached_inputs == true fails closed instead of substituting empty_possibilities().
+    let oob_inp_src: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: |cs|::SRC_INPUT, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 5u64 }];
+    let r_oob_inp: |cs|::SolveResult = |cs|::resolve_reached_value(
+        @def_basic[..],
+        @oob_inp_src[..],
+        @segs[..],
+        @reached[..],
+        0u64,
+        @mutable slots[..],
+        @mutable lookup[..]
+    );
+    require_true(r_oob_inp.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+
+    // 4. Wrapping sources_start near u64::MAX fails closed instead of wrapping to index 0.
+    let def_wrap: [|cs|::QueryDef; 1] = [|cs|::QueryDef { key: |cs|::QueryKey { kind: |cs|::QUERY_SCALAR, machine: 0u64, node_id: 1u64, root: 0u64, path_start: 0u64, path_len: 0u64, contract: 1u64 }, sources_start: 18446744073709551615u64, sources_len: 2u64 }];
+    let ok_src: [|cs|::SourceRow; 1] = [|cs|::SourceRow { kind: |cs|::SRC_CEILING, target_query_idx: 0u64, descriptor_contract: 0u64, descriptor_bit: 0u64, input_bit: 0u64 }];
+    let r_wrap: |cs|::SolveResult = |cs|::resolve_callable_value(@def_wrap[..], @ok_src[..], @segs[..], 0u64, @mutable slots[..], @mutable lookup[..]);
+    require_true(r_wrap.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+}
