@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "../compiler/source-to-psi" });
+    |dependency|::with_alias(@mutable description, "innocent_name");
+    _ = Build::dependency(builder, description);
+    builder.product = BuildProduct::InterpretedBuild { entry: "finish.omg" };
+}

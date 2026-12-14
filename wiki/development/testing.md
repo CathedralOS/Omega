@@ -389,10 +389,27 @@ of that compiler half. Stage and driver imports retain their own rules.
 
 The [repository audit](../../tools/xtask/src/boundary/source_graph.rs)
 recognizes direct local and bundled dependency calls in the Build entry,
-including simple immutable bindings. It reports registrations it cannot
-resolve. The checker does not execute authored Build code or evaluate arbitrary
-expressions. Run `omega build --compare-tests` on the affected package to
-verify what Build actually activates and how its tests execute.
+including simple immutable bindings. It reports calls it cannot resolve,
+including registrations in other helper files. This scan never executes Build.
+
+Use [evaluated boundaries](../../tools/xtask/src/boundary/evaluated.rs) to
+check the dependencies selected by a specific subsystem Build invocation.
+
+```sh
+mbx xtask check-boundary --evaluate source/subsystems/compiler/psi/artifact/wire/build.omg
+mbx xtask check-boundary --evaluate source/subsystems/source/build.omg --target linux_arm64
+```
+
+The first run builds the planner-enabled tool. It opens the named
+`source/subsystems/` entry offline through the production package manager,
+waits for Build rechecks, and checks resolved package identities and paths
+against the same subsystem and stage rules. The report separates Build and
+Product edges. Add `--profile <name>` and put Build arguments after `--`.
+The default target is the host.
+
+A clean result covers the selected invocation. Run each configuration you
+ship, keep the repository scan for inactive files and import checks, and use
+`omega build --compare-tests` to verify test execution.
 
 `mbx nextest run --workspace --lib --no-fail-fast` runs all portable library
 tests without retries (`--no-fail-fast` is mandatory); platform integration tests
