@@ -237,6 +237,9 @@ public machine parse_message(
         |ptab|::PARSE_GENERIC_CALL -> "expected explicit generic arguments followed by a call",
         |ptab|::PARSE_INTEGER_SUFFIX -> "unknown integer literal suffix",
         |ptab|::PARSE_INTEGER_LITERAL -> "invalid integer literal",
+        |ptab|::PARSE_FLOAT_LITERAL -> "invalid float literal",
+        |ptab|::PARSE_FLOAT_SUFFIX -> "unknown float literal suffix",
+        |ptab|::PARSE_RETIRED_REAL -> "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
         |ptab|::PARSE_ADD_PATH ->
             "`+` after a cast starts a domain entry like `+Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) + ...`",
         |ptab|::PARSE_REMOVE_PATH ->

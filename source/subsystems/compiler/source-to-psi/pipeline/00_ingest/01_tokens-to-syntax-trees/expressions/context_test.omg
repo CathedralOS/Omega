@@ -1,0 +1,49 @@
+use context.omg as ctx;
+
+public trait ContextTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_expression_context_transitions()
+    satisfies ContextTests::run
+    crashes? Trap
+{
+    require_true(|ctx|::ctx_allows_struct_literal(|ctx|::CTX_DEFAULT));
+    require_true(!|ctx|::ctx_allows_struct_literal(|ctx|::CTX_NO_STRUCT_LITERAL));
+    require_true(|ctx|::ctx_allows_membership(|ctx|::CTX_DEFAULT));
+    require_true(!|ctx|::ctx_allows_membership(|ctx|::CTX_PROOF_FACT));
+    require_true(!|ctx|::ctx_allows_membership(|ctx|::CTX_LOGICAL_PROOF_FACT));
+    require_true(|ctx|::ctx_allows_type_expression(|ctx|::CTX_PROOF_FACT));
+    require_true(!|ctx|::ctx_allows_type_expression(|ctx|::CTX_LOGICAL_VALUE));
+
+    // Transitions preserve exact Rust `ExpressionContext` algebra.
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_DEFAULT) == |ctx|::CTX_GROUPED_PROOF_FACT);
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_NO_STRUCT_LITERAL) == |ctx|::CTX_TYPE_EXPR_NO_STRUCT_LITERAL);
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_NO_STRUCT_LITERAL_OR_MEMBERSHIP) == |ctx|::CTX_PROOF_FACT);
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_LOGICAL_VALUE) == |ctx|::CTX_GROUPED_LOGICAL_PROOF_FACT);
+    require_true(|ctx|::ctx_value(|ctx|::CTX_LOGICAL_PROOF_FACT) == |ctx|::CTX_LOGICAL_VALUE);
+    require_true(|ctx|::ctx_value(|ctx|::CTX_PROOF_FACT) == |ctx|::CTX_DEFAULT);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_LOGICAL_VALUE) == |ctx|::CTX_LOGICAL_VALUE);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_LOGICAL_PROOF_FACT) == |ctx|::CTX_GROUPED_LOGICAL_PROOF_FACT);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_PROOF_FACT) == |ctx|::CTX_GROUPED_PROOF_FACT);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_NO_STRUCT_LITERAL) == |ctx|::CTX_DEFAULT);
+}
