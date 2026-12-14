@@ -49,11 +49,15 @@ public data DispatchCheckpoint [copy] {
     patterns: u32;
 }
 
+// Dispatches from every machine share these pages. Count rows separately
+// since one arm can use several patterns, and a tail can use a target alone.
+public const DISPATCH_CAPACITY: u64 = 256u64;
+
 public data DispatchPage {
-    items: [TableDispatch; 128];
-    subjects: [|rel|::PageHandle; 128];
-    arms: [DispatchArm; 128];
-    patterns: [DispatchPattern; 128];
+    items: [TableDispatch; DISPATCH_CAPACITY];
+    subjects: [|rel|::PageHandle; |values|::SUBJECT_CAPTURE_CAPACITY];
+    arms: [DispatchArm; DISPATCH_CAPACITY];
+    patterns: [DispatchPattern; DISPATCH_CAPACITY];
     used: DispatchCheckpoint;
 }
 
@@ -108,7 +112,7 @@ public data StatementTable {
     block_count: u32;
     dispatches: DispatchPage;
     statements: [StatementNode; 512];
-    targets: [TransitionTargetNode; 128];
+    targets: [TransitionTargetNode; DISPATCH_CAPACITY];
     count: u32;
     target_count: u32;
     selectors: [TableProofOutputSelector; 128];
