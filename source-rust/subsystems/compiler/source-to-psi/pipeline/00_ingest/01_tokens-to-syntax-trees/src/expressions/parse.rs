@@ -1164,12 +1164,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 Ok(Step::Value(expression, input))
             }
             tokens::TokenKind::StringLiteral => {
-                let span = input.source_span(first);
+                let source_span = input.source_span(first);
                 let (value, input) = input.take_string_bytes()?;
-                let expression = syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::String(value));
-                syntax_trees.expressions.set_source_span(expression, span);
+                let expression = spanned(syntax_trees, ExpressionNode::String(value), source_span);
                 Ok(Step::Value(expression, input))
             }
             tokens::TokenKind::Keyword(keyword) => match keyword {

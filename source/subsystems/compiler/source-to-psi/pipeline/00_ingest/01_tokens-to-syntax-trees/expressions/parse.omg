@@ -91,6 +91,13 @@ machine primary(
                     insert(table, generation, location, |values|::ExpressionNode::Integer { value: value, digits: digits }, rest)
             }
         },
+        code == |tokens|::KIND_STRING_LITERAL -> {
+            transition |input|::take_string_bytes(stream, cursor) {
+                |input|::StringResult::Taken { byte_start, byte_end, rest } ->
+                    insert(table, generation, location, |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end }, rest),
+                |input|::StringResult::Refused { refusal } -> ExpressionResult::Incomplete
+            }
+        },
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE ->
             insert(
                 table,
