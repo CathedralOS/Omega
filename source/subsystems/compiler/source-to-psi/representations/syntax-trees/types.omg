@@ -25,6 +25,8 @@ public data TypeReferenceNode [copy] {
     case Unit;
     case Constrained(base_type: |spans|::PageHandle, constraints: |spans|::PageHandleSpan);
     case Named(name: StaticName);
+    // A StaticMachineArgument on the expression table's static argument page.
+    case StaticSelection(selection: |spans|::PageHandle);
     case SomeOpening(name: |ids|::Identifier);
     case Generic(base_name: StaticName, lifetime_arguments: |spans|::PageHandleSpan, arguments: |spans|::PageHandleSpan);
     case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);

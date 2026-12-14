@@ -11,6 +11,7 @@ use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/static_calls.omg as generic;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use type_reference_dispatch.omg as dispatch;
 use static_names.omg as names;
@@ -69,7 +70,8 @@ data Probe [copy] {
 data TypeFrame [copy] {
     case Constant(probe: Probe);
     case CastTarget(site: |casts|::Site);
-    case AppliedRequirement(base: u64, level: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
+    case SelectedReceiver(receiver: |input|::ParserCursor, types_before: |types|::TypeCheckpoint, values_before: |values|::ExpressionCheckpoint);
+    case AppliedRequirement(base: u64, level: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
     case Application(call: |args|::Application);
     case BracketElement;
@@ -578,10 +580,40 @@ machine unwind(
 ) -> Step {
     transition frame {
         TypeFrame::Constant { .. } -> Step::Stop { result: TypeResult::Incomplete },
-        TypeFrame::AppliedRequirement { base, level, target, after_member } -> {
+        TypeFrame::SelectedReceiver { receiver, types_before, values_before } -> {
+            let index: u64 = current.arena_index as u64;
+            transition cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic {
+                false -> Step::Stop { result: TypeResult::Incomplete },
+                true -> {
+                    |types|::rewind(@mutable tables.type_references, types_before);
+                    |values|::rewind(@mutable tables.expressions, values_before);
+                    expressions.field_lists.page_used = tables.expressions.field_count;
+                    transition |generic|::parse_static_receiver(source, stream, receiver, current.generation, @mutable tables.expressions) {
+                        |generic|::StaticReceiver::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+                        |generic|::StaticReceiver::Invalid { site } ->
+                            Step::Stop {
+                                result: TypeResult::Refused {
+                                    error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
+                                    site: site
+                                }
+                            },
+                        |generic|::StaticReceiver::Parsed { selection } -> {
+                            mutable after: |input|::ParserCursor = receiver;
+                            after.pos = receiver.end;
+                            Step::Emit {
+                                node: |types|::TypeReferenceNode::StaticSelection { selection: selection },
+                                rest: after
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        TypeFrame::AppliedRequirement { base, level, target, after_member,.. } -> {
             expressions.base = base;
             let index: u64 = current.arena_index as u64;
-            transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic {
+            transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && (tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic
+                    || tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::StaticSelection) {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true ->
                     Step::Expression {
@@ -986,6 +1018,25 @@ machine cast_step(
     }
 }
 
+// The expression grammar inserts :: before the opening angle.
+machine begin_requirement_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |types|::TypeReferenceTable,
+    start: u64
+) -> Step {
+    transition |names|::parse_static_name(stream, rest, generation, table) {
+        |names|::NameResult::Parsed { name, rest as separator } -> {
+            let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+            let first: u64 = table.lifetime_count;
+            begin_generic(source, stream, |input|::cursor_advance(stream, less), name, first, start, table, false, |tokens|::COMPACT_MAX_TOKENS)
+        },
+        _ -> Step::Stop { result: TypeResult::Incomplete }
+    }
+}
+
 machine advance_type(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -1005,14 +1056,20 @@ machine advance_type(
                     }
                 },
                 |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
-                |expressions|::Step::AppliedRequirement { cursor, target, rest, depth as level } -> {
+                |expressions|::Step::AppliedRequirement { cursor, head_end, target, rest, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level <= stack.expressions.frames.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
                             Step::Enter {
-                                frame: TypeFrame::AppliedRequirement { base: base, level: level, target: target, after_member: rest },
+                                frame: TypeFrame::AppliedRequirement {
+                                    base: base,
+                                    head_end: head_end,
+                                    level: level,
+                                    target: target,
+                                    after_member: rest
+                                },
                                 rest: cursor
                             }
                         }
@@ -1047,28 +1104,26 @@ machine advance_type(
                     stack.depth = depth + 1;
                     let start: u64 = stack.pending.argument_count;
                     transition frame {
-                        // The bounded receiver includes the closing angle but
-                        // excludes the method. Skip the expression-only :: before <.
-                        TypeFrame::AppliedRequirement { .. } -> {
-                            transition |names|::parse_static_name(stream, rest, generation, @mutable tables.type_references) {
-                                |names|::NameResult::Parsed { name, rest as separator } -> {
-                                    let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-                                    let first: u64 = tables.type_references.lifetime_count;
-                                    begin_generic(
-                                        source,
-                                        stream,
-                                        |input|::cursor_advance(stream, less),
-                                        name,
-                                        first,
-                                        start,
-                                        @mutable tables.type_references,
-                                        false,
-                                        |tokens|::COMPACT_MAX_TOKENS
-                                    )
+                        TypeFrame::AppliedRequirement { head_end,.. } -> {
+                            transition {
+                                head_end == rest.end -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, start),
+                                head_end > rest.pos && head_end < rest.end -> {
+                                    // Validate just the first generic before retaining the full selection.
+                                    mutable head: |input|::ParserCursor = rest;
+                                    head.end = head_end;
+                                    Step::Enter {
+                                        frame: TypeFrame::SelectedReceiver {
+                                            receiver: rest,
+                                            types_before: |types|::checkpoint(@tables.type_references),
+                                            values_before: |values|::checkpoint(@tables.expressions)
+                                        },
+                                        rest: head
+                                    }
                                 },
                                 _ -> Step::Stop { result: TypeResult::Incomplete }
                             }
                         },
+                        TypeFrame::SelectedReceiver { .. } -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, start),
                         TypeFrame::Application { call } -> enter_argument(source, stream, rest, call, start, tables),
                         TypeFrame::Borrow { allows_some,.. } ->
                             enter_type(source, stream, rest, generation, @mutable tables.type_references, start, allows_some),

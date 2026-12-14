@@ -308,6 +308,58 @@ fn applied_calls_keep_receiver_and_method_arguments_separate() {
 }
 
 #[test]
+fn chained_requirement_calls_retain_only_the_receiver_selection() {
+    let source =
+        "machine f() { A::Owner::<'a, T>::Group::<'b, U> /* gap */ ::run::<'c, V>(x; proof) }";
+    for (source, target) in [
+        (source, "run"),
+        ("machine f() { Owner::<T>::Group::field::read() }", "read"),
+    ] {
+        let syntax = crate::tests::parse_source(source);
+        let expressions = &syntax.expressions;
+        let call = expressions
+            .iter_expressions()
+            .find_map(|(_, node)| match node {
+                ExpressionNode::Call(call) => Some(call),
+                _ => None,
+            })
+            .unwrap();
+        assert!(call.target_is_static && !call.callee.is_valid());
+        assert_eq!(call.target.as_str(&syntax), target);
+        let ExpressionNode::TypeExpression(reference) = expressions.expression(call.receiver)
+        else {
+            panic!("receiver type");
+        };
+        let syntax_trees::types::TypeReferenceNode::StaticSelection(owner) =
+            syntax.type_references.type_reference(*reference)
+        else {
+            panic!("receiver selection");
+        };
+        let root = owner.application.as_ref().unwrap();
+        assert_eq!(root.arguments[0].path[0].as_str(&syntax), "T");
+        let group = expressions.static_member(root.member).unwrap();
+        assert_eq!(group.path[0].as_str(&syntax), "Group");
+        if target == "read" {
+            assert_eq!(group.path[1].as_str(&syntax), "field");
+            assert!(group.application.is_none());
+            continue;
+        }
+        let receiver = expressions.source_span(call.receiver).span;
+        assert_eq!((receiver.start, receiver.end), (14, 47));
+        assert_eq!(root.lifetime_arguments[0].as_str(&syntax), "a");
+        let application = group.application.as_ref().unwrap();
+        assert_eq!(application.lifetime_arguments[0].as_str(&syntax), "b");
+        assert_eq!(application.arguments[0].path[0].as_str(&syntax), "U");
+        assert!(!application.member.is_valid());
+        assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "c");
+        assert_eq!(call.machine_arguments[0].path[0].as_str(&syntax), "V");
+        assert_eq!(call.arguments.count(), 1);
+        assert_eq!(call.evidence_arguments[0].as_str(&syntax), "proof");
+    }
+    crate::tests::parse_error("machine f() { Owner::<T>::Group::<U>::run::<V>(x;) }");
+}
+
+#[test]
 fn generic_type_operands_require_a_delimiter_and_equality_context() {
     use crate::expressions::primary::try_generic_type_operand;
     use crate::token_input::cursor::Input;

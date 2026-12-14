@@ -31,7 +31,7 @@ use crate::expressions::postfix::{
     parse_member_suffix, range_separator, take_range_separator, try_parse_static_machine_arguments,
 };
 use crate::expressions::primary::{
-    at_applied_requirement_call, spanned, starts_fixed_array_type, starts_lifetime_reference_type,
+    applied_requirement_member, spanned, starts_fixed_array_type, starts_lifetime_reference_type,
     try_applied_requirement_head, try_generic_type_operand, try_uninvoked_application,
 };
 use crate::patterns::bindings::rewrite_row_bindings;
@@ -1360,7 +1360,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         let start = input;
         let after_application = start.after_uninvoked_application();
-        if after_application.is_some_and(|rest| !at_applied_requirement_call(rest))
+        let called_member = after_application.and_then(applied_requirement_member);
+        if after_application.is_some()
+            && called_member.is_none()
             && let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None)
         {
             if context.allows_struct_literal() && rest.at_punctuation(PunctuationKind::LeftBrace) {
@@ -1393,30 +1395,17 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 .set_source_span(expression, start.source_span_until(rest));
             return Ok(Step::Value(expression, rest));
         }
-        if after_application.is_some_and(|rest| rest.at_path_member())
-            && let Some((application, rest)) = try_applied_requirement_head(syntax_trees, start)
+        if let Some(separator) = called_member
+            && let Some((head, rest)) = try_applied_requirement_head(syntax_trees, start, separator)
         {
-            let receiver = syntax_trees
-                .expressions
-                .insert(ExpressionNode::TypeExpression(application));
-            syntax_trees
-                .expressions
-                .set_source_span(receiver, start.source_span_until(rest));
-            let rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
-            let (target, rest) = rest.take_identifier()?;
-            let (machine_arguments, rest) =
-                match try_parse_static_machine_arguments(syntax_trees, rest)? {
-                    Some((machine_arguments, rest)) => (machine_arguments, rest),
-                    None => (StaticCallArguments::default(), rest),
-                };
             let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
             return self.begin_arguments(
                 syntax_trees,
                 ExpressionContext::Default,
                 ArgumentsPurpose::AppliedRequirement {
-                    receiver,
-                    target,
-                    machine_arguments,
+                    receiver: head.receiver,
+                    target: head.target,
+                    machine_arguments: head.machine_arguments,
                 },
                 rest,
                 start.current_source_span(),

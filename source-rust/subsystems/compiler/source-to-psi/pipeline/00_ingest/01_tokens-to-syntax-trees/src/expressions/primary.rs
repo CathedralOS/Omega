@@ -1,9 +1,13 @@
-use crate::expressions::postfix::{SelectionPosition, parse_name_selection};
+use crate::expressions::postfix::{
+    SelectionPosition, StaticCallArguments, parse_name_selection,
+    try_parse_static_machine_arguments,
+};
 use crate::token_input::cursor::Input;
 use crate::types::references::parse_type_reference_handle;
 use source_text::SourceSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
+use syntax_trees::identifier::Identifier;
 use syntax_trees::types::TypeReferenceHandle;
 use tokens::PunctuationKind;
 
@@ -42,41 +46,52 @@ pub(crate) fn spanned(
     expression
 }
 
-/// Skip constructing and rewinding a declaration reference when its first
-/// selected member is called. Longer selections still need the path parser.
-pub(crate) fn at_applied_requirement_call(separator: Input<'_, '_>) -> bool {
-    if !separator.at_path_member() {
-        return false;
-    }
-    let Ok((_, rest)) = separator
-        .take_path_separator()
-        .and_then(Input::take_identifier)
-    else {
-        return false;
-    };
-    if rest.at_expression_arguments() {
-        return rest
+/// Find the separator before the invoked member without allocating or
+/// publishing the selections along the way. A plain reference has no call.
+pub(crate) fn applied_requirement_member<'tokens, 'source>(
+    mut separator: Input<'tokens, 'source>,
+) -> Option<Input<'tokens, 'source>> {
+    while separator.at_path_member() {
+        let (_, rest) = separator
             .take_path_separator()
-            .ok()
-            .and_then(|arguments| arguments.after_static_argument_list())
-            .is_some_and(|after| after.at_punctuation(PunctuationKind::LeftParen));
+            .ok()?
+            .take_identifier()
+            .ok()?;
+        let after = if rest.at_expression_arguments() {
+            rest.take_path_separator()
+                .ok()?
+                .after_static_argument_list()?
+        } else {
+            rest
+        };
+        if after.at_punctuation(PunctuationKind::LeftParen) {
+            return Some(separator);
+        }
+        separator = after;
     }
-    rest.at_punctuation(PunctuationKind::LeftParen)
+    None
+}
+
+pub(crate) struct AppliedRequirementHead {
+    pub receiver: ExpressionHandle,
+    pub target: Identifier,
+    pub machine_arguments: StaticCallArguments,
 }
 
 #[inline(never)]
 pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> Option<(TypeReferenceHandle, Input<'tokens, 'source>)> {
+    member_separator: Input<'tokens, 'source>,
+) -> Option<(AppliedRequirementHead, Input<'tokens, 'source>)> {
     let checkpoint = syntax.append_checkpoint();
     let accepted = (|| {
-        // This expression owns the applied receiver head; the call parser
-        // consumes its member. A full type can itself include that member.
+        // Validate the first application as a generic type. A longer receiver
+        // retains the entire selection instead of the provisional generic.
         let receiver_checkpoint = syntax.append_checkpoint();
         let (name, rest) = crate::types::references::parse_static_name(input).ok()?;
         let arguments_start = rest.take_path_separator().ok()?;
-        let (reference, rest) = crate::types::references::parse_named_type_reference(
+        let (reference, after_head) = crate::types::references::parse_named_type_reference(
             syntax,
             name,
             arguments_start,
@@ -89,59 +104,45 @@ pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
         ) {
             return None;
         }
-        let after_head = rest;
-        let mut member_separator = rest;
-        loop {
-            if !member_separator.at_punctuation(PunctuationKind::ColonColon) {
+        let reference = if member_separator.len() == after_head.len() {
+            reference
+        } else {
+            let receiver = input.slice_before(member_separator);
+            syntax.rewind_appended(receiver_checkpoint);
+            let (selection, after_receiver) =
+                parse_name_selection(syntax, receiver, SelectionPosition::Expression).ok()??;
+            if !after_receiver.is_empty() {
                 return None;
             }
-            let member_start = member_separator
-                .take_punctuation(PunctuationKind::ColonColon, "::")
-                .ok()?;
-            let (_, after_member) = member_start.take_identifier().ok()?;
-            let is_call = if after_member.at_expression_arguments() {
-                let argument_checkpoint = syntax.append_checkpoint();
-                let parsed_static_arguments =
-                    crate::expressions::postfix::try_parse_static_machine_arguments(
-                        syntax,
-                        after_member,
-                    );
-                syntax.rewind_appended(argument_checkpoint);
-                parsed_static_arguments.ok()?.is_some()
-            } else {
-                after_member.at_punctuation(PunctuationKind::LeftParen)
-            };
-            if is_call {
-                if member_separator.len() == after_head.len() {
-                    return Some((reference, member_separator));
-                }
-                let receiver = input.slice_before(member_separator);
-                syntax.rewind_appended(receiver_checkpoint);
-                let (selection, after_receiver) =
-                    parse_name_selection(syntax, receiver, SelectionPosition::Expression)
-                        .ok()??;
-                if !after_receiver.is_empty() {
-                    return None;
-                }
-                let reference = syntax.type_references.insert(
-                    syntax_trees::types::TypeReferenceNode::StaticSelection(Box::new(selection)),
-                );
-                return Some((reference, member_separator));
-            }
-            member_separator = if after_member.at_expression_arguments() {
-                let static_arguments_start = after_member
-                    .take_punctuation(PunctuationKind::ColonColon, "::")
-                    .ok()?;
-                crate::expressions::postfix::try_parse_static_symbol_application(
-                    syntax,
-                    static_arguments_start,
-                )
-                .ok()??
-                .1
-            } else {
-                after_member
-            };
-        }
+            syntax
+                .type_references
+                .insert(syntax_trees::types::TypeReferenceNode::StaticSelection(
+                    Box::new(selection),
+                ))
+        };
+        let receiver = spanned(
+            syntax,
+            ExpressionNode::TypeExpression(reference),
+            input.source_span_until(member_separator),
+        );
+        let (target, rest) = member_separator
+            .take_path_separator()
+            .ok()?
+            .take_identifier()
+            .ok()?;
+        let (machine_arguments, rest) = if rest.at_expression_arguments() {
+            try_parse_static_machine_arguments(syntax, rest).ok()??
+        } else {
+            (StaticCallArguments::default(), rest)
+        };
+        Some((
+            AppliedRequirementHead {
+                receiver,
+                target,
+                machine_arguments,
+            },
+            rest,
+        ))
     })();
     if accepted.is_none() {
         syntax.rewind_appended(checkpoint);

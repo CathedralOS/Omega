@@ -167,7 +167,7 @@ data Frame [copy] {
 
 public data Step [copy] {
     case Block(opening: |input|::ParserCursor, depth: u64);
-    case AppliedRequirement(cursor: |input|::ParserCursor, target: |identifiers|::Identifier, rest: |input|::ParserCursor, depth: u64);
+    case AppliedRequirement(cursor: |input|::ParserCursor, head_end: u64, target: |identifiers|::Identifier, rest: |input|::ParserCursor, depth: u64);
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
     case Value(result: ExpressionResult, depth: u64);
@@ -225,10 +225,16 @@ public machine advance(
                 |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> {
                     match |generic|::try_applied_requirement_head(stream, cursor, generation) {
                         |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
-                        |generic|::RequirementHead::Called { closing, target, rest } -> {
+                        |generic|::RequirementHead::Called { head_end, receiver_end, target, rest } -> {
                             mutable receiver: |input|::ParserCursor = cursor;
-                            receiver.end = closing +| 1;
-                            Step::AppliedRequirement { cursor: receiver, target: target, rest: rest, depth: depth }
+                            receiver.end = receiver_end;
+                            Step::AppliedRequirement {
+                                cursor: receiver,
+                                head_end: head_end,
+                                target: target,
+                                rest: rest,
+                                depth: depth
+                            }
                         }
                     }
                 },
