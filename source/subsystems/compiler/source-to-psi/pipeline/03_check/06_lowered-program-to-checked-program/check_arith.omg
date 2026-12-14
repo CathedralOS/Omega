@@ -4213,30 +4213,48 @@ public machine lookup_monotone_sum_hi(
     a: u64,
     b: u64
 ) -> |cint|::SmOpt {
-    scan_sums(ir, cs, a, b, 0)
-    machine scan_sums(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        a: u64,
-        b: u64,
-        k: u64
-    ) -> |cint|::SmOpt
-        requires k <= 8
-        terminates by 8u64 - k
-    {
-        transition k < cs.sum_count && k < 8 {
-            true -> {
-                let x: u64 = cs.sum_a[k];
-                let y: u64 = cs.sum_b[k];
-                let strict_required: bool = cs.sum_endpoint[k] != 0;
-                let hit: bool = x > 0 && y > 0 && (ordered_addends(ir, cs, a, b, x, y, strict_required) || ordered_addends(ir, cs, a, b, y, x, strict_required));
-                transition hit {
-                    true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.sum_hi[k] } },
-                    _ -> scan_sums(ir, cs, a, b, k + 1)
-                }
-            },
-            _ -> |cint|::SmOpt { .. }
-        }
+    let row: u64 = matching_sum_bound(ir, cs, a, b, false, 0);
+    match row < 16 {
+        true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.sum_hi[row] } },
+        _ -> |cint|::SmOpt { .. }
+    }
+}
+
+// A range endpoint can equal address::Bound. Keep that bit in the
+// relation table so a successful query never materializes 2^64 in u64.
+public machine sum_fits_address_endpoint(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    base: u64,
+    length: u64
+) -> bool {
+    matching_sum_bound(ir, cs, base, length, true, 0) < 16
+}
+
+machine matching_sum_bound(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    a: u64,
+    b: u64,
+    endpoint: bool,
+    k: u64
+) -> u64
+    requires k <= 16
+    terminates by 16u64 - k
+{
+    transition k < cs.sum_count && k < 16 {
+        true -> {
+            let x: u64 = cs.sum_a[k];
+            let y: u64 = cs.sum_b[k];
+            let one_past: bool = cs.sum_endpoint[k] != 0;
+            let strict: bool = one_past && !endpoint;
+            let fits: bool = !endpoint || cs.sum_hi[k] <= |crel|::last_address(ir) || (!one_past && cs.sum_hi[k] > 0 && cs.sum_hi[k] - 1 <= |crel|::last_address(ir));
+            transition fits && x > 0 && y > 0 && (ordered_addends(ir, cs, a, b, x, y, strict) || ordered_addends(ir, cs, a, b, y, x, strict)) {
+                true -> k,
+                _ -> matching_sum_bound(ir, cs, a, b, endpoint, k + 1)
+            }
+        },
+        _ -> 16
     }
     // A one-past endpoint permits an addition only after at least one
     // addend shrinks strictly. This also works when the endpoint is 2^64.
@@ -4249,12 +4267,40 @@ public machine lookup_monotone_sum_hi(
         bounded_right: u64,
         strict_required: bool
     ) -> bool {
-        integer_le_fact(ir, cs, left, bounded_left) && integer_le_fact(ir, cs, right, bounded_right) && (!strict_required || integer_lt_fact(
-            ir,
-            cs,
-            left,
-            bounded_left
-        ) || integer_lt_fact(ir, cs, right, bounded_right))
+        let below: bool = integer_le_fact(ir, cs, left, bounded_left) && integer_le_fact(ir, cs, right, bounded_right);
+        transition {
+            strict_required -> below && (integer_lt_fact(ir, cs, left, bounded_left) || integer_lt_fact(ir, cs, right, bounded_right)),
+            below -> true,
+            _ -> transferred_addend(ir, cs, left, right, bounded_left, bounded_right)
+        }
+    }
+
+    // x + (y - d) and (x + d) + (y - d) are both bounded by x + y.
+    // Follow the checked SSA values through copies of the result fields.
+    machine transferred_addend(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        left: u64,
+        right: u64,
+        x: u64,
+        y: u64
+    ) -> bool {
+        let delta: u64 = difference_endpoint(ir, cs, right, y, true);
+        let def: u64 = |psi|::defining_inst(ir, |crel|::value_alias_origin(cs, left), |psi|::MAX_INSTS);
+        transition {
+            delta == 0 || delta >= |psi|::MAX_VALS || ir.vals[delta].type_id != |psi|::TY_U64 -> false,
+            |crel|::same_integer_value(ir, cs, left, x) -> true,
+            def > 0 && def < |psi|::MAX_INSTS -> {
+                let add: |psi|::Inst = ir.insts[def];
+                add.op == |psi|::OP_ADD_TRAP && |crel|::exact_integer_mode(add.imm) && |crel|::same_integer_value(ir, cs, add.arg0, x) && |crel|::same_integer_value(
+                    ir,
+                    cs,
+                    add.arg1,
+                    delta
+                )
+            },
+            _ -> false
+        }
     }
 }
 

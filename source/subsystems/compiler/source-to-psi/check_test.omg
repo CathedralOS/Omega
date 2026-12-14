@@ -5047,6 +5047,31 @@ machine check_math_app_forwarding_core(
     require_true(test_check_math_app_forwarding_core(ts, prog, mono, ir, cs));
 }
 
+machine check_address_subranges(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let prefix: @[u8] = "data Span [copy] { base:address; length:u64; } let fits(base:address,length:u64):Prop = embed(base) + embed(length) <= address::Bound; domain Span::Valid requires fits(self.base,self.length); machine part(item:Span,n:u64)->Span in Span::Valid requires fits(item.base,item.length) && n < item.length { let { base, length } = item; Span { base:base, length:n } as +Valid }";
+    require_true(check_decl_id(prefix, 4, ts, prog, mono, ir, cs) && cs.ok);
+    let remainder: @[u8] = "data Span [copy] { base:address; length:u64; } let fits(base:address,length:u64):Prop = embed(base) + embed(length) <= address::Bound; domain Span::Valid requires fits(self.base,self.length); machine part(item:Span,n:u64)->Span in Span::Valid requires fits(item.base,item.length) && n < item.length { let { base, length } = item; Span { base:base, length:length - n } as +Valid }";
+    require_true(check_decl_id(remainder, 4, ts, prog, mono, ir, cs) && cs.ok);
+    let shifted: @[u8] = "data Span [copy] { base:address; length:u64; } let fits(base:address,length:u64):Prop = embed(base) + embed(length) <= address::Bound; domain Span::Valid requires fits(self.base,self.length); machine part(item:Span,n:u64)->Span in Span::Valid requires fits(item.base,item.length) && n < item.length { let { base, length } = item; Span { base:base + n, length:length - n } as +Valid }";
+    require_true(check_decl_id(shifted, 4, ts, prog, mono, ir, cs) && cs.ok);
+    let expanded: @[u8] = "data Span [copy] { base:address; length:u64; } let fits(base:address,length:u64):Prop = embed(base) + embed(length) <= address::Bound; domain Span::Valid requires fits(self.base,self.length); machine part(item:Span,n:u64)->Span in Span::Valid requires fits(item.base,item.length) && n < item.length { let { base, length } = item; Span { base:base + n, length:length } as +Valid }";
+    require_true(!check_decl_id(expanded, 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE);
+    let different: @[u8] = "data Span [copy] { base:address; length:u64; } let fits(base:address,length:u64):Prop = embed(base) + embed(length) <= address::Bound; domain Span::Valid requires fits(self.base,self.length); machine part(item:Span,n:u64,other:address)->Span in Span::Valid requires fits(item.base,item.length) && n < item.length { let { base, length } = item; Span { base:other, length:length - n } as +Valid }";
+    require_true(!check_decl_id(different, 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE);
+    let mismatch: @[u8] = "data Span [copy] { base:address; length:u64; } let fits(base:address,length:u64):Prop = embed(base) + embed(length) <= address::Bound; domain Span::Valid requires fits(self.base,self.length); machine part(item:Span,n:u64,m:u64)->Span in Span::Valid requires fits(item.base,item.length) && n < item.length && m <= item.length { let { base, length } = item; Span { base:base + n, length:length - m } as +Valid }";
+    require_true(!check_decl_id(mismatch, 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE);
+}
+
 machine check_math_app_forwarding_mutations(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
