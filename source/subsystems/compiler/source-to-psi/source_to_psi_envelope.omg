@@ -1,0 +1,70 @@
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as stp_sub_00;
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as stp_sub_01;
+use {checked_program_to_psi}/checked_program_to_psi.omg as stp_sub_02;
+use {source_to_psi_compile_time_invocations}/compile_time_invocations.omg as stp_sub_03;
+use {source_to_psi_driver}/source_to_psi_driver.omg as stp_sub_04;
+use {stage00_bitmask_index}/bitmask_index.omg as stp_sub_05;
+use {source_lexer_simd_masks}/simd_masks.omg as stp_sub_06;
+use {stage01_generic_parameters}/generic_parameters.omg as stp_sub_07;
+use {stage01_nested_data_and_bodies}/machine_bodies.omg as stp_sub_08;
+use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as stp_sub_09;
+use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as stp_sub_10;
+use {syntax_trees_to_symbol_resolved_trees}/syntax_trees_to_symbol_resolved_trees.omg as stp_sub_11;
+use {symbol_resolved_trees_to_typed_trees}/symbol_resolved_trees_to_typed_trees.omg as stp_sub_12;
+use {typed_trees_to_prepared_typed_trees}/typed_trees_to_prepared_typed_trees.omg as stp_sub_13;
+use {prepared_typed_trees_to_lowered_program}/prepared_typed_trees_to_lowered_program.omg as stp_sub_14;
+use {lowered_program_to_checked_program}/lowered_program_to_checked_program.omg as stp_sub_15;
+use {stage01_assembly_and_signatures}/assembly_contracts.omg as stp_sub_16;
+
+public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
+
+public data SourceToPsiEnvelopeResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_u32(
+    value: u32
+) -> u32 {
+    value
+}
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+machine touch_u8(
+    value: u8
+) -> u8 {
+    value
+}
+
+public machine validate_source_to_psi_envelope(
+    enabled: bool
+) -> SourceToPsiEnvelopeResult {
+    transition !enabled {
+        true -> {
+            SourceToPsiEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u64(|stp_sub_00|::DEPTH_LIMIT);
+            _ = touch_u64(|stp_sub_01|::FIELD_CAPACITY);
+            _ = touch_u64(|stp_sub_02|::STAGE07_OK);
+            _ = touch_u64(|stp_sub_03|::ENVELOPE_OK);
+            _ = touch_u64(|stp_sub_04|::DRIVER_OK);
+            _ = touch_u64(0u64);
+            _ = |stp_sub_06|::prefix_xor_u64(0u64);
+            _ = touch_u8(|stp_sub_07|::SYNTAX_TYPE_AND_CONST);
+            _ = touch_u8(|stp_sub_08|::BODY_MEMBER_STATEMENT);
+            _ = touch_u32(|stp_sub_09|::TOKEN_EOF);
+            _ = touch_u8(|stp_sub_10|::PREFIX_NONE);
+            _ = touch_u64(|stp_sub_11|::STAGE02_OK);
+            _ = touch_u64(|stp_sub_12|::STAGE_OK);
+            _ = touch_u64(|stp_sub_13|::STAGE_OK);
+            _ = touch_u64(|stp_sub_14|::STAGE05_OK);
+            _ = touch_u64(|stp_sub_15|::STAGE06_OK);
+            _ = touch_u32(|stp_sub_16|::ASSEMBLY_CLAUSE_OTHER);
+            SourceToPsiEnvelopeResult { status: STP_SUB_ENVELOPE_OK, checked_subpackages: 17u64 }
+        }
+    }
+}

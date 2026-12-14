@@ -25,7 +25,7 @@ public machine test_psi_core_envelope()
     let ok_res: |env|::PsiCoreEnvelopeResult = |env|::validate_psi_core_envelope(8u64);
     require_ok(ok_res.status == |env|::PSI_CORE_OK);
     require_ok(ok_res.alignment_valid);
-    require_ok(ok_res.checked_subpackages == 90u64);
+    require_ok(ok_res.checked_subpackages == 91u64);
     require_ok(|env|::psi_core_envelope_ready());
 
     // Negative twin: non-power-of-two alignment (3) must be refused.

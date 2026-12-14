@@ -1,0 +1,31 @@
+use representations_envelope.omg as env;
+
+public trait SourceToPsiRepresentationsEnvelopeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_validate_source_to_psi_representations_envelope()
+    satisfies SourceToPsiRepresentationsEnvelopeTests::run
+    crashes? Trap
+{
+    let ok: |env|::SourceToPsiRepresentationsEnvelopeResult = |env|::validate_source_to_psi_representations_envelope(true);
+    require_ok(ok.status == |env|::STP_REP_ENVELOPE_OK);
+    require_ok(ok.checked_subpackages == 1u64);
+    let disabled: |env|::SourceToPsiRepresentationsEnvelopeResult = |env|::validate_source_to_psi_representations_envelope(false);
+    require_ok(disabled.status == 1u64);
+    require_ok(disabled.checked_subpackages == 0u64);
+}

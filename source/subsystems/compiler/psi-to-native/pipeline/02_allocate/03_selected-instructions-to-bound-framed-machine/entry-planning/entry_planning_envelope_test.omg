@@ -1,0 +1,31 @@
+use entry_planning_envelope.omg as env;
+
+public trait EntryPlanningEnvelopeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_validate_entry_planning_envelope()
+    satisfies EntryPlanningEnvelopeTests::run
+    crashes? Trap
+{
+    let ok: |env|::EntryPlanningEnvelopeResult = |env|::validate_entry_planning_envelope(true);
+    require_ok(ok.status == |env|::ENTRY_PLAN_ENVELOPE_OK);
+    require_ok(ok.checked_subpackages == 8u64);
+    let disabled: |env|::EntryPlanningEnvelopeResult = |env|::validate_entry_planning_envelope(false);
+    require_ok(disabled.status == 1u64);
+    require_ok(disabled.checked_subpackages == 0u64);
+}
