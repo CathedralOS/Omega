@@ -1,5 +1,7 @@
 // Monomorphization table, substitution types, and generic argument scanning helpers.
 use {omega_source}/lexer.omg as lex;
+use {omega_bignum}/bignum.omg as bn;
+use {stage05_typing_types}/literals.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -930,6 +932,18 @@ data ScalarOperand [copy] {
     ok: bool;
     val: u64;
     carrier: u16;
+    // Valid from the first anonymous fractional division until an explicit
+    // landing, even if the reduced denominator has since returned to one.
+    exact: |bn|::BigRational;
+}
+
+// Keep the pending sum and product for each open parenthesis. The current
+// atom can still receive a postfix cast before either operation consumes it.
+data ScalarGroup [copy] {
+    sum: ScalarOperand;
+    additive: u8;
+    product: ScalarOperand;
+    multiplicative: u8;
 }
 
 public machine eval_scalar_const(
@@ -941,115 +955,136 @@ public machine eval_scalar_const(
     carrier: u16
 ) -> ConstEvalRes {
     transition start <= src.length && len <= src.length - start && len > 0 {
-        true -> do_eval(src, prog, start, start + len, carrier, subst),
-        _ -> ConstEvalRes { ok: false, val: 0 }
+        true -> {
+            mutable groups: [ScalarGroup; 16];
+            groups[0] = ScalarGroup { .. };
+            let result: ScalarOperand = walk(src, prog, subst, start, start + len, @mutable groups[..], 0, ScalarOperand { .. }, len);
+            let landed: ScalarOperand = land(result, carrier, |literals|::LANDING_IMPLICIT);
+            ConstEvalRes { ok: landed.ok, val: landed.val }
+        },
+        _ -> ConstEvalRes { .. }
     }
-    machine do_eval(
+    machine word_end(
+        src: @[u8],
+        cursor: u64,
+        end: u64
+    ) -> u64
+        requires cursor <= end, end <= src.length
+        terminates by end - cursor
+    {
+        transition cursor < end {
+            true -> {
+                let byte: u8 = src[cursor];
+                transition byte <= 32 || byte == 40 || byte == 41 || byte == 43 || byte == 45 || byte == 42 || byte == 47 || byte == 37 {
+                    true -> cursor,
+                    _ -> word_end(src, cursor + 1, end)
+                }
+            },
+            _ -> end
+        }
+    }
+    machine walk(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        s0: u64,
-        e0: u64,
-        carrier: u16,
-        subst: @TypeSubst
-    ) -> ConstEvalRes
-        requires s0 <= e0, e0 <= src.length
+        subst: @TypeSubst,
+        cursor: u64,
+        end: u64,
+        groups: @mutable [ScalarGroup],
+        depth: u64,
+        atom: ScalarOperand,
+        remaining: u64
+    ) -> ScalarOperand
+        requires cursor <= end, end <= src.length, depth < groups.length
+        terminates by remaining
     {
-        let result: ScalarOperand = eval_expr_top(src, prog, s0, e0, carrier, subst);
-        transition result.ok && fits(result.val, carrier) {
-            true -> ConstEvalRes { ok: true, val: result.val },
-            _ -> ConstEvalRes { .. }
+        // Each step consumes at least one byte. Bound the number of steps
+        // by the span length independently of how far a word advances.
+        let at: u64 = trim_start(src, cursor, end);
+        transition {
+            at == end && atom.ok && depth == 0 -> finish(groups[depth], atom),
+            remaining > 0 && at >= cursor && at < end -> {
+                let byte: u8 = src[at];
+                transition {
+                    !atom.ok && byte == 40 && depth + 1 < groups.length -> {
+                        groups[depth + 1] = ScalarGroup { .. };
+                        walk(src, prog, subst, at + 1, end, groups, depth + 1, atom, remaining - 1)
+                    },
+                    !atom.ok -> {
+                        let after: u64 = word_end(src, at, end);
+                        transition after > at && after <= end {
+                            true -> {
+                                let value: ScalarOperand = try_lit(src, prog, at, after - at, subst);
+                                transition value.ok && fits(value.val, value.carrier) {
+                                    true -> walk(src, prog, subst, after, end, groups, depth, value, remaining - 1),
+                                    _ -> ScalarOperand { .. }
+                                }
+                            },
+                            _ -> ScalarOperand { .. }
+                        }
+                    },
+                    byte == 41 && depth > 0 -> {
+                        let value: ScalarOperand = finish(groups[depth], atom);
+                        transition value.ok {
+                            true -> walk(src, prog, subst, at + 1, end, groups, depth - 1, value, remaining - 1),
+                            _ -> ScalarOperand { .. }
+                        }
+                    },
+                    byte == 97 && at + 1 < end && src[at + 1] == 115 && at + 2 < end && src[at + 2] <= 32 -> {
+                        let target: u64 = trim_start(src, at + 2, end);
+                        transition target > at && target < end {
+                            true -> {
+                                let after: u64 = word_end(src, target, end);
+                                transition after > target && after <= end {
+                                    true -> {
+                                        let ty: u16 = resolve_fast_builtin(src, target, after - target);
+                                        let value: ScalarOperand = land(atom, ty, |literals|::LANDING_EXPLICIT_AS);
+                                        transition value.ok {
+                                            true -> walk(src, prog, subst, after, end, groups, depth, value, remaining - 1),
+                                            _ -> ScalarOperand { .. }
+                                        }
+                                    },
+                                    _ -> ScalarOperand { .. }
+                                }
+                            },
+                            _ -> ScalarOperand { .. }
+                        }
+                    },
+                    byte == 43 || byte == 45 || byte == 42 || byte == 47 || byte == 37 -> {
+                        let group: ScalarGroup = groups[depth];
+                        let product: ScalarOperand = apply_binop(group.multiplicative, group.product, atom);
+                        let additive: bool = byte == 43 || byte == 45;
+                        let value: ScalarOperand = match additive {
+                            true -> apply_binop(group.additive, group.sum, product),
+                            _ -> product
+                        };
+                        transition value.ok {
+                            true -> {
+                                groups[depth] = match additive {
+                                    true -> ScalarGroup { sum: value, additive: byte, .. },
+                                    _ -> ScalarGroup {
+                                            sum: group.sum,
+                                            additive: group.additive,
+                                            product: value,
+                                            multiplicative: byte
+                                        }
+                                };
+                                walk(src, prog, subst, at + 1, end, groups, depth, ScalarOperand { .. }, remaining - 1)
+                            },
+                            _ -> ScalarOperand { .. }
+                        }
+                    },
+                    _ -> ScalarOperand { .. }
+                }
+            },
+            _ -> ScalarOperand { .. }
         }
     }
-    machine find_first_binop(
-        src: @[u8],
-        s: u64,
-        e: u64,
-        want_prec: u8
-    ) -> u64
-        requires s <= e, e <= src.length
-    {
-        walk_f(src, s, e, 0, 0, want_prec)
-        machine walk_f(
-            src: @[u8],
-            i: u64,
-            e: u64,
-            pd: u64,
-            ad: u64,
-            want_prec: u8
-        ) -> u64
-            requires i <= e, e <= src.length, pd <= 64, ad <= 64
-            terminates by e - i
-        {
-            transition i < e && pd < 64 && ad < 64 {
-                true -> {
-                    let b: u8 = src[i];
-                    let npd: u64 = match b == 40 {
-                        true -> pd + 1,
-                        _ ->
-                            match b == 41 && pd > 0 {
-                                true -> pd - 1,
-                                _ -> pd
-                            }
-                    };
-                    let nad: u64 = match b == 60 {
-                        true -> ad + 1,
-                        _ ->
-                            match b == 62 && ad > 0 {
-                                true -> ad - 1,
-                                _ -> ad
-                            }
-                    };
-                    let at0: bool = npd == 0 && nad == 0 && pd == 0 && ad == 0;
-                    let hit: bool = at0 && match want_prec {
-                        1 -> (b == 43 || b == 45),
-                        2 -> (b == 42 || b == 47 || b == 37),
-                        _ -> false
-                    };
-                    transition hit {
-                        true -> i,
-                        _ -> walk_f(src, i + 1, e, npd, nad, want_prec)
-                    }
-                },
-                _ -> 0
-            }
-        }
-    }
-    machine paren_wraps_all(
-        src: @[u8],
-        s: u64,
-        e: u64
-    ) -> bool
-        requires s < e, e <= src.length
-    {
-        walk(src, e, s, 0)
-        machine walk(
-            src: @[u8],
-            e: u64,
-            i: u64,
-            pd: u64
-        ) -> bool
-            requires i <= e, e <= src.length, pd <= 64
-            terminates by e - i
-        {
-            transition i < e && pd < 64 {
-                true -> {
-                    let b: u8 = src[i];
-                    let npd: u64 = match b == 40 {
-                        true -> pd + 1,
-                        _ ->
-                            match b == 41 && pd > 0 {
-                                true -> pd - 1,
-                                _ -> pd
-                            }
-                    };
-                    transition npd == 0 {
-                        true -> (i + 1 == e),
-                        _ -> walk(src, e, i + 1, npd)
-                    }
-                },
-                _ -> false
-            }
-        }
+    machine finish(
+        group: ScalarGroup,
+        atom: ScalarOperand
+    ) -> ScalarOperand {
+        let product: ScalarOperand = apply_binop(group.multiplicative, group.product, atom);
+        apply_binop(group.additive, group.sum, product)
     }
     machine suffix_type(
         suf: u8
@@ -1087,8 +1122,55 @@ public machine eval_scalar_const(
         let width: u64 = |psi|::int_bit_width(carrier);
         carrier == 0 || (width > 0 && width <= 64 && value <= maximum_value(carrier))
     }
-    // The expected result type checks the completed expression. Only a
-    // suffix or a bound value imposes a carrier on intermediate operations.
+    machine land(
+        operand: ScalarOperand,
+        target: u16,
+        landing: u8
+    ) -> ScalarOperand {
+        transition {
+            !operand.ok || (landing == |literals|::LANDING_EXPLICIT_AS && target == 0) -> ScalarOperand { .. },
+            target == |psi|::TY_BOOL && operand.carrier != |psi|::TY_BOOL -> ScalarOperand { .. },
+            landing == |literals|::LANDING_IMPLICIT && target != 0 && operand.carrier != 0 && operand.carrier != target -> ScalarOperand { .. },
+            operand.exact.valid != 0 -> {
+                let status: u64 = |literals|::check_anonymous_integer_landing(|literals|::SCALAR_INTEGER, |bn|::br_is_integer(operand.exact), true, landing);
+                mutable value: u64 = 0;
+                let converted: bool = |bn|::bi_to_u64(operand.exact.num, @mutable value);
+                match status == |literals|::LAND_OK && converted && fits(value, target) {
+                    true -> ScalarOperand { ok: true, val: value, carrier: target, .. },
+                    _ -> ScalarOperand { .. }
+                }
+            },
+            fits(operand.val, target) -> ScalarOperand { ok: true, val: operand.val, carrier: target, .. },
+            _ -> ScalarOperand { .. }
+        }
+    }
+    machine rational(
+        operand: ScalarOperand
+    ) -> |bn|::BigRational {
+        match operand.exact.valid != 0 {
+            true -> operand.exact,
+            _ -> |bn|::br_from_bigint(|bn|::bi_from_u64(operand.val))
+        }
+    }
+    machine exact_binary(
+        operator: u8,
+        left: ScalarOperand,
+        right: ScalarOperand
+    ) -> ScalarOperand {
+        let first: |bn|::BigRational = rational(left);
+        let second: |bn|::BigRational = rational(right);
+        let result: |bn|::BigRational = match operator {
+            43 -> |bn|::br_add(first, second),
+            45 -> |bn|::br_sub(first, second),
+            42 -> |bn|::br_mul(first, second),
+            47 -> |bn|::br_div(first, second),
+            _ -> |bn|::br_invalid()
+        };
+        ScalarOperand { ok: result.valid != 0, exact: result, .. }
+    }
+    // Only a suffix, a bound value or a cast can select integer operations.
+    // A typed peer forces implicit landing before the operation, so a later
+    // cast cannot acknowledge an earlier fractional intermediate.
     machine apply_binop(
         operator: u8,
         left: ScalarOperand,
@@ -1102,6 +1184,11 @@ public machine eval_scalar_const(
             !right.ok || !fits(right.val, right.carrier) -> ScalarOperand { .. },
             operator == 0 -> right,
             carrier == |psi|::TY_BOOL || (right.carrier != 0 && right.carrier != carrier) -> ScalarOperand { .. },
+            left.exact.valid != 0 || right.exact.valid != 0 ->
+                match carrier == 0 {
+                    true -> exact_binary(operator, left, right),
+                    _ -> ScalarOperand { .. }
+                },
             operator == 43 || operator == 45 || operator == 42 -> {
                 let operation: u8 = match operator {
                     43 -> |substitution|::BINOP_ADD,
@@ -1117,7 +1204,8 @@ public machine eval_scalar_const(
                 ScalarOperand {
                     ok: result.status == |substitution|::EVAL_VALUE,
                     val: result.value,
-                    carrier: carrier
+                    carrier: carrier,
+                    ..
                 }
             },
             !fits(left.val, carrier) || !fits(right.val, carrier) -> ScalarOperand { .. },
@@ -1128,293 +1216,12 @@ public machine eval_scalar_const(
                 };
                 let result: |integers|::UnsignedDivision = |integers|::unsigned_division(operation, left.val, right.val, carrier != 0);
                 match result.status {
-                    |integers|::ExactIntStatus::Value -> ScalarOperand { ok: true, val: result.value, carrier: carrier },
+                    |integers|::ExactIntStatus::Value -> ScalarOperand { ok: true, val: result.value, carrier: carrier, .. },
+                    |integers|::ExactIntStatus::Undecided -> exact_binary(operator, left, right),
                     _ -> ScalarOperand { .. }
                 }
             },
             _ -> ScalarOperand { .. }
-        }
-    }
-    machine eval_expr_top(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        s0: u64,
-        e0: u64,
-        carrier: u16,
-        subst: @TypeSubst
-    ) -> ScalarOperand
-        requires s0 <= e0, e0 <= src.length
-    {
-        loop_expr(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
-        machine loop_expr(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            s0: u64,
-            e0: u64,
-            acc: ScalarOperand,
-            pend: u8,
-            carrier: u16,
-            subst: @TypeSubst,
-            steps: u64
-        ) -> ScalarOperand
-            requires s0 <= e0, e0 <= src.length, steps <= 32
-            terminates by 32u64 - steps
-        {
-            let sr: u64 = trim_start(src, s0, e0);
-            let s: u64 = match sr >= s0 && sr <= e0 {
-                true -> sr,
-                _ -> e0
-            };
-            let er: u64 = trim_end(src, s, e0);
-            let e: u64 = match er >= s && er <= e0 {
-                true -> er,
-                _ -> s
-            };
-            transition e > s && e <= src.length && steps < 32 {
-                true -> {
-                    let op_i: u64 = find_first_binop(src, s, e, 1);
-                    let has_op: bool = op_i > s && op_i < e - 1;
-                    let tv: ScalarOperand = match has_op {
-                        true -> eval_term_top(src, prog, s, op_i, carrier, subst),
-                        _ -> eval_term_top(src, prog, s, e, carrier, subst)
-                    };
-                    let comb: ScalarOperand = apply_binop(pend, acc, tv);
-                    transition {
-                        !comb.ok -> ScalarOperand { .. },
-                        has_op && op_i < e -> loop_expr(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
-                        _ -> comb
-                    }
-                },
-                _ -> ScalarOperand { .. }
-            }
-        }
-    }
-    machine eval_term_top(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        s0: u64,
-        e0: u64,
-        carrier: u16,
-        subst: @TypeSubst
-    ) -> ScalarOperand
-        requires s0 <= e0, e0 <= src.length
-    {
-        loop_term(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
-        machine loop_term(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            s0: u64,
-            e0: u64,
-            acc: ScalarOperand,
-            pend: u8,
-            carrier: u16,
-            subst: @TypeSubst,
-            steps: u64
-        ) -> ScalarOperand
-            requires s0 <= e0, e0 <= src.length, steps <= 32
-            terminates by 32u64 - steps
-        {
-            let sr: u64 = trim_start(src, s0, e0);
-            let s: u64 = match sr >= s0 && sr <= e0 {
-                true -> sr,
-                _ -> e0
-            };
-            let er: u64 = trim_end(src, s, e0);
-            let e: u64 = match er >= s && er <= e0 {
-                true -> er,
-                _ -> s
-            };
-            transition e > s && e <= src.length && steps < 32 {
-                true -> {
-                    let op_i: u64 = find_first_binop(src, s, e, 2);
-                    let has_op: bool = op_i > s && op_i < e - 1;
-                    let av: ScalarOperand = match has_op {
-                        true -> eval_atom_top(src, prog, s, op_i, carrier, subst),
-                        _ -> eval_atom_top(src, prog, s, e, carrier, subst)
-                    };
-                    let comb: ScalarOperand = apply_binop(pend, acc, av);
-                    transition {
-                        !comb.ok -> ScalarOperand { .. },
-                        has_op && op_i < e -> loop_term(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
-                        _ -> comb
-                    }
-                },
-                _ -> ScalarOperand { .. }
-            }
-        }
-    }
-    machine eval_atom_top(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        s0: u64,
-        e0: u64,
-        carrier: u16,
-        subst: @TypeSubst
-    ) -> ScalarOperand
-        requires s0 <= e0, e0 <= src.length
-    {
-        let sr: u64 = trim_start(src, s0, e0);
-        let s: u64 = match sr >= s0 && sr <= e0 {
-            true -> sr,
-            _ -> e0
-        };
-        let er: u64 = trim_end(src, s, e0);
-        let e: u64 = match er >= s && er <= e0 {
-            true -> er,
-            _ -> s
-        };
-        let wrapped: bool = e > s && e <= src.length && e - s >= 2 && src[s] == 40 && src[e - 1] == 41 && paren_wraps_all(src, s, e);
-        transition {
-            wrapped && s + 1 < e && e <= src.length -> eval_expr_in(src, prog, s + 1, e - 1, carrier, subst),
-            e > s && e <= src.length -> try_lit(src, prog, s, e - s, carrier, subst),
-            _ -> ScalarOperand { .. }
-        }
-    }
-    machine eval_expr_in(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        s0: u64,
-        e0: u64,
-        carrier: u16,
-        subst: @TypeSubst
-    ) -> ScalarOperand
-        requires s0 <= e0, e0 <= src.length
-    {
-        loop_ei(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
-        machine loop_ei(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            s0: u64,
-            e0: u64,
-            acc: ScalarOperand,
-            pend: u8,
-            carrier: u16,
-            subst: @TypeSubst,
-            steps: u64
-        ) -> ScalarOperand
-            requires s0 <= e0, e0 <= src.length, steps <= 32
-            terminates by 32u64 - steps
-        {
-            let sr: u64 = trim_start(src, s0, e0);
-            let s: u64 = match sr >= s0 && sr <= e0 {
-                true -> sr,
-                _ -> e0
-            };
-            let er: u64 = trim_end(src, s, e0);
-            let e: u64 = match er >= s && er <= e0 {
-                true -> er,
-                _ -> s
-            };
-            transition e > s && e <= src.length && steps < 32 {
-                true -> {
-                    let op_i: u64 = find_first_binop(src, s, e, 1);
-                    let has_op: bool = op_i > s && op_i < e - 1;
-                    let tv: ScalarOperand = match has_op {
-                        true -> eval_term_in(src, prog, s, op_i, carrier, subst),
-                        _ -> eval_term_in(src, prog, s, e, carrier, subst)
-                    };
-                    let comb: ScalarOperand = apply_binop(pend, acc, tv);
-                    transition {
-                        !comb.ok -> ScalarOperand { .. },
-                        has_op && op_i < e -> loop_ei(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
-                        _ -> comb
-                    }
-                },
-                _ -> ScalarOperand { .. }
-            }
-        }
-    }
-    machine eval_term_in(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        s0: u64,
-        e0: u64,
-        carrier: u16,
-        subst: @TypeSubst
-    ) -> ScalarOperand
-        requires s0 <= e0, e0 <= src.length
-    {
-        loop_ti(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
-        machine loop_ti(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            s0: u64,
-            e0: u64,
-            acc: ScalarOperand,
-            pend: u8,
-            carrier: u16,
-            subst: @TypeSubst,
-            steps: u64
-        ) -> ScalarOperand
-            requires s0 <= e0, e0 <= src.length, steps <= 32
-            terminates by 32u64 - steps
-        {
-            let sr: u64 = trim_start(src, s0, e0);
-            let s: u64 = match sr >= s0 && sr <= e0 {
-                true -> sr,
-                _ -> e0
-            };
-            let er: u64 = trim_end(src, s, e0);
-            let e: u64 = match er >= s && er <= e0 {
-                true -> er,
-                _ -> s
-            };
-            transition e > s && e <= src.length && steps < 32 {
-                true -> {
-                    let op_i: u64 = find_first_binop(src, s, e, 2);
-                    let has_op: bool = op_i > s && op_i < e - 1;
-                    let seg_e: u64 = match has_op {
-                        true -> op_i,
-                        _ -> e
-                    };
-                    let sr_in: u64 = trim_start(src, s, seg_e);
-                    let s_in: u64 = match sr_in >= s && sr_in <= seg_e {
-                        true -> sr_in,
-                        _ -> seg_e
-                    };
-                    let er_in: u64 = trim_end(src, s_in, seg_e);
-                    let e_in: u64 = match er_in >= s_in && er_in <= seg_e {
-                        true -> er_in,
-                        _ -> s_in
-                    };
-                    let wrap2: bool = e_in > s_in && e_in <= src.length && e_in - s_in >= 2 && src[s_in] == 40 && src[e_in - 1] == 41 && paren_wraps_all(
-                        src,
-                        s_in,
-                        e_in
-                    );
-                    let ls_r: u64 = match wrap2 && s_in + 1 < e_in {
-                        true -> trim_start(src, s_in + 1, e_in - 1),
-                        _ -> s_in
-                    };
-                    let ls: u64 = match wrap2 && s_in + 1 < e_in && ls_r >= s_in + 1 && ls_r <= e_in - 1 {
-                        true -> ls_r,
-                        _ -> s_in
-                    };
-                    let le_r: u64 = match wrap2 && s_in + 1 < e_in {
-                        true -> trim_end(src, ls, e_in - 1),
-                        _ -> e_in
-                    };
-                    let le: u64 = match wrap2 && s_in + 1 < e_in && le_r >= ls && le_r <= e_in - 1 {
-                        true -> le_r,
-                        _ ->
-                            match wrap2 {
-                                true -> ls,
-                                _ -> e_in
-                            }
-                    };
-                    let av: ScalarOperand = match le > ls && le <= src.length {
-                        true -> try_lit(src, prog, ls, le - ls, carrier, subst),
-                        _ -> ScalarOperand { .. }
-                    };
-                    let comb: ScalarOperand = apply_binop(pend, acc, av);
-                    transition {
-                        !comb.ok -> ScalarOperand { .. },
-                        has_op && op_i < e -> loop_ti(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
-                        _ -> comb
-                    }
-                },
-                _ -> ScalarOperand { .. }
-            }
         }
     }
     machine try_lit(
@@ -1422,13 +1229,12 @@ public machine eval_scalar_const(
         prog: @|pops|::ProgramArena,
         s: u64,
         l: u64,
-        carrier: u16,
         subst: @TypeSubst
     ) -> ScalarOperand {
         let p: |lex|::ParsedInt = |lex|::parse_int_span(src, s, l);
-        transition p.ok && (carrier == 0 || (|psi|::int_bit_width(carrier) > 0 && (p.suf_kind == |lex|::INT_SUF_NONE || suffix_type(p.suf_kind) == carrier))) {
-            true -> ScalarOperand { ok: true, val: p.val, carrier: suffix_type(p.suf_kind) },
-            _ -> try_subst(src, prog, s, l, carrier, subst)
+        transition p.ok && (p.suf_kind == |lex|::INT_SUF_NONE || suffix_type(p.suf_kind) != 0) {
+            true -> ScalarOperand { ok: true, val: p.val, carrier: suffix_type(p.suf_kind), .. },
+            _ -> try_subst(src, prog, s, l, subst)
         }
     }
     machine try_subst(
@@ -1436,7 +1242,6 @@ public machine eval_scalar_const(
         prog: @|pops|::ProgramArena,
         s: u64,
         l: u64,
-        carrier: u16,
         subst: @TypeSubst
     ) -> ScalarOperand {
         let const_slot: u64 = find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_CONST, s, l);
@@ -1446,30 +1251,29 @@ public machine eval_scalar_const(
         };
         transition {
             value_slot > 0 && value_slot <= (subst.arg_count as u64) && value_slot <= 16 && subst.arg_kinds[value_slot - 1] == |arena|::GPARAM_CONST ->
-                read_sc(prog, subst, value_slot - 1, carrier),
+                read_sc(prog, subst, value_slot - 1),
             value_slot > 0 -> ScalarOperand { .. },
-            _ -> try_decl_const(src, prog, carrier, s, l)
+            _ -> try_decl_const(src, prog, s, l)
         }
     }
     machine read_sc(
         prog: @|pops|::ProgramArena,
         subst: @TypeSubst,
-        k: u64,
-        carrier: u16
+        k: u64
     ) -> ScalarOperand
         requires k < 16
     {
         let declared: u16 = get_non_lt_gparam(prog, subst.template_decl, k).const_ty_id;
         ScalarOperand {
-            ok: carrier == 0 || declared == carrier,
+            ok: declared != 0,
             val: subst.arg_consts[k],
-            carrier: declared
+            carrier: declared,
+            ..
         }
     }
     machine try_decl_const(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        carrier: u16,
         s: u64,
         l: u64
     ) -> ScalarOperand {
@@ -1494,16 +1298,15 @@ public machine eval_scalar_const(
         let k_true: [u8; 4] = "true";
         let k_false: [u8; 5] = "false";
         transition {
-            cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS -> read_dc(src, prog, carrier, cid),
-            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_true[..]) -> ScalarOperand { ok: true, val: 1, carrier: |psi|::TY_BOOL },
-            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_false[..]) -> ScalarOperand { ok: true, val: 0, carrier: |psi|::TY_BOOL },
+            cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS -> read_dc(src, prog, cid),
+            span_eq_lit(src, s, l, @k_true[..]) -> ScalarOperand { ok: true, val: 1, carrier: |psi|::TY_BOOL, .. },
+            span_eq_lit(src, s, l, @k_false[..]) -> ScalarOperand { ok: true, val: 0, carrier: |psi|::TY_BOOL, .. },
             _ -> ScalarOperand { .. }
         }
     }
     machine read_dc(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        carrier: u16,
         cid: u64
     ) -> ScalarOperand
         requires cid < |arena|::MAX_DECLS
@@ -1518,9 +1321,10 @@ public machine eval_scalar_const(
             _ -> |arena|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
         };
         ScalarOperand {
-            ok: ready && (carrier == 0 || declared == carrier) && (declared != |psi|::TY_BOOL || d.const_val <= 1),
+            ok: ready && declared != 0 && (declared != |psi|::TY_BOOL || d.const_val <= 1),
             val: d.const_val,
-            carrier: declared
+            carrier: declared,
+            ..
         }
     }
 }
