@@ -375,8 +375,9 @@ def working_sources(snapshot, package, imports=()):
 def committed_sources(snapshot, revision, package, imports=()):
     blobs = {PurePosixPath(path.decode('ascii')): oid for path, oid in
              deployment_origins.package_blobs(snapshot, revision, package.as_posix().encode('ascii'), imports).items()}
-    for path, oid in sorted(blobs.items()):
-        yield path, deployment_origins.git_object(snapshot, 'cat-file', 'blob', oid)
+    with deployment_origins.blob_reader(snapshot) as read:
+        for path, oid in sorted(blobs.items()):
+            yield path, read(oid)
 
 
 def compiler_input(with_build_sources=False, *, product_cli=False, revision=None, snapshot=ROOT):
