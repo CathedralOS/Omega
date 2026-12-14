@@ -120,22 +120,56 @@ pub(super) fn referenced_array_predicates(
     Some(consequences(length, &clauses))
 }
 
+// Only conjunctions expose unconditional facts. Keep one continuation per
+// nested sibling list, so a flat list needs no traversal allocation.
+fn conjuncts(clauses: &[Proposition]) -> impl Iterator<Item = &Proposition> {
+    let mut remaining = clauses;
+    let mut parents = Vec::new();
+    std::iter::from_fn(move || {
+        loop {
+            let Some((clause, rest)) = remaining.split_first() else {
+                remaining = parents.pop()?;
+                continue;
+            };
+            remaining = rest;
+            if let Proposition::Conjunction(parts) = clause {
+                if !rest.is_empty() {
+                    parents.push(rest);
+                }
+                remaining = parts;
+            } else {
+                return Some(clause);
+            }
+        }
+    })
+}
+
 fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSet {
     let mut predicates = ByteSequencePredicateSet::EMPTY;
-    if length > 0 {
+    if length == 0 {
+        predicates = ByteSequencePredicateSet::holding(&[]);
+    } else {
         predicates.insert(ByteSequencePredicate::NonEmpty);
     }
     if clauses.is_empty() {
-        if length == 0 {
-            predicates.insert(ByteSequencePredicate::AsciiOnly);
-            predicates.insert(ByteSequencePredicate::ValidUtf8);
-            predicates.insert(ByteSequencePredicate::NoNul);
-        }
         return predicates;
     }
+
+    // One clause can bound at most one cell. Never allocate from an
+    // unchecked array extent, even when the clauses are nested.
+    let mut inline = [0u8; 64];
+    let mut storage;
+    let cells: &mut [u8] = match usize::try_from(length) {
+        Ok(count) if count <= inline.len() => &mut inline[..count],
+        Ok(count) if count <= clauses.len() || conjuncts(clauses).take(count).count() == count => {
+            storage = vec![0u8; count];
+            &mut storage
+        }
+        _ => &mut [],
+    };
+    let ascii = ByteSequencePredicate::AsciiOnly.mask_bit();
+    let no_nul = ByteSequencePredicate::NoNul.mask_bit();
     let subject = PlaceId::new(1).expect("self is nonzero");
-    let mut bounds = Vec::<(u64, u8, u8)>::new();
-    let mut pending = clauses.iter().collect::<Vec<_>>();
     let field = |term: &ScalarTerm| {
         let ScalarTerm::IntegerField {
             version: ContentPlaceVersion::Current,
@@ -153,7 +187,9 @@ fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSe
             return None;
         }
         match path.as_slice() {
-            [CanonicalStructuralPathSegment::FixedIndex(index)] if *index < length => Some(*index),
+            [CanonicalStructuralPathSegment::FixedIndex(index)] if *index < length => {
+                usize::try_from(*index).ok()
+            }
             _ => None,
         }
     };
@@ -169,12 +205,8 @@ fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSe
             .then(|| u8::try_from(*value).ok())
             .flatten()
     };
-    while let Some(clause) = pending.pop() {
+    for clause in conjuncts(clauses) {
         let (left, right, equality) = match clause {
-            Proposition::Conjunction(parts) => {
-                pending.extend(parts);
-                continue;
-            }
             Proposition::LessOrEqual(left, right) => (left, right, false),
             Proposition::Equal(left, right) => (left, right, true),
             _ => continue,
@@ -203,45 +235,33 @@ fn consequences(length: u64, clauses: &[Proposition]) -> ByteSequencePredicateSe
                 predicates.insert(predicate);
             }
         }
-        if let (Some(index), Some(value)) = (field(left), literal(right)) {
-            bounds.push((index, if equality { value } else { 0 }, value));
+        if cells.is_empty() {
+            continue;
+        }
+        let (index, low, high) = if let (Some(index), Some(value)) = (field(left), literal(right)) {
+            (index, if equality { value } else { 0 }, value)
         } else if let (Some(value), Some(index)) = (literal(left), field(right)) {
-            bounds.push((index, value, if equality { value } else { 255 }));
+            (index, value, if equality { value } else { u8::MAX })
+        } else {
+            continue;
+        };
+        // A tighter bound can only add evidence, even across separate clauses.
+        let cell = &mut cells[index];
+        if high.is_ascii() {
+            *cell |= ascii;
+        }
+        if low != 0 {
+            *cell |= no_nul;
         }
     }
-    // Storage follows the supplied clause roster, never the largest received
-    // array extent. Missing cells contribute no predicate.
-    if bounds.is_empty() {
-        if length == 0 {
+    if let Some(common) = cells.iter().copied().reduce(|left, right| left & right) {
+        if common & ascii != 0 {
             predicates.insert(ByteSequencePredicate::AsciiOnly);
             predicates.insert(ByteSequencePredicate::ValidUtf8);
+        }
+        if common & no_nul != 0 {
             predicates.insert(ByteSequencePredicate::NoNul);
         }
-        return predicates;
-    }
-    if bounds.len() > 1 && !bounds.is_sorted_by_key(|row| row.0) {
-        bounds.sort_unstable_by_key(|row| row.0);
-    }
-    let mut merged = Vec::<(u64, u8, u8)>::with_capacity(bounds.len());
-    for (index, low, high) in bounds {
-        if let Some(previous) = merged.last_mut().filter(|row| row.0 == index) {
-            previous.1 = previous.1.max(low);
-            previous.2 = previous.2.min(high);
-        } else {
-            merged.push((index, low, high));
-        }
-    }
-    let complete = u64::try_from(merged.len()).ok() == Some(length)
-        && merged
-            .iter()
-            .enumerate()
-            .all(|(position, row)| u64::try_from(position).ok() == Some(row.0));
-    if complete && merged.iter().all(|row| row.2 <= 127) {
-        predicates.insert(ByteSequencePredicate::AsciiOnly);
-        predicates.insert(ByteSequencePredicate::ValidUtf8);
-    }
-    if complete && merged.iter().all(|row| row.1 >= 1) {
-        predicates.insert(ByteSequencePredicate::NoNul);
     }
     predicates
 }
@@ -262,6 +282,53 @@ mod tests {
             },
             ScalarTerm::integer(byte, IntegerValue::Unsigned(u128::from(high))).unwrap(),
         )
+    }
+
+    #[test]
+    fn intersect_cell_facts_after_combining_bounds_in_any_order() {
+        let lower = |index, low| {
+            let mut clause = bound(index, low);
+            let Proposition::LessOrEqual(field, literal) = &mut clause else {
+                unreachable!()
+            };
+            std::mem::swap(field, literal);
+            clause
+        };
+        let mut clauses = [
+            lower(1, 1),
+            bound(0, 127),
+            Proposition::Conjunction(vec![bound(1, 128), lower(0, 1)]),
+            bound(0, 255),
+            bound(2, 0),
+        ];
+        assert_eq!(consequences(2, &clauses).bits(), 10);
+        clauses[3] = bound(1, 127);
+        assert_eq!(consequences(2, &clauses).bits(), 15);
+        clauses.reverse();
+        assert_eq!(consequences(2, &clauses).bits(), 15);
+        assert_eq!(consequences(3, &clauses).bits(), 13);
+        assert_eq!(consequences(4, &clauses).bits(), 8);
+        assert_eq!(consequences(0, &clauses).bits(), 7);
+        assert_eq!(consequences(0, &[]).bits(), 7);
+    }
+
+    #[test]
+    fn nested_bounds_cross_inline_capacity_and_preserve_assertions() {
+        let asserted = Proposition::Equal(
+            ScalarTerm::Boolean(true),
+            ScalarTerm::byte_sequence_predicate(
+                ByteSequencePredicate::NoNul,
+                PlaceId::new(1).unwrap(),
+                Vec::new(),
+            ),
+        );
+        let clauses = [
+            Proposition::Conjunction((0..65).rev().map(|index| bound(index, 127)).collect()),
+            asserted,
+        ];
+        assert_eq!(consequences(65, &clauses).bits(), 15);
+        assert_eq!(consequences(66, &clauses).bits(), 10);
+        assert_eq!(consequences(u64::MAX, &clauses).bits(), 10);
     }
 
     #[test]

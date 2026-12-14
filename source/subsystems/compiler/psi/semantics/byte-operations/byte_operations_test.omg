@@ -1,5 +1,6 @@
 // Tests for `byte_carriers.omg`, `fixed_arrays.omg`, and `operation_bounds.omg`.
 
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 use byte_carriers.omg as bc;
 use fixed_arrays.omg as fa;
 use operation_bounds.omg as ob;
@@ -15,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -67,35 +67,62 @@ machine fixed_array_consequences_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
 {
-    let eb: |fa|::CellBoundRow = |fa|::empty_bound();
-    mutable scratch: [|fa|::CellBoundRow; 8] = [eb, eb, eb, eb, eb, eb, eb, eb];
+    mutable scratch: [u8; 3] = [255u8, 255u8, 99u8];
+    let non_empty: u8 = |predicates|::BP_NON_EMPTY;
+    let ascii: u8 = |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8;
+    let no_nul: u8 = |predicates|::BP_NO_NUL;
 
-    // Merged duplicate bounds on index 0 ([1..255] & [0..127] -> [1..127]) + index 1 ([1..126])
-    // establish NonEmpty | AsciiOnly | ValidUtf8 | NoNul!
-    let full_bounds: [|fa|::CellBoundRow; 3] = [
-        |fa|::CellBoundRow { index: 1u64, low: 1u8, high: 126u8 },
-        |fa|::CellBoundRow { index: 0u64, low: 1u8, high: 255u8 },
-        |fa|::CellBoundRow { index: 0u64, low: 0u8, high: 127u8 }
+    // The last bound completes the first cell even though there are
+    // more rows than scratch bytes and the cells arrive out of order.
+    let bounds: [|fa|::CellBoundRow; 4] = [
+        |fa|::CellBoundRow { index: 1, low: 1, high: 126 },
+        |fa|::CellBoundRow { index: 0, low: 1, high: 255 },
+        |fa|::CellBoundRow { index: 2, low: 0, high: 0 },
+        |fa|::CellBoundRow { index: 0, low: 0, high: 127 }
     ];
-    let p_full: u8 = |fa|::fixed_array_consequences(2u64, @full_bounds[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
-    assert_true(p_full == (|fa|::PRED_NON_EMPTY | |fa|::PRED_ASCII_ONLY | |fa|::PRED_VALID_UTF8 | |fa|::PRED_NO_NUL));
+    assert_true(|fa|::fixed_array_consequences(2, @bounds[..], 0, @mutable scratch[..2]) == |predicates|::BP_ALL_MASK);
+    assert_true(scratch[2] == 99u8);
+    assert_true(|fa|::fixed_array_consequences(2, @bounds[..3], 0, @mutable scratch[..]) == (non_empty | no_nul));
+    assert_true(|fa|::fixed_array_consequences(3, @bounds[..], 0, @mutable scratch[..]) == (non_empty | ascii));
+    assert_true(|fa|::fixed_array_consequences(2, @bounds[1..], 0, @mutable scratch[..]) == non_empty);
+    assert_true(|fa|::fixed_array_consequences(0, @bounds[..], 0, @mutable scratch[..0]) == (ascii | no_nul));
+    assert_true(|fa|::fixed_array_consequences(18446744073709551615u64, @bounds[..], no_nul, @mutable scratch[..0]) == (non_empty | no_nul));
+    assert_true(|fa|::fixed_array_consequences(2, @bounds[..], |predicates|::BP_VALID_UTF8, @mutable scratch[..1]) == (non_empty | |predicates|::BP_VALID_UTF8));
 
-    // Missing cell 1 -> only NonEmpty (neither AsciiOnly nor NoNul).
-    let partial: [|fa|::CellBoundRow; 1] = [|fa|::CellBoundRow { index: 0u64, low: 1u8, high: 127u8 }];
-    let p_part: u8 = |fa|::fixed_array_consequences(2u64, @partial[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
-    assert_true(p_part == |fa|::PRED_NON_EMPTY);
-
-    // Cell 1 high == 128 fails ASCII/UTF-8, keeps NonEmpty | NoNul.
     let non_ascii: [|fa|::CellBoundRow; 2] = [
-        |fa|::CellBoundRow { index: 0u64, low: 1u8, high: 127u8 },
-        |fa|::CellBoundRow { index: 1u64, low: 1u8, high: 128u8 }
+        |fa|::CellBoundRow { index: 0, low: 1, high: 127 },
+        |fa|::CellBoundRow { index: 1, low: 1, high: 128 }
     ];
-    let p_na: u8 = |fa|::fixed_array_consequences(2u64, @non_ascii[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
-    assert_true(p_na == (|fa|::PRED_NON_EMPTY | |fa|::PRED_NO_NUL));
+    assert_true(|fa|::fixed_array_consequences(2, @non_ascii[..], 0, @mutable scratch[..]) == (non_empty | no_nul));
+}
 
-    // Zero-length array with no bounds vacuously establishes AsciiOnly | ValidUtf8 | NoNul (not NonEmpty).
-    let p_zero: u8 = |fa|::fixed_array_consequences(0u64, @partial[..], |fa|::PRED_EMPTY, @mutable scratch[..]);
-    assert_true(p_zero == (|fa|::PRED_ASCII_ONLY | |fa|::PRED_VALID_UTF8 | |fa|::PRED_NO_NUL));
+machine fixed_array_large_and_repeated_bounds()
+    satisfies PsiSemanticsByteOperationsTests::run
+    crashes? Trap
+{
+    mutable bounds: [|fa|::CellBoundRow; 65];
+    mutable scratch: [u8; 65] = zero_value::<[u8; 65]>();
+    fill(@mutable bounds[..], 0);
+    let asserted: u8 = |predicates|::BP_NO_NUL;
+    assert_true(|fa|::fixed_array_consequences(65, @bounds[..], asserted, @mutable scratch[..]) == |predicates|::BP_ALL_MASK);
+    bounds[0].index = 63;
+    assert_true(|fa|::fixed_array_consequences(65, @bounds[..], asserted, @mutable scratch[..]) == (asserted | |predicates|::BP_NON_EMPTY));
+
+    machine fill(
+        bounds: @mutable [|fa|::CellBoundRow],
+        position: u64
+    )
+        requires position <= bounds.length
+        terminates by bounds.length - position
+    {
+        transition position < bounds.length {
+            false -> {},
+            true -> {
+                bounds[position] = |fa|::CellBoundRow { index: bounds.length - 1 - position, low: 0, high: 127 };
+                fill(bounds, position + 1)
+            }
+        }
+    }
 }
 
 machine operation_bounds_width_and_goals_test()
