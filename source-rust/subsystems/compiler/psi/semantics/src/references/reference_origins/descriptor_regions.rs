@@ -554,15 +554,10 @@ fn reference_sources_for_leaves(
                 .package_referents
                 .referent(&leaf.path, position, &path);
             let admits = |ty| ty == referent || Some(ty) == concrete;
-            if extent == ReferenceOriginExtent::WithinRegion {
-                // A `WithinRegion` origin names the enclosing input region from a
-                // bodiless requirement or selected call whose declared lifetime
-                // binds the returned reference to that input, not an exact
-                // sub-field projection.
-                if !input_access.admits(parameter.access) {
-                    return Err("reference result exceeds its input storage access");
-                }
-            } else if !admits(endpoint) {
+            // Only an exact projection may cross a stored reference. A
+            // WithinRegion origin keeps the enclosing input's authority.
+            let projected = extent == ReferenceOriginExtent::Projected;
+            if projected && !admits(endpoint) {
                 let Some(StructuralTypeShape::Reference {
                     referent: stored,
                     access: ceiling,
@@ -579,7 +574,7 @@ fn reference_sources_for_leaves(
             } else if !input_access.admits(parameter.access) {
                 return Err("reference result exceeds its input storage access");
             }
-            if extent != ReferenceOriginExtent::WithinRegion
+            if projected
                 && parameter.access == StructuralAccess::Owned
                 && !path.iter().any(|step| {
                     matches!(

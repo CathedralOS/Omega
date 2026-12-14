@@ -12,12 +12,36 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
     }
+}
+
+machine byte_view_reborrows_respect_all_ceilings()
+    satisfies PsiSemanticsReferenceViewsTests::run
+    crashes? Trap
+{
+    let owned: u8 = |rv|::RV_ACCESS_OWNED;
+    let shared: u8 = |rv|::RV_ACCESS_SHARED;
+    let writable: u8 = |rv|::RV_ACCESS_MUTABLE;
+    let write_only: u8 = |rv|::RV_ACCESS_WRITE_ONLY;
+    let absent: u8 = |rv|::RV_ACCESS_NONE;
+    let plain: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec { kind: |rv|::RV_SHAPE_BORROWED_BYTES, .. };
+    let reader: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec { kind: |rv|::RV_SHAPE_BORROWED_BYTES, access: shared, .. };
+    let writer: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec { kind: |rv|::RV_SHAPE_BORROWED_BYTES, access: write_only, .. };
+    expect(|rv|::descriptor_reborrow_shapes_match(reader, owned, absent, plain, shared));
+    expect(|rv|::descriptor_reborrow_shapes_match(plain, owned, writable, plain, writable));
+    expect(|rv|::descriptor_reborrow_shapes_match(plain, owned, writable, writer, write_only));
+    expect(|rv|::descriptor_reborrow_shapes_match(writer, write_only, absent, plain, write_only));
+    expect(!|rv|::descriptor_reborrow_shapes_match(plain, owned, absent, reader, shared));
+    expect(!|rv|::descriptor_reborrow_shapes_match(plain, owned, owned, plain, owned));
+    expect(!|rv|::descriptor_reborrow_shapes_match(plain, owned, owned, reader, shared));
+    expect(!|rv|::descriptor_reborrow_shapes_match(reader, writable, writable, plain, write_only));
+    expect(!|rv|::descriptor_reborrow_shapes_match(writer, writable, shared, plain, write_only));
+    expect(!|rv|::descriptor_reborrow_shapes_match(writer, writable, absent, reader, write_only));
+    expect(!|rv|::descriptor_reborrow_shapes_match(plain, absent, absent, plain, absent));
 }
 
 machine reference_view_reborrow_and_mutability_upgrade_test()

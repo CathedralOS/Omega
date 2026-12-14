@@ -3,9 +3,12 @@
 // unresolved view-slot subset check, unknown contents custody validation,
 // reference origin extent/mutability classification, and owned-input escape checks.
 
-public const ACCESS_OWNED: u64 = 1u64;
-public const ACCESS_SHARED_BORROW: u64 = 2u64;
-public const ACCESS_MUTABLE_BORROW: u64 = 3u64;
+use {psi_access_capabilities}/capabilities.omg as caps;
+
+public const ACCESS_OWNED: u8 = |caps|::ACCESS_OWNED;
+public const ACCESS_SHARED_BORROW: u8 = |caps|::ACCESS_SHARED_BORROW;
+public const ACCESS_MUTABLE_BORROW: u8 = |caps|::ACCESS_MUTABLE_BORROW;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = |caps|::ACCESS_WRITE_ONLY_BORROW;
 
 public const SEG_FIELD: u64 = 1u64;
 public const SEG_CASE: u64 = 2u64;
@@ -79,8 +82,8 @@ public data ResultPath [copy] {
 
 public data DynamicRegionRow [copy] {
     path: ResultPath;
-    access: u64;
     argument_index: u32;
+    access: u8;
     is_parameter_origin: bool;
     input_region_valid: bool;
 }
@@ -116,17 +119,17 @@ public data ExtentClassifyResult [copy] {
     status: u64;
     extent: u64;
     upgraded: bool;
-    input_access: u64;
+    input_access: u8;
 }
 
 public data OriginAccessCheckInput [copy] {
     extent: u64;
-    param_access: u64;
-    input_access: u64;
+    parameter_access: u8;
+    input_access: u8;
     endpoint_admits: bool;
-    endpoint_is_ref: bool;
+    endpoint_is_reference: bool;
     stored_admits: bool;
-    stored_ceiling_access: u64;
+    stored_ceiling_access: u8;
     path_has_referent: bool;
     path_accessible: bool;
 }
@@ -340,7 +343,7 @@ machine compare_paths(
 }
 
 public machine validate_literal_view_contract(
-    leaf_access: u64,
+    leaf_access: u8,
     leaf_path: ResultPath,
     segments: @[PathSegmentRow],
     regions: @[DynamicRegionRow],
@@ -699,7 +702,7 @@ public machine classify_reference_origin_extent(
     has_window: bool,
     projection: ProjectionResult,
     upgraded_mutability: bool,
-    leaf_access: u64
+    leaf_access: u8
 ) -> ExtentClassifyResult {
     transition {
         origin_kind == ORIGIN_INCOMING_SLOT -> ExtentClassifyResult {
@@ -728,66 +731,21 @@ public machine classify_reference_origin_extent(
     }
 }
 
-machine access_admits(
-    requested: u64,
-    available: u64
-) -> bool {
-    match requested == ACCESS_SHARED_BORROW {
-        true -> available == ACCESS_OWNED || available == ACCESS_SHARED_BORROW || available == ACCESS_MUTABLE_BORROW,
-        false ->
-            match requested == ACCESS_MUTABLE_BORROW {
-                true -> available == ACCESS_OWNED || available == ACCESS_MUTABLE_BORROW,
-                false -> available == ACCESS_OWNED
-            }
-    }
-}
-
-machine access_admits_referent(
-    requested: u64,
-    ceiling: u64
-) -> bool {
-    match requested == ACCESS_SHARED_BORROW {
-        true -> ceiling == ACCESS_SHARED_BORROW || ceiling == ACCESS_MUTABLE_BORROW,
-        false -> ceiling == ACCESS_MUTABLE_BORROW
-    }
-}
-
 public machine validate_reference_origin_access_and_escape(
-    inp: OriginAccessCheckInput
+    input: OriginAccessCheckInput
 ) -> u64 {
-    let endpoint_status: u64 = match inp.extent == EXTENT_WITHIN_REGION {
-        true ->
-            match access_admits(inp.input_access, inp.param_access) {
-                true -> ERR_OK,
-                false -> ERR_ORIGIN_EXCEEDS_ACCESS
-            },
-        false ->
-            match !inp.endpoint_admits {
-                true ->
-                    match inp.endpoint_is_ref && inp.stored_admits && access_admits_referent(inp.input_access, inp.stored_ceiling_access) {
-                        true -> ERR_OK,
-                        false -> ERR_ORIGIN_CHANGES_REFERENT
-                    },
-                false ->
-                    match access_admits(inp.input_access, inp.param_access) {
-                        true -> ERR_OK,
-                        false -> ERR_ORIGIN_EXCEEDS_ACCESS
-                    }
-            }
-    };
-    match endpoint_status != ERR_OK {
-        true -> endpoint_status,
-        false -> {
-            let final_has_referent: bool = inp.path_has_referent || (inp.extent != EXTENT_WITHIN_REGION && !inp.endpoint_admits && inp.endpoint_is_ref);
-            match inp.extent != EXTENT_WITHIN_REGION && inp.param_access == ACCESS_OWNED && !final_has_referent {
-                true -> ERR_ORIGIN_ESCAPES_OWNED,
-                false ->
-                    match inp.path_accessible {
-                        true -> ERR_OK,
-                        false -> ERR_ORIGIN_PATH_INACCESSIBLE
-                    }
-            }
-        }
+    let projected: bool = input.extent == EXTENT_PROJECTED;
+    let crosses_reference: bool = projected && !input.endpoint_admits;
+    let parameter_admits: bool = |caps|::access_tag_admits(input.input_access, input.parameter_access);
+    transition {
+        !projected && input.extent != EXTENT_WITHIN_REGION -> ERR_ORIGIN_NON_STATIC,
+        crosses_reference && (!input.endpoint_is_reference || !input.stored_admits) -> ERR_ORIGIN_CHANGES_REFERENT,
+        crosses_reference && !|caps|::access_tag_admits_referent(input.input_access, input.stored_ceiling_access) -> ERR_ORIGIN_CHANGES_REFERENT,
+        !crosses_reference && !parameter_admits -> ERR_ORIGIN_EXCEEDS_ACCESS,
+        projected && input.parameter_access == ACCESS_OWNED && !crosses_reference && !input.path_has_referent -> ERR_ORIGIN_ESCAPES_OWNED,
+        !parameter_admits || !input.path_accessible -> ERR_ORIGIN_PATH_INACCESSIBLE,
+        crosses_reference && !|caps|::access_tag_admits(ACCESS_SHARED_BORROW, input.parameter_access) -> ERR_ORIGIN_PATH_INACCESSIBLE,
+        _ -> ERR_OK
     }
 }
 

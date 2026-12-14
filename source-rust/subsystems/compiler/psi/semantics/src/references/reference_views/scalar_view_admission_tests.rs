@@ -24,6 +24,52 @@ fn primitive(raw: u64, scalar: ScalarType) -> StructuralTypeDeclaration {
     }
 }
 
+#[test]
+fn byte_view_reborrows_require_source_authority_and_respect_every_ceiling() {
+    use StructuralAccess::{MutableBorrow, Owned, SharedBorrow, WriteOnlyBorrow};
+    let view = |access| {
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access,
+        })
+    };
+    let modes = [Owned, SharedBorrow, MutableBorrow, WriteOnlyBorrow];
+    let ceilings = [
+        None,
+        Some(Owned),
+        Some(SharedBorrow),
+        Some(MutableBorrow),
+        Some(WriteOnlyBorrow),
+    ];
+    for requested in modes {
+        for granted in modes {
+            for occurrence in ceilings {
+                for source in ceilings {
+                    for destination in ceilings {
+                        let limits = [occurrence, source, destination];
+                        let expected = requested.admits(granted)
+                            && (source.is_some() || occurrence.is_some())
+                            && limits
+                                .into_iter()
+                                .flatten()
+                                .all(|limit| requested.admits_referent(limit));
+                        assert_eq!(
+                            descriptor_reborrow_shapes_match(
+                                &view(source),
+                                granted,
+                                occurrence,
+                                &view(destination),
+                                requested
+                            ),
+                            expected,
+                            "{granted:?} -> {requested:?} with {limits:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 // `@mutable pair.start as @mutable u32` over an i32 field: every bit pattern is
 // valid in both carriers, so every borrow access admits the view, but an
 // owned value is never reinterpreted in place.

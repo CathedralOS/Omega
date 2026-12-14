@@ -1,11 +1,13 @@
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/references/reference_views.rs`
 // and `source-rust/subsystems/compiler/psi/semantics/src/references/resident_references.rs`.
 
-public const RV_ACCESS_NONE: u8 = 0u8;
-public const RV_ACCESS_OWNED: u8 = 1u8;
-public const RV_ACCESS_SHARED: u8 = 2u8;
-public const RV_ACCESS_MUTABLE: u8 = 3u8;
-public const RV_ACCESS_WRITE_ONLY: u8 = 4u8;
+use {psi_access_capabilities}/capabilities.omg as caps;
+
+public const RV_ACCESS_NONE: u8 = |caps|::ACCESS_NONE;
+public const RV_ACCESS_OWNED: u8 = |caps|::ACCESS_OWNED;
+public const RV_ACCESS_SHARED: u8 = |caps|::ACCESS_SHARED_BORROW;
+public const RV_ACCESS_MUTABLE: u8 = |caps|::ACCESS_MUTABLE_BORROW;
+public const RV_ACCESS_WRITE_ONLY: u8 = |caps|::ACCESS_WRITE_ONLY_BORROW;
 
 public const RV_SHAPE_OTHER: u8 = 0u8;
 public const RV_SHAPE_REFERENCE: u8 = 1u8;
@@ -44,30 +46,6 @@ public data ResidentOwnerSpec [copy] {
 public data ResidentDomainRow [copy] {
     domain_id: u32;
     carrier_type_id: u32;
-}
-
-public machine access_admits(
-    requested: u8,
-    available: u8
-) -> bool {
-    transition requested == available {
-        true -> true,
-        false -> {
-            transition requested == RV_ACCESS_SHARED && available == RV_ACCESS_MUTABLE {
-                true -> true,
-                false -> {
-                    requested == RV_ACCESS_WRITE_ONLY && available == RV_ACCESS_MUTABLE
-                }
-            }
-        }
-    }
-}
-
-public machine access_admits_referent(
-    requested: u8,
-    available: u8
-) -> bool {
-    access_admits(requested, available)
 }
 
 // Mirrors `descriptor_declared_access(shape).flatten()` (RV_ACCESS_NONE when None).
@@ -130,18 +108,25 @@ public machine descriptor_reborrow_shapes_match(
     source: ViewShapeSpec,
     source_access: u8,
     source_occurrence_access: u8,
-    dest: ViewShapeSpec,
+    destination: ViewShapeSpec,
     requested_access: u8
 ) -> bool {
-    let src_ceiling: u8 = descriptor_declared_access(source);
-    let dst_ceiling: u8 = descriptor_declared_access(dest);
-    let eff_occ: u8 = fallback_access(source_occurrence_access, src_ceiling);
-    let geom_ok: bool = descriptor_geometry_matches(source, dest);
-    let req_ok: bool = access_admits(requested_access, source_access);
-    let occ_ok: bool = eff_occ != RV_ACCESS_NONE && access_admits_referent(requested_access, eff_occ);
-    let src_ok: bool = src_ceiling == RV_ACCESS_NONE || access_admits_referent(requested_access, src_ceiling);
-    let dst_ok: bool = dst_ceiling == RV_ACCESS_NONE || access_admits_referent(requested_access, dst_ceiling);
-    geom_ok && req_ok && occ_ok && src_ok && dst_ok
+    let source_ceiling: u8 = descriptor_declared_access(source);
+    transition {
+        !descriptor_geometry_matches(source, destination) -> false,
+        !|caps|::access_tag_admits(requested_access, source_access) -> false,
+        source_occurrence_access == RV_ACCESS_NONE && source_ceiling == RV_ACCESS_NONE -> false,
+        !allows(source_occurrence_access, requested_access) -> false,
+        !allows(source_ceiling, requested_access) -> false,
+        _ -> allows(descriptor_declared_access(destination), requested_access)
+    }
+
+    machine allows(
+        ceiling: u8,
+        requested: u8
+    ) -> bool {
+        ceiling == RV_ACCESS_NONE || |caps|::access_tag_admits_referent(requested, ceiling)
+    }
 }
 
 // Mirrors `mutability_upgrade_shapes_match`.
@@ -282,7 +267,7 @@ public machine validate_resident_reference_plan(
                 false -> {
                     let src_ok: bool = source_access == RV_ACCESS_SHARED || source_access == RV_ACCESS_MUTABLE;
                     let req_ok: bool = result_shape.access == RV_ACCESS_SHARED || result_shape.access == RV_ACCESS_MUTABLE;
-                    transition !src_ok || !req_ok || !access_admits(result_shape.access, source_access) {
+                    transition !src_ok || !req_ok || !|caps|::access_tag_admits(result_shape.access, source_access) {
                         true -> RES_ERR_ACCESS,
                         false -> {
                             let doms_ok: bool = granted_domain_id != resident_domain_id && domain_matches_carrier_step(

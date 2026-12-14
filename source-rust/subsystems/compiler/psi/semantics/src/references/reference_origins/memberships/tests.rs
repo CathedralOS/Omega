@@ -64,6 +64,78 @@ fn declarations(
 }
 
 #[test]
+fn returned_loans_distinguish_storage_grants_from_stored_references() {
+    use crate::descriptor_results::{
+        DescriptorResultContents, DescriptorResultSlot, DescriptorStoredOrigin,
+    };
+    use crate::storage::borrowed_storage::Projection;
+    use StructuralAccess::{MutableBorrow, Owned, SharedBorrow, WriteOnlyBorrow};
+
+    let modes = [Owned, SharedBorrow, MutableBorrow, WriteOnlyBorrow];
+    for requested in modes {
+        let (mut types, _, result) = declarations(requested);
+        let mut stored = types[1].clone();
+        stored.id = StructuralTypeId::new(3).unwrap();
+        let scalar = types[0].id;
+        let stored_id = stored.id;
+        types.push(stored);
+        for granted in modes {
+            types[2].shape = StructuralTypeShape::Reference {
+                referent: scalar,
+                access: granted,
+            };
+            let publish = |structural_type, access, projection| {
+                let input = terminal_psi::StructuralParameterDeclaration {
+                    place: PlaceId::new(1).unwrap(),
+                    position: 0,
+                    structural_type,
+                    multiplicity: result.multiplicity,
+                    access,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                };
+                let contents = DescriptorResultContents {
+                    slots: vec![DescriptorResultSlot {
+                        path: Vec::new(),
+                        origins: vec![DescriptorStoredOrigin::Parameter {
+                            position: 0,
+                            projection,
+                        }],
+                    }],
+                    unknown_contents: Vec::new(),
+                    unresolved_slots: Vec::new(),
+                    package_referents: Default::default(),
+                    case_facts: Default::default(),
+                };
+                crate::reference_result_contents(&types, &[input], &result, &contents)
+            };
+            let mut region = Projection::new(&[]);
+            region.forget_address();
+            assert_eq!(
+                publish(scalar, granted, region).is_ok(),
+                requested.admits(granted),
+                "region {granted:?} -> {requested:?}"
+            );
+            let projected = publish(stored_id, MutableBorrow, Projection::new(&[]));
+            assert_eq!(
+                projected.is_ok(),
+                requested.admits_referent(granted),
+                "stored {granted:?} -> {requested:?}: {projected:?}"
+            );
+            if let Ok(mappings) = projected {
+                assert_eq!(
+                    mappings[0].sources[0].path(),
+                    &[terminal_psi::ReferenceOriginProjection::Exact(
+                        StructuralPathSegment::Referent
+                    )]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn returned_reference_extent_follows_the_retained_selector() {
     use crate::descriptor_results::{
         DescriptorResultContents, DescriptorResultSlot, DescriptorStoredOrigin,
