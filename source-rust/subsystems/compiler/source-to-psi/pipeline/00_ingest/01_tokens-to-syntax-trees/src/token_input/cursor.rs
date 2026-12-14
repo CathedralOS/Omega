@@ -720,8 +720,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let after_bar = self.take_punctuation(PunctuationKind::Pipe, "|")?;
         let (alias, rest) = after_bar.take_identifier()?;
         let rest = rest.take_punctuation(PunctuationKind::Pipe, "|")?;
-        let rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
-        let (declaration, rest) = rest.take_identifier()?;
+        let declaration_start = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
+        let (declaration, rest) = declaration_start.take_identifier()?;
         let head_span = self.source_span_until(rest);
         if let Some(uses) = self.file_qualifiers() {
             uses.record(
@@ -729,8 +729,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 after_bar.stream.spelling(after_bar.start as usize),
             );
         }
-        let name = format!("|{}|::{}", alias.as_str(&self), declaration.as_str(&self));
-        Ok((Identifier::new(name, head_span), declaration, rest))
+        // The four tokens before the declaration are `|`, the alias, `|` and
+        // `::`. Trivia after the declaration is outside the retained span.
+        let head = if declaration_start.start - self.start == 4 {
+            Identifier::source_backed(self.source_owner, head_span)
+        } else {
+            let name = format!("|{}|::{}", alias.as_str(&self), declaration.as_str(&self));
+            Identifier::new(name, head_span)
+        };
+        Ok((head, declaration, rest))
     }
 
     pub(crate) fn at_path_member(&self) -> bool {

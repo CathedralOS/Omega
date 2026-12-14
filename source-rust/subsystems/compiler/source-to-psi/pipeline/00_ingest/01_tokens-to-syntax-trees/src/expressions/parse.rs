@@ -49,7 +49,7 @@ use syntax_trees::expression::{
     TableCallExpression, TableIndexedExpression, TableMatchArm, TableMatchExpression,
     TableMatchField, TableRangeExpression, TableStructLiteral, TableStructLiteralField,
 };
-use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
+use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{DispatchPattern, TableOutcomeProofSelector};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use tokens::{KeywordKind, PunctuationKind};
@@ -1443,10 +1443,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
         if context.allows_struct_literal() && input.at_punctuation(PunctuationKind::LeftBrace) {
             let members = syntax_trees.expressions.identifier_path_members(path);
-            let constructor = Identifier::new(
-                members.joined_path_in(syntax_trees),
-                start.source_span_until(input),
-            );
+            let constructor = Identifier::from_path(syntax_trees, members);
             return self.begin_struct_literal(
                 syntax_trees,
                 context,
