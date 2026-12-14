@@ -1,0 +1,14 @@
+use {omega}/build/dependency.omg;
+use resolver_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_resolver" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../00_source-files-to-tokens/compact_lexer" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../01_tokens-to-syntax-trees/parser" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../tables" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../namespace_validation" }));
+    _ = builder.tests.group::<|resolver_test|::Stage02ResolverTests::run, |resolver_test|::with_stage02_resolver_bufs>();
+}

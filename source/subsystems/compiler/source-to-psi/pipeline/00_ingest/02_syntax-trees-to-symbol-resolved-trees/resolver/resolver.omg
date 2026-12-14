@@ -1,0 +1,245 @@
+// Stage 02 modular symbol resolver consuming Stage 01 `{stage01_parser}::ParsedModuleTable`
+// and wiring `{stage02_tables}/handle_map.omg` and `{stage02_namespace_validation}/member_and_public_namespaces.omg`.
+// Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+
+use {psi_tokens}/compact.omg as cm;
+use {stage01_parser}/parser.omg as parser01;
+use {stage02_tables}/handle_map.omg as hmap;
+use {stage02_namespace_validation}/member_and_public_namespaces.omg as nsval;
+
+public const MAX_RESOLVED_SYMBOLS: u64 = 32u64;
+
+public const RESOLVE_OK: u8 = 0u8;
+public const RESOLVE_ERR_PARSE: u8 = 1u8;
+public const RESOLVE_ERR_COLLISION: u8 = 2u8;
+public const RESOLVE_ERR_CAPACITY: u8 = 3u8;
+
+public data ResolvedSymbolRow [copy] {
+    symbol_id: u32;
+    item_kind: u8;
+    flags: u8;
+    multiplicity: u32;
+    clause_mask: u32;
+    crash_mask: u8;
+    name_hash: u64;
+    name_start: u32;
+    name_end: u32;
+}
+
+public data ResolvedModuleTable {
+    module_id: u32;
+    symbol_count: u64;
+    collision_count: u32;
+    symbols: [ResolvedSymbolRow; 32];
+    member_scratch: [|nsval|::DataMemberEntryRow; 32];
+    collisions: [|nsval|::MemberCollisionDiagnostic; 32];
+    name_index: |hmap|::HandleMap;
+}
+
+public data ResolveModuleOutcome [copy] {
+    status: u8;
+    error_offset: u64;
+    symbol_count: u64;
+    collision_count: u32;
+}
+
+public data SymbolLookupResult [copy] {
+    found: bool;
+    symbol_index: u64;
+}
+
+public machine hash_symbol_name(
+    bytes: @[u8]
+) -> u64 {
+    fnv_step(bytes, 0u64, 14695981039346656037u64)
+
+    machine fnv_step(
+        bytes: @[u8],
+        index: u64,
+        hash_acc: u64
+    ) -> u64
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition index < bytes.length {
+            false -> hash_acc,
+            true -> {
+                let mixed: u64 = hash_acc ^ (bytes[index] as u64);
+                let next_hash: u64 = (mixed ^ (mixed >> 29u64)) ^ ((mixed & 4294967295u64) << 17u64);
+                fnv_step(bytes, index + 1u64, next_hash)
+            }
+        }
+    }
+}
+
+machine name_hash_to_handle_key(
+    name_hash: u64
+) -> |hmap|::HandleKey {
+    let low_part: u32 = (name_hash & 4294967295u64) as u32;
+    let high_part: u32 = ((name_hash >> 32u64) & 4294967295u64) as u32;
+    |hmap|::HandleKey { arena_index: low_part, generation: high_part }
+}
+
+machine member_kind_for_item(
+    item_kind: u8
+) -> u32 {
+    match item_kind == |parser01|::ITEM_KIND_DATA {
+        true -> |nsval|::MEMBER_KIND_NESTED_DATA,
+        false ->
+            match item_kind == |parser01|::ITEM_KIND_DOMAIN {
+                true -> |nsval|::MEMBER_KIND_ATTACHED_DOMAIN,
+                false -> |nsval|::MEMBER_KIND_CASE
+            }
+    }
+}
+
+machine collect_symbols_step(
+    source: @[u8],
+    parsed: @|parser01|::ParsedModuleTable,
+    item_index: u64,
+    item_limit: u64,
+    module_id: u32,
+    out: @mutable ResolvedModuleTable
+) -> bool
+    requires item_index <= item_limit && item_limit <= |parser01|::MAX_PARSED_ITEMS
+    terminates by item_limit - item_index
+{
+    transition item_index < item_limit {
+        false -> true,
+        true -> {
+            let row: |parser01|::ParsedItemRow = parsed.items[item_index];
+            let name_start: u64 = row.name_start as u64;
+            let name_end: u64 = row.name_end as u64;
+            transition name_start < name_end && name_end <= source.length {
+                false -> collect_symbols_step(source, parsed, item_index + 1u64, item_limit, module_id, out),
+                true -> {
+                    let sym_slot: u64 = out.symbol_count;
+                    transition sym_slot < MAX_RESOLVED_SYMBOLS {
+                        false -> false,
+                        true -> {
+                            let name_hash: u64 = hash_symbol_name(@source[name_start..name_end]);
+                            let sym_id: u32 = (sym_slot + 1u64) as u32;
+                            out.symbols[sym_slot] = ResolvedSymbolRow {
+                                symbol_id: sym_id,
+                                item_kind: row.kind,
+                                flags: row.flags,
+                                multiplicity: row.multiplicity,
+                                clause_mask: row.clause_mask,
+                                crash_mask: row.crash_mask,
+                                name_hash: name_hash,
+                                name_start: row.name_start,
+                                name_end: row.name_end
+                            };
+                            out.member_scratch[sym_slot] = |nsval|::DataMemberEntryRow {
+                                owner_symbol: module_id,
+                                member_name_hash: name_hash,
+                                member_kind: member_kind_for_item(row.kind),
+                                source_start: row.span_start
+                            };
+                            let key: |hmap|::HandleKey = name_hash_to_handle_key(name_hash);
+                            let ins: |hmap|::HandleMapInsertResult = |hmap|::hm_insert(@mutable out.name_index, key, sym_slot);
+                            transition ins.ok {
+                                false -> false,
+                                true -> {
+                                    out.symbol_count = sym_slot + 1u64;
+                                    collect_symbols_step(source, parsed, item_index + 1u64, item_limit, module_id, out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolves top-level named declarations from Stage 01 `parsed` into `out`,
+// indexing them in `HandleMap` and rejecting duplicate names via `reject_member_collisions`.
+public machine resolve_parsed_module(
+    source: @[u8],
+    parsed: @|parser01|::ParsedModuleTable,
+    module_id: u32,
+    out: @mutable ResolvedModuleTable
+) -> ResolveModuleOutcome {
+    out.module_id = module_id;
+    out.symbol_count = 0u64;
+    out.collision_count = 0u32;
+    |hmap|::hm_init(@mutable out.name_index);
+    let item_limit: u64 = match parsed.item_count <= |parser01|::MAX_PARSED_ITEMS {
+        true -> parsed.item_count,
+        false -> |parser01|::MAX_PARSED_ITEMS
+    };
+    let ok: bool = collect_symbols_step(source, parsed, 0u64, item_limit, module_id, out);
+    transition ok {
+        false -> ResolveModuleOutcome {
+                status: RESOLVE_ERR_CAPACITY,
+                error_offset: 0u64,
+                symbol_count: out.symbol_count,
+                collision_count: 0u32
+            },
+        true -> {
+            |hmap|::hm_finalize_in_place(@mutable out.name_index);
+            let count: u64 = out.symbol_count;
+            transition count <= MAX_RESOLVED_SYMBOLS {
+                false -> ResolveModuleOutcome {
+                        status: RESOLVE_ERR_CAPACITY,
+                        error_offset: 0u64,
+                        symbol_count: out.symbol_count,
+                        collision_count: 0u32
+                    },
+                true -> {
+                    let collision_count: u32 = |nsval|::reject_member_collisions(@mutable out.member_scratch[0u64..count], @mutable out.collisions[..]);
+                    out.collision_count = collision_count;
+                    transition collision_count > 0u32 {
+                        true ->
+                            ResolveModuleOutcome {
+                                status: RESOLVE_ERR_COLLISION,
+                                error_offset: out.collisions[0u64].later_source_start as u64,
+                                symbol_count: out.symbol_count,
+                                collision_count: collision_count
+                            },
+                        false -> ResolveModuleOutcome {
+                                status: RESOLVE_OK,
+                                error_offset: 0u64,
+                                symbol_count: out.symbol_count,
+                                collision_count: 0u32
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// End-to-end Stage 00 -> Stage 01 -> Stage 02 pipeline: lexes, parses, and resolves `source`.
+public machine resolve_source_module(
+    source: @[u8],
+    stream: @mutable |cm|::CompactTokenStream,
+    parsed: @mutable |parser01|::ParsedModuleTable,
+    module_id: u32,
+    out: @mutable ResolvedModuleTable
+) -> ResolveModuleOutcome {
+    let parse_out: |parser01|::ParseModuleOutcome = |parser01|::parse_source_module(source, stream, parsed);
+    transition parse_out.status == |parser01|::PARSE_OK {
+        false -> ResolveModuleOutcome {
+                status: RESOLVE_ERR_PARSE,
+                error_offset: parse_out.error_offset,
+                symbol_count: 0u64,
+                collision_count: 0u32
+            },
+        true -> resolve_parsed_module(source, parsed, module_id, out)
+    }
+}
+
+// Looks up a resolved symbol by its UTF-8 name in the finalized `HandleMap`.
+public machine lookup_symbol_by_name(
+    out: @ResolvedModuleTable,
+    name: @[u8]
+) -> SymbolLookupResult {
+    let key: |hmap|::HandleKey = name_hash_to_handle_key(hash_symbol_name(name));
+    let found: |hmap|::HandleMapLookup = |hmap|::hm_get(@out.name_index, key);
+    match found.found && found.value < out.symbol_count && found.value < MAX_RESOLVED_SYMBOLS {
+        true -> SymbolLookupResult { found: true, symbol_index: found.value },
+        false -> SymbolLookupResult { found: false, symbol_index: 0u64 }
+    }
+}

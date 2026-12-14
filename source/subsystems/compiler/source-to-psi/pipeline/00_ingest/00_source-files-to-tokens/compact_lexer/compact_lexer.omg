@@ -310,24 +310,6 @@ machine scan_number(
     }
 }
 
-machine copy_decoded_32(
-    src: @[u8; 128],
-    dst: @mutable [u8; 32],
-    count: u64,
-    index: u64
-)
-    requires count <= 32u64 && index <= count
-    terminates by count - index
-{
-    transition index < count {
-        true -> {
-            dst[index] = src[index];
-            copy_decoded_32(src, dst, count, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
 machine lex_loop(
     source: @[u8],
     offset: u64,
@@ -395,25 +377,36 @@ machine lex_loop(
                     }
                 },
                 first == 34u8 -> {
-                    mutable decoded: |qb|::DecodedQuotedBytes;
-                    let scanned: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes(source, offset, @mutable decoded);
-                    transition scanned.status == |qb|::QUOTED_OK && scanned.span_end <= source.length && decoded.len <= 32u64 {
+                    let dst_start: u64 = stream.decoded_byte_len;
+                    transition dst_start <= |cm|::COMPACT_MAX_LITERAL_BYTES {
                         false -> CompactLexOutcome {
-                                status: LEX_ERR_QUOTED_LITERAL,
+                                status: LEX_ERR_CAPACITY,
                                 error_offset: offset,
                                 token_count: stream.token_len
                             },
                         true -> {
-                            let next_rem: u64 = source.length - scanned.span_end;
-                            mutable short_bytes: [u8; 32];
-                            copy_decoded_32(@decoded.bytes, @mutable short_bytes, decoded.len, 0u64);
-                            transition next_rem < remaining && |cm|::stream_push_string_literal(stream, offset as u32, @short_bytes, decoded.len) {
-                                true -> lex_loop(source, scanned.span_end, next_rem, stream),
+                            let scanned: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_bytes(
+                                source,
+                                offset,
+                                @mutable stream.decoded_bytes[dst_start..|cm|::COMPACT_MAX_LITERAL_BYTES]
+                            );
+                            transition scanned.status == |qb|::QUOTED_OK && scanned.span_end <= source.length {
                                 false -> CompactLexOutcome {
-                                        status: LEX_ERR_CAPACITY,
+                                        status: LEX_ERR_QUOTED_LITERAL,
                                         error_offset: offset,
                                         token_count: stream.token_len
+                                    },
+                                true -> {
+                                    let next_rem: u64 = source.length - scanned.span_end;
+                                    transition next_rem < remaining && |cm|::stream_finish_string_literal(stream, offset as u32, scanned.decoded_len) {
+                                        true -> lex_loop(source, scanned.span_end, next_rem, stream),
+                                        false -> CompactLexOutcome {
+                                                status: LEX_ERR_CAPACITY,
+                                                error_offset: offset,
+                                                token_count: stream.token_len
+                                            }
                                     }
+                                }
                             }
                         }
                     }

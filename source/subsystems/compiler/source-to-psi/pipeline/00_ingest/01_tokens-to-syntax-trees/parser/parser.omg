@@ -672,6 +672,33 @@ machine parse_items_loop(
     }
 }
 
+// Parses an already-lexed `CompactTokenStream` into `table`.
+public machine parse_stream_into(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    table: @mutable ParsedModuleTable
+) -> ParseModuleOutcome {
+    table.item_count = 0u64;
+    transition stream.finished && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        false -> ParseModuleOutcome {
+                status: PARSE_ERR_UNEXPECTED_TOKEN,
+                error_offset: 0u64,
+                item_count: 0u64
+            },
+        true -> {
+            let cursor: |ti|::ParserCursor = |ti|::cursor_new(stream, 0u32);
+            transition cursor.pos <= cursor.end && cursor.end <= |cm|::COMPACT_MAX_TOKENS {
+                true -> parse_items_loop(source, stream, cursor.pos, cursor.end - cursor.pos, cursor.end, table),
+                false -> ParseModuleOutcome {
+                        status: PARSE_ERR_UNEXPECTED_TOKEN,
+                        error_offset: 0u64,
+                        item_count: 0u64
+                    }
+            }
+        }
+    }
+}
+
 // End-to-end Stage 00 -> Stage 01 pipeline: lexes `source` into `stream` and parses
 // top-level declarations into `table`.
 public machine parse_source_module(
@@ -687,16 +714,6 @@ public machine parse_source_module(
                 error_offset: lex_out.error_offset,
                 item_count: 0u64
             },
-        true -> {
-            let cursor: |ti|::ParserCursor = |ti|::cursor_new(stream, 0u32);
-            transition cursor.pos <= cursor.end && cursor.end <= |cm|::COMPACT_MAX_TOKENS {
-                true -> parse_items_loop(source, stream, cursor.pos, cursor.end - cursor.pos, cursor.end, table),
-                false -> ParseModuleOutcome {
-                        status: PARSE_ERR_UNEXPECTED_TOKEN,
-                        error_offset: 0u64,
-                        item_count: 0u64
-                    }
-            }
-        }
+        true -> parse_stream_into(source, stream, table)
     }
 }
