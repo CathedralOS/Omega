@@ -1,0 +1,176 @@
+// Consolidated wiring test for `compiler_typed_trees_wiring`.
+
+use {typed_trees}/calling_vocabulary.omg as pkg_0;
+use {typed_trees_application_rows_and_callback_slots}/application_rows_and_callback_slots.omg as pkg_1;
+use {typed_trees_applied_domain_applications}/applied_domain_applications.omg as pkg_2;
+use {typed_trees_applied_trait_scopes}/applied_trait_scopes.omg as pkg_3;
+use {typed_trees_boundary_and_numeric_declarations}/boundary_and_numeric_declarations.omg as pkg_4;
+use {typed_trees_boundary_signatures_and_calling}/boundary_abi_index.omg as pkg_5;
+use {typed_trees_byte_predicates_and_boundary_completions}/boundary_completions_and_records.omg as pkg_6;
+use {typed_trees_call_targets_and_bodyless}/call_targets_and_bodyless.omg as pkg_7;
+use {typed_trees_call_targets_and_invocations}/bodyless_invocations.omg as pkg_8;
+use {typed_trees_callable_and_captured_tables}/applied_callable_table.omg as pkg_9;
+use {typed_trees_callable_application_substitution}/callable_application_substitution.omg as pkg_10;
+use {typed_trees_callable_copies}/callable_copies.omg as pkg_11;
+use {typed_trees_callable_copies_and_occurrences}/callable_copies_and_occurrences.omg as pkg_12;
+use {typed_trees_callable_signature_shapes}/callable_signature_shapes.omg as pkg_13;
+use {typed_trees_callable_substitution_payloads}/callable_substitution_payloads.omg as pkg_14;
+use {typed_trees_canonical_argument_values}/canonical_argument_values.omg as pkg_15;
+use {typed_trees_closed_operands_and_scopes}/closed_operands_check.omg as pkg_16;
+use {typed_trees_constraint_and_callable_identities}/callable_identity_interner.omg as pkg_21;
+use {typed_trees_contract_views_and_callbacks}/contract_views_and_callbacks.omg as pkg_22;
+use {typed_trees_contract_views_and_substitution}/callable_substitution_guards.omg as pkg_23;
+use {typed_trees_contracts_and_ranking}/contract_structure.omg as pkg_24;
+use {typed_trees_control_flow_and_queries}/control_flow_and_queries.omg as pkg_25;
+use {typed_trees_declaration_index}/declaration_index.omg as pkg_28;
+use {typed_trees_declaration_index_and_tables}/span_envelope.omg as pkg_29;
+use {typed_trees_declaration_reflection}/declaration_reflection.omg as pkg_30;
+use {typed_trees_declaration_tables_and_index}/data_definitions_table.omg as pkg_32;
+use {typed_trees_declaration_visibility}/declaration_visibility.omg as pkg_33;
+use {typed_trees_declared_bindings_and_numerics}/declared_binding_lookup.omg as pkg_34;
+use {typed_trees_domain_declarations}/domain_declarations.omg as pkg_35;
+use {typed_trees_domain_scopes_and_machine_origins}/domain_application_retention.omg as pkg_36;
+use {typed_trees_domains_invocations_and_static_members}/domain_carriers_and_policies.omg as pkg_37;
+use {typed_trees_evidence_and_refinement_views}/evidence_and_refinement_views.omg as pkg_38;
+use {typed_trees_expression_display_and_equality}/expression_display.omg as pkg_39;
+use {typed_trees_expression_queries_and_map_captures}/expression_queries.omg as pkg_40;
+use {typed_trees_expression_table_copies}/expression_table_copies.omg as pkg_41;
+use {typed_trees_finite_family_and_callback_slots}/finite_family_roster.omg as pkg_42;
+use {typed_trees_finite_family_and_signature_shapes}/finite_family_roster.omg as pkg_43;
+use {typed_trees_intrinsic_requirements_and_supply}/intrinsic_requirements.omg as pkg_45;
+use {typed_trees_layout_storage_and_constructors}/constructor_value_labels.omg as pkg_46;
+use {typed_trees_memberships_custody_and_calling}/retained_custody_and_calling.omg as pkg_48;
+use {typed_trees_namespaces_and_instances}/namespaces_and_instances.omg as pkg_49;
+use {typed_trees_native_locators_and_callable_values}/callable_values.omg as pkg_50;
+use {typed_trees_operator_calls_and_traits}/operator_calls_and_traits.omg as pkg_52;
+use {typed_trees_operator_indexing_and_applications}/operator_applications.omg as pkg_53;
+use {typed_trees_operator_named_calls_and_signatures}/operand_signature_normalizer.omg as pkg_55;
+use {typed_trees_operator_spellings}/operator_spellings.omg as pkg_56;
+use {typed_trees_primitive_operators_and_visibility}/declaration_visibility.omg as pkg_57;
+use {typed_trees_product_application_formation}/product_application_formation.omg as pkg_58;
+use {typed_trees_product_declaration_lookup}/product_declaration_lookup.omg as pkg_59;
+use {typed_trees_product_formation_members_aliases}/product_formation_members_aliases.omg as pkg_60;
+use {typed_trees_product_operand_captures}/product_operand_captures.omg as pkg_61;
+use {typed_trees_product_operand_captures_and_selections}/product_input_selections.omg as pkg_62;
+use {typed_trees_record_values_and_regions}/record_values_and_regions.omg as pkg_66;
+use {typed_trees_region_scopes_and_projection}/region_scopes_and_retention.omg as pkg_68;
+use {typed_trees_requirement_binding_and_instances}/machine_instance_matching.omg as pkg_69;
+use {typed_trees_requirement_instances_and_operands}/requirement_instance_auth.omg as pkg_70;
+use {typed_trees_retained_custody_and_census}/retained_custody_and_census.omg as pkg_71;
+use {typed_trees_runtime_callable_identity}/proposition_and_machine_value.omg as pkg_72;
+use {typed_trees_scoped_occurrences_and_sidecars}/scoped_occurrences_table.omg as pkg_73;
+use {typed_trees_service_boundary_signatures}/service_boundary_signatures.omg as pkg_76;
+use {typed_trees_service_catalog_index}/origin_hash_index.omg as pkg_77;
+use {typed_trees_service_memberships_and_projection}/service_memberships_and_projection.omg as pkg_78;
+use {typed_trees_signature_substitution}/signature_substitution.omg as pkg_79;
+use {typed_trees_specialization_regions}/specialization_regions.omg as pkg_80;
+use {typed_trees_specialization_regions_and_callbacks}/region_union_find.omg as pkg_81;
+use {typed_trees_statement_payloads_and_instances}/statement_payloads_and_instances.omg as pkg_82;
+use {typed_trees_static_environment_capture}/static_environment_capture.omg as pkg_83;
+use {typed_trees_static_members_and_calls}/static_members_and_calls.omg as pkg_84;
+use {typed_trees_static_operand_binding}/static_operand_binding.omg as pkg_85;
+use {typed_trees_trait_and_machine_tables}/trait_and_machine_tables.omg as pkg_87;
+use {typed_trees_trait_applications_and_refinements}/enclosing_and_evidence.omg as pkg_88;
+use {typed_trees_trait_operators_and_type_matching}/operator_type_matching.omg as pkg_90;
+use {typed_trees_trait_scopes_and_machine_selection}/trait_scopes_and_machine_selection.omg as pkg_91;
+use {typed_trees_type_identity_methods}/type_identity_methods.omg as pkg_92;
+use {typed_trees_type_system_indices}/slice_view_and_policy_indices.omg as pkg_94;
+
+public trait TypedTreesWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies TypedTreesWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::CV_NAME_OTHER == |pkg_0|::CV_NAME_OTHER);
+    require_ok(|pkg_1|::NO_SLOT == |pkg_1|::NO_SLOT);
+    require_ok(|pkg_2|::EMPTY_APPLICATION_BUCKET == |pkg_2|::EMPTY_APPLICATION_BUCKET);
+    require_ok(|pkg_3|::INVALID_ID == |pkg_3|::INVALID_ID);
+    require_ok(|pkg_4|::COMP_NORMAL_RETURN == |pkg_4|::COMP_NORMAL_RETURN);
+    require_ok(|pkg_5|::BOUNDARY_FOUND == |pkg_5|::BOUNDARY_FOUND);
+    require_ok(|pkg_6|::INVALID_ID == |pkg_6|::INVALID_ID);
+    require_ok(|pkg_7|::INVALID_SYM == |pkg_7|::INVALID_SYM);
+    require_ok(|pkg_8|::SUPPLY_ORDINARY == |pkg_8|::SUPPLY_ORDINARY);
+    require_ok(|pkg_9|::PURPOSE_MACHINE_SELECTION == |pkg_9|::PURPOSE_MACHINE_SELECTION);
+    require_ok(|pkg_10|::CONTRACT_REQUIRES == |pkg_10|::CONTRACT_REQUIRES);
+    require_ok(|pkg_11|::PAYLOAD_NONE == |pkg_11|::PAYLOAD_NONE);
+    require_ok(|pkg_12|::EXPR_MACHINE_VALUE == |pkg_12|::EXPR_MACHINE_VALUE);
+    require_ok(|pkg_13|::MISMATCH_GENERIC_ARITY == |pkg_13|::MISMATCH_GENERIC_ARITY);
+    require_ok(|pkg_14|::SUB_NONE == |pkg_14|::SUB_NONE);
+    require_ok(|pkg_15|::SCALAR_OK == |pkg_15|::SCALAR_OK);
+    require_ok(|pkg_16|::SYM_KIND_DATA == |pkg_16|::SYM_KIND_DATA);
+    require_ok(|pkg_21|::INVALID_CALLABLE_ID == |pkg_21|::INVALID_CALLABLE_ID);
+    require_ok(|pkg_22|::OWNER_TRAIT == |pkg_22|::OWNER_TRAIT);
+    require_ok(|pkg_23|::LT_ORIGIN_SPECIALIZED == |pkg_23|::LT_ORIGIN_SPECIALIZED);
+    require_ok(|pkg_24|::CLAUSE_REQUIRES == |pkg_24|::CLAUSE_REQUIRES);
+    require_ok(|pkg_25|::SUPPLY_CHECKED_BODY == |pkg_25|::SUPPLY_CHECKED_BODY);
+    require_ok(|pkg_28|::NO_OFFSET == |pkg_28|::NO_OFFSET);
+    _ = |pkg_29|::empty_envelope();
+    require_ok(|pkg_30|::INVALID_NODE == |pkg_30|::INVALID_NODE);
+    require_ok(|pkg_32|::MEMBER_KIND_FIELD == |pkg_32|::MEMBER_KIND_FIELD);
+    require_ok(|pkg_33|::KIND_OTHER == |pkg_33|::KIND_OTHER);
+    require_ok(|pkg_34|::DIRECT_BINDING_ROWS == |pkg_34|::DIRECT_BINDING_ROWS);
+    require_ok(|pkg_35|::PLAN_UNEVALUATED == |pkg_35|::PLAN_UNEVALUATED);
+    require_ok(|pkg_36|::DOMAIN_OK == |pkg_36|::DOMAIN_OK);
+    require_ok(|pkg_37|::PLAN_UNEVALUATED == |pkg_37|::PLAN_UNEVALUATED);
+    require_ok(|pkg_38|::INVALID_SYMBOL == |pkg_38|::INVALID_SYMBOL);
+    require_ok(|pkg_39|::BINOP_ADD == |pkg_39|::BINOP_ADD);
+    require_ok(|pkg_40|::PHASE_PREPARATION == |pkg_40|::PHASE_PREPARATION);
+    require_ok(|pkg_41|::PATTERN_FIELDS == |pkg_41|::PATTERN_FIELDS);
+    require_ok(|pkg_42|::EXPR_EQ == |pkg_42|::EXPR_EQ);
+    require_ok(|pkg_43|::TUPLE_OK == |pkg_43|::TUPLE_OK);
+    require_ok(|pkg_45|::INVALID_ID == |pkg_45|::INVALID_ID);
+    require_ok(|pkg_46|::SCOPE_COMMON == |pkg_46|::SCOPE_COMMON);
+    require_ok(|pkg_48|::CUSTODY_OK == |pkg_48|::CUSTODY_OK);
+    require_ok(|pkg_49|::INVALID_SYM == |pkg_49|::INVALID_SYM);
+    require_ok(|pkg_50|::INVALID_ID == |pkg_50|::INVALID_ID);
+    require_ok(|pkg_52|::SYM_OTHER == |pkg_52|::SYM_OTHER);
+    require_ok(|pkg_53|::SYMBOL_KIND_OTHER == |pkg_53|::SYMBOL_KIND_OTHER);
+    require_ok(|pkg_55|::INVALID_INDEX == |pkg_55|::INVALID_INDEX);
+    require_ok(|pkg_56|::FILTER_ANY == |pkg_56|::FILTER_ANY);
+    require_ok(|pkg_57|::INVALID_SYM == |pkg_57|::INVALID_SYM);
+    require_ok(|pkg_58|::MAX_STATIC_ARGUMENT_NODES == |pkg_58|::MAX_STATIC_ARGUMENT_NODES);
+    require_ok(|pkg_59|::INVALID_SYM == |pkg_59|::INVALID_SYM);
+    require_ok(|pkg_60|::LIFETIME_KEEP_FORMAL == |pkg_60|::LIFETIME_KEEP_FORMAL);
+    require_ok(|pkg_61|::INVALID_SYM == |pkg_61|::INVALID_SYM);
+    require_ok(|pkg_62|::STEP_INVALID == |pkg_62|::STEP_INVALID);
+    require_ok(|pkg_66|::VIEW_NOT_BOUNDARY == |pkg_66|::VIEW_NOT_BOUNDARY);
+    require_ok(|pkg_68|::INVALID_U64 == |pkg_68|::INVALID_U64);
+    require_ok(|pkg_69|::PARAM_TYPE == |pkg_69|::PARAM_TYPE);
+    require_ok(|pkg_70|::REQ_AUTH_OK == |pkg_70|::REQ_AUTH_OK);
+    require_ok(|pkg_71|::CUSTODY_OK == |pkg_71|::CUSTODY_OK);
+    require_ok(|pkg_72|::PROP_BINDER_TYPE == |pkg_72|::PROP_BINDER_TYPE);
+    require_ok(|pkg_73|::OWNER_CARD_NONE == |pkg_73|::OWNER_CARD_NONE);
+    require_ok(|pkg_76|::BOUNDARY_NATIVE_PARAMETER_CAPACITY == |pkg_76|::BOUNDARY_NATIVE_PARAMETER_CAPACITY);
+    require_ok(|pkg_77|::ORIGIN_SLOT_EMPTY == |pkg_77|::ORIGIN_SLOT_EMPTY);
+    require_ok(|pkg_78|::CONTRACT_OTHER == |pkg_78|::CONTRACT_OTHER);
+    require_ok(|pkg_79|::INVALID_SYMBOL == |pkg_79|::INVALID_SYMBOL);
+    require_ok(|pkg_80|::NO_REGION == |pkg_80|::NO_REGION);
+    require_ok(|pkg_81|::UF_OK == |pkg_81|::UF_OK);
+    require_ok(|pkg_82|::EXIT_FALLTHROUGH == |pkg_82|::EXIT_FALLTHROUGH);
+    require_ok(|pkg_83|::NO_NODE == |pkg_83|::NO_NODE);
+    require_ok(|pkg_84|::OP_ADD == |pkg_84|::OP_ADD);
+    require_ok(|pkg_85|::IDENTITY_TYPE == |pkg_85|::IDENTITY_TYPE);
+    require_ok(|pkg_87|::ROW_REFERENCE == |pkg_87|::ROW_REFERENCE);
+    require_ok(|pkg_88|::INVALID_U64 == |pkg_88|::INVALID_U64);
+    require_ok(|pkg_90|::INVALID_ID == |pkg_90|::INVALID_ID);
+    require_ok(|pkg_91|::INVALID_SYMBOL == |pkg_91|::INVALID_SYMBOL);
+    require_ok(|pkg_92|::INVALID_ID == |pkg_92|::INVALID_ID);
+    require_ok(|pkg_94|::ACCESS_SLOT_SHARED == |pkg_94|::ACCESS_SLOT_SHARED);
+}

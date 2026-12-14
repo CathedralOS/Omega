@@ -1,0 +1,126 @@
+// Consolidated wiring test for `compiler_psi_artifact_wiring`.
+
+use {psi_artifact_authorization}/authorization.omg as pkg_0;
+use {psi_callable_encoding_catalogs}/catalogs.omg as pkg_1;
+use {psi_callable_encoding_evidence_signatures}/evidence.omg as pkg_2;
+use {psi_wire_assembly_exit}/assembly_exit.omg as pkg_6;
+use {psi_wire_atomic_operations}/atomic_operations.omg as pkg_7;
+use {psi_wire_block_wire}/block_wire.omg as pkg_8;
+use {psi_wire_boundary_application_wire}/boundary_application_wire.omg as pkg_9;
+use {psi_wire_byte_sequences}/byte_sequences.omg as pkg_10;
+use {psi_wire_call_foundations}/call_foundations.omg as pkg_11;
+use {psi_wire_call_operations}/call_operations.omg as pkg_12;
+use {psi_wire_callable_contracts}/callable_contracts.omg as pkg_13;
+use {psi_wire_calling_signatures}/calling_signatures.omg as pkg_14;
+use {psi_wire_canonical_order}/canonical_order.omg as pkg_15;
+use {psi_wire_case_path_foundations}/case_path_foundations.omg as pkg_16;
+use {psi_wire_contract_forms}/contract_forms.omg as pkg_17;
+use {psi_wire_element_views}/element_views.omg as pkg_18;
+use {psi_wire_external_provider_wire}/external_provider_wire.omg as pkg_19;
+use {psi_wire_identity_formations}/identity_formations.omg as pkg_20;
+use {psi_wire_machine_foundations}/machine_foundations.omg as pkg_21;
+use {psi_wire_machine_wire}/machine_wire.omg as pkg_22;
+use {psi_wire_module_wire}/module_wire.omg as pkg_23;
+use {psi_wire_native_layouts}/native_layouts.omg as pkg_24;
+use {psi_wire_obligation_evidence}/obligation_evidence.omg as pkg_25;
+use {psi_wire_opaque_representations}/opaque_representations.omg as pkg_26;
+use {psi_wire_operation_validation}/operation_validation.omg as pkg_27;
+use {psi_wire_proof_params_and_borrows}/proof_params_and_borrows.omg as pkg_28;
+use {psi_wire_proof_scope_wire}/proof_scope_wire.omg as pkg_29;
+use {psi_wire_provider_candidate_wire}/provider_candidate_wire.omg as pkg_30;
+use {psi_wire_scalar_applications}/scalar_applications.omg as pkg_31;
+use {psi_wire_scalar_boundary_contracts}/scalar_boundary_contracts.omg as pkg_32;
+use {psi_wire_scalar_condition_wire}/scalar_condition_wire.omg as pkg_33;
+use {psi_wire_scalar_fields}/scalar_fields.omg as pkg_34;
+use {psi_wire_scalar_observations}/scalar_observations.omg as pkg_35;
+use {psi_wire_scalar_predicate_wire}/scalar_predicate_wire.omg as pkg_36;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as pkg_37;
+use {psi_wire_storage_foundations}/storage_foundations.omg as pkg_38;
+use {psi_wire_storage_operations}/storage_operations.omg as pkg_39;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as pkg_40;
+use {psi_wire_structural_fields}/structural_fields.omg as pkg_41;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as pkg_42;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as pkg_43;
+use {psi_wire_structural_signature_wire}/structural_signature_wire.omg as pkg_44;
+use {psi_wire_structural_transfers}/structural_transfers.omg as pkg_45;
+use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as pkg_46;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as pkg_47;
+use {psi_wire_suspension_wire}/suspension_wire.omg as pkg_48;
+use {psi_wire_terminator_wire}/terminator_wire.omg as pkg_49;
+use {psi_wire_theorem_citations}/theorem_citations.omg as pkg_50;
+use {psi_wire_unoptimized_behavior}/unoptimized_behavior.omg as pkg_51;
+use {psi_wire_value_foundations}/value_foundations.omg as pkg_52;
+
+public trait PsiArtifactWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies PsiArtifactWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::TRUST_OK == |pkg_0|::TRUST_OK);
+    require_ok(|pkg_1|::OK == |pkg_1|::OK);
+    require_ok(|pkg_2|::OWNER_MACHINE == |pkg_2|::OWNER_MACHINE);
+    require_ok(|pkg_6|::OK == |pkg_6|::OK);
+    require_ok(|pkg_7|::OK == |pkg_7|::OK);
+    require_ok(|pkg_8|::OK == |pkg_8|::OK);
+    require_ok(|pkg_9|::OK == |pkg_9|::OK);
+    require_ok(|pkg_10|::ERR_OK == |pkg_10|::ERR_OK);
+    require_ok(|pkg_11|::OK == |pkg_11|::OK);
+    require_ok(|pkg_12|::OK == |pkg_12|::OK);
+    require_ok(|pkg_13|::ERR_OK == |pkg_13|::ERR_OK);
+    require_ok(|pkg_14|::ERR_OK == |pkg_14|::ERR_OK);
+    require_ok(|pkg_15|::OK == |pkg_15|::OK);
+    require_ok(|pkg_16|::ERR_OK == |pkg_16|::ERR_OK);
+    require_ok(|pkg_17|::ERR_OK == |pkg_17|::ERR_OK);
+    require_ok(|pkg_18|::ERR_OK == |pkg_18|::ERR_OK);
+    require_ok(|pkg_19|::OK == |pkg_19|::OK);
+    require_ok(|pkg_20|::MAX_ROWS == |pkg_20|::MAX_ROWS);
+    require_ok(|pkg_21|::ERR_OK == |pkg_21|::ERR_OK);
+    require_ok(|pkg_22|::OK == |pkg_22|::OK);
+    require_ok(|pkg_23|::OK == |pkg_23|::OK);
+    require_ok(|pkg_24|::ERR_OK == |pkg_24|::ERR_OK);
+    require_ok(|pkg_25|::MAX_SEALS == |pkg_25|::MAX_SEALS);
+    require_ok(|pkg_26|::ERR_OK == |pkg_26|::ERR_OK);
+    require_ok(|pkg_27|::OK == |pkg_27|::OK);
+    require_ok(|pkg_28|::MAX_BUF == |pkg_28|::MAX_BUF);
+    require_ok(|pkg_29|::OK == |pkg_29|::OK);
+    require_ok(|pkg_30|::OK == |pkg_30|::OK);
+    require_ok(|pkg_31|::ERR_OK == |pkg_31|::ERR_OK);
+    require_ok(|pkg_32|::ERR_OK == |pkg_32|::ERR_OK);
+    require_ok(|pkg_33|::OK == |pkg_33|::OK);
+    require_ok(|pkg_34|::ERR_OK == |pkg_34|::ERR_OK);
+    require_ok(|pkg_35|::ERR_OK == |pkg_35|::ERR_OK);
+    require_ok(|pkg_36|::OK == |pkg_36|::OK);
+    require_ok(|pkg_37|::MAX_SERVICE_IDENTITY_BYTES == |pkg_37|::MAX_SERVICE_IDENTITY_BYTES);
+    require_ok(|pkg_38|::ERR_OK == |pkg_38|::ERR_OK);
+    require_ok(|pkg_39|::OK == |pkg_39|::OK);
+    require_ok(|pkg_40|::OK == |pkg_40|::OK);
+    require_ok(|pkg_41|::ERR_OK == |pkg_41|::ERR_OK);
+    require_ok(|pkg_42|::TAG_CLEANUP_DISCARD_ROOT == |pkg_42|::TAG_CLEANUP_DISCARD_ROOT);
+    require_ok(|pkg_43|::OK == |pkg_43|::OK);
+    require_ok(|pkg_44|::OK == |pkg_44|::OK);
+    require_ok(|pkg_45|::ERR_OK == |pkg_45|::ERR_OK);
+    require_ok(|pkg_46|::ERR_OK == |pkg_46|::ERR_OK);
+    require_ok(|pkg_47|::OK == |pkg_47|::OK);
+    require_ok(|pkg_48|::OK == |pkg_48|::OK);
+    require_ok(|pkg_49|::OK == |pkg_49|::OK);
+    require_ok(|pkg_50|::MAX_MACHINES == |pkg_50|::MAX_MACHINES);
+    require_ok(|pkg_51|::OK == |pkg_51|::OK);
+    require_ok(|pkg_52|::OK == |pkg_52|::OK);
+}

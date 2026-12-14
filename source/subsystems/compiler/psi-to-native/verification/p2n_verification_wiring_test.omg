@@ -1,0 +1,104 @@
+// Consolidated wiring test for `compiler_p2n_verification_wiring`.
+
+use {backend_behavior_exclusions}/closure.omg as pkg_0;
+use {component_description}/records.omg as pkg_1;
+use {component_description_retained_plan}/retained_plan.omg as pkg_2;
+use {installation_admission}/admit_installation_guards.omg as pkg_3;
+use {bound_installations}/bound_installations.omg as pkg_4;
+use {installation_conditions}/environment.omg as pkg_5;
+use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as pkg_6;
+use {installation_admission_selected_expressions}/selected_expressions.omg as pkg_7;
+use {psi_to_native_isa_conformance}/float_result_policy.omg as pkg_8;
+use {native_binding_admission}/bindings.omg as pkg_9;
+use {backend_numeric_intrinsics}/admission.omg as pkg_10;
+use {native_provider_admission}/admission_and_handles.omg as pkg_11;
+use {provider_admission_access_lifecycles}/access_lifecycles.omg as pkg_12;
+use {terminal_authority_receipts}/mechanisms.omg as pkg_13;
+use {provider_admission_authority_review}/authority_review.omg as pkg_14;
+use {provider_admission_review_context}/review_context.omg as pkg_15;
+use {provider_admission_call_validation}/call_validation.omg as pkg_16;
+use {provider_admission_callback_entries}/callback_entries.omg as pkg_17;
+use {provider_cohorts}/cohorts.omg as pkg_18;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg as pkg_19;
+use {provider_admission_fixed_activations}/fixed_activations.omg as pkg_20;
+use {provider_admission_host_import_policies}/host_import_policies.omg as pkg_21;
+use {provider_admission_installed_interrupt_helpers}/installed_interrupt_helpers.omg as pkg_22;
+use {provider_admission_isolated_execution}/isolated_execution.omg as pkg_23;
+use {provider_admission_policy_catalog}/policy_catalog.omg as pkg_24;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as pkg_25;
+use {provider_stack_contribution}/admit_same_stack_contribution.omg as pkg_26;
+use {provider_admission_settlement_and_installation}/settlement_and_installation.omg as pkg_27;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as pkg_28;
+use {provider_admission_source_imports}/source_imports.omg as pkg_29;
+use {provider_admission_static_interrupts}/static_interrupts.omg as pkg_30;
+use {provider_admission_task_activations}/task_activations.omg as pkg_31;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as pkg_32;
+use {provider_correspondence}/bodies.omg as pkg_33;
+use {backend_direct_boundaries}/bindings.omg as pkg_34;
+use {published_object_verification}/allocation.omg as pkg_35;
+use {runtime_publication}/publication.omg as pkg_36;
+use {psi_to_native_stage_validators}/stage_validators.omg as pkg_37;
+use {backend_target_providers}/composition.omg as pkg_38;
+
+public trait P2nVerificationWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies P2nVerificationWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::VERDICT_SATISFIED == |pkg_0|::VERDICT_SATISFIED);
+    require_ok(|pkg_1|::COMPONENT_DESCRIPTION_SCHEMA == |pkg_1|::COMPONENT_DESCRIPTION_SCHEMA);
+    require_ok(|pkg_2|::MAX_BYTES == |pkg_2|::MAX_BYTES);
+    require_ok(|pkg_3|::GUARD_OK == |pkg_3|::GUARD_OK);
+    require_ok(|pkg_4|::INTERRUPT_OP_INSTALL == |pkg_4|::INTERRUPT_OP_INSTALL);
+    require_ok(|pkg_5|::CONDITION_BOOTSTRAP == |pkg_5|::CONDITION_BOOTSTRAP);
+    require_ok(|pkg_6|::MAX_BLOCKS == |pkg_6|::MAX_BLOCKS);
+    require_ok(|pkg_7|::MAX_NODES == |pkg_7|::MAX_NODES);
+    require_ok(|pkg_8|::FLOAT_POLICY_TRAPPING == |pkg_8|::FLOAT_POLICY_TRAPPING);
+    require_ok(|pkg_9|::SUPPLIER_PHYSICAL_ENTRY == |pkg_9|::SUPPLIER_PHYSICAL_ENTRY);
+    require_ok(|pkg_10|::ADMIT_OK == |pkg_10|::ADMIT_OK);
+    require_ok(|pkg_11|::HANDLE_UNACQUIRED == |pkg_11|::HANDLE_UNACQUIRED);
+    require_ok(|pkg_12|::MAX_PLANS == |pkg_12|::MAX_PLANS);
+    require_ok(|pkg_13|::MECH_KIND_COMPILER_INTRINSIC == |pkg_13|::MECH_KIND_COMPILER_INTRINSIC);
+    require_ok(|pkg_14|::CLASS_PROCESS_OUTPUT == |pkg_14|::CLASS_PROCESS_OUTPUT);
+    require_ok(|pkg_15|::MAX_BOUNDARIES == |pkg_15|::MAX_BOUNDARIES);
+    require_ok(|pkg_16|::MAX_INSTALLED == |pkg_16|::MAX_INSTALLED);
+    require_ok(|pkg_17|::MAX_MACHINES == |pkg_17|::MAX_MACHINES);
+    require_ok(|pkg_18|::INTERRUPT_OP_INSTALL == |pkg_18|::INTERRUPT_OP_INSTALL);
+    require_ok(|pkg_19|::MAX_DECLS == |pkg_19|::MAX_DECLS);
+    require_ok(|pkg_20|::MAX_BOUNDARIES == |pkg_20|::MAX_BOUNDARIES);
+    require_ok(|pkg_21|::CLASS_NONE == |pkg_21|::CLASS_NONE);
+    require_ok(|pkg_22|::MAX_OPS == |pkg_22|::MAX_OPS);
+    require_ok(|pkg_23|::MAX_LEAVES == |pkg_23|::MAX_LEAVES);
+    require_ok(|pkg_24|::CLASS_NONE == |pkg_24|::CLASS_NONE);
+    require_ok(|pkg_25|::MAX_CANDIDATES == |pkg_25|::MAX_CANDIDATES);
+    require_ok(|pkg_26|::MAX_HOSTED_FOREIGN_FRAMES == |pkg_26|::MAX_HOSTED_FOREIGN_FRAMES);
+    require_ok(|pkg_27|::SAME_STACK_BYTES == |pkg_27|::SAME_STACK_BYTES);
+    require_ok(|pkg_28|::MAX_DEMANDED == |pkg_28|::MAX_DEMANDED);
+    require_ok(|pkg_29|::MAX_BOUNDARIES == |pkg_29|::MAX_BOUNDARIES);
+    require_ok(|pkg_30|::MAX_OPS == |pkg_30|::MAX_OPS);
+    require_ok(|pkg_31|::MAX_ARGS == |pkg_31|::MAX_ARGS);
+    require_ok(|pkg_32|::MAX_POLICY_ROWS == |pkg_32|::MAX_POLICY_ROWS);
+    require_ok(|pkg_33|::BODY_OK == |pkg_33|::BODY_OK);
+    require_ok(|pkg_34|::SOURCE_PROVIDER == |pkg_34|::SOURCE_PROVIDER);
+    require_ok(|pkg_35|::ALLOC_OK == |pkg_35|::ALLOC_OK);
+    require_ok(|pkg_36|::ROSTER_OK == |pkg_36|::ROSTER_OK);
+    require_ok(|pkg_37|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE == |pkg_37|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE);
+    require_ok(|pkg_38|::COMP_OK == |pkg_38|::COMP_OK);
+}

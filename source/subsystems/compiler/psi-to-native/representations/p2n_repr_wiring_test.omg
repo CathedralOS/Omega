@@ -1,0 +1,124 @@
+// Consolidated wiring test for `compiler_p2n_repr_wiring`.
+
+use {native_abstract_operations}/atomic_coherence.omg as pkg_0;
+use {native_optimization_unit}/dominance.omg as pkg_1;
+use {native_optimization_unit_semantics}/cleanup_and_callable_contracts.omg as pkg_2;
+use {backend_verified_optimization_input}/borrowed_storage.omg as pkg_3;
+use {backend_host_provider_inputs}/host_providers.omg as pkg_4;
+use {backend_provider_demand}/provider_demand.omg as pkg_5;
+use {bound_framed_machine}/issuer.omg as pkg_6;
+use {machine_code_core}/boundary.omg as pkg_7;
+use {encoded_body}/issuer.omg as pkg_8;
+use {encoding_admission_control_encoding}/control_encoding.omg as pkg_9;
+use {encoding_admission_exit_requirements}/exit_requirements.omg as pkg_10;
+use {encoding_admission_fragment_origins}/fragment_origins.omg as pkg_11;
+use {encoding_admission_frame_protocol}/frame_protocol.omg as pkg_12;
+use {encoding_admission_layout_relaxation}/layout_relaxation.omg as pkg_13;
+use {encoding_admission_layout_validation}/layout_validation.omg as pkg_14;
+use {encoding_admission_row_validation}/row_validation.omg as pkg_15;
+use {placed_body}/branches.omg as pkg_16;
+use {encoded_scalar_plan}/plan_scalar_encoding.omg as pkg_17;
+use {native_stack_demand}/demand.omg as pkg_18;
+use {object_file}/names.omg as pkg_19;
+use {published_object}/foreign_calls.omg as pkg_20;
+use {operation_evidence}/fact_transport.omg as pkg_21;
+use {boundary_applications}/coverage.omg as pkg_22;
+use {operation_operands}/access_lifecycles.omg as pkg_23;
+use {optimization_core}/budget.omg as pkg_24;
+use {backend_body_facts}/body_facts.omg as pkg_25;
+use {program_entry_contracts}/entry_signature.omg as pkg_26;
+use {register_homes}/constraints.omg as pkg_27;
+use {native_selected_instructions}/compaction_and_catalog.omg as pkg_28;
+use {selected_analyses_dataflow}/liveness_flow.omg as pkg_29;
+use {selected_analyses_admission}/allocation_legality.omg as pkg_30;
+use {selected_analyses_live_ranges}/constraints_and_affinities.omg as pkg_31;
+use {selected_liveness_flow}/liveness_flow.omg as pkg_32;
+use {selected_analyses_precolored}/fixed_precolored_intervals.omg as pkg_33;
+use {precolored_segment_placement}/segment_placement.omg as pkg_34;
+use {precolored_split_requirements}/split_requirements.omg as pkg_35;
+use {selected_analyses_recovery}/allocation_recovery_catalog.omg as pkg_36;
+use {selected_instruction_compaction}/compaction.omg as pkg_37;
+use {selected_instruction_effects}/encoded_effects.omg as pkg_38;
+use {normalized_foreign_call_plan}/admit_foreign_call.omg as pkg_39;
+use {selected_instruction_program}/program_contracts.omg as pkg_40;
+use {backend_selected_analysis_facts}/history.omg as pkg_42;
+use {structural_storage}/structural_type_catalog.omg as pkg_44;
+use {structural_storage_queries}/access_reference_validation.omg as pkg_45;
+use {target_bound_program}/bound_reach.omg as pkg_46;
+use {target_bound_program_native_execution_scope}/native_execution_scope.omg as pkg_47;
+use {target_bound_proposal}/boundary_application_settlement.omg as pkg_48;
+use {target_operations}/control_flow.omg as pkg_49;
+use {legalized_operations}/interrupt_geometry.omg as pkg_51;
+
+public trait P2nReprWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies P2nReprWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::WRITE_INITIAL == |pkg_0|::WRITE_INITIAL);
+    require_ok(|pkg_1|::MAX_DOM_BLOCKS == |pkg_1|::MAX_DOM_BLOCKS);
+    require_ok(|pkg_2|::CLEANUP_CONTRACT_OK == |pkg_2|::CLEANUP_CONTRACT_OK);
+    require_ok(|pkg_3|::ACCESS_OWNED == |pkg_3|::ACCESS_OWNED);
+    require_ok(|pkg_4|::HOST_PROVIDER_OK == |pkg_4|::HOST_PROVIDER_OK);
+    require_ok(|pkg_5|::DEMAND_KIND_UNSCOPED == |pkg_5|::DEMAND_KIND_UNSCOPED);
+    require_ok(|pkg_6|::ISSUER_STAGE_INSTALLATION_BINDING == |pkg_6|::ISSUER_STAGE_INSTALLATION_BINDING);
+    require_ok(|pkg_7|::BOUNDARY_EXEC_ADMITTED_PROVIDER == |pkg_7|::BOUNDARY_EXEC_ADMITTED_PROVIDER);
+    require_ok(|pkg_8|::ISSUER_STAGE_SELECTED_FORM_ENCODING == |pkg_8|::ISSUER_STAGE_SELECTED_FORM_ENCODING);
+    require_ok(|pkg_9|::STATUS_OK == |pkg_9|::STATUS_OK);
+    require_ok(|pkg_10|::STATUS_OK == |pkg_10|::STATUS_OK);
+    require_ok(|pkg_11|::STATUS_OK == |pkg_11|::STATUS_OK);
+    require_ok(|pkg_12|::STATUS_OK == |pkg_12|::STATUS_OK);
+    require_ok(|pkg_13|::STATUS_OK == |pkg_13|::STATUS_OK);
+    require_ok(|pkg_14|::STATUS_OK == |pkg_14|::STATUS_OK);
+    require_ok(|pkg_15|::STATUS_OK == |pkg_15|::STATUS_OK);
+    require_ok(|pkg_16|::BRANCH_ERR_NONE == |pkg_16|::BRANCH_ERR_NONE);
+    require_ok(|pkg_17|::LOAD_STEPS == |pkg_17|::LOAD_STEPS);
+    require_ok(|pkg_18|::ERR_OK == |pkg_18|::ERR_OK);
+    require_ok(|pkg_19|::SYM_KIND_FUNCTION == |pkg_19|::SYM_KIND_FUNCTION);
+    require_ok(|pkg_20|::OBL_NON_EMPTY == |pkg_20|::OBL_NON_EMPTY);
+    require_ok(|pkg_21|::MAX_CARRIER_HANDLE == |pkg_21|::MAX_CARRIER_HANDLE);
+    require_ok(|pkg_22|::COV_MAX_DEMANDS == |pkg_22|::COV_MAX_DEMANDS);
+    require_ok(|pkg_23|::LIFECYCLE_RELOCATE == |pkg_23|::LIFECYCLE_RELOCATE);
+    require_ok(|pkg_24|::OPTIMIZATION_REFERENCE_EXTENT == |pkg_24|::OPTIMIZATION_REFERENCE_EXTENT);
+    require_ok(|pkg_25|::BODY_FACTS_OK == |pkg_25|::BODY_FACTS_OK);
+    require_ok(|pkg_26|::ROLE_IMAGE == |pkg_26|::ROLE_IMAGE);
+    require_ok(|pkg_27|::AVAILABILITY_POLICY_ALL_ENV_V1 == |pkg_27|::AVAILABILITY_POLICY_ALL_ENV_V1);
+    require_ok(|pkg_28|::ORIGIN_ACTIVATION_OWNER == |pkg_28|::ORIGIN_ACTIVATION_OWNER);
+    require_ok(|pkg_29|::LIVE_OK == |pkg_29|::LIVE_OK);
+    require_ok(|pkg_30|::LEGAL_OK == |pkg_30|::LEGAL_OK);
+    require_ok(|pkg_31|::INST_OTHER == |pkg_31|::INST_OTHER);
+    require_ok(|pkg_32|::FLOW_OK == |pkg_32|::FLOW_OK);
+    require_ok(|pkg_33|::SITE_ENTRY == |pkg_33|::SITE_ENTRY);
+    require_ok(|pkg_34|::PLACE_OK == |pkg_34|::PLACE_OK);
+    require_ok(|pkg_35|::SPLIT_OK == |pkg_35|::SPLIT_OK);
+    require_ok(|pkg_36|::PHASE_ALLOCATION_RECOVERY == |pkg_36|::PHASE_ALLOCATION_RECOVERY);
+    require_ok(|pkg_37|::COMP_MAX_WORDS == |pkg_37|::COMP_MAX_WORDS);
+    require_ok(|pkg_38|::EFFECTS_MAX_LIST == |pkg_38|::EFFECTS_MAX_LIST);
+    require_ok(|pkg_39|::NFC_OK == |pkg_39|::NFC_OK);
+    require_ok(|pkg_40|::MAX_CONTRACT_FUNCTIONS == |pkg_40|::MAX_CONTRACT_FUNCTIONS);
+    require_ok(|pkg_42|::HISTORY_OK == |pkg_42|::HISTORY_OK);
+    require_ok(|pkg_44|::CATALOG_MAX_DECLS == |pkg_44|::CATALOG_MAX_DECLS);
+    require_ok(|pkg_45|::BACKING_OK == |pkg_45|::BACKING_OK);
+    require_ok(|pkg_46|::TBP_OK == |pkg_46|::TBP_OK);
+    require_ok(|pkg_47|::MAX_ROOTS == |pkg_47|::MAX_ROOTS);
+    require_ok(|pkg_48|::BAS_OK == |pkg_48|::BAS_OK);
+    require_ok(|pkg_49|::RETURN_SRC_SHARED_DESCRIPTOR == |pkg_49|::RETURN_SRC_SHARED_DESCRIPTOR);
+    require_ok(|pkg_51|::INT_GEOM_OK == |pkg_51|::INT_GEOM_OK);
+}

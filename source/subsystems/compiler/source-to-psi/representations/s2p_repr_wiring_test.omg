@@ -1,0 +1,56 @@
+// Consolidated wiring test for `compiler_s2p_repr_wiring`.
+
+use {stage04_finite_families}/finite_families.omg as pkg_0;
+use {stage06_obligations}/machine_batch.omg as pkg_1;
+use {stage06_verdict}/examination_and_diagnostics.omg as pkg_2;
+use {stage06_publication}/advisories_and_math.omg as pkg_3;
+use {checked_program}/checked_program.omg as pkg_4;
+use {source_completion_accounting}/accounting.omg as pkg_5;
+use {lowered_source_publication}/compilation.omg as pkg_6;
+use {prepared_source}/constant_reads.omg as pkg_7;
+use {provider_choice_inputs}/provider_choice_inputs.omg as pkg_8;
+use {published_source_invocation}/invocation.omg as pkg_9;
+use {published_target_program}/published_target_program.omg as pkg_10;
+use {source_provider_publication}/publication.omg as pkg_11;
+use {retained_product_selections}/selections.omg as pkg_12;
+use {source_files}/source_files.omg as pkg_13;
+use {bundled_declarations}/bundled_declarations.omg as pkg_14;
+
+public trait S2pReprWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packages_wired()
+    satisfies S2pReprWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::TYPE_REF_OTHER == |pkg_0|::TYPE_REF_OTHER);
+    require_ok(|pkg_1|::STATUS_ACCEPTED == |pkg_1|::STATUS_ACCEPTED);
+    require_ok(|pkg_2|::REASON_UNPROVED == |pkg_2|::REASON_UNPROVED);
+    require_ok(|pkg_3|::SEV_ERROR == |pkg_3|::SEV_ERROR);
+    require_ok(|pkg_4|::PUB_OK == |pkg_4|::PUB_OK);
+    require_ok(|pkg_5|::PURE_PSI_WORK_BUDGET == |pkg_5|::PURE_PSI_WORK_BUDGET);
+    require_ok(|pkg_6|::PURPOSE_PRODUCT == |pkg_6|::PURPOSE_PRODUCT);
+    require_ok(|pkg_7|::ORIGIN_USER == |pkg_7|::ORIGIN_USER);
+    require_ok(|pkg_8|::SUBJ_BOUNDARY_TRAIT == |pkg_8|::SUBJ_BOUNDARY_TRAIT);
+    require_ok(|pkg_9|::INV_OK == |pkg_9|::INV_OK);
+    require_ok(|pkg_10|::DECL_OK == |pkg_10|::DECL_OK);
+    require_ok(|pkg_11|::PUB_OK == |pkg_11|::PUB_OK);
+    require_ok(|pkg_12|::FAMILY_OK == |pkg_12|::FAMILY_OK);
+    require_ok(|pkg_13|::SOURCE_FILES_MAX_ITEMS == |pkg_13|::SOURCE_FILES_MAX_ITEMS);
+    require_ok(|pkg_14|::HOSTED_EXIT_COORD_COUNT == |pkg_14|::HOSTED_EXIT_COORD_COUNT);
+}
