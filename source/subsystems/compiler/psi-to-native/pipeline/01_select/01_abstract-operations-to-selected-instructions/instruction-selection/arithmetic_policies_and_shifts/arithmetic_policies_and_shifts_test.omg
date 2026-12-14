@@ -246,54 +246,83 @@ public machine test_immediate_folding_decoders_and_matchers()
         caps
     );
     assert_true(sub_neg_right.matched && sub_neg_right.emit_add && sub_neg_right.immediate == 5u64 && !sub_neg_right.constant_is_left);
+}
 
-    // Compare immediate folding: branch `x <= 16` -> `cmp x, 17` with invert_branch=true;
-    // branch `k < x` -> `cmp x, k+1` with invert_branch=true; non-branch `k < x` does not fold.
-    let cmp_le_branch: |imf|::CompareImmediateMatch = |imf|::match_compare_immediate(
+public machine test_compare_immediate()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    mutable capabilities: |imf|::ImmediateCapabilities = |imf|::ImmediateCapabilities {
+        architecture: |imf|::ARCH_AARCH64,
+        add_i64_immediate: false,
+        subtract_i64_immediate: false,
+        compare_i64_immediate: true
+    };
+    let signed_word: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 64u64 };
+    let boolean: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 8u64 };
+    mutable operand: |imf|::CompareOperand = |imf|::CompareOperand {
+        value_id: 10u64,
+        scalar_type: signed_word,
+        has_matching_constant: false,
+        constant: |imf|::ConstantInteger { is_negative: false, magnitude: 0u64 }
+    };
+    mutable literal: |imf|::CompareOperand = |imf|::CompareOperand {
+        value_id: 20u64,
+        scalar_type: signed_word,
+        has_matching_constant: true,
+        constant: |imf|::ConstantInteger { is_negative: false, magnitude: 16u64 }
+    };
+    let right_branch: |imf|::FoldedCompareImmediate = |imf|::match_compare_immediate(
         |imf|::CMP_LESS_OR_EQUAL,
+        |aps|::SCALAR_BOOL,
         true,
-        true,
-        10u64,
-        20u64,
-        false,
-        false,
-        c_16,
-        true,
-        true,
-        c_16,
-        caps
+        @operand,
+        @literal,
+        capabilities
     );
-    assert_true(cmp_le_branch.matched && cmp_le_branch.operand_value_id == 10u64 && cmp_le_branch.immediate == 17u64 && cmp_le_branch.invert_branch);
-    let cmp_lt_left_branch: |imf|::CompareImmediateMatch = |imf|::match_compare_immediate(
+    assert_true(right_branch.operand_value_id == 10u64 && right_branch.constant_value_id == 20u64 && right_branch.immediate == 17u64 && right_branch.invert_branch);
+    let left_branch: |imf|::FoldedCompareImmediate = |imf|::match_compare_immediate(
         |imf|::CMP_LESS_THAN,
+        |aps|::SCALAR_BOOL,
         true,
-        true,
-        10u64,
-        20u64,
-        true,
-        true,
-        c_16,
-        false,
-        false,
-        c_16,
-        caps
+        @literal,
+        @operand,
+        capabilities
     );
-    let cmp_lt_left_nonbranch: |imf|::CompareImmediateMatch = |imf|::match_compare_immediate(
-        |imf|::CMP_LESS_THAN,
+    assert_true(left_branch.operand_value_id == 10u64 && left_branch.immediate == 17u64 && left_branch.invert_branch);
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_LESS_THAN, |aps|::SCALAR_BOOL, false, @literal, @operand, capabilities).constant_value_id == 0u64);
+    let direct: |imf|::FoldedCompareImmediate = |imf|::match_compare_immediate(
+        |imf|::CMP_LESS_OR_EQUAL,
+        |aps|::SCALAR_BOOL,
         true,
-        false,
-        10u64,
-        20u64,
-        true,
-        true,
-        c_16,
-        false,
-        false,
-        c_16,
-        caps
+        @literal,
+        @operand,
+        capabilities
     );
-    assert_true(cmp_lt_left_branch.matched && cmp_lt_left_branch.operand_value_id == 20u64 && cmp_lt_left_branch.immediate == 17u64 && cmp_lt_left_branch.invert_branch);
-    assert_true(!cmp_lt_left_nonbranch.matched);
+    assert_true(direct.constant_value_id == 20u64 && direct.immediate == 16u64 && !direct.invert_branch);
+
+    literal.constant.magnitude = 4095u64;
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_LESS_OR_EQUAL, |aps|::SCALAR_BOOL, true, @operand, @literal, capabilities).constant_value_id == 0u64);
+    capabilities.compare_i64_immediate = false;
+    literal.constant = |imf|::ConstantInteger { is_negative: true, magnitude: 1u64 };
+    let zero: |imf|::FoldedCompareImmediate = |imf|::match_compare_immediate(|imf|::CMP_LESS_THAN, |aps|::SCALAR_BOOL, true, @literal, @operand, capabilities);
+    assert_true(zero.constant_value_id == 20u64 && zero.immediate == 0u64 && zero.invert_branch);
+    literal.constant.is_negative = false;
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_EQUAL, |aps|::SCALAR_BOOL, false, @operand, @literal, capabilities).constant_value_id == 0u64);
+
+    capabilities.compare_i64_immediate = true;
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_EQUAL, |aps|::SCALAR_INT, false, @operand, @literal, capabilities).constant_value_id == 0u64);
+    operand.scalar_type.signed = false;
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_EQUAL, |aps|::SCALAR_BOOL, false, @operand, @literal, capabilities).constant_value_id == 0u64);
+    operand.scalar_type.signed = true;
+    operand.scalar_type.bits = 32u64;
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_EQUAL, |aps|::SCALAR_BOOL, false, @operand, @literal, capabilities).constant_value_id == 0u64);
+    operand.scalar_type = boolean;
+    literal.scalar_type = boolean;
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_LESS_THAN, |aps|::SCALAR_BOOL, true, @operand, @literal, capabilities).constant_value_id == 0u64);
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_EQUAL, |aps|::SCALAR_BOOL, false, @literal, @operand, capabilities).constant_value_id == 20u64);
+    operand.value_id = 0u64;
+    assert_true(|imf|::match_compare_immediate(|imf|::CMP_EQUAL, |aps|::SCALAR_BOOL, false, @literal, @operand, capabilities).constant_value_id == 0u64);
 }
 
 public machine test_single_use_folded_constants()
