@@ -1131,8 +1131,9 @@ machine compile_batch(
     };
     mutable batch: |ptab|::ProviderTable;
     |cli|::copy_providers(@policy.prov, @mutable batch);
+    link.batch_import_count = policy.bindings.elf_imports.spec.import_count as u64;
     match fin_ok && prog.ok {
-        true -> |stream_providers|::bind(@pool.buf[0..src_len], pool, prog, sidx, @policy.bindings, @mutable batch),
+        true -> |stream_providers|::bind(@pool.buf[0..src_len], pool, prog, sidx, @policy.bindings, @mutable link.batch_imports, @mutable batch),
         _ -> {}
     };
     transition {

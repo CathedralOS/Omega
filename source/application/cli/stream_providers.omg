@@ -1,6 +1,6 @@
-use cli/native_bindings.omg;
 // Translate a Build selection into this batch's declaration space. A
 // previous batch's local IDs must never participate in a provider lookup.
+use cli/native_bindings.omg;
 use cli/project_loader_pool.omg as pool_types;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -12,18 +12,20 @@ public machine bind(
     prog: @mutable |pops|::ProgramArena,
     index: @|pops|::StreamDeclIndex,
     bindings: @|native_bindings|::NativeBindings,
+    imports: @mutable [u64; 32],
     providers: @mutable |ptab|::ProviderTable
 )
     terminates?
 {
     walk(src, pool, prog, index, providers, 1);
-    bind_imports(src, prog, index, bindings, providers, 0);
+    bind_imports(src, prog, index, bindings, imports, providers, 0);
 
     machine bind_imports(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         index: @|pops|::StreamDeclIndex,
         bindings: @|native_bindings|::NativeBindings,
+        imports: @mutable [u64; 32],
         providers: @mutable |ptab|::ProviderTable,
         i: u64
     )
@@ -31,6 +33,7 @@ public machine bind(
     {
         transition i < (bindings.elf_imports.spec.import_count as u64) && i < 32 && prog.ok && providers.ok {
             true -> {
+                imports[i] = 0;
                 let row: |native_bindings|::StreamImport = bindings.stream[i];
                 let slot: u64 = row.slot as u64;
                 let op: u64 = row.operation as u64;
@@ -52,7 +55,10 @@ public machine bind(
                             true -> {
                                 let req: u64 = find(src, prog, local, |arena|::DECL_MACHINE, file, member.name_hash, 1);
                                 match req > 0 && req < |arena|::MAX_DECLS {
-                                    true -> |native_bindings|::bind_requirement(prog, providers, local, req, row.target),
+                                    true -> {
+                                        |native_bindings|::bind_requirement(prog, providers, local, req, row.target);
+                                        imports[i] = req;
+                                    },
                                     _ -> {}
                                 };
                             },
@@ -62,7 +68,7 @@ public machine bind(
                     _ -> {}
                 };
                 transition {
-                    _ -> bind_imports(src, prog, index, bindings, providers, i + 1)
+                    _ -> bind_imports(src, prog, index, bindings, imports, providers, i + 1)
                 }
             },
             _ -> {}

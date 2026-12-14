@@ -2870,6 +2870,10 @@ public data StreamLinkView {
     // stay valid for the whole build, including calls flushed before a body.
     batch_sym_base: u64;
     instance_sym: [u16; 4096];
+    // File-local requirement IDs indexed by the project ELF import slot.
+    batch_imports: [u64; 32];
+    batch_import_count: u64;
+    has_elf_calls: bool;
     decl_offsets: [u64; 16384];
     decl_emitted: [u8; 16384];
     main_sym_id: u32;
@@ -2890,6 +2894,8 @@ public machine stream_link_disabled(
     link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 1, 1, 0);
     link.enabled = false;
     link.sym_count = 0;
+    link.batch_import_count = 0;
+    link.has_elf_calls = false;
     link.batch_sym_base = 0;
     link.main_sym_id = 0;
     link.main_code_off = 0;
@@ -2911,6 +2917,8 @@ public machine stream_link_init(
     link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_FILE, STREAM_CODE_CAP, STREAM_MAX_FIXUPS, 0);
     link.enabled = true;
     link.sym_count = 0;
+    link.batch_import_count = 0;
+    link.has_elf_calls = false;
     link.batch_sym_base = 0;
     link.main_sym_id = 0;
     link.main_code_off = 0;
