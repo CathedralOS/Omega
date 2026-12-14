@@ -1139,6 +1139,17 @@ public data Decl [copy] {
     const_val: u64; // Constant integer value (for DECL_CONST).
 }
 
+// Native arguments have no semantic parameter row. Keep the authored spans
+// and position alongside the owning trait operation for binder resolution.
+public data NativeCallbackParameter [copy] {
+    operation: u64;
+    native_ordinal: u64;
+    name_start: u64;
+    name_len: u64;
+    binder_start: u64;
+    binder_len: u64;
+}
+
 public data TraitOp [copy] {
     owner_trait: u64; // DECL_TRAIT or DECL_BOUNDARY DeclId
     sig_decl: u64; // Requirement DECL_MACHINE DeclId
@@ -1182,6 +1193,7 @@ public const MAX_CONTRACTS: u64 = 4096;
 public const MAX_GPARAMS: u64 = 1024;
 public const MAX_TYPES: u64 = 512;
 public const MAX_TRAIT_OPS: u64 = 1024;
+public const MAX_NATIVE_CALLBACKS: u64 = 1024;
 public const MAX_TRAIT_PARENTS: u64 = 512;
 public const MAX_SAT_ROWS: u64 = 1024;
 public const DECL_BUCKET_CAP: u64 = 8192;

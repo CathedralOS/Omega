@@ -1517,6 +1517,32 @@ machine index_lifetime_binders(
     }
 }
 
+machine index_native_callback_parameters(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "boundary trait T { machine f<const Entry: Handler::run>(native callback start from Entry, x: u8, native callback finish from Exit,) reaches none; machine g(native callback start from Other) reaches none; }";
+    require_true(|index|::parse_file(src, ts, prog));
+    require_true(prog.trait_op_count == 2 && prog.native_callback_count == 3 && prog.param_count == 1 && prog.decls[2].param_count == 1 && prog.decls[3].param_count == 0);
+    let first: |tables|::NativeCallbackParameter = prog.native_callbacks[1];
+    let last: |tables|::NativeCallbackParameter = prog.native_callbacks[2];
+    require_true(first.operation == 1 && first.native_ordinal == 0 && first.name_start == 72 && first.name_len == 5 && first.binder_start == 83
+        && first.binder_len == 5 && last.operation == 1 && last.native_ordinal == 2 && last.name_start == 113 && last.name_len == 6 && last.binder_start == 125
+        && last.binder_len == 4 && prog.native_callbacks[3].operation == 2 && prog.native_callbacks[3].native_ordinal == 0);
+    require_true(!|index|::scan_file(src, ts, prog) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from X, native callback a from Y) reaches none; }", ts, prog));
+    require_true(!|index|::parse_file("boundary trait T { machine f(native callback a for X) reaches none; }", ts, prog));
+    require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from) reaches none; }", ts, prog));
+    require_true(!|index|::parse_file("trait T { machine f(native callback a from X) reaches none; }", ts, prog));
+    require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from X) reaches none {} }", ts, prog));
+    require_true(!|index|::parse_file("boundary trait T { machine f(native callback a from X); }", ts, prog));
+    require_true(|index|::scan_file("machine f(native: u8) {}", ts, prog) && prog.native_callback_count == 0 && prog.param_count == 1);
+}
+
 machine index_boundary_record_lifetime(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena

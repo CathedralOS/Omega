@@ -566,41 +566,106 @@ public machine scan_terminates_clause(
 }
 
 // Start after '('. Only an immediately closing ')' denotes an empty list.
-// Each parameter appends one row. Use that range for every declaration kind.
+// Only semantic parameters contribute to the returned range.
 public machine scan_param_list(
     src: @[u8],
     ts: @|lex|::TokenStream,
     start_i: u64,
+    trait_method: bool,
     prog: @mutable |pops|::ProgramArena
 ) -> |icor|::ParamListRes {
     let base: u64 = prog.param_count;
+    let callback_base: u64 = prog.native_callback_count;
     transition {
         base >= |arena|::MAX_PARAMS - 1 || start_i >= |lex|::TOK_LAST -> fail_pl(prog, |icor|::tok_start(ts, start_i)),
         |icor|::tok_kind(ts, start_i) == |lex|::TOK_RPAREN -> |icor|::ParamListRes { next_tok: start_i + 1, first_p: base + 1, p_cnt: 0 },
-        _ -> walk(src, ts, start_i, base, prog)
+        _ -> walk(src, ts, start_i, base, callback_base, trait_method, prog)
     }
     machine walk(
         src: @[u8],
         ts: @|lex|::TokenStream,
         cursor: u64,
         base: u64,
+        callback_base: u64,
+        trait_method: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> |icor|::ParamListRes
         requires cursor < |lex|::TOK_LAST, base < |arena|::MAX_PARAMS - 1
         terminates by |lex|::TOK_LAST - cursor
     {
-        let delimiter: u64 = |ityp|::scan_one_param(src, ts, cursor, prog);
+        let token: |lex|::Token = ts.tokens[cursor];
+        let delimiter: u64 = match {
+            trait_method && |icor|::tok_kind(ts, cursor) == |lex|::TOK_RPAREN -> cursor,
+            trait_method && token.kind == |lex|::TOK_IDENT && |icor|::span_eq_lit(src, token.start, token.len, "native") ->
+                scan_callback(src, ts, cursor, base, callback_base, prog),
+            _ -> |ityp|::scan_one_param(src, ts, cursor, prog)
+        };
         transition {
             delimiter == 0 -> |icor|::ParamListRes { next_tok: 0, first_p: 0, p_cnt: 0 },
             delimiter < |lex|::TOK_LAST - 1 && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_COMMA && |lex|::TOK_LAST - (delimiter + 1) < |lex|::TOK_LAST - cursor ->
-                walk(src, ts, delimiter + 1, base, prog),
-            delimiter < |lex|::TOK_LAST && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_RPAREN && prog.param_count > base ->
+                walk(src, ts, delimiter + 1, base, callback_base, trait_method, prog),
+            delimiter < |lex|::TOK_LAST && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_RPAREN && prog.param_count >= base ->
                 |icor|::ParamListRes {
                     next_tok: delimiter + 1,
                     first_p: base + 1,
                     p_cnt: prog.param_count - base
                 },
             _ -> fail_pl(prog, |icor|::tok_start(ts, delimiter))
+        }
+    }
+    machine scan_callback(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        cursor: u64,
+        base: u64,
+        callback_base: u64,
+        prog: @mutable |pops|::ProgramArena
+    ) -> u64 {
+        let count: u64 = prog.native_callback_count;
+        let pos: u64 = |icor|::tok_start(ts, cursor);
+        transition {
+            cursor < |lex|::TOK_LAST - 4 && cursor + 5 <= ts.count && count >= callback_base && count < |ptab|::MAX_NATIVE_CALLBACKS - 1 && prog.trait_op_count < |ptab|::MAX_TRAIT_OPS - 1 && prog.param_count >= base && prog.param_count < |arena|::MAX_PARAMS -> {
+                let keyword: |lex|::Token = ts.tokens[cursor + 1];
+                let name: |lex|::Token = ts.tokens[cursor + 2];
+                let from: |lex|::Token = ts.tokens[cursor + 3];
+                let binder: |lex|::Token = ts.tokens[cursor + 4];
+                transition {
+                    keyword.kind == |lex|::TOK_IDENT && |icor|::span_eq_lit(src, keyword.start, keyword.len, "callback") && |icor|::is_name_tok(name.kind) && !|icor|::span_eq_lit(src, name.start, name.len, "self") && from.kind == |lex|::TOK_IDENT && |icor|::span_eq_lit(src, from.start, from.len, "from") && |icor|::is_name_tok(binder.kind) && !|icor|::span_eq_lit(src, binder.start, binder.len, "self") && unique_callback(src, name, callback_base, count, prog) -> {
+                        prog.native_callbacks[count + 1] = |ptab|::NativeCallbackParameter {
+                            operation: prog.trait_op_count + 1,
+                            native_ordinal: (prog.param_count - base) + (count - callback_base),
+                            name_start: name.start,
+                            name_len: name.len,
+                            binder_start: binder.start,
+                            binder_len: binder.len
+                        };
+                        prog.native_callback_count = count + 1;
+                        cursor + 5
+                    },
+                    _ -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, pos)
+                }
+            },
+            _ -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, pos)
+        }
+    }
+    machine unique_callback(
+        src: @[u8],
+        name: |lex|::Token,
+        base: u64,
+        row: u64,
+        prog: @|pops|::ProgramArena
+    ) -> bool
+        terminates by row
+    {
+        transition {
+            row > base && row < |ptab|::MAX_NATIVE_CALLBACKS -> {
+                let prior: |ptab|::NativeCallbackParameter = prog.native_callbacks[row];
+                transition |icor|::spans_eq(src, name.start, name.len, prior.name_start, prior.name_len) {
+                    true -> false,
+                    false -> unique_callback(src, name, base, row - 1, prog)
+                }
+            },
+            _ -> row == base
         }
     }
     machine fail_pl(

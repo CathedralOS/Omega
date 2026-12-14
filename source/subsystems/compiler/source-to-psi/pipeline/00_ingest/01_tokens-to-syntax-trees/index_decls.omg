@@ -274,7 +274,7 @@ public machine scan_data(
     ) -> u64
         terminates?
     {
-        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, start_i, prog);
+        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, start_i, false, prog);
         transition pl.next_tok > 0 && pl.next_tok < |lex|::TOK_LAST {
             true -> ca_after_p(src, ts, pl.next_tok, name_idx, flags, pl.first_p, pl.p_cnt, ltc, fgp, gpc, prog),
             _ -> 0
@@ -3407,7 +3407,7 @@ public machine scan_machine(
         };
         transition {
             gp_res.next_tok > 0 && gp_res.next_tok < 4094 && |icor|::tok_kind(ts, gp_res.next_tok) == |lex|::TOK_LPAREN -> {
-                let parameters: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, gp_res.next_tok + 1, prog);
+                let parameters: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, gp_res.next_tok + 1, false, prog);
                 transition parameters.next_tok > 0 {
                     true ->
                         after_params(
@@ -4006,7 +4006,7 @@ public machine scan_trait_op(
     ) -> u64
         terminates?
     {
-        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, i, prog);
+        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, i, true, prog);
         transition pl.next_tok > 0 {
             true -> after_params(src, ts, pl.next_tok, name_idx, trait_did, is_boundary, false, flags, pl.first_p, pl.p_cnt, ltc, fgp, gpc, prog),
             _ -> 0
@@ -4102,6 +4102,8 @@ public machine scan_trait_op(
         };
         transition {
             cs_res.next_tok == 0 -> 0,
+            prog.native_callback_count > 0 && prog.native_callback_count < |ptab|::MAX_NATIVE_CALLBACKS && prog.trait_op_count < |ptab|::MAX_TRAIT_OPS && prog.native_callbacks[prog.native_callback_count].operation == prog.trait_op_count + 1 && (is_boundary == 0 || |icor|::tok_kind(ts, cs_res.next_tok) != |lex|::TOK_SEMI) ->
+                |icor|::fail_zero_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, n_s),
             is_boundary != 0 && has_r == 0 -> fail_open(prog, n_s),
             true ->
                 body_or_semi(
@@ -6805,7 +6807,7 @@ public machine scan_math_def(
     ) -> u64
         terminates?
     {
-        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, start_i, prog);
+        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, start_i, false, prog);
         transition pl.next_tok > 0 && pl.next_tok < 4093 && |icor|::tok_kind(ts, pl.next_tok) == |lex|::TOK_COLON {
             true -> scan_ret(ts, pl.next_tok + 1, pl.next_tok + 1, 0, name_i, flags, is_axiom, pl.first_p, pl.p_cnt, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_i))
@@ -7021,7 +7023,7 @@ public machine scan_measure(
         requires idx < 4089, last > 0, last < |lex|::TOK_CAP
         terminates?
     {
-        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, idx + 5, prog);
+        let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, idx + 5, false, prog);
         transition pl.p_cnt > 0 && pl.next_tok > 0 && pl.next_tok < |lex|::TOK_LAST && |icor|::tok_kind(ts, pl.next_tok) == |lex|::TOK_ARROW {
             true -> result(src, ts, idx, pl, pl.next_tok + 1, last, prog),
             false -> |icor|::fail_zero(prog, |icor|::tok_start(ts, idx))
