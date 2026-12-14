@@ -401,6 +401,55 @@ public machine test_published_entry_wire_and_validation(
         _ -> require_true(false)
     };
     require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+
+    // Restore clean relocation byte, then verify live pool_len / reloc_count and index-0 span bounds fail closed.
+    match slot_off < 16384u64 {
+        true -> {
+            bufs.pub_b.pool[slot_off] = 0u8;
+        },
+        _ -> require_true(false)
+    };
+    require_true(|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+
+    let saved_export: |pe|::ExportedDataObject = bufs.pub_b.exported_data[0];
+    let saved_pool_len: u64 = bufs.pub_b.pool_len;
+    let saved_reloc_count: u64 = bufs.pub_b.reloc_count;
+    match saved_pool_len <= |pe|::PUB_MAX_BYTES && saved_reloc_count <= |pe|::PUB_MAX_RELOCS {
+        true -> {
+            let oob_pool_u32: u32 = saved_pool_len as u32;
+            let oob_reloc_u32: u32 = saved_reloc_count as u32;
+
+            // Target span past live pool_len at export index 0 must fail.
+            bufs.pub_b.exported_data[0].target = |mp|::TextSpan { start: oob_pool_u32, len: 4u32 };
+            require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            bufs.pub_b.exported_data[0] = saved_export;
+
+            // Declaration path span past live pool_len at export index 0 must fail.
+            bufs.pub_b.exported_data[0].declaration_path = |mp|::TextSpan { start: oob_pool_u32, len: 4u32 };
+            require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            bufs.pub_b.exported_data[0] = saved_export;
+
+            // Payload bytes past live pool_len (even though < PUB_MAX_BYTES) must fail.
+            bufs.pub_b.exported_data[0].bytes = |mp|::TextSpan { start: oob_pool_u32, len: 16u32 };
+            require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            bufs.pub_b.exported_data[0] = saved_export;
+
+            // Relocation span past live reloc_count (even though < PUB_MAX_RELOCS) must fail.
+            bufs.pub_b.exported_data[0].reloc_start = oob_reloc_u32;
+            bufs.pub_b.exported_data[0].reloc_len = 1u32;
+            require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            bufs.pub_b.exported_data[0] = saved_export;
+        },
+        _ -> require_true(false)
+    };
+
+    // Out-of-capacity pool_len or reloc_count must fail.
+    bufs.pub_b.pool_len = |pe|::PUB_MAX_BYTES + 1u64;
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+    bufs.pub_b.pool_len = saved_pool_len;
+    bufs.pub_b.reloc_count = |pe|::PUB_MAX_RELOCS + 1u64;
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+    bufs.pub_b.reloc_count = saved_reloc_count;
 }
 
 machine make_digest(
