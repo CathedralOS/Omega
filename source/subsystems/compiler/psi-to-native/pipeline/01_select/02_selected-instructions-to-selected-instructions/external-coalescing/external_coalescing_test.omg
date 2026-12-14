@@ -521,10 +521,19 @@ public machine test_sorted_vec256_slots_and_vector_ranges_lookup()
     let r3: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r2.range_count, 4u32, 0u32, 8u32);
     let r_dup: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r3.range_count, 4u32, 32u32, 16u32);
     assert_eq_bool(r1.inserted, true);
+    assert_eq_bool(r1.overflow, false);
     assert_eq_bool(r2.inserted, true);
+    assert_eq_bool(r2.overflow, false);
     assert_eq_bool(r3.inserted, true);
+    assert_eq_bool(r3.overflow, false);
     assert_eq_bool(r_dup.inserted, false);
+    assert_eq_bool(r_dup.overflow, false);
     assert_eq_u64(r_dup.range_count, 3u64);
+    // Negative twin: inserting a new distinct range into a full slice reports overflow.
+    let r_ov: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[0..3], 3u64, 9u32, 0u32, 16u32);
+    assert_eq_bool(r_ov.inserted, false);
+    assert_eq_bool(r_ov.overflow, true);
+    assert_eq_u64(r_ov.range_count, 3u64);
 
     assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 4u32, 24u32, 16u32), true);
     assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 4u32, 8u32, 16u32), false);
@@ -629,7 +638,7 @@ public machine test_vector_range_csr_worklist_propagation()
     mutable in_worklist: [bool; 5] = [false, false, false, false, false];
     mutable pop_counts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let final_count: u64 = |ec|::propagate_vector_ranges_csr_worklist(
+    let work_res: |ec|::VectorRangeWorklistResult = |ec|::propagate_vector_ranges_csr_worklist(
         5u64,
         @quads[..],
         @mutable vector_ranges[..],
@@ -640,13 +649,30 @@ public machine test_vector_range_csr_worklist_propagation()
         @mutable in_worklist[..],
         @mutable pop_counts[..]
     );
-    assert_eq_u64(final_count, 4u64);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 0u32, 0u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 1u32, 16u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 2u32, 0u32, 16u32), true);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 3u32, 32u32, 16u32), true);
+    assert_eq_bool(work_res.ok, true);
+    assert_eq_u64(work_res.range_count, 4u64);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 0u32, 0u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 1u32, 16u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 2u32, 0u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 3u32, 32u32, 16u32), true);
     // Unrelated range on slot 1 and disconnected slot 4 remain untouched.
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 1u32, 64u32, 16u32), false);
-    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], final_count, 4u32, 0u32, 16u32), false);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 1u32, 64u32, 16u32), false);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 4u32, 0u32, 16u32), false);
     assert_eq_u32(pop_counts[4u64], 0u32);
+
+    // Negative twin: undersized vector_ranges buffer (3 slots when 4 are needed) fails closed (ok == false).
+    mutable small_ranges: [|ec|::VectorSlotRangeEntry; 3] = [blank_range, blank_range, blank_range];
+    let seeded_small: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable small_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    let work_ov: |ec|::VectorRangeWorklistResult = |ec|::propagate_vector_ranges_csr_worklist(
+        5u64,
+        @quads[..],
+        @mutable small_ranges[..],
+        seeded_small.range_count,
+        @mutable slot_quad_offsets[..],
+        @mutable slot_quad_indices[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..]
+    );
+    assert_eq_bool(work_ov.ok, false);
 }

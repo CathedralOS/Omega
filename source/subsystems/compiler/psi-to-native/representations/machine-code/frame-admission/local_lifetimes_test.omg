@@ -354,7 +354,7 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
     mutable pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable pred_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let total_preds: u64 = |ll|::build_predecessor_csr(
+    let csr_res: |ll|::PredecessorCsrResult = |ll|::build_predecessor_csr(
         4u64,
         @edge_sources[..],
         @edge_targets[..],
@@ -363,23 +363,58 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
         @mutable write_cursors[..],
         @mutable pred_blocks[..]
     );
-    require_true(total_preds == 5u64);
+    require_true(csr_res.ok && csr_res.total_preds == 5u64);
     require_true(pred_offsets[0u64] == 0u64 && pred_offsets[1u64] == 0u64 && pred_offsets[2u64] == 2u64);
     require_true(pred_offsets[3u64] == 3u64 && pred_offsets[4u64] == 5u64);
     require_true(pred_blocks[0u64] == 0u64 && pred_blocks[1u64] == 3u64);
     require_true(pred_blocks[2u64] == 0u64);
     require_true(pred_blocks[3u64] == 1u64 && pred_blocks[4u64] == 2u64);
 
+    // Negative twin 1: undersized pred_blocks fails closed instead of silently dropping predecessor edges.
+    let csr_ov: |ll|::PredecessorCsrResult = |ll|::build_predecessor_csr(
+        4u64,
+        @edge_sources[..],
+        @edge_targets[..],
+        5u64,
+        @mutable pred_offsets[..],
+        @mutable write_cursors[..],
+        @mutable pred_blocks[0..4]
+    );
+    require_true(!csr_ov.ok);
+    // Negative twin 2: OOB edge_target >= block_count fails closed instead of silently dropping the edge.
+    let bad_targets: [u64; 1] = [4u64];
+    let csr_oob: |ll|::PredecessorCsrResult = |ll|::build_predecessor_csr(
+        4u64,
+        @edge_sources[0..1],
+        @bad_targets[..],
+        1u64,
+        @mutable pred_offsets[..],
+        @mutable write_cursors[..],
+        @mutable pred_blocks[..]
+    );
+    require_true(!csr_oob.ok);
+
     // 2. Intrusive overlay slot group linking: group 0 starts at home slot 3, appends 0 and 2 -> [3, 0, 2].
     mutable group_tails: [u64; 2] = [3u64, 1u64];
     mutable group_next_slot: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    |ll|::append_intrusive_overlay_member(0u64, 0u64, @mutable group_tails[..], @mutable group_next_slot[..]);
-    |ll|::append_intrusive_overlay_member(0u64, 2u64, @mutable group_tails[..], @mutable group_next_slot[..]);
+    require_true(|ll|::append_intrusive_overlay_member(0u64, 0u64, @mutable group_tails[..], @mutable group_next_slot[..]));
+    require_true(|ll|::append_intrusive_overlay_member(0u64, 2u64, @mutable group_tails[..], @mutable group_next_slot[..]));
     mutable out_members: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let m0: u64 = |ll|::collect_intrusive_overlay_group(3u64, @group_next_slot[..], @mutable out_members[..]);
-    require_true(m0 == 3u64 && out_members[0u64] == 3u64 && out_members[1u64] == 0u64 && out_members[2u64] == 2u64);
-    let m1: u64 = |ll|::collect_intrusive_overlay_group(1u64, @group_next_slot[..], @mutable out_members[..]);
-    require_true(m1 == 1u64 && out_members[0u64] == 1u64);
+    let m0: |ll|::OverlayGroupResult = |ll|::collect_intrusive_overlay_group(3u64, @group_next_slot[..], @mutable out_members[..]);
+    require_true(m0.ok && m0.count == 3u64 && out_members[0u64] == 3u64 && out_members[1u64] == 0u64 && out_members[2u64] == 2u64);
+    let m1: |ll|::OverlayGroupResult = |ll|::collect_intrusive_overlay_group(1u64, @group_next_slot[..], @mutable out_members[..]);
+    require_true(m1.ok && m1.count == 1u64 && out_members[0u64] == 1u64);
+
+    // Negative twin 3: undersized out_members fails closed instead of truncating the overlay group.
+    let m0_ov: |ll|::OverlayGroupResult = |ll|::collect_intrusive_overlay_group(3u64, @group_next_slot[..], @mutable out_members[0..2]);
+    require_true(!m0_ov.ok && m0_ov.count == 2u64);
+    // Negative twin 4: OOB prev_tail in append_intrusive_overlay_member fails closed (returns false).
+    mutable bad_tails: [u64; 1] = [99u64];
+    require_true(!|ll|::append_intrusive_overlay_member(0u64, 0u64, @mutable bad_tails[..], @mutable group_next_slot[..]));
+    // Negative twin 5: cyclic group_next_slot fails closed on budget exhaustion (ok == false).
+    mutable cyclic_next: [u64; 2] = [2u64, 1u64];
+    let m_cyc: |ll|::OverlayGroupResult = |ll|::collect_intrusive_overlay_group(0u64, @cyclic_next[..], @mutable out_members[..]);
+    require_true(!m_cyc.ok);
 
     // 3. Fail-closed lifetime pinning on capacity overflow, bad entry/block bounds, and predecessor truncation.
     |ll|::predecessor_graph_init(@mutable bufs.graph, 2u64);
