@@ -113,4 +113,7 @@ pub(crate) fn activation_claim_shape_in(
 }
 
 pub(crate) mod flow;
-pub use flow::{validate_machine, validate_module};
+pub use flow::{
+    CycleClaimLifetime, MachineActivationFlow, ModuleActivationFlow, validate_machine,
+    validate_module,
+};
