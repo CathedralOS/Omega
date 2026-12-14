@@ -38,6 +38,7 @@ data Reason [copy] {
     case Token(code: u8);
     case Expression(issue: |expressions|::ExpressionError);
     case DiscardNonCall;
+    case InvalidCompoundTarget;
     case BareArrow;
     case RetiredTrap;
     case RetiredRelax;
@@ -613,6 +614,7 @@ public machine error_message(
                 0,
                 "the `if` statement is retired; dispatch is `transition <guard> { true -> ..., _ -> ... }` (every arm set must provably cover all cases)"
             ),
+        Reason::InvalidCompoundTarget -> |src|::append_bytes(out, 0, "compound assignment target must be a place"),
         Reason::DiscardNonCall -> |src|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
@@ -745,6 +747,7 @@ public machine statement_error(
         |body|::Issue::Expected { code } -> token(stream, cursor, code),
         |body|::Issue::UnknownCause { name } -> here(stream, cursor, Reason::MachineClause { issue: |clauses|::Issue::UnknownCause { name: name } }),
         |body|::Issue::Expression { error } -> expression_error(stream, cursor, error),
+        |body|::Issue::InvalidCompoundTarget -> here(stream, cursor, Reason::InvalidCompoundTarget),
         |body|::Issue::DiscardNonCall -> here(stream, cursor, Reason::DiscardNonCall),
         |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
         |body|::Issue::RetiredTrap -> here(stream, cursor, Reason::RetiredTrap),

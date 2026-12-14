@@ -1,5 +1,5 @@
 // Stage 01 destructuring pattern dispatch, proof-output binding lookahead,
-// compound-assignment target stability, and retired statement checks.
+// and retired statement checks.
 // Mirrors `01_tokens-to-syntax-trees/src/statements/{destructuring,local_data,expressions}.rs`.
 
 use {psi_tokens}/token_stream.omg as text;
@@ -25,24 +25,6 @@ public const LET_FORM_TYPED_DESTRUCTURE: u8 = 4u8;
 public const LET_FORM_PROOF_OUTPUT_BINDING: u8 = 5u8;
 public const LET_FORM_RETIRED_PROOF_PACKAGE: u8 = 6u8;
 public const LET_FORM_RETIRED_LET_MUTABLE: u8 = 7u8;
-
-public const EXPR_KIND_OTHER: u8 = 0u8;
-public const EXPR_KIND_BOOLEAN: u8 = 1u8;
-public const EXPR_KIND_INTEGER: u8 = 2u8;
-public const EXPR_KIND_NAME: u8 = 3u8;
-public const EXPR_KIND_MEMBER: u8 = 4u8;
-public const EXPR_KIND_INDEXED: u8 = 5u8;
-public const EXPR_KIND_CALL: u8 = 6u8;
-
-// Expression handles are one-based. A default handle has no node.
-public const PLACE_INVALID_NODE: u32 = 0u32;
-
-public data ExprNodeDescriptor [copy] {
-    kind: u8;
-    has_application: bool;
-    first_child: u32;
-    second_child: u32;
-}
 
 public data CallDescriptor [copy] {
     is_call: bool;
@@ -171,69 +153,6 @@ public machine has_duplicate_pattern_binding(
     candidate: |cm|::TokenSpan
 ) -> bool {
     |cm|::contains_spelling(source, earlier, candidate)
-}
-
-// A member index needs its receiver checked as a place. Save only the
-// collection to resume after that check. All other steps use constant space.
-machine validate_place(
-    nodes: @[ExprNodeDescriptor],
-    current: u32,
-    pending_collections: @mutable [u32],
-    depth: u64,
-    remaining: u64
-) -> bool
-    requires depth <= pending_collections.length
-    terminates by remaining
-{
-    let handle: u64 = current as u64;
-    transition remaining > 0u64 && handle > 0u64 && handle <= nodes.length {
-        false -> false,
-        true -> {
-            let node: ExprNodeDescriptor = nodes[handle - 1u64];
-            transition {
-                node.kind == EXPR_KIND_NAME && !node.has_application ->
-                    match depth > 0u64 {
-                        false -> true,
-                        true -> {
-                            let collection: u32 = pending_collections[depth - 1u64];
-                            validate_place(nodes, collection, pending_collections, depth - 1u64, remaining - 1u64)
-                        }
-                    },
-                node.kind == EXPR_KIND_MEMBER -> validate_place(nodes, node.first_child, pending_collections, depth, remaining - 1u64),
-                node.kind == EXPR_KIND_INDEXED -> {
-                    let index_handle: u64 = node.second_child as u64;
-                    match index_handle > 0u64 && index_handle <= nodes.length {
-                        false -> false,
-                        true -> {
-                            let index: ExprNodeDescriptor = nodes[index_handle - 1u64];
-                            match {
-                                index.kind == EXPR_KIND_BOOLEAN || index.kind == EXPR_KIND_INTEGER || (index.kind == EXPR_KIND_NAME && !index.has_application) ->
-                                    validate_place(nodes, node.first_child, pending_collections, depth, remaining - 1u64),
-                                index.kind == EXPR_KIND_MEMBER && depth < pending_collections.length -> {
-                                    pending_collections[depth] = node.first_child;
-                                    validate_place(nodes, index.first_child, pending_collections, depth + 1u64, remaining - 1u64)
-                                },
-                                _ -> false
-                            }
-                        }
-                    }
-                },
-                _ -> false
-            }
-        }
-    }
-}
-
-// Mirrors copy_compound_assignment_target over a syntax tree. Each step
-// visits a target once, so the tree size bounds traversal even for cycles.
-public machine is_valid_compound_assignment_target(
-    nodes: @[ExprNodeDescriptor],
-    root_node: u32,
-    pending_collections: @mutable [u32]
-) -> bool
-    requires nodes.length <= pending_collections.length
-{
-    validate_place(nodes, root_node, pending_collections, 0u64, nodes.length)
 }
 
 // Mirrors `reject_retired_root_receiver` cheap-first predicate ordering.
