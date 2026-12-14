@@ -140,19 +140,21 @@ machine OmegaScalarCompiler::dependency_admits_service(@mutable self, edge: Omeg
     machine crossed(requester: i32, supplier: i32) {
         transition (requester == supplier) || (self.parser.sources.packages[supplier].role == 1) {
             true -> return 1
-            _ -> declared(requester, supplier, 0)
+            _ -> declared(supplier, self.parser.sources.first_dependency[requester])
         }
     }
-    machine declared(requester: i32, supplier: i32, index: i32) {
+    // Follow the requester's links in packet order. The original edge
+    // ordinal selects its ceiling, even when other packages share the target.
+    machine declared(supplier: i32, index: i32) {
         transition index < self.parser.sources.dependency_count {
-            true -> candidate(requester, supplier, index, self.parser.sources.dependencies[index])
+            true -> candidate(supplier, index)
             _ -> return 0
         }
     }
-    machine candidate(requester: i32, supplier: i32, index: i32, row: OmegaSourceDependency) {
-        transition (requester == row.requester) && (supplier == row.target) {
+    machine candidate(supplier: i32, index: i32) {
+        transition supplier == self.parser.sources.dependencies[index].target {
             true -> ceiling(self.dependency_reach.ceilings[index])
-            _ -> declared(requester, supplier, index + 1)
+            _ -> declared(supplier, self.parser.sources.next_dependency[index])
         }
     }
     machine ceiling(range: GroundServiceRange) { transition true { true -> permits(range.first, range.first + range.count) } }
