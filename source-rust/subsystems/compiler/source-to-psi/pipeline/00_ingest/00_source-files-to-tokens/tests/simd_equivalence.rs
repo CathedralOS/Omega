@@ -413,6 +413,39 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
 }
 
 #[test]
+fn quoted_escape_refusals_agree_across_chunk_boundaries() {
+    use diagnostics::LexRefusalKind::{
+        InvalidHexEscapeDigit, UnsupportedEscapeSequence, UnterminatedHexEscape,
+        UnterminatedStringEscape,
+    };
+
+    let mut token_scratch = TokenScratch::default();
+    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut offset_scratch = SimdCompactOffsetsScratch::default();
+    // The escape starts at the last byte of a chunk or in the next chunk.
+    for slash in [63usize, 64, 127, 128] {
+        let body = "a".repeat(slash - 3);
+        for (escape, kind, start, end) in [
+            ("\\", UnterminatedStringEscape, 2, slash + 1),
+            ("\\x", UnterminatedHexEscape, 2, slash + 2),
+            ("\\x4", UnterminatedHexEscape, 2, slash + 3),
+            ("\\xé", InvalidHexEscapeDigit, slash + 2, slash + 4),
+            ("\\x4😀", InvalidHexEscapeDigit, slash + 3, slash + 7),
+            ("\\文", UnsupportedEscapeSequence, slash, slash + 4),
+        ] {
+            let source = format!("x \"{body}{escape}");
+            let error = lex_unit_reusing(&source, &mut token_scratch).unwrap_err();
+            assert_eq!(error.kind, kind);
+            assert_eq!((error.span.start, error.span.end), (start, end));
+            let indexed = index_unit_bitmask_reusing(&source, &mut bitmask_scratch);
+            assert_eq!(indexed.unwrap_err(), error);
+            let offsets = lex_unit_simd_compact_offsets_reusing(&source, &mut offset_scratch);
+            assert_eq!(offsets.unwrap_err(), error);
+        }
+    }
+}
+
+#[test]
 fn bitmask_radix_digits_match_scalar_across_chunk_boundaries() {
     let mut bitmask_scratch = BitmaskTokenScratch::default();
     let mut offsets_scratch = SimdCompactOffsetsScratch::default();

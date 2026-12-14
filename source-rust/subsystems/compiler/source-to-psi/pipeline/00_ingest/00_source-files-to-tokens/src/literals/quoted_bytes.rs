@@ -11,16 +11,30 @@ impl ByteScanner<'_> {
         start: usize,
         out: &mut Vec<u8>,
     ) -> Result<Span, LexError> {
+        self.scan_quoted_into(start, |bytes| out.extend_from_slice(bytes))
+    }
+
+    /// Bitmask and offset indexing need the same spans and refusals, but no payload.
+    pub(crate) fn scan_quoted_validate(&mut self, start: usize) -> Result<Span, LexError> {
+        self.scan_quoted_into(start, |_| {})
+    }
+
+    // The validation specialization discards whole runs without copying them.
+    fn scan_quoted_into(
+        &mut self,
+        start: usize,
+        mut emit: impl FnMut(&[u8]),
+    ) -> Result<Span, LexError> {
         let bytes = self.source.as_bytes();
         while self.offset < bytes.len() {
             let rest = &bytes[self.offset..];
             let next = crate::find_byte4(b'"', b'\\', b'\n', b'\r', rest).unwrap_or(rest.len());
-            out.extend_from_slice(&rest[..next]);
+            emit(&rest[..next]);
             self.offset += next;
-            let Some(&delim) = bytes.get(self.offset) else {
+            let Some(&delimiter) = bytes.get(self.offset) else {
                 break;
             };
-            match delim {
+            match delimiter {
                 b'"' => {
                     self.offset += 1;
                     return Ok(Span::new(start, self.offset));
@@ -33,43 +47,7 @@ impl ByteScanner<'_> {
                 }
                 b'\\' => {
                     let (decoded, after) = read_escape(self.source, self.offset, start)?;
-                    out.push(decoded);
-                    self.offset = after;
-                }
-                _ => unreachable!(),
-            }
-        }
-        Err(LexError::new(
-            LexRefusalKind::UnterminatedStringLiteral,
-            "unterminated string literal",
-            Span::new(start, self.offset),
-        ))
-    }
-
-    /// Validates a quoted-byte literal and advances `self.offset` past its closing `"`
-    /// without allocating or copying decoded bytes (used by Stage-1-only bitmask indexing).
-    pub(crate) fn scan_quoted_validate(&mut self, start: usize) -> Result<Span, LexError> {
-        let bytes = self.source.as_bytes();
-        while self.offset < bytes.len() {
-            let rest = &bytes[self.offset..];
-            let next = crate::find_byte4(b'"', b'\\', b'\n', b'\r', rest).unwrap_or(rest.len());
-            self.offset += next;
-            let Some(&delim) = bytes.get(self.offset) else {
-                break;
-            };
-            match delim {
-                b'"' => {
-                    self.offset += 1;
-                    return Ok(Span::new(start, self.offset));
-                }
-                b'\n' | b'\r' => {
-                    return Err(LexError::outside_lexical_profile(Span::new(
-                        self.offset,
-                        self.offset + 1,
-                    )));
-                }
-                b'\\' => {
-                    let (_decoded, after) = read_escape(self.source, self.offset, start)?;
+                    emit(&[decoded]);
                     self.offset = after;
                 }
                 _ => unreachable!(),

@@ -112,7 +112,7 @@ machine scan_token(
             transition base <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
                 false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                 true -> {
-                    let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted_bytes(source, start, @mutable tokens.decoded_bytes[base..]);
+                    let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted(source, start, @mutable tokens.decoded_bytes[base..]);
                     transition {
                         literal.status != OK -> LexResult {
                                 status: literal.status,
