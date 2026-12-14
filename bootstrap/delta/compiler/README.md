@@ -78,6 +78,21 @@ Longer values keep two nonempty children. Joining with an empty operand
 returns the other operand unchanged. Only the input adapter can give a
 longer node an empty left child, which marks a read from sealed input.
 
+The [Epsilon deployment compiler](../../../tests/bootstrap/independent/epsilon/deployment_compiler.py)
+can use the same representation while compiling a large embedded deployment.
+It first reproduces the supplied Delta executable from the checked source.
+It then uses the packed compiler and matching support for both the Epsilon
+compiler and the generated application controls. The receipt records both
+Delta executables and both support digests.
+
+```sh
+python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
+  "$stages" "$work/compact-epsilon" --compact-ropes --source "$work/whole.epsilon"
+```
+
+For an existing Gamma application, use `--application` alone. The byte
+representation was fixed when Delta compiled that application.
+
 ## Run the application profile checks
 
 Build the native Delta and Gamma tools on Linux x86-64 and test both profiles

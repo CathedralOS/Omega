@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
 from independent.construct import digest
+from independent.delta_literal_compiler import build_packed_delta
 from independent.epsilon.composition import compiler_source, linked_program
 from independent.epsilon.deployment_evaluator import deployment_input_gamma, deployment_input_limit
 
@@ -40,7 +41,14 @@ def compile_controls(stock, deployed, limit):
 def check_application(compiler, delta, gamma, support, limit, work):
     console = (ROOT / "tests/bootstrap/independent/epsilon/console.epsilon").read_bytes()
     source = console + b"""data Main { console: Console; }
-machine Main::main(@mutable self) { self.finish(self.console.remaining_input); }
+machine Main::main(@mutable self) {
+    let marker: @[u8] = "\\x00abcdefg\\xff";
+    self.console.write_byte(marker[0]);
+    self.console.write_byte(marker[6]);
+    self.console.write_byte(marker[7]);
+    self.console.write_byte(marker[8]);
+    self.finish(self.console.remaining_input);
+}
 machine Main::finish(@mutable self, input: @[u8]) {
     transition input.len > 0 {
         true -> self.console.exit_process(input[input.len - 1])
@@ -58,7 +66,7 @@ machine Main::finish(@mutable self, input: @[u8]) {
                                 work / "customer-deployed", None)
     for size, byte in [(1, 7), (8 << 20, 42), ((8 << 20) + 1, 19)]:
         data = bytes(size - 1) + bytes([byte])
-        expected = (0, bytes([0, byte, 0, 0, 0]))
+        expected = (0, bytes([0, byte, 0, 0, 0]) + b"\x00fg\xff")
         stock_expected = expected if size <= (8 << 20) else (253, b"")
         if execute(deployed, data) != expected or execute(stock, data) != stock_expected:
             raise ValueError(f"generated Epsilon application did not observe guest byte {size - 1}")
@@ -72,7 +80,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--source", type=Path, help="also compile and link this complete Epsilon source")
     mode.add_argument("--application", type=Path, help="publish this generated profile-2 Gamma application instead")
+    parser.add_argument("--compact-ropes", action="store_true",
+                        help="build the deployed compiler with packed profile-2 byte trees")
     args = parser.parse_args()
+    if args.application and args.compact_ropes:
+        parser.error("--compact-ropes selects a compiler build and cannot change an existing --application")
     work = args.output.resolve()
     work.mkdir(parents=True)
     gamma = (args.stages / "gamma-compiler").resolve(strict=True)
@@ -84,6 +96,8 @@ def main():
         delta = (args.stages / "program").resolve(strict=True)
         source = compiler_source()
         support = pack("bootstrap/delta/compiler/support/support.gamma.sources", work / "support.bin")
+        if args.compact_ropes:
+            delta, support, report["packed_delta"] = build_packed_delta(work, gamma, delta, support, compact_ropes=True)
         request = delta_request(source, support, profile=2)
         original = produce(delta, request, work / "compiler.gamma", None)
         report.update(delta_compiler_sha256=digest(delta.read_bytes()), epsilon_compiler_source_sha256=digest(source),
