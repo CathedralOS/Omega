@@ -1,0 +1,72 @@
+// contracts/conformance.rs::parse_satisfies_traits. A machine realizes
+// exactly one member. Leave the next operational or proof clause untouched.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/machine_declarations.omg as syntax;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+
+public data Result [copy] {
+    case Parsed(binding: |syntax|::SatisfiesClause, rest: |input|::ParserCursor);
+    case Bare(head: |tokens|::TokenSpan, site: |input|::ParserCursor);
+    case Identifier(refusal: |input|::ParseRefusal);
+    case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::TraitApplication, table) {
+        |refs|::TypeResult::Incomplete -> Result::Incomplete,
+        |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
+        |refs|::TypeResult::Parsed { handle, rest } -> {
+            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
+                false -> {
+                    let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+                        |input|::FileQualifierResult::Taken { rest as name,.. } ->
+                            Result::Bare {
+                                head: |tokens|::TokenSpan {
+                                    start: first.start,
+                                    end: |tokens|::stream_span(stream, name.pos).end
+                                },
+                                site: rest
+                            },
+                        _ -> Result::Incomplete
+                    }
+                },
+                true -> {
+                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
+                        |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+                        |input|::IdentifierResult::Taken { member, rest as after } -> {
+                            mutable binding: |syntax|::SatisfiesClause = |syntax|::SatisfiesClause {
+                                trait_reference: handle,
+                                requirement: member,
+                                alias: |ids|::ident_missing()
+                            };
+                            transition |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_AS {
+                                false -> Result::Parsed { binding: binding, rest: after },
+                                true -> {
+                                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, after), generation) {
+                                        |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+                                        |input|::IdentifierResult::Taken { member as alias, rest as next } -> {
+                                            binding.alias = alias;
+                                            Result::Parsed { binding: binding, rest: next }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

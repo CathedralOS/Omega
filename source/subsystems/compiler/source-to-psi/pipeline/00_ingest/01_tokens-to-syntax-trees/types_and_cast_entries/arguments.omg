@@ -13,6 +13,7 @@ use {source_parser_expressions}/membership.omg;
 // one stack frame per open argument list.
 public data NamedPostCheck [copy] {
     authored: |input|::ParserCursor;
+    trait_application: bool;
     types_before: |types|::TypeCheckpoint;
     values_before: |values|::ExpressionCheckpoint;
 }
