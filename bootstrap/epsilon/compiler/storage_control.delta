@@ -58,34 +58,34 @@
                         (epsilon_pool_if pool test (epsilon_pool_decimal pool start)
                           (epsilon_delta_stored_case_starts pool owner rest subject zero_tok))))))))))))))
 
-(def epsilon_delta_stored_subject ((pool EpsilonDeltaPool) (kind EpsilonTransitionSubjectKind) (coordinate Int)
-  (subject Bytes) (arms Bytes)) EpsilonDeltaCompilation
-  (match kind
-    (EpsilonScalarTransitionSubject
-      (EpsilonDeltaCompiled (epsilon_emit_stored_scalar_then pool coordinate subject arms)))
-    ((EpsilonSumTransitionSubject owner)
-      (match owner
-        ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaInternal coordinate))
-        ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaInternal coordinate))
-        ((EpsilonDataDeclaration start end name members)
-          (if (epsilon_delta_is_closed_enum members)
-            (match pool
-              ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
-                (match atoms
-                  ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
-                    (match gen
-                      ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
-                        (match bind
-                          ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
-                            (let scalar Bytes (epsilon_pool_gen_scalar pool coordinate)
-                              (let key Bytes (epsilon_delta_stored_case_starts pool name members
-                                (epsilon_pool_gen_value pool coordinate) one_tok)
-                                (let checked Bytes (epsilon_pool_if pool (epsilon_pool_call pool "lt" (epsilon_pool_spaced pool scalar zero_tok))
-                                  (epsilon_emit_stored_internal pool end) arms)
-                                  (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool coordinate subject
-                                    (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool scalar (epsilon_pool_spaced pool int_tok
-                                      (epsilon_pool_spaced pool key checked)))))))))))))))))
-            (EpsilonDeltaUnsupported coordinate)))))))
+; A stored enum owns one selector. Its private name uses the same checked
+; declaration coordinate at the definition and every transition on that type.
+(def epsilon_delta_selector_name ((owner EpsilonName)) Bytes
+  (bytes_concat "tag_" (epsilon_emit_coordinate (epsilon_name_start owner))))
+
+(def epsilon_delta_stored_selector ((pool EpsilonDeltaPool) (owner EpsilonName)
+  (members EpsilonDataMemberList)) EpsilonDeltaCompilation
+  (if (epsilon_delta_is_closed_enum members)
+    (EpsilonDeltaCompiled
+      (bytes_concat "(def " (bytes_concat (epsilon_delta_selector_name owner)
+        (bytes_concat " ((item EpsilonRuntimeValue)) Int\n  "
+          (bytes_concat (epsilon_delta_stored_case_starts pool owner members "item" "1") ")\n")))))
+    (EpsilonDeltaCompiled "")))
+
+(def epsilon_delta_stored_enum_subject ((pool EpsilonDeltaPool) (owner EpsilonName)
+  (end Int) (coordinate Int) (subject Bytes) (arms Bytes)) EpsilonDeltaCompilation
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (let scalar Bytes (epsilon_pool_gen_scalar pool coordinate)
+            (let key Bytes (epsilon_pool_call pool (epsilon_delta_selector_name owner)
+              (epsilon_pool_gen_value pool coordinate))
+              (let checked Bytes (epsilon_pool_if pool (epsilon_pool_call pool "lt" (epsilon_pool_spaced pool scalar "0"))
+                (epsilon_emit_stored_internal pool end) arms)
+                (EpsilonDeltaCompiled (epsilon_emit_stored_value_then pool coordinate subject
+                  (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool scalar (epsilon_pool_spaced pool int_tok
+                    (epsilon_pool_spaced pool key checked))))))))))))))
 
 (def epsilon_delta_is_first_case ((pool EpsilonDeltaPool) (members EpsilonDataMemberList) (caseStart Int)) Bytes
   (match pool
@@ -281,7 +281,7 @@
                           (match (epsilon_delta_stored_arms context arms (epsilon_pool_gen_scalar pool coordinate)
                             (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate))
                             ((EpsilonDeltaCompiled armText)
-                              (epsilon_delta_stored_subject pool kind coordinate subjectText armText))
+                              (epsilon_delta_stored_enum_subject pool name end coordinate subjectText armText))
                             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                             ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                             ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
