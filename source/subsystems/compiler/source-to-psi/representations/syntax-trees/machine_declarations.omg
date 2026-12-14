@@ -97,6 +97,7 @@ public data Machine [copy] {
 // uses the machine parameter, clause and statement pages of its file.
 // Its single path component names the requirement.
 public data TraitDefinition [copy] {
+    parents: |spans|::PageHandleSpan;
     generics: |decl|::GenericParameters;
     name: |ids|::Identifier;
     is_public: bool;
