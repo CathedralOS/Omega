@@ -221,6 +221,36 @@ machine resolve_from(
     }
 }
 
+// The caller appends a token description only for an unexpected token.
+public machine parse_message(
+    detail: u8
+) -> @[u8] {
+    transition detail {
+        |ptab|::PARSE_IDENTIFIER -> "expected identifier",
+        |ptab|::PARSE_ASSIGN -> "expected `=`",
+        |ptab|::PARSE_SEMI -> "expected `;`",
+        |ptab|::PARSE_RPAREN -> "expected `)`",
+        |ptab|::PARSE_RBRACKET -> "expected `]`",
+        |ptab|::PARSE_RANGLE -> "expected `>`",
+        |ptab|::PARSE_EOF -> "expected token, found EOF",
+        |ptab|::PARSE_STATIC_ARGUMENT -> "expected static argument expression",
+        |ptab|::PARSE_GENERIC_CALL -> "expected explicit generic arguments followed by a call",
+        |ptab|::PARSE_INTEGER_SUFFIX -> "unknown integer literal suffix",
+        |ptab|::PARSE_INTEGER_LITERAL -> "invalid integer literal",
+        |ptab|::PARSE_ADD_PATH ->
+            "`+` after a cast starts a domain entry like `+Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) + ...`",
+        |ptab|::PARSE_REMOVE_PATH ->
+            "`-` after a cast starts a domain entry like `-Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) - ...`",
+        |ptab|::PARSE_KEEP_PATH ->
+            "`=` after a cast starts a domain entry like `=Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) = ...`",
+        |ptab|::PARSE_REMOVE_AFTER_TYPE ->
+            "type cast `as T` can only add domains; put `-` in a domain cast first (`value as -D as T +D`), or parenthesize arithmetic: `(value as T) - ...`",
+        |ptab|::PARSE_KEEP_AFTER_TYPE ->
+            "type cast `as T` can only add domains; put `=` in a domain cast first (`value as -D as T +D`), or parenthesize arithmetic: `(value as T) = ...`",
+        _ -> "syntax error"
+    }
+}
+
 // --- Complete `CHK_*` Diagnostic Message Table (0..=181) ---
 
 public machine chk_message(

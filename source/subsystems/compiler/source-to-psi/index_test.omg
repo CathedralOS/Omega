@@ -1001,6 +1001,48 @@ machine index_contextual_import_names(
     require_true(!|index|::scan_file("use {self}/a.omg;", ts, prog) && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 }
 
+machine index_constant_diagnostics(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    reject("const X = 2u8 3;", |tables|::PARSE_SEMI, |lex|::TOK_INT, 14, 1, ts, prog);
+    reject("const X = a b;", |tables|::PARSE_SEMI, |lex|::TOK_IDENT, 12, 1, ts, prog);
+    reject("const X = (a];", |tables|::PARSE_RPAREN, |lex|::TOK_RBRACKET, 12, 1, ts, prog);
+    reject("const X = (a, b);", |tables|::PARSE_RPAREN, |lex|::TOK_COMMA, 12, 1, ts, prog);
+    reject("const X = a..=1;", |tables|::PARSE_SEMI, |lex|::TOK_DOT2EQ, 11, 3, ts, prog);
+    reject("const X: = 2;", |tables|::PARSE_IDENTIFIER, |lex|::TOK_EQ, 9, 1, ts, prog);
+    reject("const X = x as ;", |tables|::PARSE_IDENTIFIER, |lex|::TOK_SEMI, 15, 1, ts, prog);
+    reject("const X = 1u8", |tables|::PARSE_EOF, |lex|::TOK_EOF, 13, 0, ts, prog);
+    reject("const X = [1u8; 2];", |tables|::PARSE_IDENTIFIER, |lex|::TOK_INT, 11, 3, ts, prog);
+    reject("const X = x as T + 2;", |tables|::PARSE_ADD_PATH, |lex|::TOK_EOF, 19, 1, ts, prog);
+    reject("const X = x as T - F;", |tables|::PARSE_REMOVE_AFTER_TYPE, |lex|::TOK_EOF, 17, 1, ts, prog);
+    reject("const X = a[1 as u8<2,3];", |tables|::PARSE_STATIC_ARGUMENT, |lex|::TOK_EOF, 22, 1, ts, prog);
+    reject("const X = 1f32;", |tables|::PARSE_INTEGER_SUFFIX, |lex|::TOK_EOF, 10, 4, ts, prog);
+    reject("const X = 0x;", |tables|::PARSE_INTEGER_LITERAL, |lex|::TOK_EOF, 10, 2, ts, prog);
+    require_true(!|index|::parse_file("const X = 1u8 +", ts, prog) && prog.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && prog.err_pos == 15
+        && prog.err_len == 0);
+    require_true(|index|::parse_file("const X = 1u8;", ts, prog) && prog.err_parse == 0 && prog.err_token == 0 && prog.err_len == 0);
+
+    machine reject(
+        src: @[u8],
+        detail: u8,
+        found: u16,
+        pos: u64,
+        length: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    )
+        crashes? Trap
+        terminates?
+    {
+        require_true(!|index|::parse_file(src, ts, prog) && prog.err_parse == detail && prog.err_token == found && prog.err_pos == pos && prog.err_len == length);
+    }
+}
+
 machine index_constant_syntax(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1074,6 +1116,12 @@ machine index_syntax_only(
     require_true(|index|::parse_file(@file[..], ts, prog) && prog.decl_count == 2);
     write(@mutable file[4070..4096], "const Y = 2 + 3;          ", 0);
     require_true(!|index|::parse_file(@file[..], ts, prog) && prog.err_kind == |tables|::CHK_UNTYPED_CONSTANT && prog.err_pos == 4080 && prog.err_len == 5);
+
+    write(@mutable file[4070..4096], "const Y = a 123;          ", 0);
+    require_true(!|index|::parse_file(@file[..], ts, prog) && prog.err_parse == |tables|::PARSE_SEMI && prog.err_token == |lex|::TOK_INT && prog.err_pos == 4082
+        && prog.err_len == 3);
+    write(@mutable file[4070..4096], "const Y = 1f32;           ", 0);
+    require_true(!|index|::parse_file(@file[..], ts, prog) && prog.err_parse == |tables|::PARSE_INTEGER_SUFFIX && prog.err_pos == 4080 && prog.err_len == 4);
 
     machine pad(
         file: @mutable [u8; 4096],

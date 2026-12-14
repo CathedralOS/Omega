@@ -172,6 +172,11 @@ public data Token [copy] {
     len: u64; // Byte length; guaranteed start + len <= src.length when ok == true.
 }
 
+// A failed scan can report a specific token before the token window is reset.
+public const ERR_INTEGER: u16 = 1;
+public const ERR_INTEGER_SUFFIX: u16 = 2;
+public const ERR_QUOTED_TICK: u16 = 3;
+
 public data TokenStream {
     // Caller-read output (valid only when ok == true):
     tokens: [Token; 4096]; // :SentinelSlotZero — slot 0 is TOK_EOF; live tokens are 1..=count.
@@ -179,6 +184,8 @@ public data TokenStream {
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of the first lexical failure when ok == false.
+    err_len: u64;
+    err_kind: u16;
     ok: bool; // True only if the entire input lexed without error or overflow.
 }
 
@@ -209,6 +216,8 @@ public machine reset_tokens(
 ) {
     ts.count = 0;
     ts.err_pos = 0;
+    ts.err_len = 0;
+    ts.err_kind = 0;
     ts.ok = false;
 }
 
@@ -1911,6 +1920,8 @@ machine resolve_file_qualifier(
 data ScanResult [copy] {
     count: u64;
     err_pos: u64;
+    err_len: u64;
+    err_kind: u16;
     ok: bool;
 }
 
@@ -1921,6 +1932,8 @@ public machine lex_slice(
     let result: ScanResult = scan(src, @mutable ts.tokens[..]);
     ts.count = result.count;
     ts.err_pos = result.err_pos;
+    ts.err_len = result.err_len;
+    ts.err_kind = result.err_kind;
     ts.ok = result.ok;
     result.ok
 }
@@ -1980,10 +1993,18 @@ machine scan(
                         };
                         next_tok(src, end_pos, tokens, next)
                     },
-                    _ -> ScanResult { count: count, err_pos: st.start, ok: false }
+                    st.status == STEP_FAIL && end_pos >= st.start ->
+                        ScanResult {
+                            count: count,
+                            err_pos: st.start,
+                            err_len: end_pos - st.start,
+                            err_kind: st.kind,
+                            ok: false
+                        },
+                    _ -> ScanResult { count: count, err_pos: st.start, ok: false, .. }
                 }
             },
-            _ -> ScanResult { count: count, err_pos: 0, ok: true }
+            _ -> ScanResult { count: count, err_pos: 0, ok: true, .. }
         }
     }
 
@@ -2309,7 +2330,18 @@ machine scan(
             true -> {
                 let tb: u8 = src[idx];
                 transition (tb >= 97 && tb <= 122) || (tb >= 65 && tb <= 90) || tb == 95 {
-                    true -> emit_step(start, tick_cont_end(src, idx + 1), TOK_TICK_IDENT),
+                    true -> {
+                        let end: u64 = tick_cont_end(src, idx + 1);
+                        match end < src.length && src[end] == 39 && start < src.length {
+                            true -> LexStep {
+                                    status: STEP_FAIL,
+                                    kind: ERR_QUOTED_TICK,
+                                    start: start,
+                                    end: start + 1
+                                },
+                            _ -> emit_step(start, end, TOK_TICK_IDENT)
+                        }
+                    },
                     _ -> fail_step(start)
                 }
             },
@@ -2427,7 +2459,13 @@ machine scan(
         let len: u64 = end - start;
         transition {
             len == 1 || validate_int_token(src, start, len) -> emit_step(start, end, TOK_INT),
-            _ -> fail_step(start)
+            is_non_decimal_prefix(src, start, end) -> LexStep { status: STEP_FAIL, kind: ERR_INTEGER, start: start, end: end },
+            _ -> LexStep {
+                    status: STEP_FAIL,
+                    kind: ERR_INTEGER_SUFFIX,
+                    start: start,
+                    end: end
+                }
         }
     }
 

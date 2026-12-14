@@ -1184,11 +1184,12 @@ public machine scan_const(
         _ -> idx + 2
     };
     transition {
-        col_i >= 4092 || |icor|::tok_kind(ts, idx + 1) != |lex|::TOK_IDENT -> |icor|::fail_zero(prog, n_s),
+        col_i >= 4092 -> |icor|::fail_zero(prog, n_s),
+        |icor|::tok_kind(ts, idx + 1) != |lex|::TOK_IDENT -> |icor|::fail_expected_at(ts, prog, idx + 1, src.length, |ptab|::PARSE_IDENTIFIER),
         !syntax_only && |integers|::find_prior_const(src, prog.file_count, prog, n_s, n_l, prog.decl_count) != 0 -> |icor|::fail_zero(prog, n_s),
         |icor|::tok_kind(ts, col_i) == |lex|::TOK_EQ -> scan_const_expr(src, ts, col_i + 1, flags, n_s, n_l, 0, 0, syntax_only, prog),
         |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON -> scan_cty(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, syntax_only, prog),
-        _ -> |icor|::fail_zero(prog, n_s)
+        _ -> |icor|::fail_expected_at(ts, prog, col_i, src.length, |ptab|::PARSE_ASSIGN)
     }
     // Declarations scanned in the current file have file_id zero until
     // the file is indexed. Names in imported files remain independent.
@@ -1224,9 +1225,11 @@ public machine scan_const(
         };
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
+            cur == t_start_i && k == |lex|::TOK_EQ -> |icor|::fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_IDENTIFIER),
             depth == 0 && k == |lex|::TOK_EQ && cur > t_start_i && cur < 4093 -> after_cty(src, ts, t_start_i, cur, flags, n_s, n_l, syntax_only, prog),
-            k == |lex|::TOK_EOF || cur > ts.count || cur >= 4093 -> |icor|::fail_zero(prog, n_s),
-            depth == 0 && k == |lex|::TOK_SEMI -> |icor|::fail_zero(prog, n_s),
+            k == |lex|::TOK_EOF || (depth == 0 && (k == |lex|::TOK_SEMI || k == |lex|::TOK_INT || k == |lex|::TOK_FLOAT)) ->
+                |icor|::fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_ASSIGN),
+            cur > ts.count || cur >= 4093 -> |icor|::fail_zero(prog, n_s),
             _ -> scan_cty(src, ts, t_start_i, cur + 1, nd, flags, n_s, n_l, syntax_only, prog)
         }
     }

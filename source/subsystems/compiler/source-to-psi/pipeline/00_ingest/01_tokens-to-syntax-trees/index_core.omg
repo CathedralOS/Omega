@@ -94,6 +94,62 @@ public machine is_inline_callable_type(
     }
 }
 
+// Keep the token's class before a streamed scan recycles its window.
+// The source buffer itself still owns the spelling.
+machine fail_parse(
+    prog: @mutable |pops|::ProgramArena,
+    issue: u8,
+    token: |lex|::Token
+) -> bool {
+    _ = |pops|::fail_program_span(prog, 0, token.start, token.len);
+    prog.err_parse = issue;
+    false
+}
+
+machine fail_expected(
+    prog: @mutable |pops|::ProgramArena,
+    expected: u8,
+    token: |lex|::Token
+) -> bool {
+    transition token.kind == |lex|::TOK_EOF {
+        true -> fail_parse(prog, |ptab|::PARSE_EOF, token),
+        _ -> {
+            _ = fail_parse(prog, expected, token);
+            prog.err_token = token.kind;
+            false
+        }
+    }
+}
+
+machine token_or_end(
+    ts: @|lex|::TokenStream,
+    at: u64,
+    end: u64
+) -> |lex|::Token {
+    match at <= ts.count && at < |lex|::TOK_CAP {
+        true -> ts.tokens[at],
+        _ -> |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 }
+    }
+}
+
+public machine fail_expected_at(
+    ts: @|lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    at: u64,
+    end: u64,
+    expected: u8
+) -> u64 {
+    _ = fail_expected(prog, expected, token_or_end(ts, at, end));
+    0
+}
+
+machine expected_expression(
+    prog: @mutable |pops|::ProgramArena,
+    token: |lex|::Token
+) -> bool {
+    |pops|::fail_program_span(prog, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len)
+}
+
 public machine fail_zero(
     prog: @mutable |pops|::ProgramArena,
     pos: u64
@@ -740,8 +796,23 @@ machine check_index(
     let after_separator: bool = previous == |lex|::TOK_DOT2 || previous == |lex|::TOK_DOT2EQ;
     let next_angles: u16 = type_angles(delimiters, angles, kind);
     transition {
-        angles > 0 && kind == |lex|::TOK_RBRACKET -> |arena|::fail_program(program, token.start),
+        angles > 0 && kind == |lex|::TOK_RBRACKET ->
+            match {
+                previous == |lex|::TOK_INT -> fail_parse(program, |ptab|::PARSE_STATIC_ARGUMENT, delimiters.pending),
+                delimiters.pending.kind == |lex|::TOK_COLON2 -> fail_parse(program, |ptab|::PARSE_GENERIC_CALL, delimiters.pending),
+                _ -> fail_expected(program, |ptab|::PARSE_RANGLE, token)
+            },
+        kind == |lex|::TOK_COLON2 && angles == 0 -> {
+            delimiters.pending = token;
+            true
+        },
         angles > 0 || next_angles > 0 -> {
+            match kind == |lex|::TOK_INT || (angles == 0 && previous != |lex|::TOK_COLON2) {
+                true -> {
+                    delimiters.pending = token;
+                },
+                _ -> {}
+            };
             delimiters.expected[slot].angles = next_angles;
             true
         },
@@ -979,7 +1050,19 @@ public machine const_initializer_end(
                 _ = |pops|::fail_program_span(prog, |ptab|::CHK_UNTYPED_CONSTANT, start, len);
                 0
             },
-            cur > ts.count || cur >= |lex|::TOK_LAST -> fail_zero(prog, tok_start(ts, first)),
+            cur > ts.count -> {
+                let eof: |lex|::Token = token_or_end(ts, cur, src.length);
+                match needs_operand(prev) || prev == |lex|::TOK_BANG || prev == |lex|::TOK_TILDE {
+                    true -> {
+                        _ = expected_expression(prog, eof);
+                    },
+                    _ -> {
+                        _ = fail_parse(prog, |ptab|::PARSE_EOF, eof);
+                    }
+                };
+                0
+            },
+            cur >= |lex|::TOK_LAST -> fail_zero(prog, tok_start(ts, first)),
             _ -> {
                 let token: |lex|::Token = ts.tokens[cur];
                 let next_angles: u16 = match top {
@@ -987,12 +1070,24 @@ public machine const_initializer_end(
                     _ -> angles
                 };
                 let finish: bool = top && k == |lex|::TOK_SEMI;
+                let depth: u64 = delimiters.count;
+                match prev == |lex|::TOK_LBRACKET && depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == BRACKET_ARRAY {
+                    true -> {
+                        delimiters.pending = token;
+                    },
+                    _ -> {}
+                };
                 transition {
                     !check_body_syntax(src, delimiters, token, prog) -> 0,
-                    finish && (cur == first || prev == |lex|::TOK_AS || prev == |lex|::TOK_DOT || prev == |lex|::TOK_COLON2 || prev == |lex|::TOK_BANG || prev == |lex|::TOK_TILDE || angles > 0) ->
-                        fail_zero(prog, token.start),
+                    finish && angles > 0 -> fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_RANGLE),
+                    finish && (prev == |lex|::TOK_AS || prev == |lex|::TOK_DOT || prev == |lex|::TOK_COLON2) ->
+                        fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_IDENTIFIER),
+                    finish && (prev == |lex|::TOK_BANG || prev == |lex|::TOK_TILDE) -> {
+                        _ = expected_expression(prog, token);
+                        0
+                    },
                     finish -> cur,
-                    !valid_initializer_token(delimiters, k, tok_kind(ts, cur + 1), angles) -> fail_zero(prog, token.start),
+                    !check_initializer_token(ts, cur, src.length, delimiters, angles, prog) -> 0,
                     !accept_body_token(delimiters, k) -> fail_zero(prog, token.start),
                     _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token), next_angles, delimiters, prog)
                 }
@@ -1014,33 +1109,72 @@ public machine const_initializer_end(
         }
     }
 
-    machine valid_initializer_token(
+    machine check_initializer_token(
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        end: u64,
         delimiters: @BodyDelimiters,
-        k: u16,
-        next: u16,
-        angles: u16
-    ) -> bool {
+        angles: u16,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        requires cur < |lex|::TOK_LAST
+    {
+        let token: |lex|::Token = ts.tokens[cur];
+        let k: u16 = token.kind;
         let depth: u64 = delimiters.count;
         let prev: u16 = delimiters.previous;
-        let group: bool = depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == PAREN_GROUP;
+        let frame: BodyDelimiter = match depth > 0 && depth <= MAX_SYNTAX_DEPTH {
+            true -> delimiters.expected[depth - 1],
+            _ -> BodyDelimiter { .. }
+        };
+        let group: bool = frame.role == PAREN_GROUP;
+        let paren: bool = frame.closer as u16 == |lex|::TOK_RPAREN;
+        let bracket: bool = frame.closer as u16 == |lex|::TOK_RBRACKET;
+        let expected: u8 = match {
+            paren -> |ptab|::PARSE_RPAREN,
+            bracket -> |ptab|::PARSE_RBRACKET,
+            _ -> |ptab|::PARSE_SEMI
+        };
         let operand: bool = needs_operand(prev) || prev == |lex|::TOK_LPAREN || prev == |lex|::TOK_COMMA;
+        let next: |lex|::Token = token_or_end(ts, cur + 1, end);
         transition {
             delimiters.braces > 0 || angles > 0 -> true,
-            prev == |lex|::TOK_EQ && k == |lex|::TOK_LBRACE -> false,
+            k == |lex|::TOK_TICK_IDENT && operand -> |pops|::fail_program_span(prog, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, 1),
+            prev == |lex|::TOK_EQ && k == |lex|::TOK_LBRACE -> expected_expression(prog, token),
             // A sign after a cast introduces a domain path. Parentheses
             // around the cast end the type before an arithmetic operator.
-            delimiters.type_head && cast_entry(k) ->
-                (k == |lex|::TOK_PLUS || prev == |lex|::TOK_AS || prev == |lex|::TOK_LBRACKET || delimiters.domain_only) && (|lex|::is_word_token(next)
-                    || next == |lex|::TOK_PIPE),
-            depth == 0 && (k == |lex|::TOK_GT || k == |lex|::TOK_SHR) && next == |lex|::TOK_SEMI -> false,
-            k == |lex|::TOK_SEMI && depth > 0 && depth <= MAX_SYNTAX_DEPTH && (delimiters.expected[depth - 1].role == BRACKET_ARRAY || delimiters.expected[depth - 1].role == BRACKET_TYPE) ->
-                |lex|::is_word_token(prev) || prev == |lex|::TOK_GT || prev == |lex|::TOK_SHR,
-            k == |lex|::TOK_RPAREN && group && prev == |lex|::TOK_LPAREN -> false,
-            k == |lex|::TOK_COMMA && (depth == 0 || group) -> false,
-            k == |lex|::TOK_COLON || k == |lex|::TOK_SEMI || k == |lex|::TOK_EQ -> false,
-            depth == 0 && (k == |lex|::TOK_DOT2 || k == |lex|::TOK_DOT2EQ) -> false,
-            operand && (k == |lex|::TOK_DOT || (|infix|::binding_power(k) > 0 && k != |lex|::TOK_MINUS && k != |lex|::TOK_PIPE)) -> false,
-            atom(prev) || prev == |lex|::TOK_RPAREN || prev == |lex|::TOK_RBRACKET -> !atom(k),
+            delimiters.type_head && cast_entry(k) -> {
+                let after_carrier: bool = prev != |lex|::TOK_AS && prev != |lex|::TOK_LBRACKET && !delimiters.domain_only;
+                transition {
+                    after_carrier && k == |lex|::TOK_MINUS -> fail_parse(prog, |ptab|::PARSE_REMOVE_AFTER_TYPE, token),
+                    after_carrier && k == |lex|::TOK_EQ -> fail_parse(prog, |ptab|::PARSE_KEEP_AFTER_TYPE, token),
+                    |lex|::is_word_token(next.kind) || next.kind == |lex|::TOK_PIPE -> true,
+                    k == |lex|::TOK_MINUS -> fail_parse(prog, |ptab|::PARSE_REMOVE_PATH, next),
+                    k == |lex|::TOK_EQ -> fail_parse(prog, |ptab|::PARSE_KEEP_PATH, next),
+                    _ -> fail_parse(prog, |ptab|::PARSE_ADD_PATH, next)
+                }
+            },
+            depth == 0 && (k == |lex|::TOK_GT || k == |lex|::TOK_SHR) && next.kind == |lex|::TOK_SEMI -> expected_expression(prog, next),
+            k == |lex|::TOK_SEMI && (frame.role == BRACKET_ARRAY || frame.role == BRACKET_TYPE) ->
+                |lex|::is_word_token(prev) || prev == |lex|::TOK_GT || prev == |lex|::TOK_SHR || fail_expected(
+                    prog,
+                    |ptab|::PARSE_IDENTIFIER,
+                    delimiters.pending
+                ),
+            k == |lex|::TOK_RPAREN && group && prev == |lex|::TOK_LPAREN -> expected_expression(prog, token),
+            k == |lex|::TOK_SEMI && paren && !group && next.kind == |lex|::TOK_EOF -> fail_parse(prog, |ptab|::PARSE_EOF, next),
+            prev == |lex|::TOK_DOT && !|lex|::is_word_token(k) -> fail_expected(prog, |ptab|::PARSE_IDENTIFIER, token),
+            k == |lex|::TOK_COMMA && (depth == 0 || group) -> fail_expected(prog, expected, token),
+            k == |lex|::TOK_COLON || k == |lex|::TOK_SEMI || k == |lex|::TOK_EQ -> fail_expected(prog, expected, token),
+            depth == 0 && (k == |lex|::TOK_DOT2 || k == |lex|::TOK_DOT2EQ) -> fail_expected(prog, expected, token),
+            operand && (k == |lex|::TOK_DOT || (k == |lex|::TOK_COLON2 && prev != |lex|::TOK_PIPE) || (|infix|::binding_power(k) > 0 && k != |lex|::TOK_MINUS && k != |lex|::TOK_PIPE)) ->
+                expected_expression(prog, token),
+            (atom(prev) || prev == |lex|::TOK_RPAREN || prev == |lex|::TOK_RBRACKET) && atom(k) -> fail_expected(prog, expected, token),
+            (k == |lex|::TOK_RPAREN && !paren) || (k == |lex|::TOK_RBRACKET && !bracket) || k == |lex|::TOK_RBRACE ->
+                match operand {
+                    true -> expected_expression(prog, token),
+                    _ -> fail_expected(prog, expected, token)
+                },
             _ -> true
         }
         machine atom(
@@ -4089,8 +4223,15 @@ public machine fail_lex_at(
         true -> base + rel,
         _ -> rel
     };
+    let issue: u16 = ts.err_kind;
+    let token: |lex|::Token = |lex|::Token { start: pos, len: ts.err_len, .. };
     |lex|::reset_tokens(ts);
-    |arena|::fail_program(prog, pos)
+    transition issue {
+        |lex|::ERR_INTEGER_SUFFIX -> fail_parse(prog, |ptab|::PARSE_INTEGER_SUFFIX, token),
+        |lex|::ERR_INTEGER -> fail_parse(prog, |ptab|::PARSE_INTEGER_LITERAL, token),
+        |lex|::ERR_QUOTED_TICK -> expected_expression(prog, token),
+        _ -> |arena|::fail_program(prog, pos)
+    }
 }
 
 public machine prog_near_capacity(
