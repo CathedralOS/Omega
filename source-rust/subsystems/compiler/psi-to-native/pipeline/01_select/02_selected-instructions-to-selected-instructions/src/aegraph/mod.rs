@@ -175,7 +175,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
         {
             // A packed range bounds each lane, independently of the scalar ABI word.
             entry_ranges[idx] = if is_vec128[idx] {
-                ranges.checked.parameter(source_value)
+                ranges
+                    .checked
+                    .and_then(|checked| checked.parameter(source_value))
             } else {
                 ranges.incoming(vr)
             };
@@ -262,6 +264,17 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 entry_ranges[destination.0 as usize] = Some(range);
             }
         });
+        if let Some(selected_ranges) = ranges.selected() {
+            for &(vreg, range) in selected_ranges.register_ranges.iter() {
+                let idx = vreg.0 as usize;
+                if idx < vreg_cap && def_count[idx] == 1 {
+                    entry_ranges[idx] = Some(match entry_ranges[idx] {
+                        Some(existing) => existing.intersect(range).unwrap_or(existing),
+                        None => range,
+                    });
+                }
+            }
+        }
     }
 
     // Forward single-def SSA interval propagation across blocks and pure-region
@@ -304,7 +317,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     let visit = byte_sites::inventory(
         arch,
         function,
-        proved_value_ranges.map(|ranges| ranges.checked),
+        proved_value_ranges.and_then(|ranges| ranges.checked),
         |instruction| {
             is_pure_aegraph_inst(
                 instruction,
@@ -1690,7 +1703,7 @@ fn optimize_pure_region(
     let mut baseline_cycles: u32 = 0;
     let mut checked_arithmetic = Vec::new();
 
-    for inst in region {
+    for (orig_pos, inst) in region.iter().enumerate() {
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
         #[allow(clippy::wildcard_enum_match_arm)]
         // Only instructions admitted by `is_pure_aegraph_inst` enter this loop.
@@ -1741,7 +1754,7 @@ fn optimize_pure_region(
                     accepted_fact,
                 } = inst.kind
                 {
-                    checked_arithmetic.push((result, node, obligation, accepted_fact));
+                    checked_arithmetic.push((result, orig_pos, node, obligation, accepted_fact));
                 }
                 result
             }
@@ -1790,7 +1803,13 @@ fn optimize_pure_region(
                     ..
                 } = inst.kind
                 {
-                    checked_arithmetic.push((class, register_form, obligation, accepted_fact));
+                    checked_arithmetic.push((
+                        class,
+                        orig_pos,
+                        register_form,
+                        obligation,
+                        accepted_fact,
+                    ));
                 }
                 eg.find(class)
             }
@@ -2211,19 +2230,37 @@ fn optimize_pure_region(
     for (result, ..) in &mut checked_arithmetic {
         *result = eg.find_const(*result);
     }
-    checked_arithmetic.sort_unstable_by_key(|(result, ..)| result.0);
+    checked_arithmetic.sort_unstable_by_key(|&(result, orig_pos, ..)| (result.0, orig_pos));
 
     scratch.root_classes.extend(
         scratch.live_out_vregs.iter().map(|&(v, _)| {
             eg.find_const(scratch.vreg_to_class[v.0 as usize].expect("root defined"))
         }),
     );
-    let dp = DpExtraction::solve_legal_roots(
+    let dp = DpExtraction::solve_legal_roots_with_exact_preference(
         &eg,
         model,
         &scratch.root_classes,
         |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
         |node| byte_cost::node_bytes(&eg, emit_rows, node),
+        |class, node| {
+            if checked_arithmetic.is_empty() {
+                return true;
+            }
+            let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
+            let mut has_exact_entry = false;
+            for &(result, _, checked, obligation, accepted_fact) in &checked_arithmetic[start..] {
+                if result != class {
+                    break;
+                }
+                has_exact_entry = true;
+                if checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact).is_some()
+                {
+                    return true;
+                }
+            }
+            !has_exact_entry
+        },
     )?;
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
     #[cfg(feature = "dag-profile")]
@@ -2561,16 +2598,40 @@ fn optimize_pure_region(
         })?;
         if !checked_arithmetic.is_empty() {
             let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
-            for &(result, checked, obligation, accepted_fact) in &checked_arithmetic[start..] {
-                if result != root {
-                    break;
-                }
-                if let Some(kind) =
-                    checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
+            let primary_pos = primary_root_for_class[root.0 as usize].map(|(_, pos)| pos);
+            let mut matched_kind = None;
+            if let Some(target_pos) = primary_pos {
+                for &(result, entry_pos, checked, obligation, accepted_fact) in
+                    &checked_arithmetic[start..]
                 {
-                    inst.kind = kind;
-                    break;
+                    if result != root {
+                        break;
+                    }
+                    if entry_pos == target_pos
+                        && let Some(kind) =
+                            checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
+                    {
+                        matched_kind = Some(kind);
+                        break;
+                    }
                 }
+            }
+            if matched_kind.is_none() {
+                for &(result, _, checked, obligation, accepted_fact) in &checked_arithmetic[start..]
+                {
+                    if result != root {
+                        break;
+                    }
+                    if let Some(kind) =
+                        checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
+                    {
+                        matched_kind = Some(kind);
+                        break;
+                    }
+                }
+            }
+            if let Some(kind) = matched_kind {
+                inst.kind = kind;
             }
         }
         class_vreg[root.0 as usize] = Some(dst_vreg);
@@ -2648,7 +2709,48 @@ fn optimize_pure_region(
         emitted.push(copy_inst);
     }
     for (class, destination, position) in internal_outputs {
-        deferred_ext_copies.push((class_vreg[class.0 as usize]?, destination, position));
+        let mut emitted_exact = false;
+        if !checked_arithmetic.is_empty()
+            && let Some(class_cost) = dp.class_cost(&eg, class)
+        {
+            let selected_node = eg.node(class_cost.best_node);
+            let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
+            for &(result, entry_pos, checked, obligation, accepted_fact) in
+                &checked_arithmetic[start..]
+            {
+                if result != class {
+                    break;
+                }
+                if entry_pos != position {
+                    continue;
+                }
+                if let Some(kind) =
+                    checked_arithmetic_kind(&eg, checked, selected_node, obligation, accepted_fact)
+                {
+                    let orig = &region[position];
+                    let mut prov = orig.provenance.clone();
+                    if !attached_merged_prov {
+                        merge_provenance_into(&mut prov, &merged_region_prov);
+                        attached_merged_prov = true;
+                    }
+                    if let Some(mut exact_inst) = emit_rows.build_instruction(
+                        selected_node,
+                        destination,
+                        orig.id,
+                        prov,
+                        |child| class_vreg[eg.find_const(child).0 as usize],
+                    ) {
+                        exact_inst.kind = kind;
+                        emitted.push(exact_inst);
+                        emitted_exact = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !emitted_exact {
+            deferred_ext_copies.push((class_vreg[class.0 as usize]?, destination, position));
+        }
     }
     for (src_vreg, dst_vreg, orig_pos) in deferred_ext_copies {
         let orig = &region[orig_pos];

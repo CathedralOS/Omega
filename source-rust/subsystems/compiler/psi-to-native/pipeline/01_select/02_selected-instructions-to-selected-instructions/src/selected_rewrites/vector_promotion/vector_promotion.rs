@@ -2867,7 +2867,7 @@ fn promote_function(
             environment,
             keys,
             gpr64_class,
-            proved_value_ranges,
+            proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected),
         ) | strength_reduce::strength_reduce_constant_multiplies(
             function,
             environment,
@@ -3120,7 +3120,7 @@ pub(crate) fn normalize_baseline_addressing(
                     environment,
                     &keys,
                     gpr64_class,
-                    proved_value_ranges,
+                    proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected),
                 ) | strength_reduce::strength_reduce_constant_multiplies(
                     function,
                     environment,

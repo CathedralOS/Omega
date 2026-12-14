@@ -2,14 +2,15 @@
 //! where instruction selection's entry convention has established that value.
 use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
 use selected_instructions::{
-    SelectedFunction, SelectedInstructionKind as Kind, SelectedProgramContracts, VirtualRegister,
-    VirtualRegisterId, VirtualRegisterOrigin,
+    SelectedFunction, SelectedInstructionKind as Kind, SelectedProgramContracts,
+    SelectedValueRanges, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{IntegerSign, MachineId, ScalarType};
 
 #[derive(Clone, Copy)]
 pub(crate) struct EntryRanges<'a> {
-    pub(crate) checked: &'a MachineValueRanges,
+    pub(crate) checked: Option<&'a MachineValueRanges>,
+    selected: Option<&'a SelectedValueRanges>,
     normalize: bool,
 }
 
@@ -18,29 +19,62 @@ impl<'a> EntryRanges<'a> {
         contracts: &'a SelectedProgramContracts,
         machine: MachineId,
     ) -> Option<Self> {
+        let checked = contracts.proved_value_ranges().machine(machine);
+        let selected = contracts.selected_value_ranges(machine);
+        if checked.is_none() && selected.is_none() {
+            return None;
+        }
         Some(Self {
-            checked: contracts.proved_value_ranges().machine(machine)?,
+            checked,
+            selected,
             normalize: contracts.requires_entry_integer_normalization(machine),
+        })
+    }
+
+    pub(crate) fn selected(self) -> Option<&'a SelectedValueRanges> {
+        self.selected
+    }
+
+    /// Drops `VirtualRegisterId`-keyed `SelectedValueRanges` after a structural
+    /// rewrite or `renumber_function` invalidates Stage 05 register IDs, while
+    /// keeping `ValueId`-keyed `MachineValueRanges`.
+    pub(crate) fn without_selected(self) -> Option<Self> {
+        self.checked.map(|checked| Self {
+            checked: Some(checked),
+            selected: None,
+            normalize: self.normalize,
         })
     }
 
     #[cfg(test)]
     pub(crate) fn external(checked: &'a MachineValueRanges) -> Self {
         Self {
-            checked,
+            checked: Some(checked),
+            selected: None,
             normalize: true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_selected(selected: &'a SelectedValueRanges) -> Self {
+        Self {
+            checked: None,
+            selected: Some(selected),
+            normalize: false,
         }
     }
 
     #[cfg(test)]
     pub(super) fn direct(checked: &'a MachineValueRanges) -> Self {
         Self {
-            checked,
+            checked: Some(checked),
+            selected: None,
             normalize: false,
         }
     }
 
     pub(crate) fn incoming(self, register: &VirtualRegister) -> Option<ValueRange> {
+        let checked = self.checked?;
         let VirtualRegisterOrigin::EntryParameter { source_value, .. } = register.origin else {
             return None;
         };
@@ -51,7 +85,7 @@ impl<'a> EntryRanges<'a> {
         if bits > 64 || (self.normalize && bits < 64) {
             return None;
         }
-        self.checked.parameter(source_value)
+        checked.parameter(source_value)
     }
 
     /// A copy cannot normalize a raw register. Bind the proof to the exact
@@ -61,7 +95,10 @@ impl<'a> EntryRanges<'a> {
         function: &SelectedFunction,
         mut record: impl FnMut(VirtualRegisterId, VirtualRegisterId, ValueRange),
     ) {
-        if !self.normalize || self.checked.parameters.is_empty() {
+        let Some(checked) = self.checked else {
+            return;
+        };
+        if !self.normalize || checked.parameters.is_empty() {
             return;
         }
         let Some(entry) = function.block(function.entry_block) else {
@@ -110,7 +147,7 @@ impl<'a> EntryRanges<'a> {
                 }
                 _ => false,
             };
-            if matches_type && let Some(range) = self.checked.parameter(source_value) {
+            if matches_type && let Some(range) = checked.parameter(source_value) {
                 record(source.id, destination.id, range)
             }
         }
