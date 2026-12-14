@@ -1,0 +1,83 @@
+use {psi_tokens}/compact.omg as cm;
+use {stage01_parameters_and_properties}/type_and_binding_properties.omg as tprops;
+use parser.omg as p;
+
+public data Stage01ParserTestBufs {
+    stream: |cm|::CompactTokenStream;
+    table: |p|::ParsedModuleTable;
+}
+
+public trait Stage01ParserTests {
+    machine run(
+        bufs: @mutable Stage01ParserTestBufs
+    )
+        crashes? Trap;
+}
+
+public data Stage01ParserTestFn = machine(bufs: @mutable Stage01ParserTestBufs) crashes? Trap;
+
+public machine with_stage01_parser_bufs<const Test: Stage01ParserTestFn>()
+    crashes? Trap
+{
+    mutable bufs: Stage01ParserTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_parses_module_end_to_end(
+    bufs: @mutable Stage01ParserTestBufs
+)
+    satisfies Stage01ParserTests::run
+    crashes? Trap
+{
+    let src: [u8; 117] = "use foo.omg; public data Pair [copy] { a: u64; } public machine add(x: u64) -> u64 requires x > 0 crashes? Trap { x }";
+    let out: |p|::ParseModuleOutcome = |p|::parse_source_module(@src[..], @mutable bufs.stream, @mutable bufs.table);
+    require_true(out.status == |p|::PARSE_OK);
+    require_true(out.item_count == 3u64);
+    require_true(bufs.table.items[0u64].kind == |p|::ITEM_KIND_USE);
+    require_true(bufs.table.items[1u64].kind == |p|::ITEM_KIND_DATA);
+    require_true(bufs.table.items[1u64].flags == |p|::ITEM_FLAG_PUBLIC);
+    require_true(bufs.table.items[1u64].multiplicity == |tprops|::MULTIPLICITY_COPY);
+    require_true(bufs.table.items[2u64].kind == |p|::ITEM_KIND_MACHINE);
+    require_true((bufs.table.items[2u64].clause_mask & |p|::CLAUSE_MASK_REQUIRES) != 0u32);
+    require_true((bufs.table.items[2u64].clause_mask & |p|::CLAUSE_MASK_CRASHES) != 0u32);
+    require_true(bufs.table.items[2u64].crash_mask == |p|::CRASH_MASK_TRAP);
+}
+
+public machine test_refuses_retired_module_and_conflicting_properties(
+    bufs: @mutable Stage01ParserTestBufs
+)
+    satisfies Stage01ParserTests::run
+    crashes? Trap
+{
+    let retired: [u8; 13] = "module legacy";
+    let out1: |p|::ParseModuleOutcome = |p|::parse_source_module(@retired[..], @mutable bufs.stream, @mutable bufs.table);
+    require_true(out1.status == |p|::PARSE_ERR_RETIRED_ITEM);
+
+    let conflict: [u8; 34] = "data Bad [copy, linear] { x: u8; }";
+    let out2: |p|::ParseModuleOutcome = |p|::parse_source_module(@conflict[..], @mutable bufs.stream, @mutable bufs.table);
+    require_true(out2.status == |p|::PARSE_ERR_INVALID_PROPERTY);
+
+    let retired_clause: [u8; 35] = "machine f(n: u64) decreases n { n }";
+    let out3: |p|::ParseModuleOutcome = |p|::parse_source_module(@retired_clause[..], @mutable bufs.stream, @mutable bufs.table);
+    require_true(out3.status == |p|::PARSE_ERR_RETIRED_CLAUSE);
+}
