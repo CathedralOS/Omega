@@ -152,7 +152,7 @@ pub(crate) fn run<'tokens, 'source>(
     if let Some(file) = input.file {
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
         debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
-        debug_assert!(machine.pending_patterns.is_empty());
+        debug_assert!(machine.pending_patterns.is_empty() && machine.pending_fields.is_empty());
         debug_assert!(machine.pending_values.is_empty() && machine.pending_calls.is_empty());
         file.expression.set(machine);
     }
@@ -269,7 +269,7 @@ enum Frame<'tokens, 'source> {
         byte_start: usize,
         value_base: usize,
     },
-    StructLiteral(Box<StructLiteralFrame<'tokens, 'source>>),
+    StructLiteral(StructLiteralFrame),
     Match(Box<MatchFrame<'tokens, 'source>>),
     DestructureField(Box<DestructureFieldFrame<'tokens, 'source>>),
 }
@@ -304,14 +304,11 @@ enum ArgumentsPurpose {
     },
 }
 
-struct StructLiteralFrame<'tokens, 'source> {
-    start: Input<'tokens, 'source>,
+struct StructLiteralFrame {
     constructor_name: Identifier,
     application_type: TypeReferenceHandle,
     context: ExpressionContext,
-    fields: Vec<TableStructLiteralField>,
-    qualifier: Option<Identifier>,
-    name: Option<Identifier>,
+    field_base: usize,
 }
 
 struct MatchFrame<'tokens, 'source> {
@@ -351,6 +348,8 @@ pub(crate) struct Machine<'tokens, 'source> {
     // only its suffix. Keep large call records off the common frame stack.
     pending_values: Vec<ExpressionHandle>,
     pending_calls: Vec<ArgumentsFrame>,
+    // An unfinished field stays below any fields of its nested initializer.
+    pending_fields: Vec<TableStructLiteralField>,
     // A nested match drains only its own suffix into the syntax arenas.
     // The enclosing match keeps its partial rows and subjects in place.
     pending_subjects: Vec<Handle<MatchSubjectCapture>>,
@@ -609,19 +608,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 }
                 self.finish_array_literal(syntax_trees, byte_start, value_base, input)
             }
-            Frame::StructLiteral(mut frame) => {
-                let qualifier = frame.qualifier.take();
-                let name = frame.name.take().expect("struct literal field name");
-                frame.fields.push(TableStructLiteralField {
-                    qualifier,
-                    name,
-                    value,
-                });
-                let input = if input.at_punctuation(PunctuationKind::Comma) {
-                    input.take_punctuation(PunctuationKind::Comma, ",")?
-                } else {
-                    input
-                };
+            Frame::StructLiteral(frame) => {
+                debug_assert!(self.pending_fields.len() > frame.field_base);
+                let field = self
+                    .pending_fields
+                    .last_mut()
+                    .expect("pending struct field");
+                debug_assert!(!field.value.is_valid());
+                field.value = value;
+                let input = input.take_comma()?.unwrap_or(input);
                 self.struct_literal_fields(syntax_trees, frame, input)
             }
             Frame::Match(state) => self.match_value(syntax_trees, state, value, input),
@@ -1485,58 +1480,32 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         application_type: TypeReferenceHandle,
     ) -> StepResult<'tokens, 'source> {
         let input = start.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-        if input.at_punctuation(PunctuationKind::RightBrace) {
-            return finish_struct_literal(
-                syntax,
-                start,
-                constructor_name,
-                application_type,
-                Vec::new(),
-                false,
-                input,
-            );
-        }
-        self.struct_literal_fields(
-            syntax,
-            Box::new(StructLiteralFrame {
-                start,
-                constructor_name,
-                application_type,
-                context,
-                fields: Vec::new(),
-                qualifier: None,
-                name: None,
-            }),
-            input,
-        )
+        let frame = StructLiteralFrame {
+            constructor_name,
+            application_type,
+            context: context.value(),
+            field_base: self.pending_fields.len(),
+        };
+        self.struct_literal_fields(syntax, frame, input)
     }
 
     /// The next `name: value` field of a struct literal, or its closing `}`.
     fn struct_literal_fields(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        mut frame: Box<StructLiteralFrame<'tokens, 'source>>,
-        input: Input<'tokens, 'source>,
+        frame: StructLiteralFrame,
+        mut input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        // The marker is not a field or a spread operand. Finish this literal
-        // here, leaving nested literals to account for their own omissions.
-        let (zero_omitted_fields, input) = if input.at_punctuation(PunctuationKind::DotDot) {
-            let input = input.take_punctuation(PunctuationKind::DotDot, "..")?;
-            let input = if input.at_punctuation(PunctuationKind::Comma) {
-                input.take_punctuation(PunctuationKind::Comma, ",")?
-            } else {
-                input
-            };
+        let zero_omitted_fields = input.at_punctuation(PunctuationKind::DotDot);
+        if zero_omitted_fields {
+            input = input.after_raw_prefix(1);
+            input = input.take_comma()?.unwrap_or(input);
             if !input.at_punctuation(PunctuationKind::RightBrace) {
                 return Err(
                     input.error_here("field omission marker must be final and has no operand")
                 );
             }
-            (true, input)
-        } else {
-            (false, input)
-        };
-        if !input.at_punctuation(PunctuationKind::RightBrace) {
+        } else if !input.at_punctuation(PunctuationKind::RightBrace) {
             let (qualifier, name, rest) = if input.at_punctuation(PunctuationKind::Pipe) {
                 if let Ok((head, after_head)) = input.take_path_head()
                     && after_head.at_punctuation(PunctuationKind::ColonColon)
@@ -1561,28 +1530,35 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 }
             };
             let input = rest.take_punctuation(PunctuationKind::Colon, ":")?;
-            frame.qualifier = qualifier;
-            frame.name = Some(name);
-            let context = frame.context.value();
+            self.pending_fields.push(TableStructLiteralField {
+                qualifier,
+                name,
+                value: ExpressionHandle::invalid(),
+            });
+            let context = frame.context;
             self.frames.push(Frame::StructLiteral(frame));
             return Ok(Step::Descend(Descent::Expression(context), input));
         }
-        let StructLiteralFrame {
-            start,
-            constructor_name,
-            application_type,
-            fields,
-            ..
-        } = *frame;
-        finish_struct_literal(
-            syntax_trees,
-            start,
-            constructor_name,
-            application_type,
-            fields,
+
+        let closing = input.current_source_span();
+        let mut source = frame.constructor_name.source_span();
+        debug_assert_eq!(source.source_id, closing.source_id);
+        source.span.end = closing.span.end;
+        let fields = if self.pending_fields.len() == frame.field_base {
+            HandleSpan::empty()
+        } else {
+            syntax_trees
+                .expressions
+                .insert_struct_fields(self.pending_fields.drain(frame.field_base..))
+        };
+        let literal = TableStructLiteral {
             zero_omitted_fields,
-            input,
-        )
+            application_type: frame.application_type,
+            constructor_name: frame.constructor_name,
+            fields,
+        };
+        let expression = spanned(syntax_trees, ExpressionNode::StructLiteral(literal), source);
+        Ok(Step::Value(expression, input.after_raw_prefix(1)))
     }
 
     fn match_value(
@@ -1857,40 +1833,4 @@ fn push_destructure_field(
         action,
     });
     Ok(())
-}
-
-fn finish_struct_literal<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    start: Input<'tokens, 'source>,
-    constructor_name: Identifier,
-    application_type: TypeReferenceHandle,
-    fields: Vec<TableStructLiteralField>,
-    zero_omitted_fields: bool,
-    input: Input<'tokens, 'source>,
-) -> StepResult<'tokens, 'source> {
-    let type_name_span = constructor_name.source_span();
-    let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    let fields = if fields.is_empty() {
-        HandleSpan::empty()
-    } else {
-        syntax_trees.expressions.insert_struct_fields(fields)
-    };
-    let expression = syntax_trees
-        .expressions
-        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
-            zero_omitted_fields,
-            application_type,
-            constructor_name,
-            fields,
-        }));
-    let literal_tail_span = start.source_span_until(input);
-    debug_assert_eq!(type_name_span.source_id, literal_tail_span.source_id);
-    syntax_trees.expressions.set_source_span(
-        expression,
-        SourceSpan::new(
-            type_name_span.source_id,
-            Span::new(type_name_span.span.start, literal_tail_span.span.end),
-        ),
-    );
-    Ok(Step::Value(expression, input))
 }

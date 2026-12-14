@@ -42,6 +42,60 @@ fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
 }
 
 #[test]
+fn nested_literals_keep_fields_qualifiers_and_omissions_local() {
+    let source = "Outer { before: first(), child: Inner::<u32> { Owner::item: read(), .., }, empty: Empty {}, |dep|::Owner::after: last() } /* gap */";
+    let source_id = source_text::SourceId(23);
+    let tokens = Lexer::new(source).tokenize().expect("tokens");
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (root, rest) = crate::expressions::parse::parse_expression_handle(&mut trees, input)
+        .expect("nested constructors");
+    assert!(rest.is_empty());
+    let expressions = &trees.expressions;
+    let literal = |handle| {
+        let ExpressionNode::StructLiteral(literal) = expressions.expression(handle) else {
+            panic!("expected struct literal");
+        };
+        literal
+    };
+    let text = |handle| {
+        let source_span = expressions.source_span(handle);
+        assert_eq!(source_span.source_id, source_id);
+        &source[source_span.span.start..source_span.span.end]
+    };
+    let outer = literal(root);
+    assert!(!outer.zero_omitted_fields);
+    assert_eq!(text(root), source.trim_end_matches(" /* gap */"));
+    let [before, child, empty, after] = expressions.struct_fields(outer.fields) else {
+        panic!("expected four outer fields");
+    };
+    assert_eq!(text(before.value), "first()");
+    assert_eq!(text(after.value), "last()");
+    assert_eq!(after.name.as_str(&trees), "after");
+    assert_eq!(
+        after.qualifier.as_ref().unwrap().as_str(&trees),
+        "|dep|::Owner"
+    );
+    assert!(child.qualifier.is_none());
+    assert_eq!(
+        text(child.value),
+        "Inner::<u32> { Owner::item: read(), .., }"
+    );
+    let inner = literal(child.value);
+    assert!(inner.zero_omitted_fields);
+    assert!(inner.application_type.is_valid());
+    let [item] = expressions.struct_fields(inner.fields) else {
+        panic!("expected one inner field");
+    };
+    assert_eq!(item.qualifier.as_ref().unwrap().as_str(&trees), "Owner");
+    assert_eq!(item.name.as_str(&trees), "item");
+    assert_eq!(text(item.value), "read()");
+    let empty = literal(empty.value);
+    assert!(!empty.zero_omitted_fields);
+    assert!(empty.fields.is_empty() && !empty.fields.start().is_valid());
+}
+
+#[test]
 fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
     use syntax_trees::types::TypeReferenceNode;
 

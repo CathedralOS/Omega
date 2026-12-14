@@ -2,6 +2,14 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use identifiers.omg;
 use relocation.omg as rel;
 
+// A final .. belongs to this constructor and never occupies a field slot.
+public data TableStructLiteral [copy] {
+    zero_omitted_fields: bool;
+    application_type: |rel|::PageHandle;
+    constructor_name: |identifiers|::Identifier;
+    fields: |rel|::PageHandleSpan;
+}
+
 // An unqualified field uses the default missing identifier.
 public data TableStructLiteralField [copy] {
     qualifier: |identifiers|::Identifier;
@@ -64,6 +72,23 @@ public data MatchSubjectCapture [copy] {
     subject: |rel|::PageHandle;
 }
 
+// Page indices are one-based. Empty lists always have an invalid start.
+machine appended_span(
+    used: u32,
+    generation: u32,
+    count: u64
+) -> |rel|::PageHandleSpan
+    requires count <= 4294967295u64 - (used as u64)
+{
+    match used < 4294967295u32 && count > 0u64 {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> |rel|::PageHandleSpan {
+                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
+                count: count as u32
+            }
+    }
+}
+
 // Calls and array literals store contiguous lists in the expression page.
 // The list slots belong to this page. Each value keeps its own generation.
 public machine insert_expression_handles(
@@ -75,16 +100,8 @@ public machine insert_expression_handles(
     requires (used as u64) <= page.length, expressions.length <= page.length - (used as u64)
     requires expressions.length <= 4294967295u64 - (used as u64)
 {
-    transition used < 4294967295u32 && expressions.length > 0u64 {
-        false -> |rel|::PageHandleSpan { .. },
-        true -> {
-            append(@mutable page[(used as u64)..], expressions, 0u64);
-            |rel|::PageHandleSpan {
-                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
-                count: expressions.length as u32
-            }
-        }
-    }
+    append(@mutable page[(used as u64)..], expressions, 0u64);
+    appended_span(used, generation, expressions.length)
 
     machine append(
         output: @mutable [|rel|::PageHandle],
@@ -104,8 +121,37 @@ public machine insert_expression_handles(
     }
 }
 
+public machine insert_struct_fields(
+    page: @mutable [TableStructLiteralField],
+    used: u32,
+    generation: u32,
+    fields: @[TableStructLiteralField]
+) -> |rel|::PageHandleSpan
+    requires (used as u64) <= page.length, fields.length <= page.length - (used as u64)
+    requires fields.length <= 4294967295u64 - (used as u64)
+{
+    append(@mutable page[(used as u64)..], fields, 0u64);
+    appended_span(used, generation, fields.length)
+
+    machine append(
+        output: @mutable [TableStructLiteralField],
+        fields: @[TableStructLiteralField],
+        index: u64
+    )
+        requires index <= fields.length, fields.length <= output.length
+        terminates by fields.length - index
+    {
+        transition index < fields.length {
+            true -> {
+                output[index] = fields[index];
+                append(output, fields, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 // The caller reserves space for the complete row after parsing all subjects.
-// Page indices are one-based. An empty span always has the invalid start.
 public machine insert_transition_subjects(
     captures: @mutable [MatchSubjectCapture],
     used: u32,
@@ -115,16 +161,8 @@ public machine insert_transition_subjects(
     requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
     requires subjects.length <= 4294967295u64 - (used as u64)
 {
-    transition used < 4294967295u32 && subjects.length > 0u64 {
-        false -> |rel|::PageHandleSpan { .. },
-        true -> {
-            append(@mutable captures[(used as u64)..], subjects, 0u64);
-            |rel|::PageHandleSpan {
-                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
-                count: subjects.length as u32
-            }
-        }
-    }
+    append(@mutable captures[(used as u64)..], subjects, 0u64);
+    appended_span(used, generation, subjects.length)
 
     machine append(
         output: @mutable [MatchSubjectCapture],
