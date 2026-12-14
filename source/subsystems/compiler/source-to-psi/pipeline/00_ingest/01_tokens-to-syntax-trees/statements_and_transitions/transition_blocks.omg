@@ -33,6 +33,8 @@ public data Pending {
 }
 
 public data Dispatch [copy] {
+    captures: |spans|::PageHandleSpan;
+    binding_base: u64;
     start: |input|::ParserCursor;
     subjects: |spans|::PageHandleSpan;
     subjects_span: |spans|::SyntaxSourceSpan;
@@ -89,7 +91,8 @@ public machine parse_transition_block(
                 start: cursor,
                 subjects: dispatch.subjects,
                 subjects_span: dispatch.subjects_span,
-                first: arms.count
+                first: arms.count,
+                ..
             };
             next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, arms, frame)
         },
