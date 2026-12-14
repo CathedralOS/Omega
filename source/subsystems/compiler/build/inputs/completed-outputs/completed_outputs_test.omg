@@ -65,8 +65,7 @@ machine push_str(
         terminates by n - idx
     {
         transition idx == n {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 pool[offset + idx] = src[idx];
                 copy(pool, offset, src, n, idx + 1u64)
@@ -286,4 +285,13 @@ public machine test_expected_entry_table_and_file_verification()
     mutable drifted: |cv|::CompletedMetadata = base;
     drifted.ino = 43u64;
     require_true(|cv|::verify_completed_file_entry(base, base, base, drifted, "ABCD", true, "ABCD") == |cv|::VERIFY_ERR_METADATA_CHANGED);
+
+    // Out-of-bounds spans fail closed in cmp_byte_refs, take_expected_entry, and build_expected_entry_table.
+    let oob_ref: |cm|::ByteSliceRef = |cm|::ByteSliceRef { offset: pool.length + 1u64, len: 2u64 };
+    require_true(|cv|::cmp_byte_refs(@pool[..], w_a.span, oob_ref) == 2i8);
+    let tb_fresh: |cv|::TableBuildResult = |cv|::build_expected_entry_table(@pool[..], @raw_rows[..], 5u64, @mutable table[..]);
+    require_true(tb_fresh.status == |cv|::VERIFY_OK && tb_fresh.len == 4u64);
+    require_true(!|cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, oob_ref).found);
+    let oob_rows: [|cv|::ExpectedEntryRow; 1] = [|cv|::ExpectedEntryRow { key: oob_ref, present: true, kind: |cm|::ENTRY_FILE, content: w_a.span, executable: false }];
+    require_true(|cv|::build_expected_entry_table(@pool[..], @oob_rows[..], 1u64, @mutable table[..]).status == |cv|::VERIFY_ERR_INVALID_SPAN);
 }

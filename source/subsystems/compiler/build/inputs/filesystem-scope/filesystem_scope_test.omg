@@ -62,8 +62,7 @@ machine copy_literal(
     terminates by src.length - idx
 {
     transition idx == src.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             pool[dst + idx] = src[idx];
             copy_literal(pool, dst, src, idx + 1u64)
@@ -435,4 +434,12 @@ public machine test_delegated_memory_tree_and_successor_freeze()
         @mutable out_entries[..]
     );
     require_true(sel_root.status == |ds|::FS_OK && sel_root.selected_count == 4u64);
+
+    // Out-of-bounds span comparisons must fail closed instead of returning EQUAL (0u8).
+    let oob_span: |core|::TextSpan = |core|::TextSpan { offset: pool.length + 1u64, len: 1u64 };
+    require_true(|core|::compare_spans(@pool[..], p_board.span, oob_span) == 3u8);
+    require_true(|core|::compare_spans(@pool[..], oob_span, p_board.span) == 3u8);
+    let dirs_sorted: [|core|::TextSpan; 1] = [p_board.span];
+    require_true(|core|::binary_search_span(@pool[..], @dirs_sorted[..], 0u64, 1u64, oob_span) == 1u64);
+    require_true(!|ds|::memory_contains_dir(@pool[..], @dirs_sorted[..], 1u64, oob_span));
 }

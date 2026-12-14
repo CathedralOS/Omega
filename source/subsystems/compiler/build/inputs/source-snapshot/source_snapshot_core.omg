@@ -162,13 +162,14 @@ machine compare_bytes_step(
     }
 }
 
+// Returns -1 if a < b, 0 if a == b, 1 if a > b, or 2 if either span is out of bounds.
 public machine compare_spans(
     pool: @[u8],
     a: NameSpan,
     b: NameSpan
 ) -> i8 {
     transition a.offset > pool.length || a.len > pool.length - a.offset || b.offset > pool.length || b.len > pool.length - b.offset {
-        true -> 0i8,
+        true -> 2i8,
         false -> {
             let min_len: u64 = match a.len < b.len {
                 true -> a.len,
@@ -405,13 +406,13 @@ machine sift_down_captured_rows(
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match compare_spans(pool, rows[left_child].name, rows[root_index].name) > 0i8 {
+                    let largest_with_left: u64 = match compare_spans(pool, rows[left_child].name, rows[root_index].name) == 1i8 {
                         true -> left_child,
                         false -> root_index
                     };
                     let largest_index: u64 = match right_child < heap_count && right_child < rows.length {
                         true ->
-                            match compare_spans(pool, rows[right_child].name, rows[largest_with_left].name) > 0i8 {
+                            match compare_spans(pool, rows[right_child].name, rows[largest_with_left].name) == 1i8 {
                                 true -> right_child,
                                 false -> largest_with_left
                             },
@@ -510,6 +511,28 @@ machine rows_have_duplicate(
     }
 }
 
+machine rows_spans_in_bounds(
+    pool: @[u8],
+    rows: @[CapturedMetadataRow],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= rows.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let s: NameSpan = rows[idx].name;
+            transition s.offset <= pool.length && s.len <= pool.length - s.offset {
+                true -> rows_spans_in_bounds(pool, rows, idx + 1u64, count),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine canonicalize_capture_rows(
     pool: @[u8],
     rows: @mutable [CapturedMetadataRow],
@@ -517,16 +540,21 @@ public machine canonicalize_capture_rows(
 ) -> u8
     requires count <= rows.length
 {
-    transition count <= 1u64 {
-        true -> SNAP_OK,
+    transition !rows_spans_in_bounds(pool, rows, 0u64, count) {
+        true -> SNAP_ERR_NON_CANONICAL_NAME,
         false -> {
-            transition rows_strictly_sorted(pool, rows, 0u64, count) {
+            transition count <= 1u64 {
                 true -> SNAP_OK,
                 false -> {
-                    sort_captured_rows_heapsort(pool, rows, count);
-                    transition rows_have_duplicate(pool, rows, 0u64, count) {
-                        true -> SNAP_ERR_DUPLICATE_NAME,
-                        false -> SNAP_OK
+                    transition rows_strictly_sorted(pool, rows, 0u64, count) {
+                        true -> SNAP_OK,
+                        false -> {
+                            sort_captured_rows_heapsort(pool, rows, count);
+                            transition rows_have_duplicate(pool, rows, 0u64, count) {
+                                true -> SNAP_ERR_DUPLICATE_NAME,
+                                false -> SNAP_OK
+                            }
+                        }
                     }
                 }
             }
@@ -549,18 +577,24 @@ machine binary_search_first_ge(
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            transition compare_spans(pool, rows[mid].name, target) < 0i8 {
-                true -> {
-                    let next_lo: u64 = mid + 1u64;
-                    transition hi - next_lo < hi - lo {
-                        true -> binary_search_first_ge(pool, rows, next_lo, hi, target),
-                        _ -> hi
-                    }
-                },
+            let c: i8 = compare_spans(pool, rows[mid].name, target);
+            transition c == 2i8 {
+                true -> hi,
                 false -> {
-                    transition mid - lo < hi - lo {
-                        true -> binary_search_first_ge(pool, rows, lo, mid, target),
-                        _ -> lo
+                    transition c < 0i8 {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            transition hi - next_lo < hi - lo {
+                                true -> binary_search_first_ge(pool, rows, next_lo, hi, target),
+                                _ -> hi
+                            }
+                        },
+                        false -> {
+                            transition mid - lo < hi - lo {
+                                true -> binary_search_first_ge(pool, rows, lo, mid, target),
+                                _ -> lo
+                            }
+                        }
                     }
                 }
             }
@@ -576,22 +610,38 @@ public machine first_sorted_index_ge(
 ) -> u64
     requires count <= rows.length
 {
-    transition count == 0u64 {
-        true -> 0u64,
+    transition count == 0u64 || target.offset > pool.length || target.len > pool.length - target.offset {
+        true -> count,
         false -> {
-            transition compare_spans(pool, rows[0].name, target) >= 0i8 {
-                true -> 0u64,
+            let c0: i8 = compare_spans(pool, rows[0].name, target);
+            transition c0 == 2i8 {
+                true -> count,
                 false -> {
-                    let last: u64 = count - 1u64;
-                    transition last == 0u64 {
-                        true -> 1u64,
+                    transition c0 >= 0i8 {
+                        true -> 0u64,
                         false -> {
-                            transition compare_spans(pool, rows[last].name, target) < 0i8 {
-                                true -> count,
+                            let last: u64 = count - 1u64;
+                            transition last == 0u64 {
+                                true -> 1u64,
                                 false -> {
-                                    transition last == 1u64 || compare_spans(pool, rows[last - 1u64].name, target) < 0i8 {
-                                        true -> last,
-                                        false -> binary_search_first_ge(pool, rows, 1u64, last, target)
+                                    let cl: i8 = compare_spans(pool, rows[last].name, target);
+                                    transition cl == 2i8 || cl < 0i8 {
+                                        true -> count,
+                                        false -> {
+                                            let cp: i8 = match last == 1u64 {
+                                                true -> -1i8,
+                                                false -> compare_spans(pool, rows[last - 1u64].name, target)
+                                            };
+                                            transition cp == 2i8 {
+                                                true -> count,
+                                                false -> {
+                                                    transition cp < 0i8 {
+                                                        true -> last,
+                                                        false -> binary_search_first_ge(pool, rows, 1u64, last, target)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -615,27 +665,37 @@ public machine lookup_sorted_row(
         true -> LookupResult { found: false, index: 0u64 },
         false -> {
             let first_cmp: i8 = compare_spans(pool, rows[0].name, target);
-            transition first_cmp == 0i8 {
-                true -> LookupResult { found: true, index: 0u64 },
+            transition first_cmp == 2i8 {
+                true -> LookupResult { found: false, index: 0u64 },
                 false -> {
-                    transition first_cmp > 0i8 {
-                        true -> LookupResult { found: false, index: 0u64 },
+                    transition first_cmp == 0i8 {
+                        true -> LookupResult { found: true, index: 0u64 },
                         false -> {
-                            let last: u64 = count - 1u64;
-                            transition last == 0u64 {
+                            transition first_cmp == 1i8 {
                                 true -> LookupResult { found: false, index: 0u64 },
                                 false -> {
-                                    let last_cmp: i8 = compare_spans(pool, rows[last].name, target);
-                                    transition last_cmp == 0i8 {
-                                        true -> LookupResult { found: true, index: last },
+                                    let last: u64 = count - 1u64;
+                                    transition last == 0u64 {
+                                        true -> LookupResult { found: false, index: 0u64 },
                                         false -> {
-                                            transition last_cmp < 0i8 {
+                                            let last_cmp: i8 = compare_spans(pool, rows[last].name, target);
+                                            transition last_cmp == 2i8 {
                                                 true -> LookupResult { found: false, index: 0u64 },
                                                 false -> {
-                                                    let pos: u64 = binary_search_first_ge(pool, rows, 1u64, last, target);
-                                                    transition pos < count && compare_spans(pool, rows[pos].name, target) == 0i8 {
-                                                        true -> LookupResult { found: true, index: pos },
-                                                        false -> LookupResult { found: false, index: 0u64 }
+                                                    transition last_cmp == 0i8 {
+                                                        true -> LookupResult { found: true, index: last },
+                                                        false -> {
+                                                            transition last_cmp < 0i8 {
+                                                                true -> LookupResult { found: false, index: 0u64 },
+                                                                false -> {
+                                                                    let pos: u64 = binary_search_first_ge(pool, rows, 1u64, last, target);
+                                                                    transition pos < count && compare_spans(pool, rows[pos].name, target) == 0i8 {
+                                                                        true -> LookupResult { found: true, index: pos },
+                                                                        false -> LookupResult { found: false, index: 0u64 }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1305,13 +1365,13 @@ machine sift_down_capture_requests(
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match compare_spans(pool, entries[left_child].name, entries[root_index].name) > 0i8 {
+                    let largest_with_left: u64 = match compare_spans(pool, entries[left_child].name, entries[root_index].name) == 1i8 {
                         true -> left_child,
                         false -> root_index
                     };
                     let largest_index: u64 = match right_child < heap_count && right_child < entries.length {
                         true ->
-                            match compare_spans(pool, entries[right_child].name, entries[largest_with_left].name) > 0i8 {
+                            match compare_spans(pool, entries[right_child].name, entries[largest_with_left].name) == 1i8 {
                                 true -> right_child,
                                 false -> largest_with_left
                             },

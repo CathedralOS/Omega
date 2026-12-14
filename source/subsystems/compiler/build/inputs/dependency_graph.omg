@@ -81,6 +81,7 @@ public machine digest_eq(
 }
 
 // Lexicographical comparison of two byte spans inside `pool`.
+// Returns -1 if a < b, 0 if a == b, 1 if a > b, or 2 if either span is out of bounds.
 public machine span_cmp(
     pool: @[u8],
     a_off: u64,
@@ -89,10 +90,10 @@ public machine span_cmp(
     b_len: u64
 ) -> i8 {
     transition a_len <= pool.length && b_len <= pool.length {
-        false -> 0i8,
+        false -> 2i8,
         true -> {
             transition a_off <= pool.length - a_len && b_off <= pool.length - b_len {
-                false -> 0i8,
+                false -> 2i8,
                 true -> bytes_cmp_at(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64)
             }
         }
@@ -311,8 +312,7 @@ machine zero_u64_slice(
     terminates by count - element_index
 {
     transition element_index < count && element_index < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[element_index] = 0u64;
             zero_u64_slice(buf, count, element_index + 1u64)
@@ -329,8 +329,7 @@ machine zero_bool_slice(
     terminates by count - element_index
 {
     transition element_index < count && element_index < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[element_index] = false;
             zero_bool_slice(buf, count, element_index + 1u64)
@@ -428,8 +427,7 @@ machine prefix_sum_offsets(
     terminates by vertex_count - vertex_index
 {
     transition vertex_index < vertex_count && vertex_index < 1048576u64 && vertex_index + 1u64 < offsets.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let prev: u64 = offsets[vertex_index];
             let cur: u64 = offsets[vertex_index + 1u64];
@@ -437,8 +435,7 @@ machine prefix_sum_offsets(
                 true -> {
                     offsets[vertex_index + 1u64] = cur + prev;
                 },
-                false -> {
-                }
+                false -> {}
             };
             prefix_sum_offsets(offsets, vertex_count, vertex_index + 1u64)
         }
@@ -477,11 +474,9 @@ machine push_unvisited_neighbors(
                             next_sp = next_sp + 1u64;
                             next_reached = next_reached + 1u64;
                         },
-                        true -> {
-                        }
+                        true -> {}
                     },
-                false -> {
-                }
+                false -> {}
             };
             push_unvisited_neighbors(targets, visited, stack, edge_index + 1u64, edge_end, next_sp, next_reached)
         }
@@ -544,8 +539,7 @@ machine seed_zero_inbound(
                     stack[next_sp] = vertex_index;
                     next_sp = next_sp + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             seed_zero_inbound(inbound, vertex_count, stack, vertex_index + 1u64, next_sp)
         }
@@ -579,15 +573,12 @@ machine decrement_neighbors(
                                     stack[next_sp] = tgt;
                                     next_sp = next_sp + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     },
-                false -> {
-                }
+                false -> {}
             };
             decrement_neighbors(targets, inbound, stack, edge_index + 1u64, edge_end, next_sp)
         }

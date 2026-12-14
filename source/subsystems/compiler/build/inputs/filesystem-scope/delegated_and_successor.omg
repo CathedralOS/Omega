@@ -97,18 +97,23 @@ machine lower_bound_dirs(
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             let cmp: u8 = |core|::compare_spans(pool, dirs[mid], target);
-            transition cmp == 1u8 {
-                true -> {
-                    let next_lo: u64 = mid + 1u64;
-                    transition hi - next_lo < hi - lo {
-                        true -> lower_bound_dirs(pool, dirs, next_lo, hi, target),
-                        _ -> hi
-                    }
-                },
+            transition cmp == 3u8 {
+                true -> hi,
                 false -> {
-                    transition mid - lo < hi - lo {
-                        true -> lower_bound_dirs(pool, dirs, lo, mid, target),
-                        _ -> lo
+                    transition cmp == 1u8 {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            transition hi - next_lo < hi - lo {
+                                true -> lower_bound_dirs(pool, dirs, next_lo, hi, target),
+                                _ -> hi
+                            }
+                        },
+                        false -> {
+                            transition mid - lo < hi - lo {
+                                true -> lower_bound_dirs(pool, dirs, lo, mid, target),
+                                _ -> lo
+                            }
+                        }
                     }
                 }
             }
@@ -133,18 +138,23 @@ machine lower_bound_files(
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             let cmp: u8 = |core|::compare_spans(pool, files[mid].name, target);
-            transition cmp == 1u8 {
-                true -> {
-                    let next_lo: u64 = mid + 1u64;
-                    transition hi - next_lo < hi - lo {
-                        true -> lower_bound_files(pool, files, next_lo, hi, target),
-                        _ -> hi
-                    }
-                },
+            transition cmp == 3u8 {
+                true -> hi,
                 false -> {
-                    transition mid - lo < hi - lo {
-                        true -> lower_bound_files(pool, files, lo, mid, target),
-                        _ -> lo
+                    transition cmp == 1u8 {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            transition hi - next_lo < hi - lo {
+                                true -> lower_bound_files(pool, files, next_lo, hi, target),
+                                _ -> hi
+                            }
+                        },
+                        false -> {
+                            transition mid - lo < hi - lo {
+                                true -> lower_bound_files(pool, files, lo, mid, target),
+                                _ -> lo
+                            }
+                        }
                     }
                 }
             }
@@ -222,8 +232,7 @@ machine shift_dirs_right(
     terminates by cursor - insert_at
 {
     transition cursor == insert_at {
-        true -> {
-        },
+        true -> {},
         false -> {
             dirs[cursor] = dirs[cursor - 1u64];
             shift_dirs_right(dirs, insert_at, cursor - 1u64)
@@ -241,8 +250,7 @@ machine shift_files_right(
     terminates by cursor - insert_at
 {
     transition cursor == insert_at {
-        true -> {
-        },
+        true -> {},
         false -> {
             files[cursor] = files[cursor - 1u64];
             shift_files_right(files, insert_at, cursor - 1u64)
@@ -745,8 +753,7 @@ machine copy_bytes(
     terminates by len - idx
 {
     transition idx == len {
-        true -> {
-        },
+        true -> {},
         false -> {
             pool[dst + idx] = pool[src + idx];
             copy_bytes(pool, src, dst, len, idx + 1u64)

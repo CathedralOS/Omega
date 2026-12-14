@@ -46,19 +46,19 @@ public data MountOutcome [copy] {
     mounted_pkg_count: u64;
 }
 
-// Returns 0 if equal, 1 if a < b, 2 if a > b.
+// Returns 0 if equal, 1 if a < b, 2 if a > b, 3 if either span is out of bounds.
 public machine compare_spans(
     pool: @[u8],
     a: TextSpan,
     b: TextSpan
 ) -> u8 {
     transition a.offset <= pool.length && b.offset <= pool.length {
-        false -> 0u8,
+        false -> 3u8,
         true -> {
             let a_avail: u64 = pool.length - a.offset;
             let b_avail: u64 = pool.length - b.offset;
             transition a.len <= a_avail && b.len <= b_avail {
-                false -> 0u8,
+                false -> 3u8,
                 true -> {
                     let limit: u64 = match a.len < b.len {
                         true -> a.len,
@@ -66,7 +66,7 @@ public machine compare_spans(
                     };
                     transition limit <= a_avail && limit <= b_avail {
                         true -> compare_spans_loop(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
-                        false -> 0u8
+                        false -> 3u8
                     }
                 }
             }
@@ -169,18 +169,23 @@ machine lower_bound_occupied(
                 false -> hi,
                 true -> {
                     let cmp: u8 = compare_occupied_key(pool, entries[idx], target_name, target_scope);
-                    transition cmp == 1u8 {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            transition hi - next_lo < hi - lo {
-                                true -> lower_bound_occupied(pool, entries, entry_count, occupied, next_lo, hi, target_name, target_scope),
-                                _ -> hi
-                            }
-                        },
+                    transition cmp == 3u8 {
+                        true -> hi,
                         false -> {
-                            transition mid - lo < hi - lo {
-                                true -> lower_bound_occupied(pool, entries, entry_count, occupied, lo, mid, target_name, target_scope),
-                                _ -> lo
+                            transition cmp == 1u8 {
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    transition hi - next_lo < hi - lo {
+                                        true -> lower_bound_occupied(pool, entries, entry_count, occupied, next_lo, hi, target_name, target_scope),
+                                        _ -> hi
+                                    }
+                                },
+                                false -> {
+                                    transition mid - lo < hi - lo {
+                                        true -> lower_bound_occupied(pool, entries, entry_count, occupied, lo, mid, target_name, target_scope),
+                                        _ -> lo
+                                    }
+                                }
                             }
                         }
                     }
@@ -200,8 +205,7 @@ machine shift_u64_right(
     terminates by cursor - insert_at
 {
     transition cursor == insert_at {
-        true -> {
-        },
+        true -> {},
         false -> {
             items[cursor] = items[cursor - 1u64];
             shift_u64_right(items, insert_at, cursor - 1u64)
@@ -270,7 +274,11 @@ machine mount_loop(
             },
         false -> {
             let src: GeneratedSourceInput = sources[source_offset + idx];
-            transition !src.is_valid_utf8 {
+            let name_in_bounds: bool = match src.logical_name.offset <= pool.length {
+                true -> src.logical_name.len <= pool.length - src.logical_name.offset,
+                false -> false
+            };
+            transition !src.is_valid_utf8 || !name_in_bounds {
                 true -> MountOutcome {
                         status: GEN_ERR_INVALID_UTF8,
                         entry_count: entry_count,
