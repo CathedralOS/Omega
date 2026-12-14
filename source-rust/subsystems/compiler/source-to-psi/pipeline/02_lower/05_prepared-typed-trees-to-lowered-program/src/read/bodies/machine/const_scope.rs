@@ -254,6 +254,40 @@ impl<'t> Program<'t> {
         ))
     }
 
+    // An open array has no canonical length yet. Its checked storage must
+    // refer to this form's own input. Keep the usual carrier rules for
+    // the element, including nested arrays and records.
+    fn static_binder_carrier(
+        &self,
+        id: MachineId,
+        mut reference: TypeReferenceHandle,
+        value: ValueType,
+    ) -> bool {
+        use crate::body::StorageShape;
+        use terminal_psi::ArrayExtent;
+
+        if let ValueType::Record(mut record, ..) = value {
+            while let TypeReferenceNode::FixedArray { element_type, .. } =
+                self.typed.type_reference_table.type_reference(reference)
+            {
+                let Some(StorageShape::FixedArray {
+                    element, length, ..
+                }) = self.records.get(record).map(|row| &row.shape)
+                else {
+                    return false;
+                };
+                if !matches!(length, ArrayExtent::Parameter { owner, .. } if *owner == id)
+                    && self.typed.closed_fixed_array_length(reference).is_none()
+                {
+                    return false;
+                }
+                record = *element;
+                reference = *element_type;
+            }
+        }
+        crate::source_state::canonical_const_carrier_is_supported(self.typed, reference)
+    }
+
     /// Builds a typed `ValueBinder` for a `const` or value parameter on an
     /// unspecialized machine or requirement.
     pub(super) fn static_value_binder(
@@ -314,11 +348,9 @@ impl<'t> Program<'t> {
                 semantic_vocabulary::ScalarType::Integer(_)
                     | semantic_vocabulary::ScalarType::Boolean
             )
-        ) && !crate::source_state::canonical_const_carrier_is_supported(
-            self.typed,
-            type_reference,
         ) && !is_callable_info
             && !is_header_type_parameter
+            && !self.static_binder_carrier(id, type_reference, value_type)
         {
             return Err(crate::reject(
                 id,

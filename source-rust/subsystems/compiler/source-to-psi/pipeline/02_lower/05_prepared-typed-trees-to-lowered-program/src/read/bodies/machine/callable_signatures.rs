@@ -362,7 +362,7 @@ impl<'t> Program<'t> {
                 requirement.name.as_str(),
             ));
         }
-        let (rigid, mut bound) = match arguments {
+        let (rigid, mut bound, mut inputs) = match arguments {
             RequirementValues::Bound(values)
             | RequirementValues::BoundWithEnclosing {
                 arguments: values, ..
@@ -380,6 +380,11 @@ impl<'t> Program<'t> {
                     RequirementValues::BoundWithEnclosing { enclosing, .. } => enclosing.to_vec(),
                     RequirementValues::Bound(_) | RequirementValues::Rigid => Vec::new(),
                 };
+                let inputs = if enclosing.is_empty() {
+                    Vec::new()
+                } else {
+                    self.requirement_const_inputs(id, requirement)?
+                };
                 (
                     enclosing,
                     binders
@@ -387,10 +392,17 @@ impl<'t> Program<'t> {
                         .map(|(symbol, _)| *symbol)
                         .zip(values.iter().cloned())
                         .collect::<Vec<_>>(),
+                    inputs,
                 )
             }
             RequirementValues::Rigid => {
-                (self.rigid_requirement_binders(id, requirement)?, Vec::new())
+                // A later binder can itself contain an array sized by an
+                // earlier input. Give it the same IDs as the contract below.
+                let inputs = self.requirement_const_inputs(id, requirement)?;
+                let outer = std::mem::replace(&mut self.const_scope, inputs);
+                let binders = self.rigid_requirement_binders(id, requirement);
+                let inputs = std::mem::replace(&mut self.const_scope, outer);
+                (binders?, Vec::new(), inputs)
             }
         };
         if requirement.is_default
@@ -401,13 +413,6 @@ impl<'t> Program<'t> {
         {
             return unserved("default or native-callback requirement");
         }
-        // A rigid reading keeps each `const` binder as this machine's input,
-        // so a formal sized by one (`items: @[u8; Count]`) names that input.
-        let mut inputs = if rigid.is_empty() {
-            Vec::new()
-        } else {
-            self.requirement_const_inputs(id, requirement)?
-        };
         if !inputs.is_empty() {
             let mut aliases = Vec::new();
             for input in &inputs {
