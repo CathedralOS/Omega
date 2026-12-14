@@ -7,16 +7,29 @@ public data PackageDeclaration [copy] {
     path: |spans|::PageHandleSpan;
 }
 
+// A definition defaults to affine. An alias with no assertion inherits the
+// expansion's multiplicity, which the parser does not know.
+public data DataProperties [copy] {
+    multiplicity: u8;
+}
+
+public data MultiplicityAssertion [copy] {
+    case Inherited;
+    case Asserted(multiplicity: u8);
+}
+
 public data TypeAliasDefinition [copy] {
     name: |ids|::Identifier;
     is_public: bool;
     authored_expansion: |spans|::PageHandle;
     expansion: |spans|::PageHandle;
+    asserted_multiplicity: MultiplicityAssertion;
 }
 
 public data DataDefinition [copy] {
     name: |ids|::Identifier;
     is_public: bool;
+    properties: DataProperties;
     members: |spans|::PageHandleSpan;
 }
 

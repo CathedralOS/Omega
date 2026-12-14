@@ -1,6 +1,8 @@
 // Stage 01 type property brackets and structural machine contract rules.
 // Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{types/properties.rs,parameters/requirements.rs}.
 
+use {psi_tokens}/keywords.omg;
+
 public const TYPE_PROPERTY_UNKNOWN: u32 = 0u32;
 public const TYPE_PROPERTY_COPY: u32 = 1u32;
 public const TYPE_PROPERTY_LINEAR: u32 = 2u32;
@@ -23,74 +25,14 @@ public const STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN: u32 = 2u32;
 public machine classify_type_property_word(
     word_bytes: @[u8]
 ) -> u32 {
-    transition word_bytes.length == 4u64 {
-        true -> {
-            transition word_bytes[0u64] == 99u8 {
-                true -> {
-                    let is_copy: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 112u8 && word_bytes[3u64] == 121u8;
-                    match is_copy {
-                        true -> TYPE_PROPERTY_COPY,
-                        false -> TYPE_PROPERTY_UNKNOWN
-                    }
-                },
-                false -> {
-                    let is_send: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 100u8;
-                    match is_send {
-                        true -> TYPE_PROPERTY_RETIRED_SEND,
-                        false -> TYPE_PROPERTY_UNKNOWN
-                    }
-                }
-            }
-        },
-        false -> {
-            transition word_bytes.length == 5u64 {
-                true -> {
-                    transition word_bytes[0u64] == 99u8 {
-                        true -> {
-                            let is_carry: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 114u8 && word_bytes[3u64] == 114u8 && word_bytes[4u64] == 121u8;
-                            match is_carry {
-                                true -> TYPE_PROPERTY_RETIRED_CARRY,
-                                false -> TYPE_PROPERTY_UNKNOWN
-                            }
-                        },
-                        false -> {
-                            let is_sized: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 105u8 && word_bytes[2u64] == 122u8 && word_bytes[3u64] == 101u8
-                                && word_bytes[4u64] == 100u8;
-                            match is_sized {
-                                true -> TYPE_PROPERTY_COMPUTED_SIZED,
-                                false -> TYPE_PROPERTY_UNKNOWN
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition word_bytes.length == 6u64 {
-                        true -> {
-                            let is_linear: bool = word_bytes[0u64] == 108u8 && word_bytes[1u64] == 105u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 101u8
-                                && word_bytes[4u64] == 97u8 && word_bytes[5u64] == 114u8;
-                            match is_linear {
-                                true -> TYPE_PROPERTY_LINEAR,
-                                false -> TYPE_PROPERTY_UNKNOWN
-                            }
-                        },
-                        false -> {
-                            transition word_bytes.length == 9u64 {
-                                true -> {
-                                    let is_zero_init: bool = word_bytes[0u64] == 122u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
-                                        && word_bytes[3u64] == 111u8 && word_bytes[4u64] == 95u8 && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 110u8
-                                        && word_bytes[7u64] == 105u8 && word_bytes[8u64] == 116u8;
-                                    match is_zero_init {
-                                        true -> TYPE_PROPERTY_RETIRED_ZERO_INIT,
-                                        false -> TYPE_PROPERTY_UNKNOWN
-                                    }
-                                },
-                                false -> TYPE_PROPERTY_UNKNOWN
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    match {
+        |keywords|::lexeme_equals(word_bytes, "copy") -> TYPE_PROPERTY_COPY,
+        |keywords|::lexeme_equals(word_bytes, "linear") -> TYPE_PROPERTY_LINEAR,
+        |keywords|::lexeme_equals(word_bytes, "zero_init") -> TYPE_PROPERTY_RETIRED_ZERO_INIT,
+        |keywords|::lexeme_equals(word_bytes, "carry") -> TYPE_PROPERTY_RETIRED_CARRY,
+        |keywords|::lexeme_equals(word_bytes, "send") -> TYPE_PROPERTY_RETIRED_SEND,
+        |keywords|::lexeme_equals(word_bytes, "sized") -> TYPE_PROPERTY_COMPUTED_SIZED,
+        _ -> TYPE_PROPERTY_UNKNOWN
     }
 }
 

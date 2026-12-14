@@ -225,6 +225,7 @@ CLI_DEPENDENCIES = {
     'stage01_declarations': ('psi_tokens',),
     'stage01_domain_propositions_and_namespaces': ('psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),
     'stage01_machines_and_math_bindings': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'stage01_contracts', 'syntax_trees_text',),
+    'stage01_parameters_and_properties': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),
     'stage01_types_and_cast_entries': ('compiler_foundation', 'psi_tokens', 'source_parser_token_input', 'syntax_trees_text',),
     'stage04_const_value_substitution': (),
     'stage05_typing_types': (),
