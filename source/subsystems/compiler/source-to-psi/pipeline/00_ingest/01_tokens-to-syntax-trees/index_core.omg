@@ -3888,6 +3888,8 @@ public data EffNameRes [copy] {
 public machine resolve_one_eff_name(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
+    owner: u64,
+    start: u64,
     ns: u64,
     nl: u64,
     mode: u8
@@ -3933,7 +3935,7 @@ public machine resolve_one_eff_name(
                 ok: true,
                 add_mask: |arena|::REACH_BIT_UNSAFE | |arena|::REACH_BIT_FOREIGN_EXEC
             },
-        mode == 0 -> res_bnd(src, prog, ns, nl),
+        mode == 0 -> res_bnd(src, prog, owner, start, ns, nl),
         _ -> res_inv(src, prog, ns, nl)
     }
     machine fail_n(
@@ -4021,10 +4023,18 @@ public machine resolve_one_eff_name(
     machine res_bnd(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
+        owner: u64,
+        start: u64,
         ns: u64,
         nl: u64
     ) -> EffNameRes {
-        let bdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, ns, nl);
+        // Resolve the same service that the source names. An unrelated
+        // module may export a boundary with the same spelling.
+        let bdid: u64 = match {
+            start < ns && ns - start > 4 -> |arena|::lookup_qualified_decl_in_file(src, prog, owner, start + 1, ns - start - 4, ns, nl, |arena|::DECL_BOUNDARY),
+            start == ns && owner > 0 -> |arena|::lookup_decl_scoped(src, prog, 0, owner, |arena|::DECL_BOUNDARY, false, ns, nl),
+            _ -> 0
+        };
         let std_m: u64 = match bdid == 0 {
             true -> std_authority_mask(src, ns, nl),
             _ -> 0

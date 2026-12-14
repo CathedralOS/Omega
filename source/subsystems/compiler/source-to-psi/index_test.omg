@@ -2539,6 +2539,35 @@ machine index_stream_selected_machine(
     }
 }
 
+machine index_service_owner(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let good: @[u8] = "caps.omgpeer.omgsite.omgpublic boundary trait View {} public boundary trait View {} use caps.omg; use peer.omg as other; boundary trait Read { machine read() -> u64 reaches |caps|::View; } First satisfies Read { machine read() -> u64 reaches |caps|::View { 9 } }";
+    let wrong: @[u8] = "caps.omgpeer.omgsite.omgpublic boundary trait View {} public boundary trait View {} use caps.omg; use peer.omg as other; boundary trait Read { machine read() -> u64 reaches |caps|::View; } First satisfies Read { machine read() -> u64 reaches |other|::View { 9 } }";
+    let both: @[u8] = "caps.omgpeer.omgsite.omgpublic boundary trait View {} public boundary trait View {} use caps.omg; use peer.omg as other; boundary trait Read { machine read() -> u64 reaches |caps|::View; } First satisfies Read { machine read() -> u64 reaches |caps|::View + |other|::View { 9 } }";
+    require_true(check(good, ts, prog));
+    require_true(!check(wrong, ts, prog) && prog.err_kind == |arena|::CHK_EFFECT_TRAIT_REFINE);
+    require_true(!check(both, ts, prog) && prog.err_kind == |arena|::CHK_EFFECT_TRAIT_REFINE);
+
+    machine check(
+        source: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        |arena|::reset_program(prog);
+        source.length > 84 && |index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 0, 8, 24, 30, ts, prog)
+            && |index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 8, 8, 54, 30, ts, prog)
+            && |index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 16, 8, 84, source.length - 84, ts, prog)
+    }
+}
+
 machine index_stream_reaches(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

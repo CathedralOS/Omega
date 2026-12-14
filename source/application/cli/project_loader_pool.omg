@@ -2748,77 +2748,6 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine find_sidx_boundary(
-        sidx: @|pops|::StreamDeclIndex,
-        h: u64
-    ) -> u64
-        terminates?
-    {
-        let head: u64 = sidx.buckets[h & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
-        walk_b(sidx, h, head, 0)
-        machine walk_b(
-            sidx: @|pops|::StreamDeclIndex,
-            h: u64,
-            slot: u64,
-            steps: u64
-        ) -> u64
-            terminates?
-        {
-            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
-                true -> step_b(sidx, h, slot, steps),
-                _ -> 0
-            }
-        }
-        machine step_b(
-            sidx: @|pops|::StreamDeclIndex,
-            h: u64,
-            slot: u64,
-            steps: u64
-        ) -> u64
-            requires slot < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
-            terminates?
-        {
-            let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
-            transition e.kind == |arena|::DECL_BOUNDARY && e.name_hash == h {
-                true -> slot,
-                _ -> walk_b(sidx, h, sidx.next_chain[slot] as u64, steps + 1)
-            }
-        }
-    }
-
-    machine has_boundary_decl(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        h: u64,
-        k: u64
-    ) -> bool
-        terminates?
-    {
-        transition k <= prog.decl_count && k < |arena|::MAX_DECLS {
-            true -> step_hb(src, prog, h, k),
-            _ -> false
-        }
-        machine step_hb(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            h: u64,
-            k: u64
-        ) -> bool
-            requires k < |arena|::MAX_DECLS
-            terminates?
-        {
-            let d: |ptab|::Decl = prog.decls[k];
-            let nh: u64 = match d.name_len > 0 {
-                true -> |arena|::fnv1a_span(src, d.name_start, d.name_len),
-                _ -> d.name_start
-            };
-            transition d.kind == |arena|::DECL_BOUNDARY && nh == h {
-                true -> true,
-                _ -> has_boundary_decl(src, prog, h, k + 1)
-            }
-        }
-    }
-
     machine ensure_boundary(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -2833,7 +2762,7 @@ public machine materialize_stream_boundaries(
     {
         let h: u64 = |arena|::fnv1a_span(src, ns, nl);
         transition {
-            has_boundary_decl(src, prog, h, 1) || prog.decl_count >= |arena|::MAX_DECLS - 1 -> {},
+            prog.decl_count >= |arena|::MAX_DECLS - 1 -> {},
             start < ns && ns - start > 4 && fid > 0 && fid < |arena|::MAX_FILES -> {
                 let imp: u64 = |arena|::find_file_import(src, prog, fid, start + 1, ns - start - 4);
                 match imp > 0 && imp < |arena|::MAX_IMPORTS {
@@ -2841,7 +2770,6 @@ public machine materialize_stream_boundaries(
                     _ -> {}
                 };
             },
-            start == ns && find_sidx_boundary(sidx, h) > 0 -> do_add(src, prog, fid, ns, nl),
             _ -> {}
         }
 
@@ -2878,7 +2806,13 @@ public machine materialize_stream_boundaries(
                     };
                     let file: u64 = |arena|::ensure_stub_file(src, prog, target, offset, length);
                     match file > 0 && file < |arena|::MAX_FILES {
-                        true -> do_add(src, prog, file, ns, nl),
+                        true -> {
+                            // Reuse only a boundary from this exact import.
+                            match |arena|::lookup_decl_scoped(src, prog, 0, file, |arena|::DECL_BOUNDARY, false, ns, nl) == 0 {
+                                true -> do_add(src, prog, file, ns, nl),
+                                _ -> {}
+                            };
+                        },
                         _ -> {
                             _ = |arena|::fail_program_kind(prog, |arena|::CHK_SLAB_CAPACITY, ns);
                         }
