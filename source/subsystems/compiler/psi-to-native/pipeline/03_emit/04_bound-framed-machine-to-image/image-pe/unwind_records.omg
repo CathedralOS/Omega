@@ -105,7 +105,7 @@ public machine decode_x64_unwind_info(
         let prolog: u8 = buf[pos + 1u64];
         let count: u64 = buf[pos + 2u64] as u64;
         let frame_reg: u8 = buf[pos + 3u64];
-        transition version != 1u8 || frame_reg != 0u8 || (flags & 251u8) != 0u8 {
+        transition version != 1u8 || frame_reg != 0u8 || (flags & 251u8) != 0u8 || buf.length - (pos + 4u64) < count + count {
             true -> fail_res,
             _ -> walk_slots(buf, pos + 4u64, count, 0u64, prolog, 255u8, 0u64, 0u64, (flags & 4u8) != 0u8, fail_res)
         }
@@ -587,7 +587,10 @@ public machine decode_arm64_codes(
                         }
                     },
                     _ -> {
-                        let is_pair: bool = (b >= 200u8 && b <= 203u8) || (b >= 214u8 && b <= 217u8);
+                        let is_regp: bool = b >= 200u8 && b <= 203u8;
+                        let is_lrpair: bool = b >= 214u8 && b <= 215u8;
+                        let is_fregp: bool = b >= 216u8 && b <= 217u8;
+                        let is_pair: bool = is_regp || is_lrpair || is_fregp;
                         let is_single: bool = (b >= 208u8 && b <= 211u8) || (b >= 220u8 && b <= 221u8);
                         transition !is_pair && !is_single {
                             true -> fail_step,
@@ -595,19 +598,38 @@ public machine decode_arm64_codes(
                                 transition code_index + 1u64 < codes.length {
                                     false -> fail_step,
                                     _ -> {
-                                        let inc: u64 = match is_pair {
-                                            true -> 2u64,
-                                            _ -> 1u64
+                                        let low: u8 = codes[code_index + 1u64];
+                                        let reg_ok: bool = match is_regp {
+                                            true -> (((b & 3u8) << 2u8) | (low >> 6u8)) <= 9u8,
+                                            _ ->
+                                                match is_lrpair {
+                                                    true -> (((b & 1u8) << 2u8) | (low >> 6u8)) <= 5u8,
+                                                    _ ->
+                                                        match is_fregp {
+                                                            true -> (((b & 1u8) << 2u8) | (low >> 6u8)) <= 6u8,
+                                                            _ -> true
+                                                        }
+                                                }
                                         };
-                                        let ns: |cb|::OptU64 = add_u64(saved_count, inc);
-                                        transition ns.some {
-                                            true -> Arm64CodeStep {
-                                                    ok: true,
-                                                    next_index: code_index + 2u64,
-                                                    frame_bytes: frame_bytes,
-                                                    saved_count: ns.value
-                                                },
-                                            _ -> fail_step
+                                        transition reg_ok {
+                                            false -> fail_step,
+                                            _ -> {
+                                                let inc: u64 = match is_pair {
+                                                    true -> 2u64,
+                                                    _ -> 1u64
+                                                };
+                                                let ns: |cb|::OptU64 = add_u64(saved_count, inc);
+                                                transition ns.some {
+                                                    true ->
+                                                        Arm64CodeStep {
+                                                            ok: true,
+                                                            next_index: code_index + 2u64,
+                                                            frame_bytes: frame_bytes,
+                                                            saved_count: ns.value
+                                                        },
+                                                    _ -> fail_step
+                                                }
+                                            }
                                         }
                                     }
                                 }

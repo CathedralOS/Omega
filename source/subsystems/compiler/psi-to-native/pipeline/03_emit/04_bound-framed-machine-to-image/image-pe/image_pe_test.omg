@@ -593,6 +593,83 @@ public machine test_arm64_xdata_extended_header_and_cap()
     let over: |unw|::UnwindEmitResult = |unw|::arm64_append_xdata(4096u32, 5120u32, @pro255[..], @empty_steps[..], @empty_offs[..], @mutable out[..], 0u64);
     require_true(!over.ok && over.written == 0u64);
 
+    // Truncated x64 UNWIND_INFO buffer (count=2 with UWOP_SAVE_NONVOL but only 1 slot present) must fail.
+    let trunc_x64: [u8; 6] = [1u8, 8u8, 2u8, 0u8, 4u8, 0x34u8];
+    require_true(!|ur|::decode_x64_unwind_info(@trunc_x64[..], 0u64).ok);
+
+    // Out-of-range ARM64 save_regp (idx=15 > 9), save_lrpair (idx=7 > 5), and save_fregp (idx=7 > 6) must fail.
+    let bad_regp: [u8; 3] = [0xcbu8, 0xc0u8, 0xe4u8];
+    let bad_lrpair: [u8; 3] = [0xd7u8, 0xc0u8, 0xe4u8];
+    let bad_fregp: [u8; 3] = [0xd9u8, 0xc0u8, 0xe4u8];
+    require_true(!|ur|::decode_arm64_codes(@bad_regp[..], 0u64).ok);
+    require_true(!|ur|::decode_arm64_codes(@bad_lrpair[..], 0u64).ok);
+    require_true(!|ur|::decode_arm64_codes(@bad_fregp[..], 0u64).ok);
+
+    // Unknown PE ISA and container kind must fail closed instead of defaulting to AMD64/DLL.
+    require_true(|hdr|::pe_isa_machine(99u8) == 0u16);
+    let bad_hdr_in: |hdr|::PeHeaderInput = |hdr|::PeHeaderInput {
+        isa: 2u8,
+        section_count: 1u16,
+        entry_rva: 4096u32,
+        size_of_code: 512u32,
+        size_of_initialized_data: 0u32,
+        size_of_image: 8192u32,
+        size_of_headers: 512u32,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        reloc_directory_rva: 0u32,
+        reloc_directory_size: 0u32,
+        has_reloc: false,
+        subsystem: 3u16,
+        file_characteristics: |hdr|::FILE_CHAR_EXECUTABLE,
+        stack_reserve: 1048576u64,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    require_true(!|hdr|::write_pe_headers(@mutable out[..], 0u64, bad_hdr_in).ok);
+
+    let bad_isa_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: 2u8,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 0u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let bad_kind_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_X86_64,
+        kind: 2u8,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 0u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let text4: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8];
+    let empty_b: [u8; 0] = [];
+    mutable pe_small: [u8; 1024];
+    require_true(!|epe|::emit_pe_container(bad_isa_spec, @text4[..], @empty_b[..], @empty_b[..], @empty_b[..], @mutable pe_small[..]).ok);
+    require_true(!|epe|::emit_pe_container(bad_kind_spec, @text4[..], @empty_b[..], @empty_b[..], @empty_b[..], @mutable pe_small[..]).ok);
+
     machine fill_steps(
         dst: @mutable [|unw|::FrameProtocolStep],
         idx: u64,

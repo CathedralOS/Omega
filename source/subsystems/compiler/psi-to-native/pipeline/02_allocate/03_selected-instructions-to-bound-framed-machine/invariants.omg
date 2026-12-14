@@ -252,8 +252,11 @@ public machine verify_spill_slot_disjointness(
                 true -> InvariantResult { error: INV_ERR_CAPACITY, primary: 0u64, secondary: 0u64 },
                 _ -> {
                     clear_cells(slot_buf, vreg_count, 0u64);
-                    fill_cells(vreg_count, spill_slots, slot_buf, 0u64);
-                    check_edges(vreg_count, interference, slot_buf, 0u64)
+                    let fill_res: InvariantResult = fill_cells(vreg_count, spill_slots, slot_buf, 0u64);
+                    transition fill_res.error != INV_OK {
+                        true -> fill_res,
+                        _ -> check_edges(vreg_count, interference, slot_buf, 0u64)
+                    }
                 }
             }
         }
@@ -281,7 +284,7 @@ public machine verify_spill_slot_disjointness(
         spills: @[SpillSlotAssignment],
         buf: @mutable [SpillSlotCell],
         spill_index: u64
-    )
+    ) -> InvariantResult
         requires cell_count <= buf.length && spill_index <= spills.length
         terminates by spills.length - spill_index
     {
@@ -289,15 +292,28 @@ public machine verify_spill_slot_disjointness(
             true -> {
                 let spill: SpillSlotAssignment = spills[spill_index];
                 let vreg_id: u64 = spill.vreg as u64;
-                match vreg_id < cell_count && vreg_id < buf.length {
+                transition vreg_id < cell_count {
+                    false -> InvariantResult {
+                            error: INV_ERR_CAPACITY,
+                            primary: vreg_id,
+                            secondary: cell_count
+                        },
                     true -> {
-                        buf[vreg_id] = SpillSlotCell { assigned: true, slot_id: spill.slot_id };
-                    },
-                    _ -> {}
-                };
-                fill_cells(cell_count, spills, buf, spill_index + 1u64)
+                        transition buf[vreg_id].assigned {
+                            true -> InvariantResult {
+                                    error: INV_ERR_DUPLICATE_HOME,
+                                    primary: vreg_id,
+                                    secondary: spill.slot_id
+                                },
+                            _ -> {
+                                buf[vreg_id] = SpillSlotCell { assigned: true, slot_id: spill.slot_id };
+                                fill_cells(cell_count, spills, buf, spill_index + 1u64)
+                            }
+                        }
+                    }
+                }
             },
-            _ -> {}
+            _ -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
         }
     }
 
@@ -315,7 +331,7 @@ public machine verify_spill_slot_disjointness(
                 let edge: InterferenceEdge = edges[edge_index];
                 let lo: u64 = edge.lower as u64;
                 let hi: u64 = edge.higher as u64;
-                transition lo < cell_count && hi < cell_count && lo < buf.length && hi < buf.length {
+                transition lo < cell_count && hi < cell_count {
                     true -> {
                         let cell_a: SpillSlotCell = buf[lo];
                         let cell_b: SpillSlotCell = buf[hi];
@@ -324,7 +340,7 @@ public machine verify_spill_slot_disjointness(
                             _ -> check_edges(cell_count, edges, buf, edge_index + 1u64)
                         }
                     },
-                    _ -> check_edges(cell_count, edges, buf, edge_index + 1u64)
+                    _ -> InvariantResult { error: INV_ERR_CAPACITY, primary: lo, secondary: hi }
                 }
             },
             _ -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
@@ -373,50 +389,39 @@ public machine verify_frame_layout_disjointness(
         transition slot_index < slots.length {
             true -> {
                 let slot: FrameSlotInterval = slots[slot_index];
-                let end: u64 = saturating_end(slot.offset, slot.size);
-                transition end > frame_size {
+                transition slot.size > 18446744073709551615u64 - slot.offset {
                     true -> InvariantResult {
                             error: INV_ERR_SLOT_OUT_OF_BOUNDS,
                             primary: slot.slot_id,
-                            secondary: end
+                            secondary: 18446744073709551615u64
                         },
                     _ -> {
-                        transition slot.size == 0u64 {
-                            true ->
-                                scan_bounds_and_sorted(
-                                    frame_size,
-                                    slots,
-                                    sort_buf,
-                                    slot_index + 1u64,
-                                    has_prev,
-                                    prev_start,
-                                    prev_end,
-                                    prev_slot,
-                                    sorted,
-                                    has_overlap,
-                                    ov_first,
-                                    ov_second
-                                ),
+                        let end: u64 = slot.offset + slot.size;
+                        transition end > frame_size {
+                            true -> InvariantResult {
+                                    error: INV_ERR_SLOT_OUT_OF_BOUNDS,
+                                    primary: slot.slot_id,
+                                    secondary: end
+                                },
                             _ -> {
-                                transition !sorted || !has_prev {
+                                transition slot.size == 0u64 {
                                     true ->
                                         scan_bounds_and_sorted(
                                             frame_size,
                                             slots,
                                             sort_buf,
                                             slot_index + 1u64,
-                                            true,
-                                            slot.offset,
-                                            end,
-                                            slot.slot_id,
+                                            has_prev,
+                                            prev_start,
+                                            prev_end,
+                                            prev_slot,
                                             sorted,
                                             has_overlap,
                                             ov_first,
                                             ov_second
                                         ),
                                     _ -> {
-                                        let out_of_order: bool = slot.offset < prev_start || (slot.offset == prev_start && end < prev_end);
-                                        transition out_of_order {
+                                        transition !sorted || !has_prev {
                                             true ->
                                                 scan_bounds_and_sorted(
                                                     frame_size,
@@ -427,13 +432,14 @@ public machine verify_frame_layout_disjointness(
                                                     slot.offset,
                                                     end,
                                                     slot.slot_id,
-                                                    false,
-                                                    false,
-                                                    0u64,
-                                                    0u64
+                                                    sorted,
+                                                    has_overlap,
+                                                    ov_first,
+                                                    ov_second
                                                 ),
                                             _ -> {
-                                                transition slot.offset < prev_end && !has_overlap {
+                                                let out_of_order: bool = slot.offset < prev_start || (slot.offset == prev_start && end < prev_end);
+                                                transition out_of_order {
                                                     true ->
                                                         scan_bounds_and_sorted(
                                                             frame_size,
@@ -444,26 +450,45 @@ public machine verify_frame_layout_disjointness(
                                                             slot.offset,
                                                             end,
                                                             slot.slot_id,
-                                                            true,
-                                                            true,
-                                                            prev_slot,
-                                                            slot.slot_id
+                                                            false,
+                                                            false,
+                                                            0u64,
+                                                            0u64
                                                         ),
-                                                    _ ->
-                                                        scan_bounds_and_sorted(
-                                                            frame_size,
-                                                            slots,
-                                                            sort_buf,
-                                                            slot_index + 1u64,
-                                                            true,
-                                                            slot.offset,
-                                                            end,
-                                                            slot.slot_id,
-                                                            true,
-                                                            has_overlap,
-                                                            ov_first,
-                                                            ov_second
-                                                        )
+                                                    _ -> {
+                                                        transition slot.offset < prev_end && !has_overlap {
+                                                            true ->
+                                                                scan_bounds_and_sorted(
+                                                                    frame_size,
+                                                                    slots,
+                                                                    sort_buf,
+                                                                    slot_index + 1u64,
+                                                                    true,
+                                                                    slot.offset,
+                                                                    end,
+                                                                    slot.slot_id,
+                                                                    true,
+                                                                    true,
+                                                                    prev_slot,
+                                                                    slot.slot_id
+                                                                ),
+                                                            _ ->
+                                                                scan_bounds_and_sorted(
+                                                                    frame_size,
+                                                                    slots,
+                                                                    sort_buf,
+                                                                    slot_index + 1u64,
+                                                                    true,
+                                                                    slot.offset,
+                                                                    end,
+                                                                    slot.slot_id,
+                                                                    true,
+                                                                    has_overlap,
+                                                                    ov_first,
+                                                                    ov_second
+                                                                )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

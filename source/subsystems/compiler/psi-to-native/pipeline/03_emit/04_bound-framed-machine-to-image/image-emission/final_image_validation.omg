@@ -455,7 +455,16 @@ public machine validate_compiler_region_bijection(
         transition idx < e_offs.length {
             false -> FIV_OK,
             true ->
-                match count_hits(e_offs[idx], e_szs[idx], e_syms[idx], r_offs, r_szs, r_syms, 0u64, 0u64) == 1u64 {
+                match count_hits(e_offs[idx], e_szs[idx], e_syms[idx], e_offs, e_szs, e_syms, 0u64, 0u64) == 1u64 && count_hits(
+                        e_offs[idx],
+                        e_szs[idx],
+                        e_syms[idx],
+                        r_offs,
+                        r_szs,
+                        r_syms,
+                        0u64,
+                        0u64
+                    ) == 1u64 {
                     true -> check_all(e_offs, e_szs, e_syms, r_offs, r_szs, r_syms, idx + 1u64),
                     false -> FIV_ERR_REGION_MISMATCH
                 }

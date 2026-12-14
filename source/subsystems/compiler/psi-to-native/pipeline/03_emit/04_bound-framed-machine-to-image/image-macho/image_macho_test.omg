@@ -884,7 +884,44 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
         false -> {
             crash Trap;
         }
-    }
+    };
+
+    // 5. Reject MACHO_ISA_NONE / unknown ISA in validate_macho_executable_mapping.
+    assert_true(|mmap|::validate_macho_executable_mapping(
+        @bufs.emit_out[0..emitted.bytes_written],
+        layout,
+        @bufs.thunk_text[0..16],
+        @bufs.data_bytes[0..16],
+        16u64,
+        |misa|::MACHO_ISA_NONE
+    ) == |mmap|::MAP_ERR_INVALID);
+
+    // 6. Reject unknown section tags and SECTION_DATA when has_data is false in build_macho_symtab.
+    bufs.sym_inputs[0] = |memit|::SymtabSymbolInput { name: sym_main, section: 99u8, offset: 0u64 };
+    let bad_sec_sym: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @bufs.export_pool[..],
+        @bufs.sym_inputs[0..1],
+        true,
+        0x100000000u64,
+        0x100001000u64,
+        0x100001010u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(bad_sec_sym.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    bufs.sym_inputs[0] = |memit|::SymtabSymbolInput { name: sym_main, section: |mreb|::SECTION_DATA, offset: 0u64 };
+    let missing_data_sym: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @bufs.export_pool[..],
+        @bufs.sym_inputs[0..1],
+        false,
+        0x100000000u64,
+        0x100001000u64,
+        0x100001010u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(missing_data_sym.status == |memit|::EMIT_ERR_INVALID_INPUT);
 }
 
 public machine test_macho_shared_component_dylib_emission_and_export_validation(
