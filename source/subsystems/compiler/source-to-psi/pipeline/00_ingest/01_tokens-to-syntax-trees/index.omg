@@ -586,7 +586,7 @@ machine scan_satisfies(
             k == |lex|::TOK_PUBLIC && k1 == |lex|::TOK_MACHINE -> scan_one_inline(src, ts, cur + 1, |arena|::FLAG_PUBLIC, sdid, prog),
             k == |lex|::TOK_PUBLIC && k1 == |lex|::TOK_BOUNDARY && k2 == |lex|::TOK_MACHINE ->
                 scan_one_inline(src, ts, cur + 2, |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP, sdid, prog),
-            k == |lex|::TOK_IDENT || k == |lex|::TOK_PIPE -> scan_one_select(ts, cur, sdid, prog),
+            |icor|::is_name_tok(k) || k == |lex|::TOK_PIPE -> scan_one_select(src, ts, cur, sdid, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         };
         transition next_i > cur {
@@ -647,6 +647,7 @@ machine scan_satisfies(
     // A selection binds two paths. Keep the owner of the requirement
     // distinct from the path to the existing implementation.
     machine scan_one_select(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         cur: u64,
         sdid: u64,
@@ -655,32 +656,60 @@ machine scan_satisfies(
         requires cur < 4090
         terminates?
     {
-        let owner: u64 = path_name(ts, cur);
-        let qualified: bool = owner < 4090 && |icor|::tok_kind(ts, owner + 1) == |lex|::TOK_COLON2;
-        let op: u64 = match qualified && owner < 4090 {
-            true -> owner + 2,
-            _ -> cur
-        };
-        transition op < 4092 && |icor|::tok_kind(ts, op) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, op + 1) == |lex|::TOK_EQ {
-            true -> parse_rhs(ts, cur, owner, op, sdid, prog),
+        let owner: u64 = path_head(src, ts, cur);
+        transition owner > 0 && owner < 4090 && |icor|::tok_kind(ts, owner + 1) == |lex|::TOK_COLON2 && selection_name(src, ts, owner + 2) && |icor|::tok_kind(
+                ts,
+                owner + 3
+            ) == |lex|::TOK_EQ {
+            true -> parse_rhs(src, ts, cur, owner, owner + 2, sdid, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         }
     }
 
-    machine path_name(
+    // Rust's take_identifier accepts word tokens except self. The hosted
+    // lexer keeps self as an identifier and gives write its own token.
+    machine selection_name(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64
+    ) -> bool {
+        i < |lex|::TOK_CAP && |icor|::is_name_tok(|icor|::tok_kind(ts, i)) && !|icor|::span_eq_lit(src, ts.tokens[i].start, ts.tokens[i].len, "self")
+    }
+
+    // A file qualifier can only introduce the first name of either path.
+    machine path_head(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         first: u64
     ) -> u64 {
-        match first < 4090 && |icor|::tok_kind(ts, first) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, first + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(
-                ts,
-                first + 2
-            ) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, first + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, first + 4) == |lex|::TOK_IDENT {
-            true -> first + 4,
-            _ -> first
+        transition {
+            selection_name(src, ts, first) -> first,
+            first < 4091 && |icor|::tok_kind(ts, first) == |lex|::TOK_PIPE && selection_name(src, ts, first + 1) && |icor|::tok_kind(ts, first + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, first + 3) == |lex|::TOK_COLON2 && selection_name(src, ts, first + 4) ->
+                first + 4,
+            _ -> 0
+        }
+    }
+
+    // Preserve all selected members in the source span. Selecting
+    // Backend::write must not fall back to a bare write in this file.
+    machine target_tail(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64
+    ) -> u64
+        requires i <= |lex|::TOK_LAST
+        terminates by |lex|::TOK_LAST - i
+    {
+        transition {
+            i == 0 || i >= |lex|::TOK_LAST -> 0,
+            |icor|::tok_kind(ts, i + 1) == |lex|::TOK_SEMI -> i,
+            i < 4094 && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON2 && selection_name(src, ts, i + 2) -> target_tail(src, ts, i + 2),
+            _ -> 0
         }
     }
 
     machine parse_rhs(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         first: u64,
         owner: u64,
@@ -691,22 +720,22 @@ machine scan_satisfies(
         requires op < 4092
         terminates?
     {
-        let target: u64 = path_name(ts, op + 2);
+        let head: u64 = path_head(src, ts, op + 2);
+        let target: u64 = match head <= |lex|::TOK_LAST {
+            true -> target_tail(src, ts, head),
+            _ -> 0
+        };
         let start: u64 = |icor|::tok_start(ts, first);
         let end: u64 = |icor|::tok_end(ts, owner);
         let target_start: u64 = |icor|::tok_start(ts, op + 2);
         let target_end: u64 = |icor|::tok_end(ts, target);
-        transition target < 4094 && |icor|::tok_kind(ts, target) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, target + 1) == |lex|::TOK_SEMI && target_end > target_start
-                && end > start {
+        transition target > 0 && target < |lex|::TOK_LAST && target_end > target_start && end > start {
             true -> {
                 let row: |ptab|::SatisfiesRow = |ptab|::SatisfiesRow {
                     sat_decl: sdid,
                     row_kind: |arena|::SAT_ROW_SELECT,
                     owner_start: start,
-                    owner_len: match first != op {
-                        true -> end - start,
-                        _ -> 0
-                    },
+                    owner_len: end - start,
                     op_name_start: |icor|::tok_start(ts, op),
                     op_name_len: ts.tokens[op].len,
                     sel_name_start: target_start,
