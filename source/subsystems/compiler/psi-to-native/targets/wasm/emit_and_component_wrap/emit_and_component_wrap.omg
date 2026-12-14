@@ -1,5 +1,5 @@
 /*
-psi-to-native/wasm/emit_and_component_wrap/emit_and_component_wrap.omg:
+psi-to-native/targets/wasm/emit_and_component_wrap/emit_and_component_wrap.omg:
 1:1 Omega port of top-level Wasm emission orchestration & Wasm Component Model
 wrapping policies from:
 - `source-rust/subsystems/compiler/psi-to-native/wasm/src/emit.rs`

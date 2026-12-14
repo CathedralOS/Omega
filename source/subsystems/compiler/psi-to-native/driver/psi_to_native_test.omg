@@ -1,4 +1,4 @@
-use psi_to_native.omg as ptn;
+use driver/psi_to_native.omg as ptn;
 use {native_driver_callback_thunks}/callback_thunks.omg as cb_thunks;
 use {native_driver_component_settlement}/component_settlement.omg as comp_settle;
 use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;

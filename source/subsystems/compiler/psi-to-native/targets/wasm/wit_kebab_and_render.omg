@@ -117,8 +117,7 @@ machine shift_bytes_right_loop(
     terminates by src_end - src_start
 {
     transition src_end > src_start {
-        false -> {
-        },
+        false -> {},
         _ -> {
             let next_src: u64 = src_end - 1u64;
             let next_dst: u64 = dst_end - 1u64;

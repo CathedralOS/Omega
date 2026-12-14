@@ -8,6 +8,7 @@ mod driver_calls;
 mod linear_pipeline;
 mod native_stages;
 mod psi_ir;
+mod source_packages;
 mod source_pipeline;
 
 use serde::Deserialize;
@@ -1596,11 +1597,16 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         ],
         "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
     ),
-    // The parse driver shares the advisory table and foundation diagnostic stages.
+    // The parse driver also encodes the keys of its captured source inputs.
     (
         "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
-        &["omega", "compiler_driver_advisories", "omega_diagnostics"],
-        "the parse batch driver may only depend on omega, driver advisories and diagnostics",
+        &[
+            "omega",
+            "compiler_driver_advisories",
+            "omega_diagnostics",
+            "wire",
+        ],
+        "the parse batch driver requires its declared source inputs, store, wire, advisories or diagnostics",
     ),
     // Only checked publication imports the artifact writer in source-to-psi.
     (
@@ -1716,12 +1722,30 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
-// The compiler build root registers packages on behalf of the publication
-// stage. Registration alone grants no import to the root or earlier stages.
-const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[(
-    "source/subsystems/compiler/source-to-psi/build.omg",
-    &["psi_artifact_wire", "psi_artifact_codec"],
-)];
+// A build root can register these exact input paths for its consumers.
+// A registration grants no import to the root or other stages.
+const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[
+    (
+        "source/subsystems/compiler/source-to-psi/build.omg",
+        &[
+            "source/subsystems/compiler/psi/artifact/wire",
+            "source/subsystems/compiler/psi/artifact/codec",
+            "source/subsystems/source/lexer-literals",
+            "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_bounds_and_open_terms",
+        ],
+    ),
+    (
+        "source/subsystems/interpreter/build.omg",
+        &["source/subsystems/interpreter/host/host-imports"],
+    ),
+    (
+        "source/subsystems/package-manager/build.omg",
+        &[
+            "source/subsystems/package-manager/review/inspect",
+            "source/subsystems/package-manager/reviewed-host-packages",
+        ],
+    ),
+];
 
 const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ("source/subsystems/source", "omega_source"),
@@ -1959,7 +1983,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "image_pe",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/wasm",
+        "source/subsystems/compiler/psi-to-native/targets/wasm",
         "backend_wasm",
     ),
     (
@@ -2105,6 +2129,7 @@ pub fn source_subsystem_violations(root: &Path) -> Vec<String> {
     }
     let mut files = Vec::new();
     collect_files_with_ext(&subsystems_dir, "omg", &mut files, &mut violations);
+    let packages = source_packages::Packages::collect(root, &files, &mut violations);
     for path in files {
         let rel = path
             .strip_prefix(root)
@@ -2130,6 +2155,7 @@ pub fn source_subsystem_violations(root: &Path) -> Vec<String> {
             }
             if let Some(pkg) = parse_omega_use_package(line)
                 && !allowed.contains(&pkg)
+                && !packages.permits_import(&rel, pkg)
             {
                 violations.push(format!(
                     "{rel}:{}: forbidden import `{{{pkg}}}` in `{owner}`: {reason}",
@@ -2139,12 +2165,17 @@ pub fn source_subsystem_violations(root: &Path) -> Vec<String> {
             if is_build_file && let Some(location) = parse_build_path_location(line) {
                 let parent_rel = Path::new(&rel).parent().unwrap_or_else(|| Path::new(""));
                 let resolved = normalize_lexical(&parent_rel.join(location));
-                if let Some(&(_, pkg)) =
-                    SOURCE_PACKAGE_DIRS.iter().find(|(dir, _)| *dir == resolved)
+                if let Some(pkg) = SOURCE_PACKAGE_DIRS
+                    .iter()
+                    .find(|(dir, _)| *dir == resolved)
+                    .map(|&(_, name)| name)
+                    .or_else(|| packages.name(&resolved))
                     && !allowed.contains(&pkg)
+                    && !source_pipeline::root_registration(&rel, &resolved)
+                    && !source_packages::permits_dependency(&rel, &resolved)
                     && !BUILD_ONLY_REGISTRATIONS
                         .iter()
-                        .any(|(build, packages)| *build == rel && packages.contains(&pkg))
+                        .any(|(build, paths)| *build == rel && paths.contains(&resolved.as_str()))
                 {
                     violations.push(format!(
                         "{rel}:{}: forbidden build.omg path dependency `{location}` (`{pkg}`) in `{owner}`: {reason}",

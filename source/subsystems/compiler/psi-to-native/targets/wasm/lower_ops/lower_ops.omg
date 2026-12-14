@@ -1,5 +1,5 @@
 /*
-psi-to-native/wasm/lower_ops/lower_ops.omg:
+psi-to-native/targets/wasm/lower_ops/lower_ops.omg:
 1:1 Omega port of core Wasm operation-lowering dispatch, opcode selection,
 compact byte-swap sequence evaluation, atomic subopcode selection, IEEE float
 bit classification, and element-view fixed-range validation from:
