@@ -5172,6 +5172,9 @@ machine check_guarded_slice_offsets(
     let end: @[u8] = "machine read(b:@[u8],p:u64)->u8 { match b.length >= 2u64 && p <= b.length - 2u64 { true -> b[p+2u64], _ -> 0u8 } }";
     let beyond: @[u8] = "machine read(b:@[u8],p:u64)->u64 { match b.length >= 2u64 && p <= b.length - 2u64 { true -> p+3u64, _ -> p } }";
     let other: @[u8] = "machine read(b:@[u8],c:@[u8],p:u64)->u8 { match b.length >= 2u64 && p <= b.length - 2u64 { true -> c[p+1u64], _ -> 0u8 } }";
+    // Exercise the two halves of a 128-bit write with the mask on either side.
+    let encoded: @[u8] = "machine write(b:@mutable [u8],p:u64,x:u64,y:u64)->u64 { match b.length>=16u64 && p<=b.length-16u64 { true -> { b[p]=(255u64&x) as u8; b[p+1u64]=((x>>8)&255u64) as u8; b[p+2u64]=(255u64&(x>>16)) as u8; b[p+3u64]=((x>>24)&255u64) as u8; b[p+4u64]=(255u64&(x>>32)) as u8; b[p+5u64]=((x>>40)&255u64) as u8; b[p+6u64]=(255u64&(x>>48)) as u8; b[p+7u64]=((x>>56)&255u64) as u8; b[p+8u64]=(255u64&y) as u8; b[p+9u64]=((y>>8)&255u64) as u8; b[p+10u64]=(255u64&(y>>16)) as u8; b[p+11u64]=((y>>24)&255u64) as u8; b[p+12u64]=(255u64&(y>>32)) as u8; b[p+13u64]=((y>>40)&255u64) as u8; b[p+14u64]=(255u64&(y>>48)) as u8; b[p+15u64]=((y>>56)&255u64) as u8; p+16u64 }, _ -> p } }";
+    require_true(compile_and_check_mono(encoded, ts, prog, mono, ir, cs));
     require_true(compile_and_check_mono(read, ts, prog, mono, ir, cs));
     require_true(compile_and_check_mono(reversed, ts, prog, mono, ir, cs));
     require_true(compile_and_check_mono(write, ts, prog, mono, ir, cs));
