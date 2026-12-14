@@ -446,7 +446,7 @@ pub(crate) struct TransportInputs {
     used: Vec<bool>,
     pub(crate) selected: Vec<usize>,
     matched: bool,
-    pending: Vec<DefinitionSubject>,
+    pending: Vec<usize>,
     applications: Vec<(ScalarApplicationId, ScalarType, usize)>,
     indexed_equations: usize,
 }
@@ -1391,6 +1391,24 @@ impl<'source> Known<'source> {
         defined: &ValueRows<Option<usize>>,
         scratch: &mut TransportInputs,
     ) {
+        Self::transport_inputs_with_undefined(
+            facts,
+            equations,
+            proposition,
+            defined,
+            scratch,
+            None,
+        );
+    }
+
+    fn transport_inputs_with_undefined(
+        facts: &[Fact],
+        equations: &[usize],
+        proposition: &Proposition,
+        defined: &ValueRows<Option<usize>>,
+        scratch: &mut TransportInputs,
+        mut undefined: Option<&mut Vec<ValueId>>,
+    ) {
         let TransportInputs {
             used,
             selected: inputs,
@@ -1428,26 +1446,75 @@ impl<'source> Known<'source> {
             used[index] = false;
         }
         used.resize(equations.len(), false);
-        proposition.visit_scalar_terms(|term| pending.extend(DefinitionSubject::of(term)));
-        while let Some(subject) = pending.pop() {
-            let index = match subject {
-                DefinitionSubject::Value(value) => defined.get(value).copied().flatten(),
-                DefinitionSubject::Application(application, scalar_type) => applications
+        pending.clear();
+        let has_applications = !applications.is_empty();
+        let eq_len = equations.len();
+        if let Some(undefined) = undefined.as_deref_mut() {
+            undefined.clear();
+        }
+        proposition.visit_scalar_terms(|term| match *term {
+            ScalarTerm::Value { id, .. } => match defined.get(id) {
+                Some(Some(index)) => {
+                    if !std::mem::replace(&mut used[*index], true) {
+                        inputs.push(*index);
+                        pending.push(*index);
+                    }
+                }
+                Some(None) => {
+                    if let Some(undefined) = undefined.as_deref_mut() {
+                        undefined.push(id);
+                    }
+                }
+                None => {}
+            },
+            ScalarTerm::Application {
+                application,
+                scalar_type,
+            } if has_applications => {
+                if let Ok(position) = applications
                     .binary_search_by_key(&(application, scalar_type), |row| (row.0, row.1))
-                    .ok()
-                    .map(|position| applications[position].2)
-                    .filter(|index| *index < equations.len()),
-            };
-            let Some(index) = index else { continue };
-            if std::mem::replace(&mut used[index], true) {
-                continue;
+                {
+                    let index = applications[position].2;
+                    if index < eq_len && !std::mem::replace(&mut used[index], true) {
+                        inputs.push(index);
+                        pending.push(index);
+                    }
+                }
             }
-            inputs.push(index);
-            if let Proposition::Equal(_, definition) = facts[equations[index]].proposition() {
-                definition.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
+            _ => {}
+        });
+        while let Some(eq_index) = pending.pop() {
+            if let Proposition::Equal(_, definition) = facts[equations[eq_index]].proposition() {
+                definition.visit_terms(|term| match *term {
+                    ScalarTerm::Value { id, .. } => {
+                        if let Some(Some(index)) = defined.get(id)
+                            && !std::mem::replace(&mut used[*index], true)
+                        {
+                            inputs.push(*index);
+                            pending.push(*index);
+                        }
+                    }
+                    ScalarTerm::Application {
+                        application,
+                        scalar_type,
+                    } if has_applications => {
+                        if let Ok(position) = applications
+                            .binary_search_by_key(&(application, scalar_type), |row| (row.0, row.1))
+                        {
+                            let index = applications[position].2;
+                            if index < eq_len && !std::mem::replace(&mut used[index], true) {
+                                inputs.push(index);
+                                pending.push(index);
+                            }
+                        }
+                    }
+                    _ => {}
+                });
             }
         }
-        inputs.sort_unstable();
+        if inputs.len() > 1 && !inputs.is_sorted() {
+            inputs.sort_unstable();
+        }
         *matched = !inputs.is_empty();
         // The transport rule requires an equality even for a closed premise.
         // Its first original equality suffices; it supplies no new fact.
@@ -1469,8 +1536,26 @@ impl<'source> Known<'source> {
             return;
         }
         // Work items remain original premises. Derived facts retain evidence
-        // but do not start a second traversal of the same predicate.
-        let mut queued: Vec<_> = self.facts.iter().map(|fact| fact.axiom.is_none()).collect();
+        // but do not start a second traversal of the same predicate. Skip any
+        // equation that is already the registered definition of its own left
+        // side: under an acyclic definition table `v == rhs` can only denote
+        // `Truth` or `t == t`.
+        let mut queued: Vec<bool> = self
+            .facts
+            .iter()
+            .map(|fact| {
+                if fact.axiom.is_some() {
+                    return false;
+                }
+                if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition()
+                    && let Some(Some(eq_idx)) = defined.get(*id)
+                    && self.facts[self.equations[*eq_idx]].proposition() == fact.proposition()
+                {
+                    return false;
+                }
+                true
+            })
+            .collect();
         let mut pending: VecDeque<_> = queued
             .iter()
             .enumerate()
@@ -1478,15 +1563,17 @@ impl<'source> Known<'source> {
             .collect();
         let mut users = defined.like(Vec::new());
         let mut transport = TransportInputs::new(self.equations.len());
+        let mut undefined_ids = Vec::new();
         while let Some(index) = pending.pop_front() {
             queued[index] = false;
             let fact = &self.facts[index];
-            Self::transport_inputs(
+            Self::transport_inputs_with_undefined(
                 &self.facts,
                 &self.equations,
                 fact.proposition(),
                 defined,
                 &mut transport,
+                Some(&mut undefined_ids),
             );
             let inherited = branch.as_ref().and_then(|scope| {
                 scope.inherited(index, &self.facts, &self.equations, &transport.selected)
@@ -1495,14 +1582,13 @@ impl<'source> Known<'source> {
                 && !transport.matched
                 && !needs_closed_normalization(fact.proposition())
             {
-                fact.proposition().visit_value_ids(|id| {
-                    if defined.get(id) == Some(&None)
-                        && let Some(users) = users.get_mut(id)
+                for &id in &undefined_ids {
+                    if let Some(users) = users.get_mut(id)
                         && users.last() != Some(&index)
                     {
                         users.push(index);
                     }
-                });
+                }
                 if let Some(scope) = branch.as_deref_mut() {
                     scope.record(index, index, &self.equations, &transport.selected);
                 }
@@ -1510,14 +1596,13 @@ impl<'source> Known<'source> {
             }
             let (transported, shared_parent) = match inherited {
                 Some(normalization::Inherited::Unchanged) => {
-                    fact.proposition().visit_value_ids(|id| {
-                        if defined.get(id) == Some(&None)
-                            && let Some(users) = users.get_mut(id)
+                    for &id in &undefined_ids {
+                        if let Some(users) = users.get_mut(id)
                             && users.last() != Some(&index)
                         {
                             users.push(index);
                         }
-                    });
+                    }
                     if let Some(scope) = branch.as_deref_mut() {
                         scope.record(index, index, &self.equations, &transport.selected);
                     }
