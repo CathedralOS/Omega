@@ -1,7 +1,7 @@
 /*
 Stage 01_select/02_selected-instructions-to-selected-instructions:
-Optional X -> X target-level optimization stage. Bypassing with `disable_opt`
-returns the input `TargetOpSummary` / `TerminalMachine` literally unchanged.
+Optional target-level rewrites. The body driver handles bypass and supplies
+the target capabilities computed during instruction selection.
 
 Includes CFG diamond `csel` if-conversion (`if_convert_diamonds`), strictly
 gated by `ir_introspect::op_effect` so only `EFF_PURE` (and local `OP_READ`)
@@ -14,10 +14,8 @@ use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_plan.omg as ra;
 use representations/operation-evidence/value_ranges.omg as vr;
-use pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
-use pipeline/01_select/01_abstract-operations-to-selected-instructions/range_strength_reduce.omg as rsr;
-use pipeline/01_select/02_selected-instructions-to-selected-instructions/range_ext_elision.omg as ree;
-use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aedp;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/range_ext_elision.omg as extensions;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aegraph;
 
 public machine optimize_target_operations(
     summary: |tp|::TargetOpSummary,
@@ -43,47 +41,20 @@ public machine optimize_target_operations(
     }
 }
 
-// Unified `01_select` X -> X optimization pipeline over `TerminalMachine`:
-//   1. Wave 3 (`#10760`): `ProvedValueRanges` signed pow2 div/rem + static compare / dead-clamp folding
-//   2. Wave 1 (`#10731`): `ProvedValueRanges` + known-zero-bit redundant extension & mask elision
-//   3. Wave 2 (`aegraph` + Sethi-Ullman DP): algebraic rewrites + register-pressure-aware ordering
-//   4. CFG diamond `csel` if-conversion (`if_convert_diamonds`)
-// Bypassing with `disable_opt == true` leaves `ir` untouched and returns all-zero `SelectOptStats`.
-public machine optimize_target_ir(
-    hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |psi|::TerminalMachine,
+// Strength reduction can expose redundant masks. Remove them before
+// algebraic rewriting and register-pressure ordering, then convert diamonds.
+public machine optimize_selected_instructions(
+    body: @mutable |psi|::TerminalMachine,
+    capabilities: |tp|::SelectTargetCaps,
     ranges: @|vr|::MachineValueRanges,
-    ae: @mutable |aedp|::AeGraph,
-    disable_opt: bool
-) -> |tp|::SelectOptStats {
-    let empty: |tp|::SelectOptStats = |tp|::SelectOptStats {
-        ext_elided: 0u32,
-        div_rem_reduced: 0u32,
-        static_cmp_folded: 0u32,
-        dead_branch_folded: 0u32,
-        aegraph_rewrites: 0u32,
-        dp_reordered: 0u32,
-        diamonds_converted: 0u32
-    };
-    transition disable_opt || !hdr.ok || !ir.ok {
-        true -> empty,
-        _ -> {
-            let sr: |rsr|::StrengthReduceCounts = |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, false);
-            let elided: u32 = |ree|::eliminate_redundant_extensions(ir, ranges, false);
-            let caps: |tp|::SelectTargetCaps = |sel01|::select_target_caps(hdr);
-            let dp: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps, ranges, ae, false);
-            let diam: u32 = if_convert_diamonds(ir, false);
-            |tp|::SelectOptStats {
-                ext_elided: elided,
-                div_rem_reduced: sr.div_rem_reduced,
-                static_cmp_folded: sr.static_cmp_folded,
-                dead_branch_folded: sr.dead_branch_folded,
-                aegraph_rewrites: dp.rewrites,
-                dp_reordered: dp.reordered,
-                diamonds_converted: diam
-            }
-        }
-    }
+    graph: @mutable |aegraph|::AeGraph,
+    stats: @mutable |tp|::SelectOptStats
+) {
+    stats.ext_elided = |extensions|::eliminate_redundant_extensions(body, ranges, false);
+    let result: |aegraph|::AeDpResult = |aegraph|::optimize_aegraph_dp_with_ranges(body, capabilities, ranges, graph, false);
+    stats.aegraph_rewrites = result.rewrites;
+    stats.dp_reordered = result.reordered;
+    stats.diamonds_converted = if_convert_diamonds(body, false);
 }
 
 // Convert small, strictly pure CFG diamonds (`if c { pure_a } else { pure_b }`)

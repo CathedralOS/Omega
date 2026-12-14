@@ -5,6 +5,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use driver/compile_body.omg as body_driver;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/target_program.omg as tp;
 use representations/operation-evidence/value_ranges.omg as vr;
@@ -453,6 +454,64 @@ machine t4_wave3_static_compare_and_dead_clamp(
     require_true(folded_ok && neg_ok);
 }
 
+machine selection_reduces_remainder_before_removing_redundant_mask(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    checks: @mutable |cst|::CheckState,
+    graph: @mutable |aedp|::AeGraph
+)
+    satisfies SelectParityTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    |psi|::reset_terminal_machine(body);
+    checks.ok = true;
+    body.ok = true;
+    body.ret_type = |psi|::TY_I64;
+
+    // Reducing 10 % 8 to 10 & 7 proves the second & 7 is redundant.
+    let dividend: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 10, 0u8);
+    let divisor: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 8, 0u8);
+    let remainder: u64 = emit_val_inst(body, |psi|::OP_MOD_TRAP, |psi|::TY_I64, dividend, divisor, 0, 0u8);
+    let remainder_index: u64 = body.inst_count;
+    let mask: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 7, 0u8);
+    let masked: u64 = emit_val_inst(body, |psi|::OP_BIT_AND, |psi|::TY_I64, remainder, mask, 0, 0u8);
+    let return_index: u64 = emit_raw_inst(
+        body,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_I64,
+            dst: 0,
+            arg0: masked,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0u8
+    );
+    close_single_block(body);
+
+    let header: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, program, body, checks);
+    mutable ranges: |vr|::MachineValueRanges;
+    require_true(|adm|::admit_value_ranges(header, body, checks, @mutable ranges));
+    let rejected: |tp|::TargetProgramHeader = |tp|::TargetProgramHeader { .. };
+    require_true(no_rewrites(|body_driver|::optimize_target_ir(rejected, body, @ranges, graph, false)));
+    require_true(no_rewrites(|body_driver|::optimize_target_ir(header, body, @ranges, graph, true)));
+    require_true(remainder_index < |psi|::MAX_INSTS && body.insts[remainder_index].op == |psi|::OP_MOD_TRAP);
+    require_true(return_index < |psi|::MAX_INSTS && body.insts[return_index].arg0 == masked);
+
+    let stats: |tp|::SelectOptStats = |body_driver|::optimize_target_ir(header, body, @ranges, graph, false);
+    require_true(stats.div_rem_reduced == 1u32 && stats.ext_elided == 1u32);
+    require_true(return_index < |psi|::MAX_INSTS && body.insts[return_index].arg0 == remainder);
+
+    machine no_rewrites(
+        stats: |tp|::SelectOptStats
+    ) -> bool {
+        stats.ext_elided == 0u32 && stats.div_rem_reduced == 0u32 && stats.static_cmp_folded == 0u32 && stats.dead_branch_folded == 0u32 && stats.aegraph_rewrites == 0u32
+            && stats.dp_reordered == 0u32 && stats.diamonds_converted == 0u32
+    }
+}
+
 // Test 5: Wave 2 (`aegraph` + Sethi-Ullman DP) identities, mul->shl, madd, DP ordering, and disable_opt bypass.
 machine t5_wave2_aegraph_and_sethi_ullman_dp(
     prog: @mutable |pops|::ProgramArena,
@@ -511,12 +570,12 @@ machine t5_wave2_aegraph_and_sethi_ullman_dp(
     _ = |adm|::admit_value_ranges(hdr, ir, cs, @mutable ranges);
 
     // First verify `disable_opt == true` leaves IR untouched!
-    let st_bypass: |tp|::SelectOptStats = |sel02|::optimize_target_ir(hdr, ir, @ranges, ae, true);
+    let st_bypass: |tp|::SelectOptStats = |body_driver|::optimize_target_ir(hdr, ir, @ranges, ae, true);
     let bypass_ok: bool = st_bypass.ext_elided == 0u32 && st_bypass.div_rem_reduced == 0u32 && st_bypass.aegraph_rewrites == 0u32 && st_bypass.dp_reordered == 0u32
         && mul8_i < |psi|::MAX_INSTS && ir.insts[mul8_i].op == |psi|::OP_MUL_TRAP;
 
     // Now run full `optimize_target_ir(..., false)`:
-    let st: |tp|::SelectOptStats = |sel02|::optimize_target_ir(hdr, ir, @ranges, ae, false);
+    let st: |tp|::SelectOptStats = |body_driver|::optimize_target_ir(hdr, ir, @ranges, ae, false);
     let add0_ok: bool = add0_i < |psi|::MAX_INSTS && ir.insts[add0_i].op == |psi|::OP_CAST && ir.insts[add0_i].arg0 == va;
     let xor0_ok: bool = xor0_i < |psi|::MAX_INSTS && ir.insts[xor0_i].op == |psi|::OP_CONST_INT && ir.insts[xor0_i].imm == 0;
     let mul8_ok: bool = mul8_i < |psi|::MAX_INSTS && ir.insts[mul8_i].op == |psi|::OP_SHL;
@@ -812,7 +871,7 @@ machine t7_rsr_and_aegraph_soundness(
     close_single_block(ir);
 
     mutable empty_ranges_b: |vr|::MachineValueRanges;
-    let _dp_res: |tp|::SelectOptStats = |sel02|::optimize_target_ir(hdr_a1, ir, @empty_ranges_b, ae, false);
+    let _dp_res: |tp|::SelectOptStats = |body_driver|::optimize_target_ir(hdr_a1, ir, @empty_ranges_b, ae, false);
     let ok_b1: bool = mul_call_i < |psi|::MAX_INSTS && ir.insts[mul_call_i].op == |psi|::OP_MUL_TRAP && c8_call_i < |psi|::MAX_INSTS && ir.insts[c8_call_i].imm == 8;
     let ok_b2: bool = mul_wrap_i < |psi|::MAX_INSTS && ir.insts[mul_wrap_i].op == |psi|::OP_SHL && ir.insts[mul_wrap_i].imm == |psi|::ARITH_WRAP
         && c16_wrap_i < |psi|::MAX_INSTS && ir.insts[c16_wrap_i].imm == 4;

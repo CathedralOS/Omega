@@ -131,7 +131,8 @@ public data SelectTargetCaps [copy] {
     gp_reg_budget: u8;
 }
 
-// Per-body optimization counters recorded by `01_select/02` passes.
+// The body driver collects strength reduction from 01_select/01 and
+// extension, algebraic, ordering and diamond rewrites from 01_select/02.
 public data SelectOptStats [copy] {
     ext_elided: u32;
     div_rem_reduced: u32;
