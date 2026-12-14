@@ -142,7 +142,18 @@ public machine test_capacity_never_publishes_truncated_output()
             crash Trap;
         }
     };
-    refused(@mutable stream, "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"", |lexer|::STREAM_FULL, 32u64, 34u64);
+    let empty_strings: @[u8] = "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"";
+    match empty_strings.length == 50u64 {
+        true -> {
+            let full: |lexer|::LexResult = |lexer|::lex_unit_reusing(@empty_strings[0u64..48u64], @mutable stream);
+            check(full.status == |lexer|::OK && stream.finished && stream.decoded_len == 24u64 && stream.decoded_byte_len == 0u64);
+            check(|tokens_ir|::stream_literal_bytes(@stream, 23u64).found);
+            refused(@mutable stream, empty_strings, |lexer|::STREAM_FULL, 48u64, 50u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     refused(
         @mutable stream,
         ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;",
