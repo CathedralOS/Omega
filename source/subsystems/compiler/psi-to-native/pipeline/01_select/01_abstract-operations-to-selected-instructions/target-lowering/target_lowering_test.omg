@@ -572,6 +572,97 @@ public machine test_settlement_roster_installed_calls_and_signatures(
     require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], false, 40u64) == 2u64);
 }
 
+public machine test_arithmetic_overflow_policies(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    let unsigned_8: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 8u16);
+    let unsigned_13: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 13u16);
+    let unsigned_64: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 64u16);
+    let signed_8: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 8u16);
+    let signed_13: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 13u16);
+    let signed_64: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 64u16);
+    let minimum: |so|::IntVal = |so|::int_val_s(-9223372036854775807i64 - 1i64);
+    let maximum: |so|::IntVal = |so|::int_val_s(9223372036854775807i64);
+    let unsigned_maximum: |so|::IntVal = |so|::int_val_u(0xffff_ffff_ffff_ffffu64);
+    check(|so|::ARITH_ADD, unsigned_8, |so|::int_val_u(250u64), |so|::int_val_u(10u64), |so|::int_val_u(4u64), |so|::int_val_u(255u64));
+    check(|so|::ARITH_SUB, unsigned_8, |so|::int_val_u(0u64), |so|::int_val_u(1u64), |so|::int_val_u(255u64), |so|::int_val_u(0u64));
+    check(|so|::ARITH_MUL, unsigned_13, |so|::int_val_u(4096u64), |so|::int_val_u(2u64), |so|::int_val_u(0u64), |so|::int_val_u(8191u64));
+    check(|so|::ARITH_ADD, signed_8, |so|::int_val_s(127i64), |so|::int_val_s(1i64), |so|::int_val_s(-128i64), |so|::int_val_s(127i64));
+    check(|so|::ARITH_SUB, signed_8, |so|::int_val_s(-128i64), |so|::int_val_s(1i64), |so|::int_val_s(127i64), |so|::int_val_s(-128i64));
+    check(|so|::ARITH_MUL, signed_13, |so|::int_val_s(-2049i64), |so|::int_val_s(2i64), |so|::int_val_s(4094i64), |so|::int_val_s(-4096i64));
+    check(|so|::ARITH_MUL, signed_64, minimum, |so|::int_val_s(-1i64), minimum, maximum);
+    check(|so|::ARITH_MUL, unsigned_64, unsigned_maximum, unsigned_maximum, |so|::int_val_u(1u64), unsigned_maximum);
+    check(|so|::ARITH_ADD, unsigned_64, unsigned_maximum, |so|::int_val_u(1u64), |so|::int_val_u(0u64), unsigned_maximum);
+    check(|so|::ARITH_SUB, unsigned_64, |so|::int_val_u(0u64), |so|::int_val_u(1u64), unsigned_maximum, |so|::int_val_u(0u64));
+    check(|so|::ARITH_MUL, signed_8, |so|::int_val_s(-5i64), |so|::int_val_s(3i64), |so|::int_val_s(-15i64), |so|::int_val_s(-15i64));
+    let negative_one: |so|::IntVal = |so|::int_val_s(-1i64);
+    check(|so|::ARITH_MUL, |so|::int_type(|so|::SIGN_SIGNED, 1u16), negative_one, negative_one, negative_one, |so|::int_val_s(0i64));
+
+    machine check(
+        operator: u8,
+        scalar_type: |so|::IntType,
+        left: |so|::IntVal,
+        right: |so|::IntVal,
+        wrapped: |so|::IntVal,
+        saturated: |so|::IntVal
+    )
+        crashes? Trap
+    {
+        mutable values: [|so|::ScalarSlot; 4] = [
+            |so|::ScalarSlot {
+                kind: |so|::VAL_INT_IMM,
+                ty: scalar_type,
+                imm: left,
+                expr_kind: |so|::EXPR_NONE,
+                psi_op: 1u64
+            },
+            |so|::ScalarSlot {
+                kind: |so|::VAL_INT_IMM,
+                ty: scalar_type,
+                imm: right,
+                expr_kind: |so|::EXPR_NONE,
+                psi_op: 2u64
+            },
+            |so|::empty_slot(),
+            |so|::empty_slot()
+        ];
+        mutable operation: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+            op_kind: |so|::OP_ARITH,
+            psi_op: 3u64,
+            result_idx: 2u64,
+            ty: scalar_type,
+            aux_ty: scalar_type,
+            const_is_int: false,
+            const_val: |so|::int_val_u(0u64),
+            left_idx: 0u64,
+            right_idx: 1u64,
+            policy: |so|::POLICY_WRAPPING,
+            sub_op: operator,
+            has_obligation: false
+        };
+        require_ok(|so|::lower_integer_operation(operation, @mutable values[..]).error == |so|::SC_OK);
+        check_immediate(values[2u64], wrapped);
+        operation.policy = |so|::POLICY_SATURATING;
+        operation.result_idx = 3u64;
+        operation.psi_op = 4u64;
+        require_ok(|so|::lower_integer_operation(operation, @mutable values[..]).error == |so|::SC_OK);
+        check_immediate(values[3u64], saturated);
+    }
+
+    machine check_immediate(
+        slot: |so|::ScalarSlot,
+        expected: |so|::IntVal
+    )
+        crashes? Trap
+    {
+        require_ok(slot.kind == |so|::VAL_INT_IMM && slot.imm.is_signed == expected.is_signed);
+        require_ok(slot.imm.signed_val == expected.signed_val && slot.imm.unsigned_val == expected.unsigned_val);
+    }
+}
+
 public machine test_signed_wrapping_shift_counts(
     bufs: @mutable TlTestBufs
 )
