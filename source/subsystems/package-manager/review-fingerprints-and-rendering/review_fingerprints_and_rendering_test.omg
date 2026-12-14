@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -252,4 +251,13 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
     // "ctx occurrence build target arm6 execution none\n" => 48 bytes
     assert_true(!cbuf.overflow);
     assert_true(cbuf.len == 48u64);
+
+    // Oversized ShortToken (len > 8) sets overflow instead of silently truncating.
+    let oversized_tok: |rend|::ShortToken = |rend|::ShortToken {
+        bytes: [97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8],
+        len: 9u64
+    };
+    mutable obuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::push_token(@mutable obuf, oversized_tok);
+    assert_true(obuf.overflow);
 }

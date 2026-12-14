@@ -84,6 +84,7 @@ machine resolve_dir_components_loop(
 ) -> ParentResolvePlan
     requires count <= 4u64
     requires idx <= count
+    requires syscalls <= 1u64 + idx * 3u64
     terminates by count - idx
 {
     transition (idx >= count || idx >= 4u64) {
@@ -95,14 +96,14 @@ machine resolve_dir_components_loop(
         false -> {
             let outcome: u64 = open_outcomes[idx];
             transition (outcome == OPEN_OK) {
-                true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 1u64),
+                true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, syscalls + 1u64),
                 false -> {
                     transition (outcome == OPEN_NOT_FOUND) {
-                        true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 3u64),
+                        true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, syscalls + 3u64),
                         false -> ParentResolvePlan {
                                 err: OPEN_NOT_CONCRETE_DIR,
                                 borrowed_root_directly: false,
-                                dir_syscalls: (syscalls & 255u64) + 1u64
+                                dir_syscalls: syscalls + 1u64
                             }
                     }
                 }

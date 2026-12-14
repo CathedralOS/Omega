@@ -67,7 +67,9 @@ machine min_u64(
 
 machine dec_u64(
     v: u64
-) -> u64 {
+) -> u64
+    ensures result <= v
+{
     transition (v > 0u64) {
         true -> {
             v - 1u64
@@ -126,8 +128,10 @@ public machine check_mount_exact_capture(
     transition (root_status != STATUS_OK) {
         true -> root_status,
         false -> {
-            let capped: u64 = min_u64(count, 8u64);
-            check_mount_exact_loop(mounts, capped, 0u64, candidate_root_id, candidate_tree_hash)
+            transition (count > 8u64) {
+                true -> ERR_INVALID_ROOT,
+                false -> check_mount_exact_loop(mounts, count, 0u64, candidate_root_id, candidate_tree_hash)
+            }
         }
     }
 }
@@ -138,6 +142,7 @@ machine find_mount_at_node_loop(
     idx: u64,
     node_id: u64
 ) -> u64
+    requires count <= 8u64
     requires idx <= count
     terminates by count - idx
 {
@@ -163,7 +168,10 @@ machine route_steps_loop(
     matched_root_id: u64,
     matched_root_depth: u64
 ) -> RouteOutcome
+    requires mount_count <= 8u64
+    requires step_count <= 8u64
     requires idx <= step_count
+    requires depth <= idx
     terminates by step_count - idx
 {
     transition (idx >= step_count || idx >= 8u64) {
@@ -205,11 +213,31 @@ machine route_steps_loop(
                             }
                         },
                         false -> {
-                            let next_depth: u64 = (depth & 15u64) + 1u64;
-                            let found: u64 = find_mount_at_node_loop(mounts, mount_count, 0u64, step.node_id);
-                            transition (found != 0u64) {
-                                true -> route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, next_depth, found, next_depth),
-                                false -> route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, next_depth, matched_root_id, matched_root_depth)
+                            transition (step.kind == COMP_NORMAL) {
+                                false -> RouteOutcome {
+                                        status: ERR_INVALID_ROOT,
+                                        route_kind: ROUTE_PHYSICAL,
+                                        matched_root_id: 0u64,
+                                        final_depth: depth
+                                    },
+                                true -> {
+                                    let next_depth: u64 = depth + 1u64;
+                                    let found: u64 = find_mount_at_node_loop(mounts, mount_count, 0u64, step.node_id);
+                                    transition (found != 0u64) {
+                                        true -> route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, next_depth, found, next_depth),
+                                        false ->
+                                            route_steps_loop(
+                                                mounts,
+                                                mount_count,
+                                                steps,
+                                                step_count,
+                                                idx + 1u64,
+                                                next_depth,
+                                                matched_root_id,
+                                                matched_root_depth
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -236,18 +264,37 @@ public machine route_capture_path(
                 final_depth: 0u64
             },
         false -> {
-            let capped_mounts: u64 = min_u64(mount_count, 8u64);
-            let capped_steps: u64 = min_u64(step_count, 8u64);
-            transition (capped_mounts == 0u64) {
+            transition (mount_count > 8u64 || step_count > 8u64) {
                 true -> RouteOutcome {
-                        status: STATUS_OK,
+                        status: ERR_INVALID_ROOT,
                         route_kind: ROUTE_PHYSICAL,
                         matched_root_id: 0u64,
-                        final_depth: capped_steps
+                        final_depth: 0u64
                     },
-                false -> route_steps_loop(mounts, capped_mounts, steps, capped_steps, 0u64, 0u64, 0u64, 0u64)
+                false -> {
+                    transition (mount_count == 0u64) {
+                        true -> RouteOutcome {
+                                status: STATUS_OK,
+                                route_kind: ROUTE_PHYSICAL,
+                                matched_root_id: 0u64,
+                                final_depth: step_count
+                            },
+                        false -> route_steps_loop(mounts, mount_count, steps, step_count, 0u64, 0u64, 0u64, 0u64)
+                    }
+                }
             }
         }
+    }
+}
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match left > max_u64 - right {
+        true -> max_u64,
+        false -> left + right
     }
 }
 
@@ -257,8 +304,8 @@ public machine record_source_file_read(
     bytes: u64
 ) -> ReadAccountingState {
     ReadAccountingState {
-        read_count: (state.read_count & 1048575u64) + 1u64,
-        total_bytes: (state.total_bytes & 1073741823u64) + (bytes & 1048575u64)
+        read_count: saturating_add_u64(state.read_count, 1u64),
+        total_bytes: saturating_add_u64(state.total_bytes, bytes)
     }
 }
 
@@ -431,14 +478,17 @@ public machine join_sorted_captures(
     supplied_count: u64,
     merged: @mutable [SortedCaptureEntry; 16]
 ) -> JoinCapturesOutcome {
-    let capped_existing: u64 = min_u64(existing_count, 8u64);
-    let capped_supplied: u64 = min_u64(supplied_count, 8u64);
-    let conflict_status: u64 = check_sorted_capture_conflicts_loop(existing, capped_existing, 0u64, supplied, capped_supplied, 0u64);
-    transition (conflict_status != STATUS_OK) {
-        true -> JoinCapturesOutcome { status: conflict_status, merged_count: 0u64 },
+    transition (existing_count > 8u64 || supplied_count > 8u64) {
+        true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
         false -> {
-            let count: u64 = merge_sorted_captures_loop(existing, capped_existing, 0u64, supplied, capped_supplied, 0u64, merged, 0u64);
-            JoinCapturesOutcome { status: STATUS_OK, merged_count: count }
+            let conflict_status: u64 = check_sorted_capture_conflicts_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64);
+            transition (conflict_status != STATUS_OK) {
+                true -> JoinCapturesOutcome { status: conflict_status, merged_count: 0u64 },
+                false -> {
+                    let count: u64 = merge_sorted_captures_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64, merged, 0u64);
+                    JoinCapturesOutcome { status: STATUS_OK, merged_count: count }
+                }
+            }
         }
     }
 }
