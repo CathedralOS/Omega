@@ -37,30 +37,35 @@ machine read_error(
 machine parse_in_workspace(
     path: @[u8],
     bytes: @[u8],
-    parsed: @mutable |syntax|::ParsedText
+    slots: @mutable [|syntax|::ParsedText]
 ) -> bool
     reaches |process|::StandardError
     crashes? Trap
 {
-    transition |syntax|::parse_text(bytes, parsed) {
-        |syntax|::ParseResult::Complete -> true,
-        |syntax|::ParseResult::Lex { error } -> {
-            mutable reason: [u8; 128];
-            let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
-            report(path, bytes, error.span_start, error.span_end, @reason[0..count])
-        },
-        |syntax|::ParseResult::Parse { error } -> {
-            mutable reason: [u8; 1024];
-            let count: u64 = |expected|::error_message(bytes, error, @mutable reason[..]);
-            report(path, bytes, error.start, error.end, @reason[0..count])
-        },
-        |syntax|::ParseResult::TokenCapacity -> {
-            |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
-            (false)
-        },
-        |syntax|::ParseResult::Incomplete -> {
-            |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
-            (false)
+    transition slots.length > 0 {
+        false -> allocation_failed(),
+        true -> {
+            transition |syntax|::parse_text(bytes, @mutable slots[0]) {
+                |syntax|::ParseResult::Complete -> true,
+                |syntax|::ParseResult::Lex { error } -> {
+                    mutable reason: [u8; 128];
+                    let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
+                    report(path, bytes, error.span_start, error.span_end, @reason[0..count])
+                },
+                |syntax|::ParseResult::Parse { error } -> {
+                    mutable reason: [u8; 1024];
+                    let count: u64 = |expected|::error_message(bytes, error, @mutable reason[..]);
+                    report(path, bytes, error.start, error.end, @reason[0..count])
+                },
+                |syntax|::ParseResult::TokenCapacity -> {
+                    |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
+                    (false)
+                },
+                |syntax|::ParseResult::Incomplete -> {
+                    |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
+                    (false)
+                }
+            }
         }
     }
 }
@@ -92,11 +97,11 @@ machine parse_valid_source(
                 |vm|::VirtualMemoryResult::Failed { code } -> allocation_failed(),
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
-                    let slots: @mutable [|syntax|::ParsedText] = |run|::Run::as_mut_slice::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(@mutable storage);
-                    let success: bool = match slots.length > 0 {
-                        true -> parse_in_workspace(path, bytes, @mutable slots[0]),
-                        false -> allocation_failed()
-                    };
+                    let success: bool = parse_in_workspace(
+                        path,
+                        bytes,
+                        |run|::Run::as_mut_slice::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(@mutable storage)
+                    );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move storage);
                     |vm|::VirtualMemoryHost::deallocate(move retired);
                     (success)

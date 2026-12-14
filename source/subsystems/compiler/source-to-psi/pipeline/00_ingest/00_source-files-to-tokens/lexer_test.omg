@@ -166,36 +166,33 @@ public machine test_capacity_never_publishes_truncated_output()
     crashes? Trap
 {
     mutable stream: |tokens_ir|::CompactTokenStream;
-    let long_string: @[u8] = "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\"x\"";
-    match long_string.length == 261u64 {
-        true -> {
-            let full: |lexer|::LexResult = |lexer|::lex_unit_reusing(@long_string[0u64..258u64], @mutable stream);
-            check(full.status == |lexer|::OK && stream.finished && stream.decoded_byte_len == 256u64 && stream.decoded_bytes[255] == 102u8);
-            refused(@mutable stream, long_string, |lexer|::STREAM_FULL, 258u64, 261u64);
-        },
-        false -> {
-            crash Trap;
+    // Adjacent empty strings consume one index entry each but no decoded
+    // bytes. A full page must still report the exact first refused span.
+    mutable source: [u8; |tokens_ir|::COMPACT_MAX_LITERALS * 2 + 2];
+    fill_quotes(@mutable source[..], 0);
+    let end: u64 = |tokens_ir|::COMPACT_MAX_LITERALS * 2;
+    let full: |lexer|::LexResult = |lexer|::lex_unit_reusing(@source[0..end], @mutable stream);
+    check(full.status == |lexer|::OK && stream.finished && stream.decoded_len == |tokens_ir|::COMPACT_MAX_LITERALS);
+    check(stream.decoded_byte_len == 0 && |tokens_ir|::stream_literal_bytes(@stream, |tokens_ir|::COMPACT_MAX_LITERALS - 1).found);
+    refused(@mutable stream, @source[..], |lexer|::STREAM_FULL, end, end + 2);
+    let reused: |lexer|::LexResult = |lexer|::lex_unit_reusing("name", @mutable stream);
+    check(reused.status == |lexer|::OK && stream.finished && stream.token_len == 1 && stream.decoded_len == 0);
+
+    machine fill_quotes(
+        source: @mutable [u8],
+        index: u64
+    )
+        requires index <= source.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            true -> {
+                source[index] = 34u8;
+                fill_quotes(source, index + 1)
+            },
+            false -> {}
         }
-    };
-    let empty_strings: @[u8] = "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"";
-    match empty_strings.length == 50u64 {
-        true -> {
-            let full: |lexer|::LexResult = |lexer|::lex_unit_reusing(@empty_strings[0u64..48u64], @mutable stream);
-            check(full.status == |lexer|::OK && stream.finished && stream.decoded_len == 24u64 && stream.decoded_byte_len == 0u64);
-            check(|tokens_ir|::stream_literal_bytes(@stream, 23u64).found);
-            refused(@mutable stream, empty_strings, |lexer|::STREAM_FULL, 48u64, 50u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
-    refused(
-        @mutable stream,
-        ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;",
-        |lexer|::STREAM_FULL,
-        128u64,
-        129u64
-    );
+    }
 }
 
 public machine test_single_file_lexical_refusals_and_reuse()
