@@ -1,12 +1,13 @@
 // declarations/traits.rs and declarations/capabilities.rs on the live token cursor.
 // The caller consumes visibility and the leading `trait`, `boundary trait`, or
-// `capability` keyword. Refinements, parent lists, requires clauses,
+// `capability` keyword. Refinements, requires clauses,
 // and trait fields still require their own declaration forms.
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/callable.omg;
 use {stage01_machines_and_math_bindings}/facts.omg;
 use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
 use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/arguments.omg as args;
 use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as heads;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
@@ -59,10 +60,10 @@ public machine parse_trait(
         |input|::IdentifierResult::Refused { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let before: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
-            transition |generics|::parse_generic_parameters(source, stream, rest, generation, |generics|::Syntax::TraitRequirements, tables) {
-                |generics|::Result::Incomplete -> TraitResult::Incomplete,
-                |generics|::Result::Refused { error, site } -> TraitResult::Refused { error: |expected|::generic_error(stream, site, error) },
-                |generics|::Result::Parsed { binders, after_header } -> {
+            transition trait_header(source, stream, rest, generation, tables) {
+                TraitHeader::Incomplete -> TraitResult::Incomplete,
+                TraitHeader::Refused { error } -> TraitResult::Refused { error: error },
+                TraitHeader::Parsed { binders, parents, after_header } -> {
                     let code: u8 = |input|::cursor_code(stream, after_header);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, after_header);
                     let spelling: @[u8] = match after_header.pos < after_header.end {
@@ -70,12 +71,13 @@ public machine parse_trait(
                         false -> ""
                     };
                     transition {
-                        code == PUNCT_LESS || code == PUNCT_EQUAL || code == PUNCT_COLON -> TraitResult::Incomplete,
+                        code == PUNCT_LESS || code == PUNCT_EQUAL -> TraitResult::Incomplete,
                         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(spelling, "requires") -> TraitResult::Incomplete,
                         code == |input|::PUNCT_LEFT_BRACE -> {
                             let initial: |declarations|::TraitDefinition = |declarations|::TraitDefinition {
                                 name: member,
                                 generics: binders,
+                                parents: parents,
                                 is_public: is_public,
                                 is_boundary: is_boundary,
                                 ..
@@ -116,6 +118,74 @@ public machine parse_trait(
                         _ -> TraitResult::Refused {
                                 error: |expected|::token(stream, after_header, |input|::PUNCT_LEFT_BRACE)
                             }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data TraitHeader [copy] {
+    case Parsed(binders: |decl|::GenericParameters, parents: |spans|::PageHandleSpan, after_header: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+machine trait_header(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> TraitHeader
+    crashes? Trap
+{
+    transition |generics|::parse_generic_parameters(source, stream, cursor, generation, |generics|::Syntax::TraitRequirements, tables) {
+        |generics|::Result::Incomplete -> TraitHeader::Incomplete,
+        |generics|::Result::Refused { error, site } -> TraitHeader::Refused { error: |expected|::generic_error(stream, site, error) },
+        |generics|::Result::Parsed { binders, after_header } -> {
+            transition |input|::cursor_code(stream, after_header) == PUNCT_COLON {
+                false -> TraitHeader::Parsed { binders: binders, after_header: after_header, .. },
+                true -> {
+                    mutable pending: |args|::HandleList;
+                    pending.argument_count = 0;
+                    let limit: u64 = pending.arguments.length;
+                    trait_parents(source, stream, after_header, generation, tables, binders, @mutable pending, limit)
+                }
+            }
+        }
+    }
+}
+
+// declarations/traits.rs::parse_trait_parents. Nested type applications
+// publish their own argument ranges before the contiguous list of parents.
+machine trait_parents(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    binders: |decl|::GenericParameters,
+    pending: @mutable |args|::HandleList,
+    remaining: u64
+) -> TraitHeader
+    terminates by remaining
+{
+    let start: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+    transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables) {
+        |refs|::TypeResult::Incomplete -> TraitHeader::Incomplete,
+        |refs|::TypeResult::Refused { error, site } -> TraitHeader::Refused { error: |expected|::type_error(stream, site, error) },
+        |refs|::TypeResult::Parsed { handle, rest } -> {
+            transition {
+                remaining == 0 || !|args|::push_argument(pending, handle) -> TraitHeader::Incomplete,
+                |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS ->
+                    trait_parents(source, stream, rest, generation, tables, binders, pending, remaining - 1),
+                _ -> {
+                    let count: u64 = pending.argument_count;
+                    let parents: |spans|::PageHandleSpan = |args|::finish_arguments(pending, 0, @mutable tables.type_references, generation);
+                    transition (parents.count as u64) == count {
+                        true -> TraitHeader::Parsed { binders: binders, parents: parents, after_header: rest },
+                        false -> TraitHeader::Incomplete
                     }
                 }
             }
