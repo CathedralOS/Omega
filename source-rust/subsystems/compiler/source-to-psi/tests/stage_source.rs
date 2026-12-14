@@ -1205,6 +1205,38 @@ fn requirement_lengths_can_compute_with_trait_and_method_inputs() {
 }
 
 #[test]
+fn a_direct_call_evaluates_closed_array_arguments() {
+    let package = PackageKeyIdentity::from_digest([0x77; 32]).unwrap();
+    let statement = "machine take<const N: u64, const A: [u64; N]>() {}
+    machine probe() { take::<2, ([4, 5])>(); }
+    public machine published() { probe(); }";
+    let expression = "machine first<const A: [u64; 2]>() -> u64 { A[0] }
+    public machine published() -> u64 { first::<([4, 5])>() }";
+    for valid in [
+        statement.to_owned(),
+        statement.replace("; N]", "; 2]"),
+        statement
+            .replace("N: u64", "N: u32")
+            .replace("4, 5", "3 + 1, 5"),
+        expression.to_owned(),
+    ] {
+        let (files, root) = captured(package, &valid);
+        compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    }
+    for (elements, reason) in [
+        ("4, 5, 6", "expects an array with 2 elements"),
+        ("4, true", "array element it initializes requires `u64`"),
+    ] {
+        let (files, root) = captured(package, &statement.replace("4, 5", elements));
+        let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_specialization_publishes_the_bound_array_carrier() {
     let package = PackageKeyIdentity::from_digest([0x75; 32]).unwrap();
     let source = "machine take<const N: u64, const A: [u64; N]>() {}

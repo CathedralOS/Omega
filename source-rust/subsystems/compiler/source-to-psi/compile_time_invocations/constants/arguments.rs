@@ -31,8 +31,9 @@ use crate::compile_time_invocations::{
 /// Static argument bound to an earlier parameter of the same application, used
 /// to resolve dependent const parameter types (`<T, const N: T>` or
 /// `<const M: u8, const N: u8 in At<M>>`).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum CarrierBinding {
+    Integer(Arc<numeric_literals::IntegerLiteral>),
     TypeRef(TypeReferenceHandle),
     NamedSymbol(SymbolHandle),
 }
@@ -150,9 +151,9 @@ fn resolved_const_carrier(
     if has_declared_domains {
         let type_ref_subs: Vec<(SymbolHandle, TypeReferenceHandle)> = substitutions
             .iter()
-            .filter_map(|&(param, binding)| match binding {
+            .filter_map(|&(param, ref binding)| match *binding {
                 CarrierBinding::TypeRef(reference) => Some((param, reference)),
-                CarrierBinding::NamedSymbol(_) => None,
+                CarrierBinding::NamedSymbol(_) | CarrierBinding::Integer(_) => None,
             })
             .collect();
         if !crate::source_state::domain::index_argument_is_closed_with_substitutions(
@@ -168,6 +169,7 @@ fn resolved_const_carrier(
         TypeReferenceNode::Named { symbol, .. } => {
             if let Some((_, binding)) = substitutions.iter().find(|(param, _)| *param == *symbol) {
                 return match *binding {
+                    CarrierBinding::Integer(_) => None,
                     CarrierBinding::TypeRef(actual) => {
                         let inner = resolved_const_carrier(program, actual, &[], allow_aggregate)?;
                         Some(has_declared_domains || inner)
@@ -228,8 +230,29 @@ fn resolved_const_carrier(
                 None
             }
         }
-        TypeReferenceNode::FixedArray { element_type, .. } if allow_aggregate => {
-            program.closed_fixed_array_length(base)?;
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } if allow_aggregate => {
+            // A binder can be closed by an earlier scalar of this application.
+            // The evaluator substitutes the same checked literal into the carrier.
+            if program.closed_fixed_array_length(base).is_none() {
+                let FixedArrayLength::ConstParameter { symbol, .. } = length else {
+                    return None;
+                };
+                let (_, binding) = substitutions.iter().find(|(param, _)| param == symbol)?;
+                match *binding {
+                    CarrierBinding::Integer(ref value) => {
+                        value.value_u64()?;
+                    }
+                    CarrierBinding::TypeRef(argument) => {
+                        program
+                            .declared_constant_extent(argument)?
+                            .closed(program)?;
+                    }
+                    CarrierBinding::NamedSymbol(_) => return None,
+                }
+            }
             let element_requires =
                 resolved_const_carrier(program, *element_type, substitutions, true)?;
             Some(has_declared_domains || element_requires)
@@ -578,90 +601,74 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
         }
     }
     drop(trait_arguments);
-    // Collect const arguments on machine applications (calls, named static
-    // machine paths, machine values, and nested static applications) without
-    // cloning `StaticMachineArgument` trees.
-    let mut pending_static_apps: Vec<(
-        SymbolHandle,
-        &[crate::source_state::expression::StaticMachineArgument],
-    )> = Vec::new();
-    let has_static_const_arg =
-        |args: &[crate::source_state::expression::StaticMachineArgument]| {
-            args.iter().any(|arg| {
-                arg.type_reference.is_valid() && expression(&arg.type_reference).is_some()
-            })
-        };
+    // Both statement and expression calls retain their authored arguments in
+    // this table. Visit each tuple once, including nested machine applications.
+    // Inline selections without a table entry still live on their operands.
+    use crate::source_state::expression::StaticMachineArgument;
+    type Application<'a> = (SymbolHandle, &'a [StaticMachineArgument]);
     fn visit_static_arg<'a>(
         program: &'a TypedTrees,
-        current: &'a crate::source_state::expression::StaticMachineArgument,
-        queue: &mut Vec<(
-            SymbolHandle,
-            &'a [crate::source_state::expression::StaticMachineArgument],
-        )>,
+        current: &'a StaticMachineArgument,
+        queue: &mut Vec<Application<'a>>,
     ) {
-        let has_const_arg = |args: &[crate::source_state::expression::StaticMachineArgument]| {
-            args.iter().any(|arg| {
-                arg.type_reference.is_valid()
-                    && matches!(
-                        program
-                            .type_reference_table
-                            .type_reference(arg.type_reference),
-                        TypeReferenceNode::ConstExpression(_)
-                    )
-            })
-        };
-        if current.authored_machine_application.is_valid()
-            && program
-                .expression_table
-                .static_machine_application_is_valid(current.authored_machine_application)
-        {
-            let args = program
-                .expression_table
-                .static_machine_application_arguments(current.authored_machine_application);
-            if has_const_arg(args) {
-                queue.push((current.symbol, args));
-            }
-            for arg in args {
-                visit_static_arg(program, arg, queue);
-            }
-        }
         if let Some(application) = &current.application {
-            let args = &application.arguments;
-            if has_const_arg(args) {
-                queue.push((current.symbol, args));
-            }
-            for arg in args {
-                visit_static_arg(program, arg, queue);
-            }
+            visit_application(program, current.symbol, &application.arguments, queue);
             if let Some(member) = program.expression_table.static_member(application.member) {
                 visit_static_arg(program, member, queue);
             }
         }
     }
+    fn visit_application<'a>(
+        program: &'a TypedTrees,
+        declaration: SymbolHandle,
+        args: &'a [StaticMachineArgument],
+        queue: &mut Vec<Application<'a>>,
+    ) {
+        if args.iter().any(|arg| {
+            arg.type_reference.is_valid()
+                && matches!(
+                    program
+                        .type_reference_table
+                        .type_reference(arg.type_reference),
+                    TypeReferenceNode::ConstExpression(_)
+                )
+        }) {
+            queue.push((declaration, args));
+        }
+        for arg in args {
+            visit_static_arg(program, arg, queue);
+        }
+    }
+    let mut pending_static_apps = Vec::new();
+    for (handle, app) in program.expression_table.static_machine_applications() {
+        let declaration = if app.binding_declaration.is_valid() {
+            app.binding_declaration
+        } else {
+            app.registration_operation
+        };
+        visit_application(
+            program,
+            declaration,
+            program
+                .expression_table
+                .static_machine_application_arguments(handle),
+            &mut pending_static_apps,
+        );
+    }
     for (handle, node) in program.expression_table.expression_entries() {
         match node {
-            crate::source_state::expression::ExpressionNode::Call(call) => {
-                let args: &[_] = if call.authored_machine_application.is_valid()
-                    && program
+            crate::source_state::expression::ExpressionNode::Call(call)
+                if !call.machine_arguments.is_empty()
+                    && !program
                         .expression_table
-                        .static_machine_application_is_valid(call.authored_machine_application)
-                {
-                    program
-                        .expression_table
-                        .static_machine_application_arguments(call.authored_machine_application)
-                } else if !call.machine_arguments.is_empty() {
-                    &call.machine_arguments
-                } else {
-                    &[]
-                };
-                if !args.is_empty() {
-                    for arg in args {
-                        visit_static_arg(program, arg, &mut pending_static_apps);
-                    }
-                    if has_static_const_arg(args) {
-                        pending_static_apps.push((call.target_symbol, args));
-                    }
-                }
+                        .static_machine_application_is_valid(call.authored_machine_application) =>
+            {
+                visit_application(
+                    program,
+                    call.target_symbol,
+                    &call.machine_arguments,
+                    &mut pending_static_apps,
+                );
             }
             crate::source_state::expression::ExpressionNode::Name(path)
                 if path.static_application.is_valid() =>
@@ -745,6 +752,17 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             .iter()
             .zip(static_args)
             .filter_map(|(parameter, arg)| {
+                // A bare integer can be stored solely on the operand. Land it
+                // on the declared scalar type before using it in another binder.
+                if !arg.type_reference.is_valid()
+                    && arg.const_literal.is_some()
+                    && let TypeParameterKind::Const { type_reference }
+                    | TypeParameterKind::Value { type_reference } = parameter.kind
+                    && let Ok(crate::source_state::expression::ExpressionNode::Integer(value)) =
+                        program.prepare_callable_scalar_argument_for_carrier(type_reference, arg)
+                {
+                    return Some((parameter.symbol, CarrierBinding::Integer(Arc::new(value))));
+                }
                 if arg.type_reference.is_valid() {
                     Some((
                         parameter.symbol,
@@ -825,7 +843,20 @@ fn resolve_job_carrier(program: &mut TypedTrees, job: &Job) -> Result<TypeRefere
     let substitutions: Vec<(SymbolHandle, TypeReferenceHandle)> = job
         .substitutions
         .iter()
-        .map(|&(param, binding)| match binding {
+        .map(|&(param, ref binding)| match *binding {
+            CarrierBinding::Integer(ref literal) => {
+                let expression = program.expression_table.insert(
+                    crate::source_state::expression::ExpressionNode::Integer(
+                        literal.as_ref().clone(),
+                    ),
+                );
+                (
+                    param,
+                    program
+                        .type_reference_table
+                        .insert(TypeReferenceNode::ConstExpression(expression)),
+                )
+            }
             CarrierBinding::TypeRef(reference) => (param, reference),
             CarrierBinding::NamedSymbol(symbol) => {
                 let name =
@@ -932,8 +963,9 @@ impl<'input> Arguments<'input> {
                     &mut named,
                     job.carrier,
                 );
-                for &(_, binding) in &job.substitutions {
-                    match binding {
+                for (_, binding) in &job.substitutions {
+                    match *binding {
+                        CarrierBinding::Integer(_) => {}
                         CarrierBinding::TypeRef(reference) => {
                             crate::source_state::references::visit_type_reference(
                                 program, &mut named, reference,
