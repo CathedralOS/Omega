@@ -24,6 +24,12 @@ public data InspectUsageReason [copy] {
     case MissingMachine;
 }
 
+public data ProfileActionKind [copy] {
+    case None;
+    case Emit;
+    case Verify;
+}
+
 public data Invocation [copy] {
     case Help;
     case SourceHelp;
@@ -40,7 +46,7 @@ public data Invocation [copy] {
     case UnknownPsi(length: u64);
     case InspectHelp;
     case InspectUsage(reason: InspectUsageReason);
-    case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64);
+    case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
     case ReadError;
     case Unavailable;
 }
@@ -60,6 +66,8 @@ data InspectParseState {
     has_target: bool;
     has_output: bool;
     has_profile: bool;
+    profile_kind: ProfileActionKind;
+    profile_arg_index: u64;
     has_max_bytes: bool;
     max_bytes: u64;
 }
@@ -315,13 +323,12 @@ machine finalize_psi_inspect(
                     state.root_is_psi_ext
                 ) {
                 |policies|::InspectFlagValidation::ArtifactMode ->
-                    match state.has_profile {
-                        true -> Invocation::Unavailable,
-                        false -> Invocation::InspectArtifact {
-                                length: state.artifact_len,
-                                has_max_bytes: state.has_max_bytes,
-                                max_bytes: state.max_bytes
-                            }
+                    Invocation::InspectArtifact {
+                        length: state.artifact_len,
+                        has_max_bytes: state.has_max_bytes,
+                        max_bytes: state.max_bytes,
+                        profile_kind: state.profile_kind,
+                        profile_arg_index: state.profile_arg_index
                     },
                 |policies|::InspectFlagValidation::SourceMode -> Invocation::Unavailable,
                 |policies|::InspectFlagValidation::ArtifactMixedWithSource -> Invocation::InspectUsage { reason: InspectUsageReason::ArtifactMixedWithSource },
@@ -425,18 +432,40 @@ machine parse_psi_inspect_loop(
                                 }
                             }
                         },
-                        |tokens|::bytes_equal(token, "--emit-observation-profile") || |tokens|::bytes_equal(token, "--verify-observation-profile") -> {
+                        |tokens|::bytes_equal(token, "--emit-observation-profile") -> {
                             match state.has_profile {
                                 true -> Invocation::InspectUsage { reason: InspectUsageReason::MultipleProfiles },
-                                false ->
+                                false -> {
+                                    let val_index: u64 = args.index;
                                     match take_inspect_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as _ } -> {
                                             state.has_profile = true;
+                                            state.profile_kind = ProfileActionKind::Emit;
+                                            state.profile_arg_index = val_index;
                                             parse_psi_inspect_loop(args, output, scratch, state)
                                         },
                                         |argv|::ArgumentRead::End -> Invocation::InspectUsage { reason: InspectUsageReason::MissingValue },
                                         _ -> Invocation::ReadError
                                     }
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--verify-observation-profile") -> {
+                            match state.has_profile {
+                                true -> Invocation::InspectUsage { reason: InspectUsageReason::MultipleProfiles },
+                                false -> {
+                                    let val_index: u64 = args.index;
+                                    match take_inspect_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_profile = true;
+                                            state.profile_kind = ProfileActionKind::Verify;
+                                            state.profile_arg_index = val_index;
+                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> Invocation::InspectUsage { reason: InspectUsageReason::MissingValue },
+                                        _ -> Invocation::ReadError
+                                    }
+                                }
                             }
                         },
                         |tokens|::bytes_equal(token, "--output") -> {
@@ -518,6 +547,8 @@ machine parse_psi_inspect(
         has_target: false,
         has_output: false,
         has_profile: false,
+        profile_kind: ProfileActionKind::None,
+        profile_arg_index: 0u64,
         has_max_bytes: false,
         max_bytes: 0u64
     };

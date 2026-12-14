@@ -111,14 +111,19 @@ public machine run()
             |usage|::psi_inspect(true);
             |process_exit|::ProcessExit::exit_process(64);
         },
-        |args|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes } -> {
+        |args|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index } -> {
             transition length <= argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
-                    blocks? |inspect_cmd|::run_artifact(@argument[0..length], has_max_bytes, max_bytes);
+                    let profile_req: |inspect_cmd|::ProfileRequest = match profile_kind {
+                        |args|::ProfileActionKind::None -> |inspect_cmd|::ProfileRequest::None,
+                        |args|::ProfileActionKind::Emit -> |inspect_cmd|::ProfileRequest::Emit { arg_index: profile_arg_index },
+                        |args|::ProfileActionKind::Verify -> |inspect_cmd|::ProfileRequest::Verify { arg_index: profile_arg_index }
+                    };
+                    blocks? |inspect_cmd|::run_artifact(@argument[0..length], has_max_bytes, max_bytes, profile_req);
                 }
             }
         },

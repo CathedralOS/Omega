@@ -14,8 +14,8 @@ carries the Rust command synopses.
 The hosted entry currently handles top-level help, source help, source
 command errors, `source parse`, live
 `source format [--check] [--] <path>...` (for files and recursive directories),
-and live `psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]`
-artifact validation and reporting. Each argument has 4096 bytes of storage.
+and live `psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <file> | --verify-observation-profile <file>]`
+artifact validation, observation profile derivation/verification, and reporting. Each argument has 4096 bytes of storage.
 [commands/source.omg](commands/source.omg) reads through EOF and validates
 UTF-8. The [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg)
 then lexes the input into the compact stream and passes it to Stage 01.
@@ -40,6 +40,8 @@ omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/
 /tmp/omega-app/omega-program source format --check source/application/main.omg
 /tmp/omega-app/omega-program psi inspect --help
 /tmp/omega-app/omega-program psi inspect --artifact <saved.psi>
+/tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --emit-observation-profile /tmp/out.obs
+/tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --verify-observation-profile /tmp/out.obs
 omega build --compare-tests --target linux_x86_64 source/application/cli_subcommand_arguments/build.omg
 ```
 
