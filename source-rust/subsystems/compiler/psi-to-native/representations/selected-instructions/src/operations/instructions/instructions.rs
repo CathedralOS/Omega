@@ -948,9 +948,6 @@ pub enum SelectedInstructionKind {
         width: PackedByteWidth,
     },
     HostedExitProcessI32,
-    HostedReadByte {
-        slot: crate::LocalStorageSlotId,
-    },
     HostedWriteByteI32 {
         slot: crate::LocalStorageSlotId,
     },
@@ -1867,7 +1864,6 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::LoadFloat64Frame { .. }
             | $crate::SelectedInstructionKind::StoreFloat64Frame { .. }
             | $crate::SelectedInstructionKind::HostedExitProcessI32
-            | $crate::SelectedInstructionKind::HostedReadByte { .. }
             | $crate::SelectedInstructionKind::SaveFloatingControl { .. }
             | $crate::SelectedInstructionKind::RestoreFloatingControl { .. }
             | $crate::SelectedInstructionKind::HostedWriteByteI32 { .. }
@@ -1920,8 +1916,7 @@ macro_rules! selected_call_pattern {
 #[macro_export]
 macro_rules! hosted_slot_quad_pattern {
     ($($fields:tt)*) => {
-        $crate::SelectedInstructionKind::HostedReadByte { $($fields)* }
-            | $crate::SelectedInstructionKind::HostedWriteByteI32 { $($fields)* }
+        $crate::SelectedInstructionKind::HostedWriteByteI32 { $($fields)* }
             | $crate::SelectedInstructionKind::RestoreFloatingControl { $($fields)* }
             | $crate::SelectedInstructionKind::SaveFloatingControl { $($fields)* }
     };

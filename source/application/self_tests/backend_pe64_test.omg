@@ -1615,26 +1615,6 @@ machine test_elf64_x64_repeat_determinism(
     ok_diff
 }
 
-public machine run_multi_target_repeat_determinism(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
-    test_macho64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out) && test_elf64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out) && test_pe64_arm64_repeat_determinism(
-        ts,
-        prog,
-        mono,
-        ir,
-        cs,
-        out
-    ) && test_elf64_x64_repeat_determinism(ts, prog, ir, cs, out)
-}
-
 // Stage-3 streaming PE64 image emission: 10 MiB .text layout, 22-import 4-DLL self-host IAT
 // (`KERNEL32.dll`, `api-ms-win-core-synch-l1-2-0.dll`, `msvcrt.dll`, `ntdll.dll`), 32 MiB
 // stack reserve, byte-for-byte streaming vs contiguous equivalence, and fail-closed negatives.

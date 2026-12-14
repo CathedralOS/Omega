@@ -37,7 +37,7 @@ public const INTRINSIC_NAMED_FLOAT_CONVERSION: u8 = 2u8;
 public const INTRINSIC_PRIMITIVE_FLOAT_BINARY: u8 = 3u8;
 public const INTRINSIC_HOSTED_EXIT_PROCESS_I32: u8 = 4u8;
 public const INTRINSIC_HOSTED_WRITE_BYTE_I32: u8 = 5u8;
-public const INTRINSIC_HOSTED_READ_BYTE: u8 = 6u8;
+// Tag 6 is retired and remains unassigned/rejected.
 public const INTRINSIC_PRIMITIVE_INTEGER_COMPARISON: u8 = 7u8;
 public const INTRINSIC_ACCESSOR_SCALAR_ACCESS: u8 = 8u8;
 public const INTRINSIC_PROGRAM_IMAGE_RETAINED_SUFFIX_START: u8 = 9u8;
@@ -298,8 +298,7 @@ public machine reader_exit_nested(
         true -> {
             r.depth = r.depth - 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -472,8 +471,7 @@ public machine reader_digest(
         terminates by 32u64 - i
     {
         match i == 32u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 dst[i] = src[i];
                 copy32(src, dst, i + 1u64)
@@ -1015,9 +1013,9 @@ public machine decode_intrinsic_execution(
                                             }
                                         },
                                         false ->
-                                            match tag == INTRINSIC_HOSTED_EXIT_PROCESS_I32 || tag == INTRINSIC_HOSTED_WRITE_BYTE_I32 || tag == INTRINSIC_HOSTED_READ_BYTE
-                                                    || tag == INTRINSIC_PROGRAM_IMAGE_RETAINED_SUFFIX_START || tag == INTRINSIC_PROGRAM_STORAGE_ENTRY
-                                                    || tag == INTRINSIC_TASK_REGISTER_ACTIVATE || tag == INTRINSIC_TASK_REGISTER_READ || tag == INTRINSIC_EMPTY_RUN_RELEASE {
+                                            match tag == INTRINSIC_HOSTED_EXIT_PROCESS_I32 || tag == INTRINSIC_HOSTED_WRITE_BYTE_I32 || tag == INTRINSIC_PROGRAM_IMAGE_RETAINED_SUFFIX_START
+                                                    || tag == INTRINSIC_PROGRAM_STORAGE_ENTRY || tag == INTRINSIC_TASK_REGISTER_ACTIVATE || tag == INTRINSIC_TASK_REGISTER_READ
+                                                    || tag == INTRINSIC_EMPTY_RUN_RELEASE {
                                                 true -> ReadIntrinsicResult { status: REC_OK, execution: out },
                                                 false ->
                                                     match tag == INTRINSIC_PRIMITIVE_INTEGER_COMPARISON {

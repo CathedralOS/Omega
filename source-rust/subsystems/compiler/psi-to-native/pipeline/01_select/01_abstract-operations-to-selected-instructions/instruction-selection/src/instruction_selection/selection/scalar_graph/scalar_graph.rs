@@ -181,9 +181,7 @@ pub(crate) use calls::{
 pub(crate) use control_flow::{
     control, no_normal, operation_control, process_exit, structural_case,
 };
-pub(crate) use memory::{
-    accessor_scalar_access, atomic_access, byte_input, byte_output, register_access,
-};
+pub(crate) use memory::{accessor_scalar_access, atomic_access, byte_output, register_access};
 
 pub(crate) fn block_containing_operation(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -724,9 +722,7 @@ pub(crate) fn select_function(
             {
                 builder.live_float_registers.on_barrier();
             }
-            if byte_input::emit(operation, open.id, open.start, &mut builder)?
-                || byte_output::emit(operation, open.id, open.start, &mut builder)?
-            {
+            if byte_output::emit(operation, open.id, open.start, &mut builder)? {
                 continue;
             }
             if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
@@ -1112,7 +1108,6 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
                     | LegalizedScalarInstructionKind::ReleaseReference { .. }
                     | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
-                    | LegalizedScalarInstructionKind::HostedReadByte { .. }
                     | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
                     | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
                     | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }

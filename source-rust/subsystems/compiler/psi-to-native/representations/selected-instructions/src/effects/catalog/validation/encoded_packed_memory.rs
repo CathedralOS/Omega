@@ -33,21 +33,6 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             true
         }
         (
-            MachineEncodedMemoryEffect::HostedReadByteV1 { .. },
-            MachineEncodedStackEffect::UnchangedV1,
-            MachineEncodedTrapBehavior::HostedReadFailureV1,
-        ) if declaration.semantic == MachineSemanticKind::HostedReadByte
-            && declaration.memory == crate::MachineMemoryEffect::HostedReadByteV1
-            && declaration.trap == crate::MachineTrapBehavior::HostedReadFailureV1
-            && encoded.control == MachineEncodedControlEffect::HostedReadReturnOrTrapV1
-            && encoded.external_operand_reads.is_empty()
-            && encoded.external_operand_writes.is_empty()
-            && constraint.operands.is_empty()
-            && implicit_roster_matches(encoded, constraint) =>
-        {
-            true
-        }
-        (
             MachineEncodedMemoryEffect::HostedWriteByteV1 { .. },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::HostedWriteFailureV1,

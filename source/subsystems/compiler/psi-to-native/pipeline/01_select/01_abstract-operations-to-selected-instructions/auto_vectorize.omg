@@ -122,7 +122,6 @@ machine elem_size_of_supported_ty(
         9 -> 2u8, // TY_U16
         14 -> 2u8, // TY_I16
         4 -> 4u8, // TY_U32
-        11 -> 4u8, // TY_U32_WRAP
         15 -> 4u8, // TY_I32
         25 -> 4u8, // TY_F32
         _ -> 0u8
@@ -1119,7 +1118,7 @@ machine analyze_body_chain(
                             _ -> AV_REJ_BAD_OP_OR_TYPE
                         }
                     },
-                    st.iv_alias[ins.arg0] != 0u8 && (ins.type_id == |psi|::TY_U64 || ins.type_id == |psi|::TY_U64_WRAP) -> {
+                    st.iv_alias[ins.arg0] != 0u8 && ins.type_id == |psi|::TY_U64 -> {
                         st.iv_alias[ins.dst] = 1u8;
                         AV_REJ_NONE
                     },

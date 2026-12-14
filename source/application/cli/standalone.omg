@@ -416,7 +416,7 @@ machine pol_resolve_one_excl(
         let in_prog: bool = hit_cnt > 0 || sidx_cnt > 0;
         let std_m: u64 = match shadowed {
             true -> 0,
-            _ -> |sa_bld|::pol_std_excl_mask_for_ref(bsrc, cfg, al0, use_idx, ns, nl, prog, in_prog)
+            _ -> |sa_bld|::pol_std_excl_mask_for_ref(bsrc, cfg, al0, use_idx, ns, nl, in_prog)
         };
         let prog_param_ok: bool = bdid == 0 || (bdid < |arena|::MAX_DECLS && prog.decls[bdid].gparam_count == 0 && prog.decls[bdid].lifetime_count == 0);
         let valid: bool = !shadowed && prog_param_ok && hit_cnt <= 1 && match std_m != 0 {

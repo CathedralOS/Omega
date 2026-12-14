@@ -140,7 +140,7 @@ public machine check_add_inst(
         requires idx < |psi|::MAX_INSTS, dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
         let internal: bool = internal_proof_term(ir.inst_flags[idx]);
-        let bty: u16 = match ins.type_id > |psi|::TY_QUAL_BASE || ins.type_id == |psi|::TY_U32_WRAP || ins.type_id == |psi|::TY_U64_WRAP {
+        let bty: u16 = match ins.type_id > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, ins.type_id),
             _ -> ins.type_id
         };
@@ -1034,17 +1034,21 @@ public machine check_neg_inst(
 }
 
 public machine check_wrap_bin_inst(
+    prog: @|pops|::ProgramArena,
     ins: |psi|::Inst,
     idx: u64,
     cs: @mutable |cst|::CheckState
 ) -> bool {
-    let ty_ok: bool = ins.type_id == |psi|::TY_U32_WRAP || ins.type_id == |psi|::TY_U64_WRAP || |psi|::is_borrow_type(ins.type_id);
+    let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
+    let dom: u64 = |psi|::type_domain_mask(prog, ins.type_id);
+    let ty_ok: bool = ((bty == |psi|::TY_U32 || bty == |psi|::TY_U64) && dom == |arena|::DOM_MASK_WRAPPING) || |psi|::is_borrow_type(bty);
     transition ty_ok && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
-        true -> verify(ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> verify(ins, bty, idx, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
     machine verify(
         ins: |psi|::Inst,
+        bty: u16,
         idx: u64,
         dst: u64,
         a0: u64,
@@ -1054,7 +1058,7 @@ public machine check_wrap_bin_inst(
         requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
         transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 {
-            true -> record(dst, |cint|::carrier_max(ins.type_id), cs),
+            true -> record(dst, |cint|::carrier_max(bty), cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
@@ -2295,7 +2299,7 @@ public machine check_return_inst(
     ) -> bool
         requires vid < |psi|::MAX_VALS
     {
-        let r_base: u16 = match ir.ret_type > |psi|::TY_QUAL_BASE || ir.ret_type == |psi|::TY_U32_WRAP || ir.ret_type == |psi|::TY_U64_WRAP {
+        let r_base: u16 = match ir.ret_type > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, ir.ret_type),
             _ -> ir.ret_type
         };
@@ -2334,8 +2338,7 @@ public machine check_return_inst(
             is_ref && cs.val_known[vid] == 1 -> check_ret_lifetime(prog, ir, ins, idx, vid, cs),
             is_agg && cs.val_known[vid] == 1 && ir.vals[vid].type_id == ir.ret_type -> check_agg_ret(prog, ir, ins, idx, vid, cs),
             !is_agg && !is_ref && |psi|::is_float_type(r_base) && r_base == v_base && cs.val_known[vid] == 1 -> true,
-            !is_agg && !is_ref && cs.val_known[vid] == 1 && (r_base == |psi|::TY_U64 || r_base == |psi|::TY_U64_WRAP) && lo.neg == 0 && hi.neg == 0 ->
-                record_cur_ret(prog, ir, vid, lo, hi, cs),
+            !is_agg && !is_ref && cs.val_known[vid] == 1 && r_base == |psi|::TY_U64 && lo.neg == 0 && hi.neg == 0 -> record_cur_ret(prog, ir, vid, lo, hi, cs),
             !is_agg && !is_ref && cs.val_known[vid] == 1 && |cint|::sm_le(|cint|::carrier_min(r_base), lo) && |cint|::sm_le(hi, |cint|::carrier_max_sm(r_base)) ->
                 record_cur_ret(prog, ir, vid, lo, hi, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_CONST_RANGE, idx, ins.src_tok)
@@ -4720,8 +4723,8 @@ public machine check_int_bit_op_inst(
         requires dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS
     {
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
-        let is_u64: bool = bty == |psi|::TY_U64 || bty == |psi|::TY_U64_WRAP;
-        let is_u32: bool = bty == |psi|::TY_U32 || bty == |psi|::TY_U32_WRAP;
+        let is_u64: bool = bty == |psi|::TY_U64;
+        let is_u32: bool = bty == |psi|::TY_U32;
         let kind: u64 = ins.imm & 255;
         let hi_mag: u64 = match kind == |psi|::BITOP_BSWAP || kind == |psi|::BITOP_ROR_IMM {
             true ->
@@ -4831,8 +4834,8 @@ public machine check_cast_inst(
         let eff_iss_m: u64 = dst_mask | view_dom_m;
         let br_to_addr: bool = src_mask == 0 && dst_mask == 0 && |psi|::is_borrow_type(src_base) && dst_base == |psi|::TY_ADDRESS && cs.val_known[a0] == 1;
         let addr_to_u64: bool = src_mask == 0 && dst_mask == 0 && src_base == |psi|::TY_ADDRESS && dst_base == |psi|::TY_U64 && cs.val_known[a0] == 1;
-        let off_to_addr: bool = src_mask == 0 && dst_mask == 0 && (src_base == |psi|::TY_U64 || src_base == |psi|::TY_U64_WRAP) && dst_base == |psi|::TY_ADDRESS
-            && cs.val_known[a0] == 1 && is_addr_offset_val(ir, a0);
+        let off_to_addr: bool = src_mask == 0 && dst_mask == 0 && src_base == |psi|::TY_U64 && dst_base == |psi|::TY_ADDRESS && cs.val_known[a0] == 1
+            && is_addr_offset_val(ir, a0);
         let lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
         let hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
         let target_minimum: |cint|::SmInt = |cint|::carrier_min_p(prog, ins.type_id);

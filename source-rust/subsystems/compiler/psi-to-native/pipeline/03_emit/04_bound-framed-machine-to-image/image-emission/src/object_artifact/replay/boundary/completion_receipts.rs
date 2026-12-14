@@ -52,20 +52,10 @@ pub(crate) fn validate_completion_custody(
                 target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32,
             ),
             target_vocabulary::BoundaryRealization::HostedWriteByteI32(_),
-        )
-        | (
-            machine_code::BoundaryExecutionRecord::CompilerBuiltin(
-                target_vocabulary::CompilerBuiltinExecution::HostedReadByte,
-            ),
-            target_vocabulary::BoundaryRealization::HostedReadByte(_),
         ) => true,
         (machine_code::BoundaryExecutionRecord::CompilerBuiltin(_), _)
         | (machine_code::BoundaryExecutionRecord::NativeBinding(_), _)
-        | (
-            _,
-            target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)
-            | target_vocabulary::BoundaryRealization::HostedReadByte(_),
-        ) => false,
+        | (_, target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)) => false,
         _ => true,
     };
     if !execution_realization_pair_is_exact {

@@ -8,7 +8,6 @@ use selected_instructions::{
     LocalStorageSlotId, SelectedBoundarySettlementPayload, SelectedFunction,
     SelectedInstructionKind, SelectedTerminator,
 };
-use semantic_vocabulary::{IntegerSign, ScalarType};
 
 pub fn capture(
     program: &post_allocation_machine::PostAllocationMachineProgram,
@@ -65,39 +64,7 @@ pub fn capture_function(
                     .then(|| selected_instructions::terminator_instruction(&block.terminator))
             })
             .ok_or("settlement position is outside block")?;
-        let mut declaration = None;
         match &located.settlement {
-            SelectedBoundarySettlementPayload::HostedReadByte {
-                operation, result, ..
-            } => {
-                let slot = LocalStorageSlotId::Structural {
-                    operation: *operation,
-                    place: result.place,
-                };
-                if index == block.instructions.len()
-                    || instruction.kind != (SelectedInstructionKind::HostedReadByte { slot })
-                    || !instruction.operands.is_empty()
-                    || instruction.provenance.operations.last() != Some(operation)
-                    || !instruction.provenance.values.is_empty()
-                {
-                    return Err("selected byte input result custody");
-                }
-                let contract = function
-                    .structural
-                    .as_ref()
-                    .ok_or("selected byte input declaration custody")?;
-                let mut matching = contract
-                    .structural_types
-                    .iter()
-                    .filter(|row| row.id == result.structural_type);
-                let result = matching
-                    .next()
-                    .ok_or("selected byte input declaration custody")?;
-                if matching.next().is_some() || !hosted_read_byte_declaration_is_valid(result) {
-                    return Err("selected byte input declaration custody");
-                }
-                declaration = Some(result.clone());
-            }
             SelectedBoundarySettlementPayload::HostedWriteByteI32 {
                 operation, source, ..
             } => {
@@ -136,48 +103,9 @@ pub fn capture_function(
             block: located.block,
             anchor: instruction.id,
             settlement: located.settlement.clone(),
-            read_result_declaration: declaration,
         });
     }
     Ok(rows)
-}
-
-fn hosted_read_byte_declaration_is_valid(
-    declaration: &terminal_psi::StructuralTypeDeclaration,
-) -> bool {
-    let terminal_psi::StructuralTypeShape::Sum { cases } = &declaration.shape else {
-        return false;
-    };
-    let [empty, byte] = cases.as_slice() else {
-        return false;
-    };
-    let [field] = byte.fields.as_slice() else {
-        return false;
-    };
-    empty.fields.is_empty()
-        && declaration.identity != terminal_psi::TerminalIdentityIndex::ABSENT
-        && empty.identity != terminal_psi::TerminalIdentityIndex::ABSENT
-        && byte.identity != terminal_psi::TerminalIdentityIndex::ABSENT
-        && field.identity != terminal_psi::TerminalIdentityIndex::ABSENT
-        && empty.id < byte.id
-        && empty.identity != byte.identity
-        && !field.relevance.is_erased()
-        && match &field.field_type {
-            terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(integer)) => {
-                !integer.is_address()
-                    && integer.sign() == IntegerSign::Signed
-                    && integer.bits() == Some(32)
-            }
-            terminal_psi::StructuralFieldType::BoundedInteger(bounds) => {
-                let integer = bounds.integer_type();
-                !integer.is_address()
-                    && integer.sign() == IntegerSign::Signed
-                    && integer.bits() == Some(32)
-                    && bounds.contains(semantic_vocabulary::IntegerValue::Signed(0))
-                    && bounds.contains(semantic_vocabulary::IntegerValue::Signed(255))
-            }
-            _ => false,
-        }
 }
 
 #[cfg(test)]

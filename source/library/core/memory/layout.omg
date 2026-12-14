@@ -1,5 +1,5 @@
-use memory/access.omg as access;
-use types/reflect.omg as reflect;
+use memory/access.omg;
+use types/reflect.omg;
 use memory/extent.omg;
 use types/option.omg;
 
@@ -22,22 +22,20 @@ use types/option.omg;
 // compiler keys use `u64` (distinct from memory addresses). Signed integers
 // appear only where negative values or an explicit sentinel are needed.
 
-
 // One schema field resolved for the target: byte size, alignment, shape, and
-// optional numeric identity (`-1` in `number` when unnumbered). Fixed arrays
+// optional numeric identity (`Optional<u64>`). Fixed arrays
 // appear as one `Repeated` field whose `layout_source` comes from its element
 // type. Byte sizes keep the full `u64` range; allocation and placement code
 // checks its own bounds. The compiler populates all `SchemaField` values,
 // including unused tail slots; zeroed memory alone does not form a valid
 // `SchemaField`.
-public data SchemaField requires align >= 1, align <= 16 {
+public data SchemaField
+    requires align >= 1, align <= 16
+{
     key: u64;
     size: u64;
     align: u64;
     identity: |option|::Optional<u64>;
-    // Transitional compatibility mirror; -1 means unnumbered. New policies
-    // consume `identity`.
-    number: i64;
     kind: FieldKind;
     layout_source: FieldLayoutSource;
 }
@@ -67,7 +65,9 @@ public data FieldKind {
 // One reflected sum case. Its optional numeric identity is schema metadata;
 // declaration position remains its in-memory discriminant. Payload fields have
 // their own numbering scope and retired-identity list.
-public data SchemaCase requires payload_field_count <= 32, retired_payload_identity_count <= 32 {
+public data SchemaCase
+    requires payload_field_count <= 32, retired_payload_identity_count <= 32
+{
     key: u64;
     identity: |option|::Optional<u64>;
     payload_fields: [SchemaField; 32];
@@ -76,8 +76,9 @@ public data SchemaCase requires payload_field_count <= 32, retired_payload_ident
     retired_payload_identity_count: u64;
 }
 
-public data Schema requires field_count <= 64, retired_field_identity_count <= 64,
-    case_count <= 32, retired_case_identity_count <= 32 {
+public data Schema
+    requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32
+{
     fields: [SchemaField; 64];
     field_count: u64;
     retired_field_identities: [u64; 64];
@@ -92,13 +93,7 @@ public data Schema requires field_count <= 64, retired_field_identity_count <= 6
 // places fragments of that same type. Wire plans use the tagged placements.
 public data FieldPlan {
     case At(offset: u64);
-    case Bits(
-        container: u64,
-        container_width: u64,
-        destination_lsb: u64,
-        source_lsb: u64,
-        width: u64
-    );
+    case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64);
     case Varint(tag: u64);
     case LengthPrefixed(tag: u64);
     // A case key maps to an unsigned tag stored at this byte offset.
@@ -138,22 +133,31 @@ public data LayoutPlan {
 // `layout_plan_place_private<Implementation>`; other policies cannot place it.
 // A callback passed as a standalone foreign ABI parameter is declared on its
 // foreign registration signature instead of using a layout slot.
-public trait PrivateCallbackSlot<T, const Layout: FixedLayout<T>, const Requirement: |reflect|::CallableInfo> {
-}
+public trait PrivateCallbackSlot<T, const Layout: FixedLayout<T>, const Requirement: |reflect|::CallableInfo> {}
 
 // Returns `plan` unchanged at the value level so layout helpers can compose
 // plans without exposing private fields in `LayoutPlan`. The static
 // `PrivateCallbackSlot` implementation argument is handled by the compiler:
 // compile-time evaluation records the private slot placement while returning
 // `plan` as-is. Runtime code never sees a slot ID or callback address.
-public machine layout_plan_place_private(plan: LayoutPlan, offset: u64) -> LayoutPlan reaches none {
+public machine layout_plan_place_private(
+    plan: LayoutPlan,
+    offset: u64
+) -> LayoutPlan
+    reaches none
+{
     plan
 }
 
 // `FieldPlan` form of `layout_plan_place_private`, allowing multiple `Bits`
 // entries to place one private slot. The fragments must cover the slot
 // completely without disturbing other fields.
-public machine layout_plan_place_private_field(plan: LayoutPlan, representation: FieldPlan) -> LayoutPlan reaches none {
+public machine layout_plan_place_private_field(
+    plan: LayoutPlan,
+    representation: FieldPlan
+) -> LayoutPlan
+    reaches none
+{
     plan
 }
 
@@ -235,22 +239,9 @@ public data TransferRule [copy] {
 // resource profile.
 public data FieldAccess {
     case Inaccessible;
-    case Stable(
-        read: bool,
-        take: bool,
-        write: bool,
-        swap: bool,
-        exposure: Exposure
-    );
-    case External(
-        read: ExternalRead,
-        write: bool,
-        exposure: Exposure
-    );
-    case Atomic(
-        operations: AtomicOperations,
-        exposure: Exposure
-    );
+    case Stable(read: bool, take: bool, write: bool, swap: bool, exposure: Exposure);
+    case External(read: ExternalRead, write: bool, exposure: Exposure);
+    case Atomic(operations: AtomicOperations, exposure: Exposure);
 }
 
 public data AccessFieldEntry<'text> {
@@ -260,7 +251,9 @@ public data AccessFieldEntry<'text> {
 
 // Static set of required boundary-service keys. Suspension and blocking are
 // tracked separately and do not appear in this record.
-public data BoundaryReach requires service_count <= 32 {
+public data BoundaryReach
+    requires service_count <= 32
+{
     services: [u64; 32];
     service_count: u64;
 }
@@ -291,7 +284,7 @@ public data AccessCallerRule<'text> {
 // capacities bound plan construction size; overflow is rejected rather than
 // truncated.
 public data AccessPlan<'text>
-requires field_count <= 32, reader_count <= 32, writer_count <= 32
+    requires field_count <= 32, reader_count <= 32, writer_count <= 32
 {
     schema: |reflect|::TypeSchema<'text>;
     issuance: Issuance<'text>;
@@ -305,13 +298,21 @@ requires field_count <= 32, reader_count <= 32, writer_count <= 32
 }
 
 public IssuedBy<const R: |reflect|::CallableInfo> satisfies AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> AccessPlan reaches none {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> AccessPlan
+        reaches none
+    {
         |access|::new_plan(@schema, Issuance::Only { routes: [R] })
     }
 }
 
 public IssuedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]> satisfies AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> AccessPlan reaches none {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> AccessPlan
+        reaches none
+    {
         |access|::new_plan(@schema, Issuance::Only { routes: Routes })
     }
 }
@@ -334,18 +335,16 @@ public data ExternalReadBehavior {
     case Destructive;
 }
 
-public data TransferRules requires rule_count <= 16 {
+public data TransferRules
+    requires rule_count <= 16
+{
     entries: [TransferRule; 16];
     rule_count: u64;
 }
 
 public data ExternalCapability {
     case None;
-    case Access(
-        read: ExternalReadBehavior,
-        write: bool,
-        transfers: TransferRules
-    );
+    case Access(read: ExternalReadBehavior, write: bool, transfers: TransferRules);
 }
 
 public data AtomicTransferRule {
@@ -353,7 +352,9 @@ public data AtomicTransferRule {
     operations: AtomicOperations;
 }
 
-public data AtomicTransferRules requires rule_count <= 16 {
+public data AtomicTransferRules
+    requires rule_count <= 16
+{
     entries: [AtomicTransferRule; 16];
     rule_count: u64;
 }
@@ -382,7 +383,9 @@ public data ResourceRegion {
     reach: BoundaryReach;
 }
 
-public data ResourceProfile requires region_count <= 32 {
+public data ResourceProfile
+    requires region_count <= 32
+{
     regions: [ResourceRegion; 32];
     region_count: u64;
 }
@@ -395,7 +398,10 @@ public data ResourceProfile requires region_count <= 32 {
 // data. `Role` is a static type tag that selects between multiple backing
 // policies in the same build; naming it grants no access.
 public boundary trait ResourceProfileSupply<Role> {
-    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> ResourceProfile reaches none;
+    machine profile(
+        storage: @|extent|::Extent in |extent|::Extent::Granted
+    ) -> ResourceProfile
+        reaches none;
 }
 
 public data AccessOutcome<View, Returned, Reason> {
@@ -434,18 +440,13 @@ public boundary trait AccessLifecycle<P, T> {
     machine initialize(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
         value: T
-    ) -> AccessOutcome<
-        |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
-        AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
-        AccessInitializationFailure
-    >
-    reaches none
-;
+    ) -> AccessOutcome<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>, AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>, AccessInitializationFailure>
+        reaches none;
 
-    machine move_out(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>)
-        -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
-    reaches none
-;
+    machine move_out(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>
+    ) -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
+        reaches none;
 }
 
 // Default `AccessLifecycle` implementation backed by `LayoutStorage<T, Layout>`
@@ -458,26 +459,17 @@ public NativeAccess<P, T, Storage, Role> satisfies AccessLifecycle<P, T> {
     machine initialize(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
         value: T
-    ) -> AccessOutcome<
-        |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
-        AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
-        AccessInitializationFailure
-    >
-    {
-        let profile: ResourceProfile = ResourceProfileSupply::<Role>::profile(
-            @storage as @|extent|::Extent in |extent|::Extent::Granted
-        );
+    ) -> AccessOutcome<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>, AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>, AccessInitializationFailure> {
+        let profile: ResourceProfile = ResourceProfileSupply::<Role>::profile(@storage as @|extent|::Extent in |extent|::Extent::Granted);
         |access|::initialize_from_profile::<P, T, Storage, Role>(storage, value, @profile)
     }
 
-    machine move_out(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>)
-        -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
-    {
+    machine move_out(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>
+    ) -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T> {
         // `Resident` tracks the value and backing, not full byte-read
         // permission, so re-query the backing profile before decoding.
-        let profile: ResourceProfile = ResourceProfileSupply::<Role>::profile(
-            @storage as @|extent|::Extent in |extent|::Extent::Granted
-        );
+        let profile: ResourceProfile = ResourceProfileSupply::<Role>::profile(@storage as @|extent|::Extent in |extent|::Extent::Granted);
         |access|::extract_resident::<P, T, Storage, Role>(storage, @profile)
     }
 }
@@ -485,54 +477,77 @@ public NativeAccess<P, T, Storage, Role> satisfies AccessLifecycle<P, T> {
 // Associates a caller-defined custody record `C` with the non-runtime fields
 // of `T` under access policy `P`. A named implementation records the agreement
 // checked by the compiler; `C` is passed as an ordinary argument.
-public trait AccessCustody<C, P, T> {
-}
+public trait AccessCustody<C, P, T> {}
 
 // Per-field accessor traits so helper machines can operate on a single field
 // without taking the whole access view. The compiler generates conforming
 // accessor types from a validated `AccessPlan`; user code cannot forge them.
 public trait Readable<Field, T> {
-    machine read(accessor: @Field) -> T;
+    machine read(
+        accessor: @Field
+    ) -> T;
 }
 
 public trait DestructiveRead<Field, T> {
-    machine take(accessor: @mutable Field) -> T;
+    machine take(
+        accessor: @mutable Field
+    ) -> T;
 }
 
 public trait Writable<Field, T> {
-    machine write(accessor: @mutable Field, value: T);
+    machine write(
+        accessor: @mutable Field,
+        value: T
+    );
 }
 
 public trait Swappable<Field, T> {
-    machine swap(accessor: @mutable Field, value: T) -> T;
+    machine swap(
+        accessor: @mutable Field,
+        value: T
+    ) -> T;
 }
 
 // Compiler-provided field accessor operations. The compiler permits these only
 // for accessors produced by a validated `AccessPlan` with matching value type
 // and permissions; generic helpers must declare the matching trait bound.
-public boundary machine read<Accessor, Value>(field: @Accessor) -> Value
-satisfies Readable<Accessor, Value>::read;
-public boundary machine write<Accessor, Value>(field: @mutable Accessor, value: Value)
-satisfies Writable<Accessor, Value>::write;
+public boundary machine read<Accessor, Value>(
+    field: @Accessor
+) -> Value satisfies Readable<Accessor, Value>::read;
+public boundary machine write<Accessor, Value>(
+    field: @mutable Accessor,
+    value: Value
+)
+    satisfies Writable<Accessor, Value>::write;
 
-public boundary machine take<Accessor, Value>(field: @mutable Accessor) -> Value
-satisfies DestructiveRead<Accessor, Value>::take;
-public boundary machine swap<Accessor, Value>(field: @mutable Accessor, value: Value) -> Value
-satisfies Swappable<Accessor, Value>::swap;
+public boundary machine take<Accessor, Value>(
+    field: @mutable Accessor
+) -> Value satisfies DestructiveRead<Accessor, Value>::take;
+public boundary machine swap<Accessor, Value>(
+    field: @mutable Accessor,
+    value: Value
+) -> Value satisfies Swappable<Accessor, Value>::swap;
 
 public boundary data Accessor<T>;
 
-boundary machine Accessor::read<T>(accessor: @Accessor<T>) -> T
-satisfies Readable<Accessor<T>, T>::read;
+boundary machine Accessor::read < T >(
+    accessor: @Accessor<T>
+) -> T satisfies Readable<Accessor<T>, T>::read;
 
-boundary machine Accessor::take<T>(accessor: @mutable Accessor<T>) -> T
-satisfies DestructiveRead<Accessor<T>, T>::take;
+boundary machine Accessor::take < T >(
+    accessor: @mutable Accessor<T>
+) -> T satisfies DestructiveRead<Accessor<T>, T>::take;
 
-boundary machine Accessor::write<T>(accessor: @mutable Accessor<T>, value: T)
-satisfies Writable<Accessor<T>, T>::write;
+boundary machine Accessor::write < T >(
+    accessor: @mutable Accessor<T>,
+    value: T
+)
+    satisfies Writable<Accessor<T>, T>::write;
 
-boundary machine Accessor::swap<T>(accessor: @mutable Accessor<T>, value: T) -> T
-satisfies Swappable<Accessor<T>, T>::swap;
+boundary machine Accessor::swap < T >(
+    accessor: @mutable Accessor<T>,
+    value: T
+) -> T satisfies Swappable<Accessor<T>, T>::swap;
 
 // Opaque compile-time target description passed to `FixedLayout::plan`. User
 // code cannot construct it, and `plan` declares `reaches none` so the compiler
@@ -549,19 +564,21 @@ public data LayoutTargetFacts<'target> [copy] {
 
 // Reads `LayoutTargetFacts` from the compiler-supplied `LayoutTarget` during
 // compile-time layout evaluation.
-public boundary machine layout_target_facts<'target>(target: @'target LayoutTarget)
-    -> LayoutTargetFacts<'target>
-reaches none
-;
+public boundary machine layout_target_facts<'target>(
+    target: @'target LayoutTarget
+) -> LayoutTargetFacts<'target>
+    reaches none;
 
 // Storage type pairing a value type `T` with a validated `FixedLayout<T>`
 // policy, adding no wrapper fields or extra header.
 public boundary data LayoutStorage<T, const Policy: FixedLayout<T>>;
 
 public trait FixedLayout<T> {
-    machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan
-    reaches none
-;
+    machine plan(
+        schema: Schema,
+        target: LayoutTarget
+    ) -> LayoutPlan
+        reaches none;
 }
 
 // Computes an `AccessPlan` from a reflected `TypeSchema`. A policy may call
@@ -569,5 +586,7 @@ public trait FixedLayout<T> {
 // the returned regions, issuance rules, operations, and reaches before joining
 // the plan with the layout and resource profile.
 public trait AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> AccessPlan;
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> AccessPlan;
 }

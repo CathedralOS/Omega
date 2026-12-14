@@ -2703,7 +2703,7 @@ machine run_vm(
                 let dp: u64 = mem_read_u64(vm, sa, 8, false);
                 let sz36: u64 = match ins.type_id == |psi|::TY_NONE {
                     true -> 1,
-                    _ -> |psi|::scalar_byte_size(ins.type_id)
+                    _ -> |psi|::scalar_byte_size(|psi|::strip_domains(prog, ins.type_id))
                 };
                 let sb36: u64 = mem_read_u64(vm, vm_add_off(dp, a1v), sz36, false);
                 set_reg(vm, rb, ins.dst, sb36);
@@ -2730,7 +2730,7 @@ machine run_vm(
                 let dp: u64 = mem_read_u64(vm, sa, 8, false);
                 let sz42: u64 = match ins.type_id == |psi|::TY_NONE {
                     true -> 1,
-                    _ -> |psi|::scalar_byte_size(ins.type_id)
+                    _ -> |psi|::scalar_byte_size(|psi|::strip_domains(prog, ins.type_id))
                 };
                 mem_write_u64(vm, vm_add_off(dp, a0v), a1v, sz42);
                 walk(src, prog, pool, vm)
@@ -3748,7 +3748,6 @@ machine build_schema_in_vm(
         let fsz_off: u64 = find_member_off(src, prog, sf_did, "size");
         let fal_off: u64 = find_member_off(src, prog, sf_did, "align");
         let fid_off: u64 = find_member_off(src, prog, sf_did, "identity");
-        let fnum_off: u64 = find_member_off(src, prog, sf_did, "number");
         let fknd_off: u64 = find_member_off(src, prog, sf_did, "kind");
         let fls_off: u64 = find_member_off(src, prog, sf_did, "layout_source");
         let fcnt: u64 = match td.member_count <= 64 {
@@ -3756,7 +3755,7 @@ machine build_schema_in_vm(
             _ -> 64
         };
         mem_write_u64(vm, vm_add_off(saddr, fc_off), fcnt, 8);
-        fill_fields(prog, vm, td.first_member, fcnt, vm_add_off(saddr, fl_off), sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, 0);
+        fill_fields(prog, vm, td.first_member, fcnt, vm_add_off(saddr, fl_off), sf_sz, fk_off, fsz_off, fal_off, fid_off, fknd_off, fls_off, 0);
         saddr
     }
     machine field_kind_and_src(
@@ -3823,7 +3822,6 @@ machine build_schema_in_vm(
         fsz_off: u64,
         fal_off: u64,
         fid_off: u64,
-        fnum_off: u64,
         fknd_off: u64,
         fls_off: u64,
         k: u64
@@ -3832,7 +3830,7 @@ machine build_schema_in_vm(
         terminates?
     {
         transition k < fcnt && fm <= |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS - fm {
-            true -> step_ff(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, k, fm + k),
+            true -> step_ff(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fknd_off, fls_off, k, fm + k),
             _ -> {}
         }
         machine step_ff(
@@ -3846,7 +3844,6 @@ machine build_schema_in_vm(
             fsz_off: u64,
             fal_off: u64,
             fid_off: u64,
-            fnum_off: u64,
             fknd_off: u64,
             fls_off: u64,
             k: u64,
@@ -3886,19 +3883,6 @@ machine build_schema_in_vm(
                     },
                 _ -> {}
             };
-            match fnum_off > 0 {
-                true ->
-                    mem_write_u64(
-                        vm,
-                        vm_add_off(entry, fnum_off),
-                        match has_id {
-                            true -> fkey,
-                            _ -> 18446744073709551615u64
-                        },
-                        8
-                    ),
-                _ -> {}
-            };
             match fknd_off > 0 {
                 true -> mem_write_u64(vm, vm_add_off(entry, fknd_off), fknd, 1),
                 _ -> {}
@@ -3908,7 +3892,7 @@ machine build_schema_in_vm(
                 _ -> {}
             };
             transition {
-                _ -> fill_fields(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, k + 1)
+                _ -> fill_fields(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fknd_off, fls_off, k + 1)
             }
         }
     }

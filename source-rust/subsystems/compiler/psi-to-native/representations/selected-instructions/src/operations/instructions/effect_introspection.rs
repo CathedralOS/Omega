@@ -105,7 +105,6 @@ impl SelectedInstructionKind {
             },
             Self::AtomicFence
             | Self::AtomicAccess { .. }
-            | Self::HostedReadByte { .. }
             | Self::HostedWriteByteI32 { .. }
             | Self::CallUnit { .. }
             | Self::CallScalar { .. }
@@ -1646,7 +1645,6 @@ impl SelectedInstructionKind {
             | Self::LoadPacked { .. }
             | Self::StorePacked { .. }
             | Self::HostedExitProcessI32
-            | Self::HostedReadByte { .. }
             | Self::HostedWriteByteI32 { .. }
             | Self::AddressOffset { .. }
             | Self::ByteViewAddress

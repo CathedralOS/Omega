@@ -994,9 +994,7 @@ fn analyze_call_markers(
                 if formation.acknowledgement.origin != CallOrigin::Authored {
                     continue;
                 }
-                if !formation.acknowledgement.acknowledges_suspend
-                    && !formation.acknowledgement.acknowledges_block
-                {
+                if !formation.acknowledgement.has_waiting_acknowledgement() {
                     continue;
                 }
                 let source_span = match formation.site {
@@ -1039,8 +1037,8 @@ fn analyze_call_markers(
 
                 let key = (source_id.0, span.start, span.end);
                 let acc = CallSiteAccum {
-                    has_suspend: formation.acknowledgement.acknowledges_suspend,
-                    has_block: formation.acknowledgement.acknowledges_block,
+                    has_suspend: formation.acknowledgement.suspend_modality.is_possible(),
+                    has_block: formation.acknowledgement.block_modality.is_possible(),
                     needs_suspend: flags[0],
                     needs_block: flags[1],
                     in_generic_template: owner_is_generic,

@@ -714,9 +714,6 @@ fn validate_non_return_effects(
         SelectedInstructionKind::FloatResultPolicy { form } if form.can_trap() => {
             MachineEncodedControlEffect::FallThroughOrTrapV1
         }
-        SelectedInstructionKind::HostedReadByte { .. } => {
-            MachineEncodedControlEffect::HostedReadReturnOrTrapV1
-        }
         SelectedInstructionKind::HostedWriteByteI32 { .. } => {
             MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
         }
@@ -1497,18 +1494,6 @@ fn validate_non_return_effects(
                         byte_offset,
                         width,
                     }
-        }
-        (
-            SelectedInstructionKind::HostedReadByte { slot },
-            MachineEncodedMemoryEffect::HostedReadByteV1 { .. },
-            Some(address),
-        ) => {
-            matches!(
-                slot,
-                selected_instructions::LocalStorageSlotId::Structural { .. }
-            ) && address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::HostedReadByte { slot }
-                && effects.trap == MachineEncodedTrapBehavior::HostedReadFailureV1
         }
         (
             SelectedInstructionKind::HostedWriteByteI32 { slot },

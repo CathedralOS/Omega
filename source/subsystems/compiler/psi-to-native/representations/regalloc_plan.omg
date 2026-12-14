@@ -428,10 +428,11 @@ machine op_defines_val(
     |intr|::op_defines_val(op)
 }
 machine op_is_reg_aware(
+    prog: @|pops|::ProgramArena,
     arch: u8,
     ins: |psi|::Inst
 ) -> bool {
-    |peep|::op_is_reg_aware(arch, ins)
+    |peep|::op_is_reg_aware(prog, arch, ins)
 }
 public machine val_const_bits(
     ir: @|psi|::TerminalMachine,
@@ -1030,7 +1031,7 @@ machine plan_regalloc_core(
         @mutable plan.call_is_cold
     );
     |peep|::detect_fused_cmps(ir, arch, @plan.val_use_count, @mutable plan.val_flags);
-    |peep|::detect_foldable_consts(ir, arch, @plan.val_def, @plan.val_use_count, @mutable plan.fold_uses, @mutable plan.val_flags);
+    |peep|::detect_foldable_consts(prog, ir, arch, @plan.val_def, @plan.val_use_count, @mutable plan.fold_uses, @mutable plan.val_flags);
     let has_packed_zero: bool = classify_packed_zero(prog, ir, 1, false, plan);
     match has_packed_zero {
         true -> check_packed_zero_uses(ir, 1, plan),
@@ -1293,7 +1294,7 @@ machine plan_regalloc_core(
     {
         let p: |psi|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || |psi|::is_erased_type(prog, p.type_id);
-        let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE || p.type_id == |psi|::TY_U32_WRAP || p.type_id == |psi|::TY_U64_WRAP {
+        let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, p.type_id),
             _ -> p.type_id
         };
@@ -1557,7 +1558,7 @@ machine plan_regalloc_core(
         requires idx < 1024
     {
         let op: u8 = ins.op;
-        let reg_ok: bool = op_is_reg_aware(arch, ins);
+        let reg_ok: bool = op_is_reg_aware(prog, arch, ins);
         // 1. Record Val definition (skip self-tail-call's dead return Val)
         let _d: bool = match !is_st && op_defines_val(op) && ins.dst > 0 && ins.dst < 1024 {
             true -> rec_def(prog, ir, ins.dst, idx as u16, reg_ok, plan),
@@ -1582,7 +1583,7 @@ machine plan_regalloc_core(
         requires vid < 1024
     {
         let raw_ty: u16 = ir.vals[vid].type_id;
-        let bty: u16 = match raw_ty > |psi|::TY_QUAL_BASE || raw_ty == |psi|::TY_U32_WRAP || raw_ty == |psi|::TY_U64_WRAP {
+        let bty: u16 = match raw_ty > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, raw_ty),
             _ -> raw_ty
         };

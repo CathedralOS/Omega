@@ -1550,7 +1550,7 @@ public machine emit_mask_width(
             let encoded: |sfe|::AppendResult = |sff|::encode_extend_scalar(|sff|::EXT_ZEXT_U16, 0u8, 0u8, @mutable buf[..]);
             push_isa_result(out, @buf[..], encoded)
         },
-        ty == |psi|::TY_U32 || ty == |psi|::TY_U32_WRAP -> {
+        ty == |psi|::TY_U32 -> {
             let encoded: |sfe|::AppendResult = |sff|::encode_extend_scalar(|sff|::EXT_ZEXT_U32, 0u8, 0u8, @mutable buf[..]);
             push_isa_result(out, @buf[..], encoded)
         },

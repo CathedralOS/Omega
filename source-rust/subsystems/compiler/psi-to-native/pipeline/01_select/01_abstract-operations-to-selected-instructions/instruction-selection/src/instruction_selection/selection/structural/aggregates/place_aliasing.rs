@@ -468,7 +468,6 @@ impl PlaceAliasingFacts {
                     Kind::BorrowAt { result, .. }
                     | Kind::EstablishActivationClaim { result, .. }
                     | Kind::EstablishNativeCodeLayout { result, .. }
-                    | Kind::HostedReadByte { result, .. }
                     | Kind::IeeeFloatClassify { result, .. } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
@@ -2588,7 +2587,6 @@ fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstruction) -> b
         | Kind::EstablishElementView { .. }
         | Kind::BorrowAt { .. }
         | Kind::EstablishActivationClaim { .. }
-        | Kind::HostedReadByte { .. }
         | Kind::HostedWriteByteI32 { .. }
         | Kind::MergeActivationClaim { .. }
         | Kind::MergeRun { .. }

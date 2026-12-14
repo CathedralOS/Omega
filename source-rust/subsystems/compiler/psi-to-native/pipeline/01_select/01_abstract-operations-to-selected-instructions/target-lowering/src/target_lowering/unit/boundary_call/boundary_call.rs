@@ -1,7 +1,6 @@
 use super::super::boundary_settlements::claim_completion_only_boundary_is_exact;
 use super::super::control_flow::scalar_sources::ScalarSources;
 use super::super::scalar_abi::fixed_native_integer_shape;
-use super::super::structural_layout::structural_sum_layout;
 use super::known_integers::{KnownUnitInteger, insert_known_unit_integer, insert_scalar_home};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
@@ -19,8 +18,7 @@ use target_operations::{
     TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarCallArgument,
     TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
 };
-use terminal_psi::BoundaryMachineResult;
-use terminal_psi::{StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape};
+use terminal_psi::{BoundaryMachineResult, StructuralTypeDeclaration};
 
 mod normalized_foreign;
 
@@ -173,32 +171,8 @@ pub(crate) fn lower_boundary_call(
                     }
                     target_operations::TargetBoundaryResult::Unit
                 }
-                abstract_operations::AbstractBoundaryResult::Structural(result) => {
-                    let terminal_psi::BoundaryMachineResult::Structural(expected) =
-                        &declaration.result
-                    else {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    };
-                    if result.structural_type != expected.structural_type
-                        || result.multiplicity != expected.multiplicity
-                        || result.qualifications != expected.qualifications
-                        || result.projected_qualifications != expected.projected_qualifications
-                        || !result.projected_qualifications.is_empty()
-                        || !result.claims.is_empty()
-                    {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    }
-                    let layout = structural_sum_layout(result.structural_type, structural_types)?;
-                    target_operations::TargetBoundaryResult::Structural(
-                        target_operations::TargetStructuralHomeRequirement {
-                            origin:
-                                target_operations::TargetStructuralHomeOrigin::OperationResult {
-                                    operation: *psi_operation,
-                                    result: result.clone(),
-                                },
-                            layout: target_operations::TargetStructuralHomeLayout::Sum(layout),
-                        },
-                    )
+                abstract_operations::AbstractBoundaryResult::Structural(_) => {
+                    return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
                 }
                 abstract_operations::AbstractBoundaryResult::Scalar(result) => {
                     let BoundaryRealization::DirectPortReadU8(_) = realization else {
@@ -231,19 +205,16 @@ pub(crate) fn lower_boundary_call(
             let scalar_arguments = Vec::new();
             let mut runtime_scalar_arguments = Vec::new();
             let mut byte_sequence_arguments = Vec::new();
-            if !matches!(realization, BoundaryRealization::HostedReadByte(_))
-                && !matches!(
-                    (realization, &target_result),
-                    (
-                        BoundaryRealization::DirectPortReadU8(_),
-                        target_operations::TargetBoundaryResult::Scalar(_)
-                    )
+            if !matches!(
+                (realization, &target_result),
+                (
+                    BoundaryRealization::DirectPortReadU8(_),
+                    target_operations::TargetBoundaryResult::Scalar(_)
                 )
-                && !matches!(
-                    &target_result,
-                    target_operations::TargetBoundaryResult::Unit
-                )
-            {
+            ) && !matches!(
+                &target_result,
+                target_operations::TargetBoundaryResult::Unit
+            ) {
                 return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
             }
             match realization {
@@ -338,65 +309,6 @@ pub(crate) fn lower_boundary_call(
                         structural_type: structural_type.clone(),
                         bytes: bytes.clone(),
                     });
-                }
-                BoundaryRealization::HostedReadByte(_) => {
-                    let target_operations::TargetBoundaryResult::Structural(home) = &target_result
-                    else {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    };
-                    let Some(result_declaration) = structural_types.get(home.structural_type())
-                    else {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    };
-                    let StructuralTypeShape::Sum { cases } = &result_declaration.shape else {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    };
-                    let [empty, byte] = cases.as_slice() else {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    };
-                    let [field] = byte.fields.as_slice() else {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    };
-                    let valid_payload = empty.fields.is_empty()
-                        && !field.relevance.is_erased()
-                        && match &field.field_type {
-                            StructuralFieldType::Scalar(ScalarType::Integer(integer)) => {
-                                !integer.is_address()
-                                    && integer.sign() == IntegerSign::Signed
-                                    && integer.bits() == Some(32)
-                            }
-                            StructuralFieldType::BoundedInteger(bounds) => {
-                                let integer = bounds.integer_type();
-                                !integer.is_address()
-                                    && integer.sign() == IntegerSign::Signed
-                                    && integer.bits() == Some(32)
-                                    && bounds.contains(semantic_vocabulary::IntegerValue::Signed(0))
-                                    && bounds
-                                        .contains(semantic_vocabulary::IntegerValue::Signed(255))
-                            }
-                            _ => false,
-                        };
-                    if !target_operations::HostedReadByteRealization::supports_target(target)
-                        || !valid_payload
-                        || !arguments.is_empty()
-                        || !structural_arguments.is_empty()
-                        || !declaration.scalar_parameters.is_empty()
-                        || !declaration.structural_parameters.is_empty()
-                        || !completion_claim_sources.is_empty()
-                        || !completion_receipts.is_empty()
-                        || !matches!(
-                            &target_result,
-                            target_operations::TargetBoundaryResult::Structural(home)
-                                if home.layout.sum().is_some_and(|layout| {
-                                    layout.discriminant
-                                        == calling_conventions::SumDiscriminantEncoding::Tagged
-                                        && layout.tag_byte_offset == 0
-                                        && layout.tag_shape == ValueShape::integer(4, 4)
-                                })
-                        )
-                    {
-                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
-                    }
                 }
                 BoundaryRealization::HostedWriteByteI32(_) => {
                     let i32_type = IntegerType::new(IntegerSign::Signed, 32).expect("i32 is valid");

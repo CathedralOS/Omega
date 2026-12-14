@@ -4020,7 +4020,7 @@ machine encode_semantic_module(
                             true -> |codec_bytes|::write_u64(out, w0.next_pos, op.id),
                             _ -> w0
                         };
-                        let form_flags: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                        let form_flags: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
                         let w2: |codec_bytes|::WriteResult = match w1.ok {
                             true -> |codec_bytes|::write_bytes(out, w1.next_pos, @form_flags[..]),
                             _ -> w1

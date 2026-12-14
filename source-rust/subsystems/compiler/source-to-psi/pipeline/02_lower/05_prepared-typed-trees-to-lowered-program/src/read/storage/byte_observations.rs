@@ -142,8 +142,9 @@ impl Program<'_> {
             || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
         {
             return Err(identity(
                 id,

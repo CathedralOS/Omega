@@ -115,7 +115,7 @@ def check_direct_calls(producer, receiver, root, sources, run, inspected, republ
     payload = semantic(raw)
     call = direct_call(payload)
     formation = only(payload, struct.pack("<QBBBIII", 1, 0, 0, 0, 0, 0, 1) +
-                     struct.pack("<BQ", 0, 1) + bytes([0, 0, 0, 0, 0, 1, 0]) + bytes(12))
+                     struct.pack("<BQ", 0, 1) + bytes([0, 0, 0, 1, 0]) + bytes(12))
     behavior = only(payload, struct.pack("<IQIBQBQQQI", 2, 1, 1, 0, 1, 0, 1, 2, 2, 0))
     summary = only(payload, struct.pack("<12I", 2, 1, 1, 0, 2, 0, 0, 0, 0, 2, 0, 0))
     if payload[call + 38] != 2:

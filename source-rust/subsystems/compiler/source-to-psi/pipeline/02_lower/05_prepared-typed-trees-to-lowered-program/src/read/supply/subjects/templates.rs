@@ -497,8 +497,9 @@ impl Program<'_> {
         let typed = self.typed;
         let table = &typed.expression_table;
         let origin = crate::SourceOrigin::of(table.source_span(expression));
-        if call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+        if call
+            .operational_acknowledgement
+            .has_waiting_acknowledgement()
             || !call.evidence_arguments.is_empty()
             || call.runtime_call.is_some()
             || call.build_selection.is_valid()

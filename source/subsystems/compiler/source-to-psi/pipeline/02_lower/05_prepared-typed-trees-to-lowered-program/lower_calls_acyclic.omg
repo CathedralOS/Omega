@@ -233,7 +233,7 @@ machine lower_acyclic_embed(
     let arg: |lcor|::ExprResult = match {
         field -> |lcst|::lower_field_read(src, prog, ts, i, base, |psi|::TY_NONE, ir),
         name -> lower_acyclic_leaf_or_const(src, prog, ts, i, base, |psi|::TY_NONE, ir),
-        _ -> |llfp|::lower_arg_expr(src, ts, i, base, |psi|::TY_NONE, ir)
+        _ -> |llfp|::lower_arg_expr(src, prog, ts, i, base, |psi|::TY_NONE, ir)
     };
     transition arg.val_id > 0 && arg.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN {
         true -> {

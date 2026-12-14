@@ -11,8 +11,7 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -235,19 +234,19 @@ public machine test_validate_completion_custody_precedence()
         @one_source[..],
         @one_receipt[..],
         |cr|::EXEC_COMPILER_BUILTIN,
-        |cr|::BUILTIN_HOSTED_READ_BYTE,
+        |cr|::BUILTIN_HOSTED_WRITE_BYTE_I32,
         |cr|::REALIZATION_HOSTED_EXIT_PROCESS_I32,
         true
     ) == |cr|::COMPLETION_CUSTODY_ERR_PROVIDER_CUSTODY);
 
-    // 4. Builtin HostedReadByte + Realization HostedReadByte agrees.
+    // 4. Builtin HostedWriteByteI32 + Realization HostedWriteByteI32 agrees.
     require_true(|cr|::validate_completion_custody(
         @one_arg[..],
         @one_source[..],
         @one_receipt[..],
         |cr|::EXEC_COMPILER_BUILTIN,
-        |cr|::BUILTIN_HOSTED_READ_BYTE,
-        |cr|::REALIZATION_HOSTED_READ_BYTE,
+        |cr|::BUILTIN_HOSTED_WRITE_BYTE_I32,
+        |cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
         true
     ) == |cr|::COMPLETION_CUSTODY_OK);
 }

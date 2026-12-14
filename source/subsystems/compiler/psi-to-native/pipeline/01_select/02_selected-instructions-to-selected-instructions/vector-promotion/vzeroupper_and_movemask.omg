@@ -22,7 +22,6 @@ public const INST_CALL_AGGREGATE: u8 = 3u8;
 public const INST_INVOKE_NO_NORMAL: u8 = 4u8;
 public const INST_TAIL_CALL: u8 = 5u8;
 public const INST_NORMALIZED_FOREIGN_CALL: u8 = 6u8;
-public const INST_HOSTED_READ_BYTE: u8 = 7u8;
 public const INST_HOSTED_WRITE_BYTE_I32: u8 = 8u8;
 public const INST_SAVE_FLOATING_CONTROL: u8 = 9u8;
 public const INST_VZEROUPPER: u8 = 10u8;
@@ -98,7 +97,7 @@ public machine needs_vzeroupper_before_inst(
         || kind_tag == INST_TAIL_CALL;
     match is_call_variant {
         true -> call_target_kind != CALL_TARGET_DIRECT_MACHINE,
-        false -> kind_tag == INST_NORMALIZED_FOREIGN_CALL || kind_tag == INST_HOSTED_READ_BYTE || kind_tag == INST_HOSTED_WRITE_BYTE_I32
+        false -> kind_tag == INST_NORMALIZED_FOREIGN_CALL || kind_tag == INST_HOSTED_WRITE_BYTE_I32
     }
 }
 

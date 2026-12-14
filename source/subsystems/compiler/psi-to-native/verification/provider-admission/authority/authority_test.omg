@@ -437,7 +437,7 @@ machine test_checked_terminator_program_roots_and_mechanisms(
     let ir1: |intr|::IdentityBytesResult = |intr|::encode_simple_identity(|intr|::TAG_HOSTED_EXIT_PROCESS_I32, 0u8, @mutable intr_buf1[..]);
     assert_true(ir1.ok && ir1.len == 8u64);
     mutable intr_buf2: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let ir2: |intr|::IdentityBytesResult = |intr|::encode_simple_identity(|intr|::TAG_HOSTED_READ_BYTE, 0u8, @mutable intr_buf2[..]);
+    let ir2: |intr|::IdentityBytesResult = |intr|::encode_simple_identity(|intr|::TAG_HOSTED_WRITE_BYTE_I32, 0u8, @mutable intr_buf2[..]);
     assert_true(ir2.ok && ir2.len == 8u64);
 
     let root_custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_program_root(1u32);

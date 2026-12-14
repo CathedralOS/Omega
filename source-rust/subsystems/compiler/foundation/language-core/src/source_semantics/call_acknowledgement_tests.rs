@@ -1,32 +1,63 @@
-use super::CallOperationalAcknowledgement;
+use super::{CallOperationalAcknowledgement, OperationalModality};
 
 #[test]
 fn waiting_axes_are_independent_and_redundant_markers_grant_nothing() {
-    let suspend = CallOperationalAcknowledgement {
-        acknowledges_suspend: true,
+    let suspend_may = CallOperationalAcknowledgement {
+        suspend_modality: OperationalModality::May,
         ..Default::default()
     };
-    let block = CallOperationalAcknowledgement {
-        acknowledges_block: true,
+    let block_may = CallOperationalAcknowledgement {
+        block_modality: OperationalModality::May,
         ..Default::default()
     };
+    let both_may = CallOperationalAcknowledgement {
+        suspend_modality: OperationalModality::May,
+        block_modality: OperationalModality::May,
+        ..Default::default()
+    };
+    let suspend_must = CallOperationalAcknowledgement {
+        suspend_modality: OperationalModality::Must,
+        ..Default::default()
+    };
+    let none = CallOperationalAcknowledgement::default();
+
+    assert!(!none.has_waiting_acknowledgement());
+    assert!(suspend_may.has_waiting_acknowledgement());
+    assert!(block_may.has_waiting_acknowledgement());
+    assert!(both_may.has_waiting_acknowledgement());
+
     assert_eq!(
-        suspend.require_envelope(true, true),
-        Err("call that may block needs a block acknowledgement")
+        suspend_may.require_modalities(OperationalModality::May, OperationalModality::May),
+        Err("call that may block needs a `blocks?` or `blocks` acknowledgement")
     );
     assert_eq!(
-        block.require_envelope(true, true),
-        Err("call that may suspend needs a suspend acknowledgement")
+        block_may.require_modalities(OperationalModality::May, OperationalModality::May),
+        Err("call that may suspend needs a `suspends?` or `suspends` acknowledgement")
     );
-    let both = CallOperationalAcknowledgement {
-        acknowledges_suspend: true,
-        acknowledges_block: true,
-        ..Default::default()
-    };
-    assert_eq!(both.require_envelope(true, true), Ok(()));
-    assert_eq!(both.require_envelope(false, false), Ok(()));
     assert_eq!(
-        CallOperationalAcknowledgement::default().require_envelope(false, true),
-        Err("call that may block needs a block acknowledgement")
+        none.require_modalities(OperationalModality::May, OperationalModality::May),
+        Err("call that may suspend and block needs matching `suspends`/`blocks` acknowledgements")
+    );
+    assert_eq!(
+        both_may.require_modalities(OperationalModality::May, OperationalModality::May),
+        Ok(())
+    );
+    assert_eq!(
+        both_may.require_modalities(OperationalModality::Never, OperationalModality::Never),
+        Ok(())
+    );
+    assert_eq!(
+        none.require_modalities(OperationalModality::Never, OperationalModality::May),
+        Err("call that may block needs a `blocks?` or `blocks` acknowledgement")
+    );
+    assert_eq!(
+        suspend_must.require_modalities(OperationalModality::May, OperationalModality::Never),
+        Err(
+            "bare `suspends` acknowledgement requires a guaranteed-suspending callee; write `suspends?` for a possibly-suspending call"
+        )
+    );
+    assert_eq!(
+        suspend_must.require_modalities(OperationalModality::Must, OperationalModality::Never),
+        Ok(())
     );
 }

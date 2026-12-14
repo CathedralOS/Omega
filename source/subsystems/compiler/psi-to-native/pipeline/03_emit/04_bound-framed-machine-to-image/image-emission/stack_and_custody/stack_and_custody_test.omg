@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -106,51 +105,10 @@ public machine test_shared_function_stack_validation()
     assert_true(|sc|::validate_shared_function_stack(spec_no_call, @calls[..], @rows_ok[..]) == |sc|::ERR_PREFIX_CHANGED);
 }
 
-public machine test_read_byte_and_write_line_custody()
+public machine test_write_line_custody()
     satisfies StackAndCustodyTests::run
     crashes? Trap
 {
-    let decl_ok: |sc|::ReadByteDeclaration = |sc|::ReadByteDeclaration {
-        is_sum_of_two_cases: true,
-        empty_field_count: 0u64,
-        byte_field_count: 1u64,
-        decl_identity: 1u64,
-        empty_id: 1u64,
-        empty_identity: 2u64,
-        byte_id: 2u64,
-        byte_identity: 3u64,
-        field_identity: 4u64,
-        field_erased: false,
-        field_kind: |sc|::FIELD_BOUNDED_INT,
-        is_address: false,
-        is_signed: true,
-        bit_width: 32u64,
-        bound_min: 0i64,
-        bound_max: 255i64
-    };
-    assert_true(|sc|::hosted_read_byte_declaration_is_valid(decl_ok));
-
-    // Narrow bounded range [0..127] rejects.
-    let decl_narrow: |sc|::ReadByteDeclaration = |sc|::ReadByteDeclaration {
-        is_sum_of_two_cases: true,
-        empty_field_count: 0u64,
-        byte_field_count: 1u64,
-        decl_identity: 1u64,
-        empty_id: 1u64,
-        empty_identity: 2u64,
-        byte_id: 2u64,
-        byte_identity: 3u64,
-        field_identity: 4u64,
-        field_erased: false,
-        field_kind: |sc|::FIELD_BOUNDED_INT,
-        is_address: false,
-        is_signed: true,
-        bit_width: 32u64,
-        bound_min: 0i64,
-        bound_max: 127i64
-    };
-    assert_true(!|sc|::hosted_read_byte_declaration_is_valid(decl_narrow));
-
     let wl_ok: |sc|::WriteLineEnvelope = |sc|::WriteLineEnvelope {
         is_elf: true,
         is_x86_or_arm64: true,

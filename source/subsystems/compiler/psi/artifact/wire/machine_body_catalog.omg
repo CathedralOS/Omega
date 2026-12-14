@@ -565,37 +565,26 @@ machine decode_single_call_formation(
             match site_id_status != |codec|::CODEC_OK {
                 true -> site_id_status,
                 false -> {
-                    // acknowledgement: origin, acknowledges_suspend, acknowledges_block,
-                    // suspend_modality, block_modality, suspension_position
+                    // acknowledgement: origin, suspend_modality, block_modality, suspension_position
                     let origin_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     transition {
                         origin_tag.status != |codec|::CODEC_OK -> origin_tag.status,
                         origin_tag.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> {
-                            let suspend_flag: u8 = |wire|::read_bool(reader, bytes).status;
-                            let block_flag: u8 = match suspend_flag == |codec|::CODEC_OK {
-                                true -> |wire|::read_bool(reader, bytes).status,
-                                false -> suspend_flag
-                            };
-                            match block_flag != |codec|::CODEC_OK {
-                                true -> block_flag,
-                                false -> {
-                                    let suspend_modality: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                            let suspend_modality: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                            transition {
+                                suspend_modality.status != |codec|::CODEC_OK -> suspend_modality.status,
+                                suspend_modality.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                                _ -> {
+                                    let block_modality: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                                     transition {
-                                        suspend_modality.status != |codec|::CODEC_OK -> suspend_modality.status,
-                                        suspend_modality.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                                        block_modality.status != |codec|::CODEC_OK -> block_modality.status,
+                                        block_modality.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                                         _ -> {
-                                            let block_modality: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                                            transition {
-                                                block_modality.status != |codec|::CODEC_OK -> block_modality.status,
-                                                block_modality.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                                                _ -> {
-                                                    let suspension_position: u8 = |wire|::read_bool(reader, bytes).status;
-                                                    match suspension_position != |codec|::CODEC_OK {
-                                                        true -> suspension_position,
-                                                        false -> |wire|::read_optional_id(reader, bytes).status
-                                                    }
-                                                }
+                                            let suspension_position: u8 = |wire|::read_bool(reader, bytes).status;
+                                            match suspension_position != |codec|::CODEC_OK {
+                                                true -> suspension_position,
+                                                false -> |wire|::read_optional_id(reader, bytes).status
                                             }
                                         }
                                     }

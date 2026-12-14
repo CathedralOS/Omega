@@ -31,7 +31,7 @@ public machine emit_read(
                         |xops|::val_off(plan, vb, dst_v)
                     )),
                 _ ->
-                    match ty == |psi|::TY_U64 || ty == |psi|::TY_I64 || ty == |psi|::TY_BORROW || ty == |psi|::TY_BORROW_MUT || ty == |psi|::TY_U64_WRAP {
+                    match ty == |psi|::TY_U64 || ty == |psi|::TY_I64 || ty == |psi|::TY_BORROW || ty == |psi|::TY_BORROW_MUT {
                         true -> |xops|::emit_qword_mov2(out, |xops|::place_off(ir, src_p), |xops|::val_off(plan, vb, dst_v)),
                         _ ->
                             match |xops|::is_record_or_layout(ty) || ty == |psi|::TY_ARRAY {
@@ -186,7 +186,7 @@ public machine emit_store(
             match |psi|::is_simd_type(ty) || is_pk_v {
                 true -> (|xops|::load_packed_val(out, plan, vb, src_v, 0u8) && |xops|::emit_xmm0_rbp_movdqu(out, 127, |xops|::place_off(ir, dst_p))),
                 _ ->
-                    match ty == |psi|::TY_U64 || ty == |psi|::TY_I64 || ty == |psi|::TY_BORROW || ty == |psi|::TY_BORROW_MUT || ty == |psi|::TY_U64_WRAP {
+                    match ty == |psi|::TY_U64 || ty == |psi|::TY_I64 || ty == |psi|::TY_BORROW || ty == |psi|::TY_BORROW_MUT {
                         true -> |xops|::emit_qword_mov2(out, |xops|::val_off(plan, vb, src_v), |xops|::place_off(ir, dst_p)),
                         _ ->
                             match |xops|::is_record_or_layout(ty) || ty == |psi|::TY_ARRAY {
@@ -1345,7 +1345,7 @@ public machine emit_return(
     abi: u8,
     sret_save_off: u64
 ) -> bool {
-    let rty: u16 = match ir.ret_type > |psi|::TY_QUAL_BASE || ir.ret_type == |psi|::TY_U32_WRAP || ir.ret_type == |psi|::TY_U64_WRAP {
+    let rty: u16 = match ir.ret_type > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, ir.ret_type),
         _ -> ir.ret_type
     };
@@ -1426,7 +1426,7 @@ public machine spill_one_param(
     requires pid < |psi|::MAX_PLACES, reg_k <= 64, stk_k <= |xops|::X64_STACK_WORDS
 {
     let p: |psi|::Place = ir.places[pid];
-    let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE || p.type_id == |psi|::TY_U32_WRAP || p.type_id == |psi|::TY_U64_WRAP {
+    let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, p.type_id),
         _ -> p.type_id
     };
@@ -1690,7 +1690,7 @@ public machine emit_one_call_arg(
     requires vb <= 16777216, vid < |psi|::MAX_VALS, reg_k <= 64, stk_k <= |xops|::X64_STACK_WORDS
 {
     let raw_ty: u16 = ir.vals[vid].type_id;
-    let ty: u16 = match raw_ty > |psi|::TY_QUAL_BASE || raw_ty == |psi|::TY_U32_WRAP || raw_ty == |psi|::TY_U64_WRAP {
+    let ty: u16 = match raw_ty > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, raw_ty),
         _ -> raw_ty
     };
@@ -2216,7 +2216,7 @@ public machine count_call_stack_slots(
         requires vid < |psi|::MAX_VALS
     {
         let raw_ty: u16 = ir.vals[vid].type_id;
-        let ty: u16 = match raw_ty > |psi|::TY_QUAL_BASE || raw_ty == |psi|::TY_U32_WRAP || raw_ty == |psi|::TY_U64_WRAP {
+        let ty: u16 = match raw_ty > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, raw_ty),
             _ -> raw_ty
         };

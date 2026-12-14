@@ -1431,7 +1431,6 @@ fn audit_instruction_places(
         | Kind::BorrowAt { .. }
         | Kind::EstablishPrimitiveLocal { .. }
         | Kind::EstablishTrivialAffineLocal { .. }
-        | Kind::HostedReadByte { .. }
         | Kind::HostedWriteByteI32 { .. }
         | Kind::EstablishByteSequenceLiteral { .. }
         | Kind::Constant(_)
@@ -2839,7 +2838,6 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::StructuralScalarFieldRead { .. }
             | Kind::DecomposeStructuralValue { .. }
             | Kind::EstablishTrivialAffineLocal { .. }
-            | Kind::HostedReadByte { .. }
             | Kind::EstablishByteSequenceLiteral { .. }
             | Kind::Constant(_)
             | Kind::BoundarySettlement(_)

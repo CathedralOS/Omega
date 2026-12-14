@@ -3,7 +3,6 @@
 //     outcome, and result presence validation.
 //   - `atomic_access.rs`: x86-64 128-bit CAS gating, Read/Write memory role
 //     selection, and operand register sizing.
-//   - `byte_input.rs`: HostedReadByte shape, ownership, and settlement index.
 //   - `accessor_scalar_access.rs`: Read/Write/Swap structural and scalar
 //     transfer validation and two-phase swap emission planning.
 
@@ -103,30 +102,7 @@ public machine plan_atomic_emission(
 }
 
 // ============================================================================
-// Part 2: byte_input.rs — HostedReadByte admission & settlement index
-// ============================================================================
-
-public data HostedReadBytePlan [copy] {
-    ok: bool;
-    instruction_index: u64;
-}
-
-public machine plan_hosted_read_byte(
-    valid_shape: bool,
-    has_scalar_result: bool,
-    has_empty_claim_completion: bool,
-    has_constraint_key: bool,
-    instructions_len: u64,
-    block_start: u64
-) -> HostedReadBytePlan {
-    match valid_shape && !has_scalar_result && has_empty_claim_completion && has_constraint_key && instructions_len >= block_start {
-        true -> HostedReadBytePlan { ok: true, instruction_index: instructions_len - block_start },
-        false -> HostedReadBytePlan { ok: false, instruction_index: 0u64 }
-    }
-}
-
-// ============================================================================
-// Part 3: accessor_scalar_access.rs — Structural & scalar accessor transfers
+// Part 2: accessor_scalar_access.rs — Structural & scalar accessor transfers
 // ============================================================================
 
 public machine validate_accessor_structural_transfer(

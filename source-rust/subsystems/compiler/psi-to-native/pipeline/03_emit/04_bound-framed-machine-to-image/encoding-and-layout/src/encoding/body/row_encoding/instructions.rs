@@ -62,14 +62,6 @@ pub(super) fn encode_address_routed(
                     views,
                     displacement,
                 ),
-                HostedChannel::ReadByte => encode_x86_64_selected_hosted_read_byte_form(
-                    target,
-                    physical,
-                    kind,
-                    alternative,
-                    views,
-                    displacement,
-                ),
                 HostedChannel::ExitProcessI32 => {
                     return Err(Error::ArtifactMismatch);
                 }
@@ -129,14 +121,6 @@ pub(super) fn encode_address_routed(
                     views,
                     displacement,
                 ),
-                HostedChannel::ReadByte => encode_aarch64_selected_hosted_read_byte_form(
-                    target,
-                    physical,
-                    kind,
-                    alternative,
-                    views,
-                    displacement,
-                ),
                 HostedChannel::ExitProcessI32 => {
                     return Err(Error::ArtifactMismatch);
                 }
@@ -181,7 +165,7 @@ pub(super) fn encode_scalar(
                 HostedChannel::None => {
                     encode_x86_64_selected_form(physical, kind, alternative, views)
                 }
-                HostedChannel::WriteByteI32 | HostedChannel::ReadByte => {
+                HostedChannel::WriteByteI32 => {
                     return Err(Error::ArtifactMismatch);
                 }
             }
@@ -210,7 +194,7 @@ pub(super) fn encode_scalar(
                 HostedChannel::None => {
                     encode_aarch64_selected_form(physical, kind, alternative, views)
                 }
-                HostedChannel::WriteByteI32 | HostedChannel::ReadByte => {
+                HostedChannel::WriteByteI32 => {
                     return Err(Error::ArtifactMismatch);
                 }
             }

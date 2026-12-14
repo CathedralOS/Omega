@@ -85,8 +85,6 @@ public data DecodeCallSite [copy] {
 
 public data CallAcknowledgementRecord [copy] {
     origin: u8;
-    acknowledges_suspend: bool;
-    acknowledges_block: bool;
     suspend_modality: u8;
     block_modality: u8;
     suspension_position: bool;
@@ -362,36 +360,26 @@ public machine decode_call_site(
 public machine encode_call_acknowledgement(
     buf: @mutable [u8],
     offset: u64,
-    ack: CallAcknowledgementRecord
+    acknowledgement: CallAcknowledgementRecord
 ) -> WireCursor {
-    match ack.origin > TAG_CALL_ORIGIN_COMPILER_GENERATED || ack.suspend_modality > TAG_MODALITY_MUST || ack.block_modality > TAG_MODALITY_MUST {
+    match acknowledgement.origin > TAG_CALL_ORIGIN_COMPILER_GENERATED || acknowledgement.suspend_modality > TAG_MODALITY_MUST || acknowledgement.block_modality > TAG_MODALITY_MUST {
         true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         false ->
-            match buf.length < 6u64 {
+            match buf.length < 4u64 {
                 true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                 false ->
-                    match offset > buf.length - 6u64 {
+                    match offset > buf.length - 4u64 {
                         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                         false -> {
-                            let b_susp: u8 = match ack.acknowledges_suspend {
+                            let suspension_position_byte: u8 = match acknowledgement.suspension_position {
                                 true -> 1u8,
                                 false -> 0u8
                             };
-                            let b_blk: u8 = match ack.acknowledges_block {
-                                true -> 1u8,
-                                false -> 0u8
-                            };
-                            let b_pos: u8 = match ack.suspension_position {
-                                true -> 1u8,
-                                false -> 0u8
-                            };
-                            buf[offset] = ack.origin;
-                            buf[offset + 1u64] = b_susp;
-                            buf[offset + 2u64] = b_blk;
-                            buf[offset + 3u64] = ack.suspend_modality;
-                            buf[offset + 4u64] = ack.block_modality;
-                            buf[offset + 5u64] = b_pos;
-                            WireCursor { code: OK, offset: offset + 6u64 }
+                            buf[offset] = acknowledgement.origin;
+                            buf[offset + 1u64] = acknowledgement.suspend_modality;
+                            buf[offset + 2u64] = acknowledgement.block_modality;
+                            buf[offset + 3u64] = suspension_position_byte;
+                            WireCursor { code: OK, offset: offset + 4u64 }
                         }
                     }
             }
@@ -404,40 +392,34 @@ public machine decode_call_acknowledgement(
 ) -> DecodeCallAcknowledgement {
     let fallback: CallAcknowledgementRecord = CallAcknowledgementRecord {
         origin: 0u8,
-        acknowledges_suspend: false,
-        acknowledges_block: false,
         suspend_modality: 0u8,
         block_modality: 0u8,
         suspension_position: false
     };
-    match buf.length < 6u64 {
+    match buf.length < 4u64 {
         true -> DecodeCallAcknowledgement { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
         false ->
-            match offset > buf.length - 6u64 {
+            match offset > buf.length - 4u64 {
                 true -> DecodeCallAcknowledgement { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
                 false -> {
-                    let b0: u8 = buf[offset];
-                    let b1: u8 = buf[offset + 1u64];
-                    let b2: u8 = buf[offset + 2u64];
-                    let b3: u8 = buf[offset + 3u64];
-                    let b4: u8 = buf[offset + 4u64];
-                    let b5: u8 = buf[offset + 5u64];
-                    match b0 > TAG_CALL_ORIGIN_COMPILER_GENERATED || b3 > TAG_MODALITY_MUST || b4 > TAG_MODALITY_MUST {
+                    let origin_byte: u8 = buf[offset];
+                    let suspend_modality_byte: u8 = buf[offset + 1u64];
+                    let block_modality_byte: u8 = buf[offset + 2u64];
+                    let suspension_position_byte: u8 = buf[offset + 3u64];
+                    match origin_byte > TAG_CALL_ORIGIN_COMPILER_GENERATED || suspend_modality_byte > TAG_MODALITY_MUST || block_modality_byte > TAG_MODALITY_MUST {
                         true -> DecodeCallAcknowledgement { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                         false ->
-                            match b1 > 1u8 || b2 > 1u8 || b5 > 1u8 {
+                            match suspension_position_byte > 1u8 {
                                 true -> DecodeCallAcknowledgement { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
                                 false ->
                                     DecodeCallAcknowledgement {
                                         code: OK,
-                                        offset: offset + 6u64,
+                                        offset: offset + 4u64,
                                         value: CallAcknowledgementRecord {
-                                            origin: b0,
-                                            acknowledges_suspend: b1 == 1u8,
-                                            acknowledges_block: b2 == 1u8,
-                                            suspend_modality: b3,
-                                            block_modality: b4,
-                                            suspension_position: b5 == 1u8
+                                            origin: origin_byte,
+                                            suspend_modality: suspend_modality_byte,
+                                            block_modality: block_modality_byte,
+                                            suspension_position: suspension_position_byte == 1u8
                                         }
                                     }
                             }
@@ -488,8 +470,6 @@ public machine decode_call_formation(
         site: CallSiteRecord { tag: 0u8, id: 0u64 },
         acknowledgement: CallAcknowledgementRecord {
             origin: 0u8,
-            acknowledges_suspend: false,
-            acknowledges_block: false,
             suspend_modality: 0u8,
             block_modality: 0u8,
             suspension_position: false

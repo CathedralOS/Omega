@@ -26,8 +26,7 @@ use semantic_vocabulary::{
 };
 use target_vocabulary::{
     BoundarySettlementRealization, CompilerBuiltinExecution, HostedExitProcessI32Realization,
-    HostedReadByteRealization, HostedWriteByteI32Realization,
-    NearestIeeeFloatArithmeticRealization,
+    HostedWriteByteI32Realization, NearestIeeeFloatArithmeticRealization,
 };
 use terminal_psi::{BoundaryMachineDeclaration, StructuralAccess, TerminalAccessorKind};
 use terminal_semantics::AccessorScalarBoundaryDemand;
@@ -435,16 +434,6 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     request.target()
                 )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
             }
-            CompilerBuiltinExecution::HostedReadByte
-                if HostedReadByteRealization::supports_target(request.target()) =>
-            {
-                HostedReadByteRealization.into()
-            }
-            CompilerBuiltinExecution::HostedReadByte => {
-                return Err(vec![Diagnostic::error(format!(
-                    "sealed byte-read intrinsic for `{requirement}` is retired; use a checked byte-input provider"
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
-            }
             CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
                 let x86_scalar_fma = request.x86_scalar_fma_provider.filter(|_| {
                     operation == target_vocabulary::IeeeFloatArithmeticOperation::FusedMultiplyAdd
@@ -575,7 +564,6 @@ fn compiler_builtin_completion(execution: CompilerBuiltinExecution) -> BoundaryC
             BoundaryCompletion::External(ExternalCompletionKind::ProcessExit)
         }
         CompilerBuiltinExecution::HostedWriteByteI32
-        | CompilerBuiltinExecution::HostedReadByte
         | CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
         | CompilerBuiltinExecution::ProgramStorageEntry
         | CompilerBuiltinExecution::StaticInterrupt { .. }

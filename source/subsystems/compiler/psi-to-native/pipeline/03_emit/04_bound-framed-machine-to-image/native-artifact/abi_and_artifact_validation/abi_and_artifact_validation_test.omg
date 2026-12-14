@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -49,7 +48,7 @@ public machine test_mixed_structural_scalar_abi_and_wasm_headers()
     assert_true(!|aav|::validate_wasm_header_and_name(|aav|::PROFILE_NATIVE, @core_wasm[..], 8u64));
 }
 
-public machine test_hosted_builtin_widths_and_read_byte_layout()
+public machine test_hosted_builtin_widths()
     satisfies AbiAndArtifactValidationTests::run
     crashes? Trap
 {
@@ -60,56 +59,4 @@ public machine test_hosted_builtin_widths_and_read_byte_layout()
     assert_true(|aav|::signed_immediate_fits_declared(32767i64, true, true, 16u64));
     assert_true(!|aav|::signed_immediate_fits_declared(32768i64, true, true, 16u64));
     assert_true(|aav|::signed_immediate_fits_declared(2147483647i64, true, true, 32u64));
-
-    let layout_ok: |aav|::ReadByteLayoutCheck = |aav|::ReadByteLayoutCheck {
-        defining_op: 5u64,
-        expected_op: 5u64,
-        is_tagged_discriminant: true,
-        has_ordinal_case_tags: true,
-        tag_byte_offset: 0u64,
-        tag_size: 4u64,
-        tag_align: 4u64,
-        layout_size: 8u64,
-        layout_align: 4u64,
-        payload_byte_offset: 4u64,
-        common_field_count: 0u64,
-        case_count: 2u64,
-        case0_field_count: 0u64,
-        case1_field_count: 1u64,
-        case1_field_size: 4u64,
-        case1_field_align: 4u64,
-        case1_field_offset: 4u64,
-        home_byte_offset: 16u64
-    };
-    let mac_res: |aav|::ReadByteResult = |aav|::validate_hosted_read_byte_result(layout_ok, |aav|::ARCH_AARCH64, true, 24u64);
-    assert_true(mac_res.ok && mac_res.home == 16u64 && mac_res.byte_count == 64u64);
-
-    let linux_res: |aav|::ReadByteResult = |aav|::validate_hosted_read_byte_result(layout_ok, |aav|::ARCH_AARCH64, false, 24u64);
-    assert_true(linux_res.ok && linux_res.home == 16u64 && linux_res.byte_count == 56u64);
-
-    let x86_res: |aav|::ReadByteResult = |aav|::validate_hosted_read_byte_result(layout_ok, |aav|::ARCH_X86_64, false, 24u64);
-    assert_true(x86_res.ok && x86_res.byte_count == 24u64);
-
-    let layout_unaligned: |aav|::ReadByteLayoutCheck = |aav|::ReadByteLayoutCheck {
-        defining_op: 5u64,
-        expected_op: 5u64,
-        is_tagged_discriminant: true,
-        has_ordinal_case_tags: true,
-        tag_byte_offset: 0u64,
-        tag_size: 4u64,
-        tag_align: 4u64,
-        layout_size: 8u64,
-        layout_align: 4u64,
-        payload_byte_offset: 4u64,
-        common_field_count: 0u64,
-        case_count: 2u64,
-        case0_field_count: 0u64,
-        case1_field_count: 1u64,
-        case1_field_size: 4u64,
-        case1_field_align: 4u64,
-        case1_field_offset: 4u64,
-        home_byte_offset: 14u64
-    };
-    let bad_align: |aav|::ReadByteResult = |aav|::validate_hosted_read_byte_result(layout_unaligned, |aav|::ARCH_AARCH64, true, 24u64);
-    assert_true(!bad_align.ok);
 }

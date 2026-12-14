@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -83,15 +82,10 @@ public machine test_atomic_form_and_emission_planning()
     assert_true(!cas64.needs_wide_cas_path && cas64.operand_count == 5u64 && cas64.reads_place && cas64.writes_place);
 }
 
-public machine test_hosted_read_byte_and_accessor_transfers()
+public machine test_accessor_transfers()
     satisfies MemoryAtomicsAndAccessorsTests::run
     crashes? Trap
 {
-    let h_ok: |maa|::HostedReadBytePlan = |maa|::plan_hosted_read_byte(true, false, true, true, 12u64, 5u64);
-    assert_true(h_ok.ok && h_ok.instruction_index == 7u64);
-    assert_true(!|maa|::plan_hosted_read_byte(true, true, true, true, 12u64, 5u64).ok);
-    assert_true(!|maa|::plan_hosted_read_byte(true, false, false, true, 12u64, 5u64).ok);
-
     // Structural accessor: Swap needs both replacement & displaced; Write needs only replacement.
     assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, true, true));
     assert_true(!|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, false, true));

@@ -104,7 +104,6 @@ fn existing_intrinsic_variants_still_round_trip() {
         },
         Execution::HostedExitProcessI32,
         Execution::HostedWriteByteI32,
-        Execution::HostedReadByte,
         Execution::PrimitiveIntegerComparison {
             operation: CompilerPrimitiveIntegerComparisonOperation::LessOrEqual,
             integer_type: CompilerNumericType::Integer(
@@ -120,7 +119,7 @@ fn existing_intrinsic_variants_still_round_trip() {
     ];
     for (value, tag) in cases
         .into_iter()
-        .zip([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15])
+        .zip([0, 1, 2, 3, 4, 5, 7, 9, 10, 12, 13, 14, 15])
     {
         let bytes = encode(&value);
         assert_eq!(bytes[0], tag);
@@ -191,6 +190,7 @@ fn intrinsic_recovery_rejects_truncation_trailing_bytes_and_unknown_operations()
             assert_eq!(recover(&malformed), Err(Error::InvalidTag));
         }
     }
+    assert_eq!(recover(&[6]), Err(Error::InvalidTag));
     for tag in 18..=u8::MAX {
         assert_eq!(recover(&[tag]), Err(Error::InvalidTag));
     }

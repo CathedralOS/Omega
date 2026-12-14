@@ -561,13 +561,6 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             restore_floating_control: Some(crate::AARCH64_RESTORE_FLOATING_CONTROL),
             load_packed: Some(crate::AARCH64_LOAD_PACKED),
             store_packed: Some(crate::AARCH64_STORE_PACKED),
-            hosted_read_byte: if target == NativeTarget::linux_arm64() {
-                Some(crate::AARCH64_HOSTED_READ_BYTE)
-            } else if target == NativeTarget::macos_arm64() {
-                Some(crate::AARCH64_DARWIN_HOSTED_READ_BYTE)
-            } else {
-                None
-            },
             hosted_exit_process_i32: if target == NativeTarget::linux_arm64() {
                 Some(crate::AARCH64_HOSTED_EXIT_PROCESS_I32)
             } else if target == NativeTarget::macos_arm64() {

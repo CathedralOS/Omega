@@ -2929,6 +2929,7 @@ machine push_cg_live(
 }
 
 public machine record_cmp_cg(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     g_slot: u8,
     wz: u8,
@@ -2936,10 +2937,11 @@ public machine record_cmp_cg(
     cs: @mutable |cst|::CheckState
 ) {
     transition vid > 0 && vid < |psi|::MAX_VALS && g_slot > 0 && g_slot < 128 {
-        true -> chk_root(ir, g_slot, wz, vid, ir.vals[vid].def_inst, cs),
+        true -> chk_root(prog, ir, g_slot, wz, vid, ir.vals[vid].def_inst, cs),
         _ -> {}
     }
     machine chk_root(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         wz: u8,
@@ -2950,11 +2952,12 @@ public machine record_cmp_cg(
         requires g_slot < 128, v < |psi|::MAX_VALS
     {
         transition di > 0 && di < |psi|::MAX_INSTS {
-            true -> dispatch_root(ir, g_slot, wz, v, di, ir.insts[di], cs),
+            true -> dispatch_root(prog, ir, g_slot, wz, v, di, ir.insts[di], cs),
             _ -> {}
         }
     }
     machine dispatch_root(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         wz: u8,
@@ -2973,18 +2976,18 @@ public machine record_cmp_cg(
             && is_const_one_cg(ir, ins.arg0);
         let cur_lim0: u64 = cs.cg_cnt as u64;
         transition {
-            is_eq1_l && ins.arg0 < |psi|::MAX_VALS -> unwrap_eq1(ir, g_slot, wz, ins.arg0, cs),
-            is_eq1_r && ins.arg1 < |psi|::MAX_VALS -> unwrap_eq1(ir, g_slot, wz, ins.arg1, cs),
+            is_eq1_l && ins.arg0 < |psi|::MAX_VALS -> unwrap_eq1(prog, ir, g_slot, wz, ins.arg0, cs),
+            is_eq1_r && ins.arg1 < |psi|::MAX_VALS -> unwrap_eq1(prog, ir, g_slot, wz, ins.arg1, cs),
             op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                 copy_cg_from_slot(g_slot, wz, |cint|::place_slot(ir, ins.arg0), cur_lim0, 0, cs);
                 match di >= 3 {
-                    true -> peel_wl_cg(ir, g_slot, wz, v, cs),
+                    true -> peel_wl_cg(prog, ir, g_slot, wz, v, cs),
                     _ -> {}
                 }
             },
-            op == |psi|::OP_LOG_AND -> peel_wl_cg(ir, g_slot, wz, v, cs),
+            op == |psi|::OP_LOG_AND -> peel_wl_cg(prog, ir, g_slot, wz, v, cs),
             is_cmp -> {
-                rec_cmp(ir, g_slot, wz, ins, cs);
+                rec_cmp(prog, ir, g_slot, wz, ins, cs);
             },
             _ -> {}
         }
@@ -3001,6 +3004,7 @@ public machine record_cmp_cg(
             }
         }
         machine unwrap_eq1(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             g_slot: u8,
             wz: u8,
@@ -3016,15 +3020,16 @@ public machine record_cmp_cg(
                     match ir.insts[udi].op == |psi|::OP_READ && udi >= 3 && ir.insts[udi].arg0 > 0 && ir.insts[udi].arg0 < 128 {
                         true -> {
                             copy_cg_from_slot(g_slot, wz, |cint|::place_slot(ir, ir.insts[udi].arg0), cur_lim1, 0, cs);
-                            peel_wl_cg(ir, g_slot, wz, u, cs)
+                            peel_wl_cg(prog, ir, g_slot, wz, u, cs)
                         },
-                        _ -> peel_wl_cg(ir, g_slot, wz, u, cs)
+                        _ -> peel_wl_cg(prog, ir, g_slot, wz, u, cs)
                     },
                 _ -> {}
             }
         }
     }
     machine peel_wl_cg(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         wz: u8,
@@ -3035,8 +3040,9 @@ public machine record_cmp_cg(
     {
         mutable wl: [u64; 16];
         wl[0] = root_v;
-        run_wl(ir, g_slot, wz, @mutable wl, 1, 0, cs)
+        run_wl(prog, ir, g_slot, wz, @mutable wl, 1, 0, cs)
         machine run_wl(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             g_slot: u8,
             wz: u8,
@@ -3064,20 +3070,20 @@ public machine record_cmp_cg(
                                 ins.op == |psi|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
                                     let c1: u64 = push_wl(wl, ncnt, ins.arg0);
                                     let c2: u64 = push_wl(wl, c1, ins.arg1);
-                                    run_wl(ir, g_slot, wz, wl, c2, steps + 1, cs)
+                                    run_wl(prog, ir, g_slot, wz, wl, c2, steps + 1, cs)
                                 },
                                 ins.op == |psi|::OP_READ && di >= 3 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                                     copy_cg_from_slot(g_slot, wz, |cint|::place_slot(ir, ins.arg0), cur_lim, 0, cs);
                                     let c1: u64 = push_sc_and_wl(ir, di, ins.arg0, wl, ncnt);
-                                    run_wl(ir, g_slot, wz, wl, c1, steps + 1, cs)
+                                    run_wl(prog, ir, g_slot, wz, wl, c1, steps + 1, cs)
                                 },
                                 _ -> {
-                                    rec_cmp(ir, g_slot, wz, ins, cs);
-                                    run_wl(ir, g_slot, wz, wl, ncnt, steps + 1, cs)
+                                    rec_cmp(prog, ir, g_slot, wz, ins, cs);
+                                    run_wl(prog, ir, g_slot, wz, wl, ncnt, steps + 1, cs)
                                 }
                             }
                         },
-                        _ -> run_wl(ir, g_slot, wz, wl, ncnt, steps + 1, cs)
+                        _ -> run_wl(prog, ir, g_slot, wz, wl, ncnt, steps + 1, cs)
                     }
                 },
                 _ -> {}
@@ -3210,6 +3216,7 @@ public machine record_cmp_cg(
         }
     }
     machine rec_cmp(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         wz: u8,
@@ -3220,7 +3227,7 @@ public machine record_cmp_cg(
         let cur_lim: u64 = cs.cg_cnt as u64;
         transition {
             is_cmp && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
-                eval_cmp(ir, g_slot, wz, ins.op, ins.arg0, ins.arg1, cs),
+                eval_cmp(prog, ir, g_slot, wz, ins.op, ins.arg0, ins.arg1, cs),
             ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES ->
                 copy_cg_from_slot(g_slot, wz, |cint|::place_slot(ir, ins.arg0), cur_lim, 0, cs),
             _ -> {}
@@ -3267,6 +3274,7 @@ public machine record_cmp_cg(
         }
     }
     machine eval_cmp(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         wz: u8,
@@ -3285,10 +3293,10 @@ public machine record_cmp_cg(
         let bc: bool = right.ok;
         let la: |cint|::SmInt = left.val;
         let lb: |cint|::SmInt = right.val;
-        let cmina: |cint|::SmInt = |cint|::carrier_min(ir.vals[a].type_id);
-        let cmaxa: |cint|::SmInt = |cint|::carrier_max_sm(ir.vals[a].type_id);
-        let cminb: |cint|::SmInt = |cint|::carrier_min(ir.vals[b].type_id);
-        let cmaxb: |cint|::SmInt = |cint|::carrier_max_sm(ir.vals[b].type_id);
+        let cmina: |cint|::SmInt = |cint|::carrier_min_p(prog, ir.vals[a].type_id);
+        let cmaxa: |cint|::SmInt = |cint|::carrier_max_sm_p(prog, ir.vals[a].type_id);
+        let cminb: |cint|::SmInt = |cint|::carrier_min_p(prog, ir.vals[b].type_id);
+        let cmaxb: |cint|::SmInt = |cint|::carrier_max_sm_p(prog, ir.vals[b].type_id);
         let bm1: |cint|::SmOpt = |cint|::sm_sub_checked(lb, |cint|::SmInt { neg: 0, mag: 1 });
         let ap1: |cint|::SmOpt = |cint|::sm_add_checked(la, |cint|::SmInt { neg: 0, mag: 1 });
         let cur_lim: u64 = cs.cg_cnt as u64;
@@ -3363,16 +3371,18 @@ public machine record_cmp_cg(
 
 // Recognize 2-arm `let x = match C { true -> expr, _ -> 0 };` and record `x != 0 => C`.
 public machine record_match_nz_cg(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     g_slot: u8,
     vid: u64,
     cs: @mutable |cst|::CheckState
 ) {
     transition vid > 0 && vid < |psi|::MAX_VALS && g_slot > 0 && g_slot < 128 {
-        true -> chk_rd(ir, g_slot, ir.vals[vid].def_inst, cs),
+        true -> chk_rd(prog, ir, g_slot, ir.vals[vid].def_inst, cs),
         _ -> {}
     }
     machine chk_rd(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         di: u64,
@@ -3381,11 +3391,12 @@ public machine record_match_nz_cg(
         requires g_slot < 128
     {
         transition di >= 4 && di < |psi|::MAX_INSTS {
-            true -> chk_ins(ir, g_slot, di, ir.insts[di], cs),
+            true -> chk_ins(prog, ir, g_slot, di, ir.insts[di], cs),
             _ -> {}
         }
     }
     machine chk_ins(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         di: u64,
@@ -3395,11 +3406,12 @@ public machine record_match_nz_cg(
         requires g_slot < 128, di >= 4, di < |psi|::MAX_INSTS
     {
         transition ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES {
-            true -> chk_tail(ir, g_slot, di, ins.arg0, cs),
+            true -> chk_tail(prog, ir, g_slot, di, ins.arg0, cs),
             _ -> {}
         }
     }
     machine chk_tail(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         di: u64,
@@ -3418,11 +3430,12 @@ public machine record_match_nz_cg(
         let ok2: bool = ir.insts[jmp2].op == |psi|::OP_JUMP && ir.insts[st2].op == |psi|::OP_STORE && ir.insts[st2].dst == res_p && zdi > 0 && zdi < 1024
             && ir.insts[zdi].op == |psi|::OP_CONST_INT && ir.insts[zdi].imm == 0;
         transition ok2 {
-            true -> find_br(ir, g_slot, res_p, ir.insts[jmp2].arg0, st2, st2 - 1, 0, cs),
+            true -> find_br(prog, ir, g_slot, res_p, ir.insts[jmp2].arg0, st2, st2 - 1, 0, cs),
             _ -> {}
         }
     }
     machine find_br(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         g_slot: u8,
         res_p: u64,
@@ -3445,12 +3458,12 @@ public machine record_match_nz_cg(
                 let in_fblk: bool = b.first_inst > 0 && b.first_inst <= st2 && st2 <= b.term_inst && b.term_inst == st2 + 1;
                 let only_z: bool = in_fblk && (b.first_inst == st2 || (b.first_inst + 1 == st2 && b.first_inst < 1024 && ir.insts[b.first_inst].op == |psi|::OP_CONST_INT));
                 transition {
-                    only_z && cond_v > 0 && cond_v < 1024 -> record_cmp_cg(ir, g_slot, 0, cond_v, cs),
-                    k > 1 && steps < 96 -> find_br(ir, g_slot, res_p, join_blk, st2, k - 1, steps + 1, cs),
+                    only_z && cond_v > 0 && cond_v < 1024 -> record_cmp_cg(prog, ir, g_slot, 0, cond_v, cs),
+                    k > 1 && steps < 96 -> find_br(prog, ir, g_slot, res_p, join_blk, st2, k - 1, steps + 1, cs),
                     _ -> {}
                 }
             },
-            k > 1 && steps < 96 -> find_br(ir, g_slot, res_p, join_blk, st2, k - 1, steps + 1, cs),
+            k > 1 && steps < 96 -> find_br(prog, ir, g_slot, res_p, join_blk, st2, k - 1, steps + 1, cs),
             _ -> {}
         }
     }

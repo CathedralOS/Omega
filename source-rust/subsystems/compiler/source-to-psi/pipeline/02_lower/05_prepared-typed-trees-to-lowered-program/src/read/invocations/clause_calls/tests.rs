@@ -87,7 +87,7 @@ fn synthesized_comparison_and_nonterminating_dispatch_classify_handoff_and_viola
 
     // Operational acknowledgement on a clause call -> Violation.
     let mut ack_call = TableCallExpression::default();
-    ack_call.operational_acknowledgement.acknowledges_suspend = true;
+    ack_call.operational_acknowledgement.suspend_modality = language_core::OperationalModality::May;
     let ack_err = program
         .selected_clause_machine(id, None, &ack_call)
         .expect_err("clause call acknowledging suspend must reject as Violation");

@@ -10,7 +10,7 @@ public machine execution_type(
     program: @|pops|::ProgramArena,
     raw_type: u16
 ) -> u16 {
-    transition raw_type > |psi|::TY_QUAL_BASE || raw_type == |psi|::TY_U32_WRAP || raw_type == |psi|::TY_U64_WRAP {
+    transition raw_type > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(program, raw_type),
         _ -> raw_type
     }
@@ -61,8 +61,7 @@ public machine declaration_sizes(
                 sizes[index] = size;
                 initialize(module, sizes, index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine record_type(
@@ -73,8 +72,7 @@ public machine declaration_sizes(
         let scalar: u16 = execution_type(program, raw_type);
         transition |psi|::is_data_type(scalar) {
             true -> record_declaration(program, sizes, |psi|::data_decl_id(scalar)),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine record_declaration(
@@ -92,8 +90,7 @@ public machine declaration_sizes(
                 };
                 sizes[declaration] = size;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine mark_machines(
@@ -110,8 +107,7 @@ public machine declaration_sizes(
                 record_type(program, sizes, module.machine_ret_ty[slot]);
                 mark_machines(program, module, sizes, slot + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine mark_operations(
@@ -125,8 +121,7 @@ public machine declaration_sizes(
     {
         transition slot <= module.op_count && slot < |pw_cod|::PSI_MAX_OPS {
             true -> mark_operation(program, module, sizes, slot),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine record_if(
@@ -137,8 +132,7 @@ public machine declaration_sizes(
     ) {
         transition include {
             true -> record_declaration(program, sizes, declaration),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine mark_operation(
@@ -173,8 +167,7 @@ public machine declaration_sizes(
                 record_if(program, sizes, |psi|::is_data_type(place_type), |psi|::data_decl_id(place_type));
                 mark_places(program, module, sizes, index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -290,8 +283,7 @@ public machine resolve(
                 module.big_place_size[count - 1] = size;
                 resolve_places(program, module, count - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -308,8 +300,7 @@ public machine resolve(
                 module.machine_ret_ty[slot] = execution_type(program, module.machine_ret_ty[slot]);
                 resolve_machines(program, module, slot - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -327,8 +318,7 @@ public machine resolve(
                 module.op_imm[slot] = execution_immediate(program, module.op_tag[slot], module.op_imm[slot]);
                 resolve_operations(program, module, slot - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

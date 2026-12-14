@@ -58,7 +58,6 @@ public const INTR_NAMED_FLOAT_CONVERSION: u8 = 2u8;
 public const INTR_PRIMITIVE_FLOAT_BINARY: u8 = 3u8;
 public const INTR_HOSTED_EXIT_I32: u8 = 4u8;
 public const INTR_HOSTED_WRITE_BYTE_I32: u8 = 5u8;
-public const INTR_HOSTED_READ_BYTE: u8 = 6u8;
 public const INTR_PROGRAM_IMAGE_RETAINED_SUFFIX: u8 = 7u8;
 public const INTR_PROGRAM_STORAGE_ENTRY: u8 = 8u8;
 public const INTR_TASK_REGISTER_ACTIVATE: u8 = 9u8;

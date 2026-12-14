@@ -219,7 +219,6 @@ pub(crate) enum CompilerBuiltinScalarArgument {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CompilerBuiltinResult {
     Unit,
-    Structural(machine_code::BoundaryStructuralResultRecord),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

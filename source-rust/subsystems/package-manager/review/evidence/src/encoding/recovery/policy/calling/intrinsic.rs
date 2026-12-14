@@ -32,7 +32,6 @@ pub(in crate::encoding::recovery) fn execution(
         },
         IntrinsicTag::HostedExitProcessI32 => Execution::HostedExitProcessI32,
         IntrinsicTag::HostedWriteByteI32 => Execution::HostedWriteByteI32,
-        IntrinsicTag::HostedReadByte => Execution::HostedReadByte,
         IntrinsicTag::ProgramImageRetainedSuffixStart => Execution::ProgramImageRetainedSuffixStart,
         IntrinsicTag::ProgramStorageEntry => Execution::ProgramStorageEntry,
         IntrinsicTag::TaskRegisterActivate => Execution::TaskRegisterActivate,

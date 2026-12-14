@@ -188,7 +188,7 @@ public machine test_rust_folded_self_call()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 864];
+    mutable encoded: [u8; 862];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
         0,
@@ -197,55 +197,55 @@ public machine test_rust_folded_self_call()
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
         63,
-        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
-    require_true(|bytes|::write_bytes(@mutable encoded[..], 122, "\x01\0\0\0\0\0\0\0\x04\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable encoded[..], 120, "\x01\0\0\0\0\0\0\0\x04\0\0\0").ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        134,
+        132,
         "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        226,
+        224,
         "\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x05\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        320,
+        318,
         "\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        414,
+        412,
         "\0\x01\x07\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0c\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x0f\x07\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        508,
+        506,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x04\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        602,
+        600,
         "\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x05\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\x07\0\0\0\x08\0\0\0\x06\0\0\0\x01\0\0\0\x09\0\0\0\x0a\0\0\0\x09\0\0\0\x04\xb4"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        696,
+        694,
         "\x8c\xc6\xf5\x08\x03\x41\x19\x3c\x55\xde\x4a\xfb\x6c\x49\x75\x58\x49\xf4\x76\x7c\x0a\xec\x57\x8b\x7a\x02\x73\x2f\x0c\xcb\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        790,
+        788,
         "\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     let decoded: |body|::ScalarBodyResult = read_loop(@encoded[..]);
     require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.block_count == 4 && decoded.tail_count == 1 && decoded.cyclic
         && !decoded.termination_guaranteed);
-    encoded[102] = 1; // A different machine cannot reuse this frame.
+    encoded[100] = 1; // A different machine cannot reuse this frame.
     require_true(!read_loop(@encoded[..]).ok);
-    encoded[102] = 2;
+    encoded[100] = 2;
     encoded[87] = 6; // Absent edge.
     require_true(!read_loop(@encoded[..]).ok);
     encoded[87] = 2; // Conditional arm.
@@ -281,7 +281,7 @@ public machine test_rust_folded_mutual_call()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 982];
+    mutable encoded: [u8; 978];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
         0,
@@ -290,52 +290,52 @@ public machine test_rust_folded_mutual_call()
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
         63,
-        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x05"
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x05"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        155,
+        151,
         "\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        247,
+        243,
         "\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        339,
+        335,
         "\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\x0e\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        431,
+        427,
         "\0\0\x01\0\0\0\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x07\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        523,
+        519,
         "\x04\0\0\0\0\0\0\0\0\0\x01\x08\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0c\x04\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\0\x0f\x08\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        615,
+        611,
         "\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x05\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x04\0\0\0\0\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        707,
+        703,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x06\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        799,
+        795,
         "\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\xe2\x83\x95\x94\x81\x6e\x3b\x98\x11\x52\xf0\xfd\x15\x8a\xa9\x6a\xd5\x58\x51\xd9\0\xcb\x30\xc7\x92\xa9\x3e\xdd\xec\x47\x02\xd2\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02"
     ).ok);
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
-        891,
-        "\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        887,
+        "\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     mutable heads: [u64; 5] = [0, 0, 0, 0, 0];
     mutable standalone: [u64; 0];
@@ -343,12 +343,12 @@ public machine test_rust_folded_mutual_call()
     require_true(row.ok && row.next_offset == encoded.length && row.block_count == 5 && row.tail_count == 2 && row.cyclic);
     require_true(heads[2] == 2 && heads[1] == 0);
     require_true(!read_members(@encoded[..], @mutable standalone[..]).ok);
-    encoded[102] = 1; // Two heads for the owner.
+    encoded[100] = 1; // Two heads for the owner.
     require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
-    encoded[102] = 2;
-    encoded[126] = 2; // No jump back to the owner.
+    encoded[100] = 2;
+    encoded[122] = 2; // No jump back to the owner.
     require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
-    encoded[126] = 1;
+    encoded[122] = 1;
     encoded[87] = 1; // The initial jump is outside the folded loop.
     require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
     encoded[87] = 3; // The conditional arm is not a call.

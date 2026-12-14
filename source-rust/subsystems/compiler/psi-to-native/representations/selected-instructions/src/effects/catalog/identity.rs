@@ -52,7 +52,7 @@ pub fn machine_effect_catalog_identity(
     hasher.update(b"omega.terminal-machine-effect-catalog.v44\0");
     hasher.update(&catalog.target.identity_bytes());
     hasher.update(&catalog.register_constraints.bytes());
-    let key_presence: [u8; 38] = [
+    let key_presence: [u8; 37] = [
         u8::from(catalog.selected_keys.port_write.is_some()),
         u8::from(catalog.selected_keys.privileged_crash.is_some()),
         u8::from(
@@ -83,7 +83,6 @@ pub fn machine_effect_catalog_identity(
         u8::from(catalog.selected_keys.atomic_compare_exchange_once.is_some()),
         u8::from(catalog.selected_keys.atomic_bitwise_update.is_some()),
         u8::from(catalog.selected_keys.copy_bytes.is_some()),
-        u8::from(catalog.selected_keys.hosted_read_byte.is_some()),
         u8::from(catalog.selected_keys.hosted_write_byte_i32.is_some()),
         u8::from(catalog.selected_keys.store.is_some()),
         u8::from(catalog.selected_keys.address_offset.is_some()),
@@ -156,7 +155,6 @@ pub fn machine_effect_catalog_identity(
             crate::MachineMemoryEffect::SegmentDescriptorReloadV1 => 19,
             crate::MachineMemoryEffect::NoneV1 => 0,
             crate::MachineMemoryEffect::ReadPointerV1 => 1,
-            crate::MachineMemoryEffect::HostedReadByteV1 => 5,
             crate::MachineMemoryEffect::HostedWriteByteV1 => 3,
             crate::MachineMemoryEffect::WriteFrameStorageV1 => 2,
             crate::MachineMemoryEffect::ReadFrameStorageV1 => 7,
@@ -172,7 +170,6 @@ pub fn machine_effect_catalog_identity(
             crate::MachineTrapBehavior::TrappingIntegerV1 => 6,
             crate::MachineTrapBehavior::NeverV1 => 0,
             crate::MachineTrapBehavior::HostedExitReturnedV1 => 3,
-            crate::MachineTrapBehavior::HostedReadFailureV1 => 4,
             crate::MachineTrapBehavior::HostedWriteFailureV1 => 2,
             crate::MachineTrapBehavior::MayArchitecturalFaultV1 => 1,
         };
@@ -382,7 +379,6 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
         MachineEncodedTrapBehavior::TrappingIntegerV1 => 6,
         MachineEncodedTrapBehavior::NeverV1 => 0,
         MachineEncodedTrapBehavior::HostedExitReturnedV1 => 3,
-        MachineEncodedTrapBehavior::HostedReadFailureV1 => 4,
         MachineEncodedTrapBehavior::HostedWriteFailureV1 => 2,
         MachineEncodedTrapBehavior::MayArchitecturalFaultV1 => 1,
     };
@@ -398,7 +394,6 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
                 MachineEncodedControlEffect::FallThroughOrStopV1 => 15,
                 MachineEncodedControlEffect::PrivilegedStopV1 => 16,
                 MachineEncodedControlEffect::HostedExitOrTrapV1 => 7,
-                MachineEncodedControlEffect::HostedReadReturnOrTrapV1 => 8,
                 MachineEncodedControlEffect::HostedWriteReturnOrTrapV1 => 6,
                 MachineEncodedControlEffect::FallThroughV1 => 0,
                 MachineEncodedControlEffect::ConditionalRelativeBranchV1 => 1,
@@ -906,7 +901,6 @@ macro_rules! effect_tag_arms {
             $enum::Crash => 111,
             $enum::PrivilegedCrash => 269,
             $enum::HostedExitProcessI32 => 31,
-            $enum::HostedReadByte => 32,
             $enum::HostedWriteByteI32 => 23,
             $enum::Store => 24,
             $enum::AddressOffset => 25,

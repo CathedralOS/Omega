@@ -157,11 +157,6 @@ pub const AARCH64_HOSTED_EXIT_PROCESS_I32: RegisterConstraintKey =
 pub const AARCH64_DARWIN_HOSTED_EXIT_PROCESS_I32: RegisterConstraintKey =
     RegisterConstraintKey::instruction(716);
 
-pub const AARCH64_DARWIN_HOSTED_READ_BYTE: RegisterConstraintKey =
-    RegisterConstraintKey::instruction(718);
-
-pub const AARCH64_HOSTED_READ_BYTE: RegisterConstraintKey = RegisterConstraintKey::instruction(717);
-
 pub const AARCH64_HOSTED_WRITE_BYTE_I32: RegisterConstraintKey =
     RegisterConstraintKey::instruction(14);
 
@@ -766,7 +761,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 430] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 428] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -854,8 +849,6 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 430] = 
     AARCH64_LOAD32,
     AARCH64_HOSTED_EXIT_PROCESS_I32,
     AARCH64_DARWIN_HOSTED_EXIT_PROCESS_I32,
-    AARCH64_HOSTED_READ_BYTE,
-    AARCH64_DARWIN_HOSTED_READ_BYTE,
     AARCH64_LOAD8,
     AARCH64_LOAD16,
     AARCH64_MATERIALIZE_BOOLEAN,

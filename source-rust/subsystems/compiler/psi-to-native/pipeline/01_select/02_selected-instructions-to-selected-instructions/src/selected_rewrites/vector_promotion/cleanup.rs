@@ -1229,19 +1229,6 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
     }
 
     let mut forbidden_slots: FlatSet<LocalStorageSlotId> = FlatSet::new();
-    for settlement in &function.boundary_settlements {
-        if let selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte {
-            operation,
-            result,
-            ..
-        } = &settlement.settlement
-        {
-            forbidden_slots.insert(LocalStorageSlotId::Structural {
-                operation: *operation,
-                place: result.place,
-            });
-        }
-    }
     for record in &function.normalized_foreign_calls {
         if let Some((operation, result)) = record
             .call

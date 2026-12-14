@@ -38,8 +38,6 @@ public machine test_call_formation_and_assembly_target_round_trip()
         site: |mw|::CallSiteRecord { tag: |mw|::TAG_CALL_SITE_EDGE, id: 19u64 },
         acknowledgement: |mw|::CallAcknowledgementRecord {
             origin: |mw|::TAG_CALL_ORIGIN_COMPILER_GENERATED,
-            acknowledges_suspend: true,
-            acknowledges_block: false,
             suspend_modality: |mw|::TAG_MODALITY_MAY,
             block_modality: |mw|::TAG_MODALITY_NEVER,
             suspension_position: true
@@ -48,10 +46,10 @@ public machine test_call_formation_and_assembly_target_round_trip()
         tail_callee: 88u64
     };
     let wf: |mw|::WireCursor = |mw|::encode_call_formation(@mutable buf[..], 4u64, form);
-    assert_true(wf.code == |mw|::OK && wf.offset == 28u64);
+    assert_true(wf.code == |mw|::OK && wf.offset == 26u64);
     let df: |mw|::DecodeCallFormation = |mw|::decode_call_formation(@buf[..], 4u64);
-    assert_true(df.code == |mw|::OK && df.offset == 28u64 && df.value.site.tag == |mw|::TAG_CALL_SITE_EDGE && df.value.site.id == 19u64 && df.value.acknowledgement.acknowledges_suspend
-        && !df.value.acknowledgement.acknowledges_block && df.value.acknowledgement.suspend_modality == |mw|::TAG_MODALITY_MAY && df.value.has_tail_callee
+    assert_true(df.code == |mw|::OK && df.offset == 26u64 && df.value.site.tag == |mw|::TAG_CALL_SITE_EDGE && df.value.site.id == 19u64 && df.value.acknowledgement.suspend_modality == |mw|::TAG_MODALITY_MAY
+        && df.value.acknowledgement.block_modality == |mw|::TAG_MODALITY_NEVER && df.value.acknowledgement.suspension_position && df.value.has_tail_callee
         && df.value.tail_callee == 88u64);
 }
 

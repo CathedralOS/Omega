@@ -274,9 +274,9 @@ public machine emit_record_zero_init(
 machine is_zeroable_scalar_field(
     ty: u16
 ) -> bool {
-    ty == |psi|::TY_BOOL || ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U64 || ty == |psi|::TY_U32_WRAP
-        || ty == |psi|::TY_U64_WRAP || ty == |psi|::TY_I8 || ty == |psi|::TY_I16 || ty == |psi|::TY_I32 || ty == |psi|::TY_I64 || ty == |psi|::TY_F32
-        || ty == |psi|::TY_F64 || ty == |psi|::TY_ADDRESS || |psi|::is_uint_width(ty) || |psi|::is_sint_width(ty)
+    ty == |psi|::TY_BOOL || ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U64 || ty == |psi|::TY_I8 || ty == |psi|::TY_I16
+        || ty == |psi|::TY_I32 || ty == |psi|::TY_I64 || ty == |psi|::TY_F32 || ty == |psi|::TY_F64 || ty == |psi|::TY_ADDRESS || |psi|::is_uint_width(ty)
+        || |psi|::is_sint_width(ty)
 }
 
 // Zero-initialize non-erased scalar fields of a nested record `sub_did` inside place `pid`
@@ -332,7 +332,10 @@ public machine emit_nested_zero_fields(
                 let slot: u64 = fm + k;
                 let m: |ptab|::Member = prog.members[slot];
                 let erased: bool = (prog.member_flags[slot] & |arena|::MEMBER_ERASED) != 0;
-                let skip: bool = erased || !is_zeroable_scalar_field(m.type_id);
+                let field_mask: u64 = |psi|::type_domain_mask(prog, m.type_id);
+                let field_carrier: u16 = |psi|::strip_domains(prog, m.type_id);
+                let zeroable: bool = (field_mask & (~7u64)) == 0 && is_zeroable_scalar_field(field_carrier);
+                let skip: bool = erased || !zeroable;
                 let f_off_ok: bool = m.byte_offset <= 4194304;
                 transition {
                     skip -> walk_m(prog, pid, fm, mc, k + 1, base_leaf, base_off, pos, ir),

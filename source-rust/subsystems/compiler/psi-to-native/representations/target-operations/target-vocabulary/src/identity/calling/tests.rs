@@ -33,7 +33,7 @@ fn lifecycle_execution_identity_binds_boundary_and_operation() {
     let mut hosted = Vec::new();
     encode_boundary_execution_identity(
         &mut hosted,
-        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::HostedReadByte),
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::HostedWriteByteI32),
     );
     assert_ne!(initialize, hosted);
 }

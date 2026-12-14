@@ -182,7 +182,7 @@ public machine test_critical_authority_classes_and_hosted_suppliers(
     // ProcessExit with non-None trait package is rejected.
     require_true(!|ar|::hosted_supplier(@plan_console, @n_exit[..]).matched);
 
-    // Hosted method expectations (`exit_process`, `read_byte`, `write_byte`).
+    // Hosted method expectations (`exit_process`, `write_byte`; `read_byte` is retired).
     let m_exit: [u8; 12] = "exit_process";
     let m_read: [u8; 9] = "read_byte";
     let m_write: [u8; 10] = "write_byte";
@@ -190,8 +190,7 @@ public machine test_critical_authority_classes_and_hosted_suppliers(
 
     let e_exit: |ar|::HostedMethodExpectation = |ar|::hosted_method_expectation(|acc|::ROLE_PROCESS_EXIT, @m_exit[..]);
     require_true(e_exit.matched && e_exit.intrinsic_tag == |ar|::INTRINSIC_HOSTED_EXIT_PROCESS_I32 && e_exit.authority_bit == |acc|::AUTH_PROCESS_TERMINATION);
-    let e_read: |ar|::HostedMethodExpectation = |ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_read[..]);
-    require_true(e_read.matched && e_read.intrinsic_tag == |ar|::INTRINSIC_HOSTED_READ_BYTE && e_read.authority_bit == |acc|::AUTH_PROCESS_INPUT);
+    require_true(!|ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_read[..]).matched);
     let e_write: |ar|::HostedMethodExpectation = |ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_write[..]);
     require_true(e_write.matched && e_write.intrinsic_tag == |ar|::INTRINSIC_HOSTED_WRITE_BYTE_I32 && e_write.authority_bit == |acc|::AUTH_PROCESS_OUTPUT);
     require_true(!|ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_other[..]).matched);

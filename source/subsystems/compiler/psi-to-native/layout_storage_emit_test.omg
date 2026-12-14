@@ -506,11 +506,12 @@ machine check_arm64_fields(
             require_true(has_arm64_immediate(out, 0, 0xFFFFFC00u32, 0xD3400800u32)); // UBFX #0, #3
             require_true(has_arm64_immediate(out, 0, 0xFFFFFC00u32, 0xD3401000u32)); // UBFX #0, #5
         },
-        _ -> check_arm64_field_controls(ir, @mutable plan)
+        _ -> check_arm64_field_controls(prog, ir, @mutable plan)
     }
 }
 
 machine check_arm64_field_controls(
+    prog: @|pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
     plan: @mutable |ra|::RegAllocPlan
 )
@@ -520,50 +521,50 @@ machine check_arm64_field_controls(
     let shifted: u64 = ir.insts[3].dst;
     let distance: u64 = ir.insts[2].dst;
     // The mask-only suffix remains legal for a shared or signed shift.
-    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 2);
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 5).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 4, 6).count == 2);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 5).count == 0);
     ir.insts[5].arg0 = mask;
     ir.insts[5].arg1 = shifted;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 3);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 3);
 
     // Fusion cannot delete a live shift or a live literal. Even a single
     // use has to occur at this precise consumer.
     plan.val_use_count[3] = 2;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
-    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 2);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 4, 6).count == 2);
     plan.val_use_count[3] = 1;
     plan.val_use_count[4] = 2;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
-    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 4, 6).count == 0);
     plan.val_use_count[4] = 1;
     plan.val_last_use[4] = 6;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
     plan.val_last_use[4] = 5;
 
     // Intervening stores, erased operations and aliases break the window.
     ir.insts[4].op = |psi|::OP_STORE;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
     ir.insts[4].op = |psi|::OP_CONST_INT;
     ir.inst_flags[4] = |psi|::INST_ERASED;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
     ir.inst_flags[4] = 0;
     ir.insts[5].arg1 = mask;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 4, 6).count == 0);
     ir.insts[5].arg1 = shifted;
     ir.insts[2].dst = mask;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
     ir.insts[2].dst = distance;
 
     // Keep only contiguous low masks. Including any sign-fill bit is
     // invalid for a signed right shift.
     ir.insts[4].imm = 0xFFFFFFFFFFFFFFFFu64;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 4, 6).count == 0);
     ir.insts[4].imm = 0xFFFFFFFFFFFFFFF8u64;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
     ir.insts[4].imm = 5;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
     ir.insts[4].imm = 0;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 4, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 4, 6).count == 0);
     ir.insts[4].imm = 7;
     ir.insts[2].imm = 61;
     ir.vals[1].type_id = |psi|::TY_I64;
@@ -571,9 +572,9 @@ machine check_arm64_field_controls(
     ir.insts[3].type_id = |psi|::TY_I64;
     ir.insts[4].type_id = |psi|::TY_I64;
     ir.insts[5].type_id = |psi|::TY_I64;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 3);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 3);
     ir.insts[2].imm = 62;
-    require_true(|a64ops|::select_arm64_field(ir, plan, 3, 6).count == 0);
+    require_true(|a64ops|::select_arm64_field(prog, ir, plan, 3, 6).count == 0);
 }
 
 machine arm64_shifted_arithmetic_emit(

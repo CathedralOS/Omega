@@ -63,7 +63,6 @@ public const BUILTIN_METADATA_ONLY_PORT: u8 = 10u8;
 public const BUILTIN_DIRECT_PORT_READ_U8: u8 = 11u8;
 public const BUILTIN_LINUX_WRITE_LINE: u8 = 12u8;
 public const BUILTIN_HOSTED_EXIT_PROCESS_I32: u8 = 13u8;
-public const BUILTIN_HOSTED_READ_BYTE: u8 = 14u8;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 15u8;
 public const BUILTIN_CLAIM_COMPLETION_ONLY: u8 = 16u8;
 public const BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC: u8 = 17u8;
@@ -399,8 +398,7 @@ machine build_structural_formals_loop(
     terminates by structural_count - formal_index
 {
     match formal_index == structural_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let input_parameter: StructuralParameterInput = structural_inputs[formal_index];
             scratch_formals[formal_index] = |abi_shapes|::StructuralFormalInput {
@@ -472,8 +470,7 @@ machine write_structural_placements_loop(
     terminates by structural_count - formal_index
 {
     match formal_index == structural_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let input_parameter: StructuralParameterInput = structural_inputs[formal_index];
             let shape_position: u64 = scalar_count + formal_index;

@@ -23,7 +23,6 @@ public const INTRINSIC_STATIC_INT_INSTALL: u64 = 0u64;
 public const INTRINSIC_STATIC_INT_HELPER: u64 = 1u64;
 public const INTRINSIC_HOSTED_EXIT: u64 = 2u64;
 public const INTRINSIC_HOSTED_WRITE: u64 = 3u64;
-public const INTRINSIC_HOSTED_READ: u64 = 4u64;
 public const INTRINSIC_TASK_OR_SEGMENT: u64 = 5u64;
 public const INTRINSIC_ASM_INT_MASK: u64 = 6u64;
 public const INTRINSIC_ASM_PRIVILEGE_EXIT: u64 = 7u64;
@@ -74,19 +73,15 @@ public machine classify_compiler_intrinsic_kind(
                     match kind == INTRINSIC_HOSTED_WRITE {
                         true -> CLASS_PROCESS_OUTPUT,
                         false ->
-                            match kind == INTRINSIC_HOSTED_READ {
-                                true -> CLASS_PROCESS_INPUT,
+                            match kind == INTRINSIC_ASM_INT_MASK {
+                                true -> CLASS_INTERRUPT_CONTROL,
                                 false ->
-                                    match kind == INTRINSIC_ASM_INT_MASK {
-                                        true -> CLASS_INTERRUPT_CONTROL,
+                                    match kind == INTRINSIC_ASM_PRIVILEGE_EXIT {
+                                        true -> CLASS_MACHINE_CONTROL | CLASS_INTERRUPT_CONTROL,
                                         false ->
-                                            match kind == INTRINSIC_ASM_PRIVILEGE_EXIT {
-                                                true -> CLASS_MACHINE_CONTROL | CLASS_INTERRUPT_CONTROL,
-                                                false ->
-                                                    match kind == INTRINSIC_ASM_PORT_IO {
-                                                        true -> CLASS_PORT_IO,
-                                                        false -> CLASS_NONE
-                                                    }
+                                            match kind == INTRINSIC_ASM_PORT_IO {
+                                                true -> CLASS_PORT_IO,
+                                                false -> CLASS_NONE
                                             }
                                     }
                             }

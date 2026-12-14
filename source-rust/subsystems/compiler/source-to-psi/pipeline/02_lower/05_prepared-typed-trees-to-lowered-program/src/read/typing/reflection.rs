@@ -534,8 +534,9 @@ impl Program<'_> {
             || call.static_machine_parameter.is_valid()
             || call.requirement_application.is_valid()
             || call.exact_coercion_target.is_valid()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
         {
             return Err(fail(
                 "declaration descriptions require their ordinary argument form and no other call feature",

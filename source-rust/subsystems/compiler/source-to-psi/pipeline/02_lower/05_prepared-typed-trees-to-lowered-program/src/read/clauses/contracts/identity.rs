@@ -25,8 +25,9 @@ impl Program<'_> {
         let source = expressions.source_span(expression);
         if call.receiver.is_valid()
             || !call.evidence_arguments.is_empty()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
         {
             return Err(reject(
                 id,
@@ -538,8 +539,9 @@ impl Program<'_> {
         let origin = SourceOrigin::of(typed.expression_table.source_span(expression));
         if call.receiver.is_valid()
             || !call.evidence_arguments.is_empty()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
         {
             return Err(reject(
                 id,

@@ -38,8 +38,8 @@ use isa_aarch64::{
     Aarch64NormalizedForeignCallFixupState, Aarch64ScalarCallFixupKind,
     Aarch64ScalarCallFixupState, encode_aarch64_selected_form, encode_aarch64_selected_frame_form,
     encode_aarch64_selected_hosted_exit_process_form,
-    encode_aarch64_selected_hosted_read_byte_form, encode_aarch64_selected_hosted_write_byte_form,
-    encode_aarch64_selected_memory_form, encode_aarch64_selected_normalized_foreign_call_template,
+    encode_aarch64_selected_hosted_write_byte_form, encode_aarch64_selected_memory_form,
+    encode_aarch64_selected_normalized_foreign_call_template,
     encode_aarch64_selected_scalar_call_template,
 };
 use isa_x86_64::{
@@ -47,8 +47,8 @@ use isa_x86_64::{
     X86_64NormalizedForeignCallFixupKind, X86_64NormalizedForeignCallFixupState,
     X86_64ScalarCallFixupKind, X86_64ScalarCallFixupState, encode_x86_64_selected_form,
     encode_x86_64_selected_frame_form, encode_x86_64_selected_hosted_exit_process_form,
-    encode_x86_64_selected_hosted_read_byte_form, encode_x86_64_selected_hosted_write_byte_form,
-    encode_x86_64_selected_memory_form, encode_x86_64_selected_normalized_foreign_call_template,
+    encode_x86_64_selected_hosted_write_byte_form, encode_x86_64_selected_memory_form,
+    encode_x86_64_selected_normalized_foreign_call_template,
     encode_x86_64_selected_scalar_call_template,
 };
 use machine_code::{
@@ -142,7 +142,6 @@ impl EncodedRowOutcome {
 enum HostedChannel {
     None,
     WriteByteI32,
-    ReadByte,
     ExitProcessI32,
 }
 
@@ -195,9 +194,6 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         | Kind::StoreFloat64Frame { .. }
         | Kind::FrameAddress { .. } => RowRoute::ResolvedAddress {
             channel: HostedChannel::None,
-        },
-        Kind::HostedReadByte { .. } => RowRoute::ResolvedAddress {
-            channel: HostedChannel::ReadByte,
         },
         Kind::HostedWriteByteI32 { .. } => RowRoute::ResolvedAddress {
             channel: HostedChannel::WriteByteI32,

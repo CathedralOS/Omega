@@ -8,12 +8,12 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built on base `7b71c542` published this fixture with semantic format marker 324. Two invocations with `OMEGA_LIBRARY_ROOT` set to `source/library` produced identical bytes from 59 source files.
+The compiler built on base `f1731659` published this fixture with semantic format marker 325. Two invocations with `OMEGA_LIBRARY_ROOT` set to `source/library` produced identical bytes from 59 source files.
 
 | Input or receipt | Digest (BLAKE3) |
 | --- | --- |
-| Canonical artifact manifest | `b8de98269e54f76adbeea6006a46ed45566891105b4540f0c0fcd61a34619ce4` |
-| Saved file BLAKE3, 176213 bytes | `7b5860c92deb4777cc435fecd9c73955b7b8748492a2edabed3eac04669aeb46` |
+| Canonical artifact manifest | `d870c9f2fdd02770ff62f5176445710d15904f5fef326d8424e85c1050a59b6e` |
+| Saved file BLAKE3, 176097 bytes | `9b39604d9e2fdbd073d94355e08e018b1f9afaea309cd05cfeb87f46e697eb84` |
 | main.omg BLAKE3 | `6fea87625108beed0ee0779d213066954fc5a342b2ce1019fe4395de37c29e86` |
 | build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
 | `source/library/system/targets/linux_x86_64/entry.omg` BLAKE3 | `a8183d229a806ab56089c0a88a2536902792620c4235ebd27a3d06e3b763739b` |

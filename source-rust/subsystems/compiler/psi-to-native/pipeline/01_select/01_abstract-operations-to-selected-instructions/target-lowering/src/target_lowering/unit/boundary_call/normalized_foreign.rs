@@ -8,13 +8,12 @@ use super::super::super::structural_layout::{
 };
 use super::{
     AbstractFunction, BoundaryMachineId, CallSignature, LoweringError, NativeTarget, OperationId,
-    StructuralTypeLookup, StructuralTypeShape, TargetUnitScalarHomeRequirement, ValueId,
-    ValueShape,
+    StructuralTypeLookup, TargetUnitScalarHomeRequirement, ValueId, ValueShape,
 };
 use calling_conventions::ValueClass;
 use calling_conventions::{byte_size_at_offset_zero, validate_boundary_entry_plan};
 use target_operations::{TargetStructuralArgument, TargetUnitScalarArgumentSource};
-use terminal_psi::{StructuralAccess, StructuralPathSegment};
+use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_normalized_foreign_structural_arguments(

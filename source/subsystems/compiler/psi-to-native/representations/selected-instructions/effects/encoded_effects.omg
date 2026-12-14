@@ -15,7 +15,6 @@ public const MEM_WRITE_FRAME_STORAGE: u8 = 4u8;
 public const MEM_READ_INDEXED_POINTER: u8 = 5u8;
 public const MEM_HOSTED_WRITE_BYTE: u8 = 6u8;
 public const MEM_WRITE_POINTER: u8 = 7u8;
-public const MEM_HOSTED_READ_BYTE: u8 = 8u8;
 public const MEM_COPY_BYTES: u8 = 9u8;
 public const MEM_READ_FRAME_STORAGE: u8 = 10u8;
 public const MEM_ATOMIC_POINTER: u8 = 11u8;
@@ -58,7 +57,6 @@ public const TRAP_NEVER: u8 = 0u8;
 public const TRAP_MAY_ARCHITECTURAL_FAULT: u8 = 1u8;
 public const TRAP_HOSTED_WRITE_FAILURE: u8 = 2u8;
 public const TRAP_HOSTED_EXIT_RETURNED: u8 = 3u8;
-public const TRAP_HOSTED_READ_FAILURE: u8 = 4u8;
 public const TRAP_EXPLICIT_CRASH: u8 = 5u8;
 public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
 
@@ -71,7 +69,6 @@ public const CTRL_DIRECT_RELATIVE_CALL: u8 = 4u8;
 public const CTRL_UNCONDITIONAL_RELATIVE_BRANCH: u8 = 5u8;
 public const CTRL_HOSTED_WRITE_RETURN_OR_TRAP: u8 = 6u8;
 public const CTRL_HOSTED_EXIT_OR_TRAP: u8 = 7u8;
-public const CTRL_HOSTED_READ_RETURN_OR_TRAP: u8 = 8u8;
 public const CTRL_CRASH: u8 = 9u8;
 public const CTRL_FALL_THROUGH_OR_TRAP: u8 = 10u8;
 public const CTRL_SUPERVISOR_CALL: u8 = 11u8;
@@ -137,8 +134,7 @@ machine push_u8(
             out.bytes[n] = b;
             out.len = n + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -200,8 +196,7 @@ machine encode_u16_list(
                 push_u16_le(out, buf[i]);
                 emit(out, buf, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -212,14 +207,10 @@ public machine encode_memory_effect(
 ) {
     push_u8(out, m.tag);
     match m.tag {
-        0u8 -> {
-        },
-        18u8 -> {
-        },
-        20u8 -> {
-        },
-        28u8 -> {
-        },
+        0u8 -> {},
+        18u8 -> {},
+        20u8 -> {},
+        28u8 -> {},
         6u8 -> push_u16_le(out, m.u16_0),
         7u8 -> push_u16_le(out, m.u16_0),
         8u8 -> push_u16_le(out, m.u16_0),
@@ -370,8 +361,7 @@ public machine encode_memory_effect(
             push_u16_le(out, m.u16_4);
             push_u16_le(out, m.u16_5);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -381,8 +371,7 @@ public machine encode_stack_effect(
 ) {
     push_u8(out, s.tag);
     match s.tag == STACK_UNCHANGED {
-        true -> {
-        },
+        true -> {},
         _ -> {
             push_u16_le(out, s.stack_pointer);
             push_u16_le(out, s.byte_count);
@@ -397,8 +386,7 @@ public machine encode_control_effect(
     push_u8(out, c.tag);
     match c.tag == CTRL_RETURN_INDIRECT_REGISTER {
         true -> push_u16_le(out, c.target_view),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

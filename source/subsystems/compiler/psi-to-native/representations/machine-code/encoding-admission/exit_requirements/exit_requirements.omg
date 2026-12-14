@@ -35,7 +35,6 @@ public const KIND_RFLAGS_WRITE: u64 = 15u64;
 public const KIND_ROUNDED_FLOAT_ARITH: u64 = 16u64;
 public const KIND_PRIVILEGE_EXIT: u64 = 17u64;
 public const KIND_ATOMIC_RETRY: u64 = 18u64;
-public const KIND_HOSTED_READ: u64 = 19u64;
 public const KIND_HOSTED_WRITE: u64 = 20u64;
 public const KIND_CALL: u64 = 21u64;
 public const KIND_FOREIGN_CALL: u64 = 22u64;
@@ -50,7 +49,6 @@ public const CTRL_FALL_THROUGH_OR_STOP: u64 = 2u64;
 public const CTRL_PRIVILEGED_STOP: u64 = 3u64;
 public const CTRL_ATOMIC_RETRY: u64 = 4u64;
 public const CTRL_FALL_THROUGH_OR_TRAP: u64 = 5u64;
-public const CTRL_HOSTED_READ: u64 = 6u64;
 public const CTRL_HOSTED_WRITE: u64 = 7u64;
 public const CTRL_UNCONDITIONAL_BRANCH: u64 = 8u64;
 public const CTRL_CONDITIONAL_BRANCH: u64 = 9u64;
@@ -498,19 +496,15 @@ public machine expected_non_return_control(
                             match kind == KIND_TRAPPING_INTEGER {
                                 true -> CTRL_FALL_THROUGH_OR_TRAP,
                                 false ->
-                                    match kind == KIND_HOSTED_READ {
-                                        true -> CTRL_HOSTED_READ,
+                                    match kind == KIND_HOSTED_WRITE {
+                                        true -> CTRL_HOSTED_WRITE,
                                         false ->
-                                            match kind == KIND_HOSTED_WRITE {
-                                                true -> CTRL_HOSTED_WRITE,
+                                            match kind == KIND_JUMP {
+                                                true -> CTRL_UNCONDITIONAL_BRANCH,
                                                 false ->
-                                                    match kind == KIND_JUMP {
-                                                        true -> CTRL_UNCONDITIONAL_BRANCH,
-                                                        false ->
-                                                            match kind == KIND_CONDITIONAL_BRANCH {
-                                                                true -> CTRL_CONDITIONAL_BRANCH,
-                                                                false -> CTRL_FALL_THROUGH
-                                                            }
+                                                    match kind == KIND_CONDITIONAL_BRANCH {
+                                                        true -> CTRL_CONDITIONAL_BRANCH,
+                                                        false -> CTRL_FALL_THROUGH
                                                     }
                                             }
                                     }

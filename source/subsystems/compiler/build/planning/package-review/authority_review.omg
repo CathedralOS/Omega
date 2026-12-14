@@ -27,7 +27,6 @@ public const DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION: u8 = 10u8;
 // CompilerIntrinsicExecutionIdentity tags for hosted service nomination (`hosted_services.rs`).
 public const INTRINSIC_NONE: u8 = 0u8;
 public const INTRINSIC_HOSTED_EXIT_PROCESS_I32: u8 = 1u8;
-public const INTRINSIC_HOSTED_READ_BYTE: u8 = 2u8;
 public const INTRINSIC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 
 // Capacities for flat-CSR native execution call-path BFS.
@@ -223,7 +222,6 @@ public machine hosted_method_expectation(
         authority_bit: 0u32
     };
     let m_exit: [u8; 12] = "exit_process";
-    let m_read: [u8; 9] = "read_byte";
     let m_write: [u8; 10] = "write_byte";
     match role {
         1u8 ->
@@ -237,22 +235,13 @@ public machine hosted_method_expectation(
                 _ -> none_exp
             },
         10u8 ->
-            match bytes_eq(method_name, @m_read[..]) {
+            match bytes_eq(method_name, @m_write[..]) {
                 true -> HostedMethodExpectation {
                         matched: true,
-                        intrinsic_tag: INTRINSIC_HOSTED_READ_BYTE,
-                        authority_bit: |acc|::AUTH_PROCESS_INPUT
+                        intrinsic_tag: INTRINSIC_HOSTED_WRITE_BYTE_I32,
+                        authority_bit: |acc|::AUTH_PROCESS_OUTPUT
                     },
-                _ ->
-                    match bytes_eq(method_name, @m_write[..]) {
-                        true ->
-                            HostedMethodExpectation {
-                                matched: true,
-                                intrinsic_tag: INTRINSIC_HOSTED_WRITE_BYTE_I32,
-                                authority_bit: |acc|::AUTH_PROCESS_OUTPUT
-                            },
-                        _ -> none_exp
-                    }
+                _ -> none_exp
             },
         _ -> none_exp
     }

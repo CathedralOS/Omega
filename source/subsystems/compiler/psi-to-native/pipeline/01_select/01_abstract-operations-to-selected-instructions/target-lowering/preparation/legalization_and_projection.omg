@@ -66,7 +66,6 @@ public const VIEW_REGION_WHOLE_COLLECTION: u8 = 0u8;
 public const VIEW_REGION_WHOLE_REPRESENTATION: u8 = 1u8;
 public const VIEW_REGION_REPRESENTATION_BYTES: u8 = 2u8;
 
-public const SETTLEMENT_HOSTED_READ_BYTE: u8 = 0u8;
 public const SETTLEMENT_HOSTED_WRITE_BYTE_I32: u8 = 1u8;
 public const SETTLEMENT_OTHER: u8 = 2u8;
 
@@ -840,9 +839,9 @@ public machine project_retained_instruction(
                 },
                 15u8 ->
                     // OPERATION_KIND_BOUNDARY_SETTLEMENT
-                    match row.settlement_kind == SETTLEMENT_HOSTED_READ_BYTE {
+                    match row.settlement_kind == SETTLEMENT_HOSTED_WRITE_BYTE_I32 {
                         true ->
-                            match row.settlement_has_structural_sum_home {
+                            match row.settlement_scalar_argument_count == 1u32 {
                                 false ->
                                     ProjectionStatus {
                                         ok: false,
@@ -857,31 +856,11 @@ public machine project_retained_instruction(
                                         projected_index_count: 0u64
                                     }
                             },
-                        _ ->
-                            match row.settlement_kind == SETTLEMENT_HOSTED_WRITE_BYTE_I32 {
-                                true ->
-                                    match row.settlement_scalar_argument_count == 1u32 {
-                                        false ->
-                                            ProjectionStatus {
-                                                ok: false,
-                                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
-                                                accepted_fact: 0u64,
-                                                projected_index_count: 0u64
-                                            },
-                                        _ -> ProjectionStatus {
-                                                ok: true,
-                                                error_code: PROJECTION_OK,
-                                                accepted_fact: 0u64,
-                                                projected_index_count: 0u64
-                                            }
-                                    },
-                                _ ->
-                                    ProjectionStatus {
-                                        ok: false,
-                                        error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
-                                        accepted_fact: 0u64,
-                                        projected_index_count: 0u64
-                                    }
+                        _ -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
                             }
                     },
                 16u8 -> {

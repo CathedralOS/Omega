@@ -71,7 +71,7 @@ pub struct FrameSlotAccess {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstructionSlotRef {
     Frame(FrameSlotAccess),
-    /// Dedicated local-slot operation (`HostedReadByte`, `HostedWriteByteI32`,
+    /// Dedicated local-slot operation (`HostedWriteByteI32`,
     /// `SaveFloatingControl`, `RestoreFloatingControl`).
     DedicatedLocal {
         slot: LocalStorageSlotId,
@@ -747,7 +747,7 @@ impl SelectedInstructionKind {
                     access: FrameSlotAccessKind::Address,
                 }))
             }
-            Self::HostedReadByte { slot } | Self::SaveFloatingControl { slot } => {
+            Self::SaveFloatingControl { slot } => {
                 Some(InstructionSlotRef::DedicatedLocal { slot, writes: true })
             }
             Self::HostedWriteByteI32 { slot } | Self::RestoreFloatingControl { slot } => {
@@ -847,9 +847,7 @@ impl SelectedInstructionKind {
             Self::FrameAddress { slot, byte_offset } => {
                 visit_frame(slot, byte_offset, FrameSlotAccessKind::Address)
             }
-            Self::HostedReadByte { slot } | Self::SaveFloatingControl { slot } => {
-                visit_local(slot, true)
-            }
+            Self::SaveFloatingControl { slot } => visit_local(slot, true),
             Self::HostedWriteByteI32 { slot } | Self::RestoreFloatingControl { slot } => {
                 visit_local(slot, false)
             }
@@ -938,8 +936,7 @@ impl SelectedInstructionKind {
             Self::FrameAddress { slot, byte_offset } => {
                 Some((slot, byte_offset, FrameSlotAccessKind::Address))
             }
-            Self::HostedReadByte { .. }
-            | Self::HostedWriteByteI32 { .. }
+            Self::HostedWriteByteI32 { .. }
             | Self::SaveFloatingControl { .. }
             | Self::RestoreFloatingControl { .. }
             | non_slot_instruction_kinds!() => None,

@@ -1094,8 +1094,9 @@ impl Program<'_> {
             .expression_table
             .name_path_node(call.receiver)
             .map_or_else(SymbolHandle::invalid, |path| path.symbol);
-        if call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+        if call
+            .operational_acknowledgement
+            .has_waiting_acknowledgement()
         {
             return Err(reject(
                 id,

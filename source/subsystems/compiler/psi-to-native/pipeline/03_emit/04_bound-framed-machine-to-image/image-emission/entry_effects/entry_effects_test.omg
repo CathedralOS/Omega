@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -165,76 +164,4 @@ public machine test_aarch64_bl_relocation_and_wasm_refusal()
     assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @text[..], 0u64, 8u64, 4u64) == |ee|::STATUS_OK);
     assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @text[..], 0u64, 8u64, 8u64) == |ee|::STATUS_CALL_TARGET_MISMATCH);
     assert_true(|ee|::validate_body_call_target(|ee|::ARCH_WASM64, @text[..], 0u64, 4u64, 20u64) == |ee|::STATUS_UNSUPPORTED_ARCH);
-}
-
-public machine test_hosted_read_byte_declaration_positive_and_negative_twins()
-    satisfies EntryEffectsTests::run
-    crashes? Trap
-{
-    let valid_bounded: |ee|::HostedReadByteDecl = |ee|::HostedReadByteDecl {
-        is_sum: true,
-        case_count: 2u32,
-        empty_field_count: 0u32,
-        byte_field_count: 1u32,
-        decl_identity_present: true,
-        empty_identity_present: true,
-        byte_identity_present: true,
-        field_identity_present: true,
-        empty_case_id: 1u32,
-        byte_case_id: 2u32,
-        empty_identity_id: 2u32,
-        byte_identity_id: 3u32,
-        field_erased: false,
-        field_type_kind: |ee|::FIELD_TYPE_BOUNDED_INT,
-        int_is_address: false,
-        int_is_signed: true,
-        int_bits: 32u32,
-        bounds_min: 0i64,
-        bounds_max: 255i64
-    };
-    let narrow_bounds: |ee|::HostedReadByteDecl = |ee|::HostedReadByteDecl {
-        is_sum: true,
-        case_count: 2u32,
-        empty_field_count: 0u32,
-        byte_field_count: 1u32,
-        decl_identity_present: true,
-        empty_identity_present: true,
-        byte_identity_present: true,
-        field_identity_present: true,
-        empty_case_id: 1u32,
-        byte_case_id: 2u32,
-        empty_identity_id: 2u32,
-        byte_identity_id: 3u32,
-        field_erased: false,
-        field_type_kind: |ee|::FIELD_TYPE_BOUNDED_INT,
-        int_is_address: false,
-        int_is_signed: true,
-        int_bits: 32u32,
-        bounds_min: 0i64,
-        bounds_max: 127i64
-    };
-    let unsigned_scalar: |ee|::HostedReadByteDecl = |ee|::HostedReadByteDecl {
-        is_sum: true,
-        case_count: 2u32,
-        empty_field_count: 0u32,
-        byte_field_count: 1u32,
-        decl_identity_present: true,
-        empty_identity_present: true,
-        byte_identity_present: true,
-        field_identity_present: true,
-        empty_case_id: 1u32,
-        byte_case_id: 2u32,
-        empty_identity_id: 2u32,
-        byte_identity_id: 3u32,
-        field_erased: false,
-        field_type_kind: |ee|::FIELD_TYPE_SCALAR_INT,
-        int_is_address: false,
-        int_is_signed: false,
-        int_bits: 32u32,
-        bounds_min: 0i64,
-        bounds_max: 255i64
-    };
-    assert_true(|ee|::hosted_read_byte_declaration_is_valid(valid_bounded));
-    assert_true(!|ee|::hosted_read_byte_declaration_is_valid(narrow_bounds));
-    assert_true(!|ee|::hosted_read_byte_declaration_is_valid(unsigned_scalar));
 }

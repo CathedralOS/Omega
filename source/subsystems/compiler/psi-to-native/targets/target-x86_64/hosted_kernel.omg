@@ -4,8 +4,6 @@
 use {backend_target}/target_profile.omg as tp;
 
 public const DARWIN_UNIX_CLASS: u32 = 33554432u32; // 0x0200_0000
-public const DARWIN_READ: u32 = 33554435u32; // DARWIN_UNIX_CLASS | 3
-public const DARWIN_READ_BYTE_LEAF_BYTES: u64 = 67u64;
 
 public data HostedKernel [copy] {
     write: u32;

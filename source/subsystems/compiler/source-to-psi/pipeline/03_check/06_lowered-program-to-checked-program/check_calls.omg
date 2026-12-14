@@ -104,7 +104,7 @@ public machine seed_places(
             _ -> raw_lin_m
         };
         cs.place_rest_mask[pid] = 0;
-        let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+        let bty: u16 = match ty > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, ty),
             _ -> ty
         };
@@ -2774,7 +2774,7 @@ public machine check_call_inst(
                     ins.arg1,
                     ins.imm,
                     ins.dst,
-                    match ins.type_id > |psi|::TY_QUAL_BASE || ins.type_id == |psi|::TY_U32_WRAP || ins.type_id == |psi|::TY_U64_WRAP {
+                    match ins.type_id > |psi|::TY_QUAL_BASE {
                         true -> |psi|::strip_domains(prog, ins.type_id),
                         _ -> ins.type_id
                     },

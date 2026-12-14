@@ -58,7 +58,6 @@ public const INTRINSIC_STATIC_INTERRUPT_INSTALL: u64 = 1;
 public const INTRINSIC_STATIC_INTERRUPT_OTHER: u64 = 2;
 public const INTRINSIC_HOSTED_EXIT: u64 = 3;
 public const INTRINSIC_HOSTED_WRITE_BYTE: u64 = 4;
-public const INTRINSIC_HOSTED_READ_BYTE: u64 = 5;
 public const INTRINSIC_TASK_OR_SEGMENT_CONTROL: u64 = 6;
 public const INTRINSIC_PURE_STORAGE_OR_ACTIVATION: u64 = 7;
 public const INTRINSIC_BUILTIN_INTERRUPT_ONLY: u64 = 8;
@@ -193,11 +192,7 @@ public machine classify_compiler_intrinsic(
                                         _ ->
                                             match family == INTRINSIC_HOSTED_WRITE_BYTE {
                                                 true -> AUTH_PROCESS_OUTPUT,
-                                                _ ->
-                                                    match family == INTRINSIC_HOSTED_READ_BYTE {
-                                                        true -> AUTH_PROCESS_INPUT,
-                                                        _ -> AUTH_NONE
-                                                    }
+                                                _ -> AUTH_NONE
                                             }
                                     }
                             }

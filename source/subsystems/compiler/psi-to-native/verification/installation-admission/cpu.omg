@@ -43,7 +43,6 @@ public const CTRL_INDIRECT_EXTERNAL_CALL: u8 = 3u8;
 public const CTRL_INDIRECT_TABLE_CALL: u8 = 4u8;
 public const CTRL_SUPERVISOR_CALL: u8 = 5u8;
 public const CTRL_HOSTED_EXIT: u8 = 6u8;
-public const CTRL_HOSTED_READ: u8 = 7u8;
 public const CTRL_HOSTED_WRITE: u8 = 8u8;
 public const CTRL_BRANCH: u8 = 9u8;
 
@@ -143,7 +142,7 @@ public machine is_call_control_effect(
     control: u8
 ) -> bool {
     control == CTRL_DIRECT_CALL || control == CTRL_DIRECT_TAIL_CALL || control == CTRL_INDIRECT_EXTERNAL_CALL || control == CTRL_INDIRECT_TABLE_CALL
-        || control == CTRL_SUPERVISOR_CALL || control == CTRL_HOSTED_EXIT || control == CTRL_HOSTED_READ || control == CTRL_HOSTED_WRITE
+        || control == CTRL_SUPERVISOR_CALL || control == CTRL_HOSTED_EXIT || control == CTRL_HOSTED_WRITE
 }
 
 machine unit_kind_state_bit(

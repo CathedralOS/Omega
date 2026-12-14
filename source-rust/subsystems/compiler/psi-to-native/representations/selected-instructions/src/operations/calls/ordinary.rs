@@ -3,7 +3,6 @@ use operation_evidence::provenance::EffectLink;
 use operation_evidence::provenance::OwnershipEvent;
 use semantic_vocabulary::InvocationSite::ExternalCompletion;
 use semantic_vocabulary::{BlockId, EdgeId, InvocationSite, OperationId, PlaceId};
-use target_vocabulary::encode_hosted_read_byte_identity;
 use target_vocabulary::identity::encode_boundary_execution_identity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -389,12 +388,6 @@ pub struct SelectedBoundarySettlement {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectedBoundarySettlementPayload {
-    HostedReadByte {
-        operation: OperationId,
-        boundary: semantic_vocabulary::BoundaryMachineId,
-        result: terminal_psi::StructuralOperationResult,
-        layout: calling_conventions::ConventionalSumLayout,
-    },
     HostedExitProcessI32 {
         edge: semantic_vocabulary::EdgeId,
         execution: target_vocabulary::BoundaryExecutionBinding,
@@ -414,9 +407,7 @@ impl SelectedBoundarySettlementPayload {
     pub fn invocation_site(&self) -> semantic_vocabulary::InvocationSite {
         match self {
             Self::ClaimCompletion(settlement) => settlement.operation.into(),
-            Self::HostedReadByte { operation, .. } | Self::HostedWriteByteI32 { operation, .. } => {
-                (*operation).into()
-            }
+            Self::HostedWriteByteI32 { operation, .. } => (*operation).into(),
             Self::HostedExitProcessI32 { edge, .. } => ExternalCompletion(*edge),
         }
     }
@@ -424,15 +415,6 @@ impl SelectedBoundarySettlementPayload {
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(48);
         match self {
-            Self::HostedReadByte {
-                operation,
-                boundary,
-                result,
-                layout,
-            } => {
-                bytes.push(3);
-                encode_hosted_read_byte_identity(&mut bytes, *operation, *boundary, result, layout);
-            }
             Self::ClaimCompletion(settlement) => {
                 bytes.push(0);
                 bytes.extend_from_slice(&settlement.canonical_bytes());

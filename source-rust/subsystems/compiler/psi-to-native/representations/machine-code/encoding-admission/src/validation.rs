@@ -190,7 +190,6 @@ pub fn validate_row(
         | SelectedInstructionKind::StorePacked { .. }
         | selected_instructions::load_width_triple_pattern!(..)
         | SelectedInstructionKind::HostedWriteByteI32 { .. }
-        | SelectedInstructionKind::HostedReadByte { .. }
         | SelectedInstructionKind::Load8Indexed
         | SelectedInstructionKind::Load16Indexed
         | SelectedInstructionKind::Load32Indexed
@@ -228,16 +227,6 @@ pub fn validate_row(
                 let encoded = if matches!(kind, SelectedInstructionKind::HostedWriteByteI32 { .. })
                 {
                     isa_aarch64::validate_aarch64_selected_hosted_write_byte_form(
-                        target,
-                        physical,
-                        kind,
-                        machine.alternative.key,
-                        views,
-                        address.displacement,
-                        bytes,
-                    )
-                } else if matches!(kind, SelectedInstructionKind::HostedReadByte { .. }) {
-                    isa_aarch64::validate_aarch64_selected_hosted_read_byte_form(
                         target,
                         physical,
                         kind,
@@ -295,16 +284,6 @@ pub fn validate_row(
                 let encoded = if matches!(kind, SelectedInstructionKind::HostedWriteByteI32 { .. })
                 {
                     isa_x86_64::validate_x86_64_selected_hosted_write_byte_form(
-                        target,
-                        physical,
-                        kind,
-                        machine.alternative.key,
-                        views,
-                        address.displacement,
-                        bytes,
-                    )
-                } else if matches!(kind, SelectedInstructionKind::HostedReadByte { .. }) {
-                    isa_x86_64::validate_x86_64_selected_hosted_read_byte_form(
                         target,
                         physical,
                         kind,
@@ -511,7 +490,6 @@ pub fn admits_address_operation(
                 element_bytes: 8,
             },
         )
-        | (Kind::HostedReadByte { .. }, Operation::HostedReadByte { .. })
         | (Kind::HostedWriteByteI32 { .. }, Operation::HostedWriteByteI32 { .. })
         | (Kind::SaveFloatingControl { .. }, Operation::SaveFloatingControl { .. })
         | (Kind::RestoreFloatingControl { .. }, Operation::RestoreFloatingControl { .. })

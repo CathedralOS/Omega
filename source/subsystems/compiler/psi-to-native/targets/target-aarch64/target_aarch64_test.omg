@@ -507,17 +507,11 @@ machine test_form_effects(
     assert_true(tr_decl.size.minimum_bytes == 28u16 && tr_decl.effects.read_count == 2u8 && tr_decl.effects.write_count == 2u8);
     assert_true(tr_decl.effects.clobbers.units[0u64] == |fe|::UNIT_NZCV);
 
-    // Hosted exit/read/write across Linux vs macOS arm64.
+    // Hosted exit/write across Linux vs macOS arm64.
     let ex_lin: |fe|::FormEffectDeclaration = |fe|::hosted_exit_process_declaration(|tp|::target_linux_arm64(), 40u32);
     let ex_mac: |fe|::FormEffectDeclaration = |fe|::hosted_exit_process_declaration(|tp|::target_macos_arm64(), 41u32);
     assert_true(ex_lin.size.minimum_bytes == 16u16 && ex_lin.effects.clobbers.units[1u64] == |fe|::UNIT_X8);
     assert_true(ex_mac.effects.clobbers.units[1u64] == |fe|::UNIT_X16);
-
-    let rd_lin: |fe|::FormEffectDeclaration = |fe|::hosted_read_byte_declaration(|tp|::target_linux_arm64(), 42u32);
-    let rd_mac: |fe|::FormEffectDeclaration = |fe|::hosted_read_byte_declaration(|tp|::target_macos_arm64(), 43u32);
-    assert_true(rd_lin.size.minimum_bytes == 56u16 && rd_lin.size.maximum_bytes == 52u16 + |fe|::MAX_ADDRESS_BYTES);
-    assert_true(rd_mac.size.minimum_bytes == 64u16 && rd_mac.size.maximum_bytes == 56u16 + 2u16 * |fe|::MAX_ADDRESS_BYTES);
-    assert_true(rd_lin.effects.clobbers.units[3u64] == |fe|::UNIT_X8 && rd_mac.effects.clobbers.units[4u64] == |fe|::UNIT_X16);
 
     let wr_lin: |fe|::FormEffectDeclaration = |fe|::hosted_write_byte_declaration(|tp|::target_linux_arm64(), 44u32);
     let wr_mac: |fe|::FormEffectDeclaration = |fe|::hosted_write_byte_declaration(|tp|::target_macos_arm64(), 45u32);
@@ -589,14 +583,7 @@ machine test_calling_and_keys(
     assert_true(|ck|::aarch64_reserves_platform_register(|tp|::target_macos_arm64()));
     assert_true(|ck|::aarch64_reserves_platform_register(|tp|::target_windows_arm64()));
 
-    // Target-conditioned hosted I/O keys and call-key counts.
-    let hr_lin: |ck|::OptKey = |ck|::aarch64_hosted_read_byte_key(|tp|::target_linux_arm64());
-    let hr_mac: |ck|::OptKey = |ck|::aarch64_hosted_read_byte_key(|tp|::target_macos_arm64());
-    let hr_win: |ck|::OptKey = |ck|::aarch64_hosted_read_byte_key(|tp|::target_windows_arm64());
-    assert_true(hr_lin.some && hr_lin.key.variant == |ck|::INSN_HOSTED_READ_LINUX);
-    assert_true(hr_mac.some && hr_mac.key.variant == |ck|::INSN_DARWIN_HOSTED_READ);
-    assert_true(!hr_win.some);
-
+    // Call-key counts.
     let cnt_lin: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_linux_arm64());
     let cnt_mac: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_macos_arm64());
     let cnt_win: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_windows_arm64());
@@ -799,8 +786,8 @@ machine test_catalog_and_machine_effects(
     assert_true(|ce|::check_aarch64_effect_catalog_inputs(x86, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_ARCH_MISMATCH);
     assert_true(|ce|::check_aarch64_effect_catalog_inputs(lin, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_ARCH_MISMATCH);
 
-    // Canonical required AArch64 constraint key inventory total (421 + 72*2 + 986*2 + 2 + 2 + 14 = 2555).
-    assert_true(|ce|::canonical_required_constraint_total() == 2555u64);
+    // Canonical required AArch64 constraint key inventory total (419 + 72*2 + 986*2 + 2 + 2 + 14 = 2553).
+    assert_true(|ce|::canonical_required_constraint_total() == 2553u64);
 
     // Core constraint rows built into flat pools in strictly sorted key order.
     let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };

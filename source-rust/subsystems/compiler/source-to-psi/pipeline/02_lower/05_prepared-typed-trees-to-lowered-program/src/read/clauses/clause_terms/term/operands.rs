@@ -381,8 +381,9 @@ impl Program<'_> {
                     }
                     None => invocation.unsupported,
                 };
-                if call.operational_acknowledgement.acknowledges_suspend
-                    || call.operational_acknowledgement.acknowledges_block
+                if call
+                    .operational_acknowledgement
+                    .has_waiting_acknowledgement()
                     || !call.evidence_arguments.is_empty()
                 {
                     return Err(violation(

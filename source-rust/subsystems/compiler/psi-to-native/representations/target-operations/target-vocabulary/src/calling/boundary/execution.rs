@@ -474,7 +474,6 @@ pub enum CompilerBuiltinExecution {
         operation: terminal_psi::TerminalAccessorKind,
     },
     HostedExitProcessI32,
-    HostedReadByte,
     ProgramImageRetainedSuffixStart,
     ProgramStorageEntry,
     HostedWriteByteI32,

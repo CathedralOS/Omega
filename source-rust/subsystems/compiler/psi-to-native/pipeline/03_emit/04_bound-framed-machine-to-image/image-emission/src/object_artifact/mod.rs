@@ -13,8 +13,6 @@ pub use memory::{BlockMemory, FunctionMemory};
 pub(crate) mod installed_stack;
 pub(crate) mod replay;
 pub(crate) mod stack_demand;
-#[cfg(test)]
-pub(crate) mod test_support;
 
 pub use carriers::{
     NativeInstructionSourceRows, ObjectArtifact, ObjectBoundarySettlement, ObjectCodeAttribution,

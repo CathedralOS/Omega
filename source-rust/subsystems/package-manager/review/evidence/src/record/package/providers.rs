@@ -22,7 +22,6 @@ pub enum PackageReviewCompilerIntrinsicExecution {
     StaticInterrupt(language_core::static_interrupts::StaticInterruptOperation),
     HostedExitProcessI32,
     HostedWriteByteI32,
-    HostedReadByte,
     ProgramImageRetainedSuffixStart,
     ProgramStorageEntry,
     TaskRegisterActivate,

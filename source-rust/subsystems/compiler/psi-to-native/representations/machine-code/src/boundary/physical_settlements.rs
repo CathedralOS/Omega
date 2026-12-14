@@ -22,7 +22,6 @@ pub struct PhysicalBoundarySettlement {
     pub block: SelectedBlockId,
     pub anchor: SelectedInstructionId,
     pub settlement: SelectedBoundarySettlementPayload,
-    pub read_result_declaration: Option<terminal_psi::StructuralTypeDeclaration>,
 }
 
 impl PhysicalBoundarySettlements {

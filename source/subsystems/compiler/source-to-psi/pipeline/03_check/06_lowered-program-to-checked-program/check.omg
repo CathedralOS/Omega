@@ -131,8 +131,8 @@ machine dispatch_check_inst(
             30 -> |cdom|::check_log_not_inst(ins, idx, cs), // OP_LOG_NOT
             31 -> |cdom|::check_deref_field_read_inst(prog, ir, ins, idx, cs), // OP_DEREF_FIELD_READ
             32 -> |cdom|::check_deref_field_write_inst(prog, ir, ins, idx, cs), // OP_DEREF_FIELD_WRITE
-            33 -> |cari|::check_wrap_bin_inst(ins, idx, cs), // OP_ADD_WRAP
-            34 -> |cari|::check_wrap_bin_inst(ins, idx, cs), // OP_SUB_WRAP
+            33 -> |cari|::check_wrap_bin_inst(prog, ins, idx, cs), // OP_ADD_WRAP
+            34 -> |cari|::check_wrap_bin_inst(prog, ins, idx, cs), // OP_SUB_WRAP
             35 -> |cdom|::check_slice_len_inst(prog, ir, ins, idx, cs), // OP_SLICE_LEN
             36 -> |cdom|::check_slice_read_inst(prog, ir, ins, idx, cs), // OP_SLICE_READ
             37 -> |cdom|::check_make_slice_inst(prog, ir, ins, idx, cs), // OP_MAKE_SLICE
@@ -998,7 +998,7 @@ machine check_one_cfg_block(
         cs.cfg.block_slot[blk_id] = 0;
         cs.blk_dead = 0;
         let res: |cdom|::BlockOutcome = check_linear_block(prog, ir, blk_id, cs);
-        finish_blk(ir, blk_id, res, cs)
+        finish_blk(prog, ir, blk_id, res, cs)
     }
     machine run_blk(
         prog: @|pops|::ProgramArena,
@@ -1013,9 +1013,10 @@ machine check_one_cfg_block(
         cs.cfg.block_slot[blk_id] = 0;
         |ccfg|::free_cfg_slot(cs, slot);
         let res: |cdom|::BlockOutcome = check_linear_block(prog, ir, blk_id, cs);
-        finish_blk(ir, blk_id, res, cs)
+        finish_blk(prog, ir, blk_id, res, cs)
     }
     machine finish_blk(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         blk_id: u64,
         res: |cdom|::BlockOutcome,
@@ -1027,7 +1028,7 @@ machine check_one_cfg_block(
             !res.ok -> false,
             res.term_kind == |cdom|::TERM_FALLTHROUGH || res.term_kind == |cdom|::TERM_UNREACHABLE -> true,
             res.term_kind == |cdom|::TERM_JUMP -> do_jump(ir, blk_id, res.true_blk, res.cond_val, cs),
-            res.term_kind == |cdom|::TERM_BRANCH -> do_branch(ir, blk_id, res, cs),
+            res.term_kind == |cdom|::TERM_BRANCH -> do_branch(prog, ir, blk_id, res, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0)
         }
     }
@@ -1078,6 +1079,7 @@ machine check_one_cfg_block(
         }
     }
     machine do_branch(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         blk_id: u64,
         br: |cdom|::BlockOutcome,
@@ -1088,11 +1090,12 @@ machine check_one_cfg_block(
         let t_ok: bool = br.true_blk > blk_id && br.true_blk <= ir.block_count && br.true_blk < 512;
         let f_ok: bool = br.false_blk > blk_id && br.false_blk <= ir.block_count && br.false_blk < 512;
         transition t_ok && f_ok {
-            true -> commit_branch(ir, blk_id, br.cond_val, br.true_blk, br.false_blk, cs),
+            true -> commit_branch(prog, ir, blk_id, br.cond_val, br.true_blk, br.false_blk, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0)
         }
     }
     machine commit_branch(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         blk_id: u64,
         cond_v: u64,
@@ -1121,8 +1124,8 @@ machine check_one_cfg_block(
         cs.tb_undo_overflow = 0;
         let handoff_t: bool = t_blk == blk_id + 1 && cs.cfg.block_slot[t_blk] == 0;
         transition handoff_t {
-            true -> commit_false_first(ir, blk_id, cond_v, t_blk, f_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs),
-            _ -> commit_true_first(ir, blk_id, cond_v, t_blk, f_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs)
+            true -> commit_false_first(prog, ir, blk_id, cond_v, t_blk, f_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs),
+            _ -> commit_true_first(prog, ir, blk_id, cond_v, t_blk, f_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs)
         }
     }
     machine restore_branch_undo(
@@ -1156,6 +1159,7 @@ machine check_one_cfg_block(
         }
     }
     machine commit_true_first(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         blk_id: u64,
         cond_v: u64,
@@ -1174,16 +1178,17 @@ machine check_one_cfg_block(
         requires blk_id < |psi|::MAX_BLOCKS, t_blk < 512, f_blk < 512
     {
         cs.tb_undo_active = 1;
-        |cbr|::tighten_branch(ir, cond_v, true, cs);
+        |cbr|::tighten_branch(prog, ir, cond_v, true, cs);
         cs.tb_undo_active = 0;
         cs.cfg.dead_branch_edges[blk_id] = cs.blk_dead;
         let ok_t: bool = commit_jump(ir, t_blk, cs);
         transition ok_t {
-            true -> commit_false_second(ir, blk_id, cond_v, f_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs),
+            true -> commit_false_second(prog, ir, blk_id, cond_v, f_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs),
             _ -> false
         }
     }
     machine commit_false_second(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         blk_id: u64,
         cond_v: u64,
@@ -1202,7 +1207,7 @@ machine check_one_cfg_block(
     {
         transition restore_branch_undo(s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs) {
             true -> {
-                |cbr|::tighten_branch(ir, cond_v, false, cs);
+                |cbr|::tighten_branch(prog, ir, cond_v, false, cs);
                 match cs.blk_dead != 0 {
                     true -> {
                         cs.cfg.dead_branch_edges[blk_id] = cs.cfg.dead_branch_edges[blk_id] | 2;
@@ -1215,6 +1220,7 @@ machine check_one_cfg_block(
         }
     }
     machine commit_false_first(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         blk_id: u64,
         cond_v: u64,
@@ -1233,7 +1239,7 @@ machine check_one_cfg_block(
         requires blk_id < |psi|::MAX_BLOCKS, t_blk < 512, f_blk < 512
     {
         cs.tb_undo_active = 1;
-        |cbr|::tighten_branch(ir, cond_v, false, cs);
+        |cbr|::tighten_branch(prog, ir, cond_v, false, cs);
         cs.tb_undo_active = 0;
         let f_dead: u8 = match cs.blk_dead != 0 {
             true -> 2,
@@ -1241,11 +1247,12 @@ machine check_one_cfg_block(
         };
         let ok_f: bool = commit_jump(ir, f_blk, cs);
         transition ok_f {
-            true -> commit_true_second(ir, blk_id, cond_v, t_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, f_dead, cs),
+            true -> commit_true_second(prog, ir, blk_id, cond_v, t_blk, s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, f_dead, cs),
             _ -> false
         }
     }
     machine commit_true_second(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         blk_id: u64,
         cond_v: u64,
@@ -1265,7 +1272,7 @@ machine check_one_cfg_block(
     {
         transition restore_branch_undo(s_dead, s_rc, s_rlc, s_ltev, s_leev, s_sc, s_cgc, s_cvm, cs) {
             true -> {
-                |cbr|::tighten_branch(ir, cond_v, true, cs);
+                |cbr|::tighten_branch(prog, ir, cond_v, true, cs);
                 cs.cfg.dead_branch_edges[blk_id] = cs.blk_dead | f_dead;
                 commit_jump_handoff(ir, blk_id, t_blk, cs)
             },

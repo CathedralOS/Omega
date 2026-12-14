@@ -29,33 +29,6 @@ public data StructuralParamRow [copy] {
     qualifications_hash: u64;
 }
 
-public data ReadByteLayoutCheck [copy] {
-    defining_op: u64;
-    expected_op: u64;
-    is_tagged_discriminant: bool;
-    has_ordinal_case_tags: bool;
-    tag_byte_offset: u64;
-    tag_size: u64;
-    tag_align: u64;
-    layout_size: u64;
-    layout_align: u64;
-    payload_byte_offset: u64;
-    common_field_count: u64;
-    case_count: u64;
-    case0_field_count: u64;
-    case1_field_count: u64;
-    case1_field_size: u64;
-    case1_field_align: u64;
-    case1_field_offset: u64;
-    home_byte_offset: u64;
-}
-
-public data ReadByteResult [copy] {
-    ok: bool;
-    home: u64;
-    byte_count: u64;
-}
-
 machine scalar_params_match_loop(
     declared: @[ScalarParamRow],
     retained: @[ScalarParamRow],
@@ -165,68 +138,5 @@ public machine signed_immediate_fits_declared(
                             }
                     }
             }
-    }
-}
-
-public machine aarch64_address_word_count(
-    offset: u64
-) -> u64 {
-    match offset <= 0xfffu64 {
-        true -> 1u64,
-        false ->
-            match offset <= 0xffffu64 {
-                true -> 2u64,
-                false ->
-                    match offset <= 0xffffffffu64 {
-                        true -> 3u64,
-                        false -> 5u64
-                    }
-            }
-    }
-}
-
-public machine validate_hosted_read_byte_result(
-    layout: ReadByteLayoutCheck,
-    architecture: u64,
-    is_macos_arm64: bool,
-    x86_leaf_bytes: u64
-) -> ReadByteResult {
-    let shape_ok: bool = layout.defining_op == layout.expected_op && layout.is_tagged_discriminant && layout.has_ordinal_case_tags && layout.tag_byte_offset == 0u64
-        && layout.tag_size == 4u64 && layout.tag_align == 4u64 && layout.layout_size == 8u64 && layout.layout_align == 4u64 && layout.payload_byte_offset == 4u64
-        && layout.common_field_count == 0u64 && layout.case_count == 2u64 && layout.case0_field_count == 0u64 && layout.case1_field_count == 1u64
-        && layout.case1_field_size == 4u64 && layout.case1_field_align == 4u64 && layout.case1_field_offset == 4u64;
-    match shape_ok && layout.home_byte_offset <= 0xffffffffu64 - 4u64 {
-        false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
-        true -> {
-            let payload_offset: u64 = layout.home_byte_offset + 4u64;
-            match architecture == ARCH_X86_64 {
-                true -> ReadByteResult {
-                        ok: true,
-                        home: layout.home_byte_offset,
-                        byte_count: x86_leaf_bytes
-                    },
-                false ->
-                    match architecture == ARCH_AARCH64 && (layout.home_byte_offset & 3u64) == 0u64 {
-                        false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
-                        true -> {
-                            let reach: u64 = aarch64_address_word_count(payload_offset);
-                            match reach <= 5u64 {
-                                false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
-                                true -> {
-                                    let byte_count: u64 = match is_macos_arm64 {
-                                        true -> (14u64 + (reach << 1u64)) << 2u64,
-                                        false -> (13u64 + reach) << 2u64
-                                    };
-                                    ReadByteResult {
-                                        ok: true,
-                                        home: layout.home_byte_offset,
-                                        byte_count: byte_count
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-        }
     }
 }

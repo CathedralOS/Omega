@@ -416,8 +416,9 @@ impl<'t> Program<'t> {
                 "sealed borrow does not accept evidence arguments",
             ));
         }
-        if call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+        if call
+            .operational_acknowledgement
+            .has_waiting_acknowledgement()
         {
             return Err(crate::reject(
                 id,

@@ -396,9 +396,6 @@ pub fn encode_boundary_execution_identity(
         BoundaryExecutionBinding::CompilerBuiltin(
             CompilerBuiltinExecution::HostedExitProcessI32,
         ) => bytes.push(1),
-        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::HostedReadByte) => {
-            bytes.push(2)
-        }
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::HostedWriteByteI32) => {
             bytes.push(3)
         }
@@ -493,7 +490,6 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
             }
             BoundaryRealization::LinuxWriteLine(_) => bytes.push(2),
             BoundaryRealization::HostedExitProcessI32(_) => bytes.push(3),
-            BoundaryRealization::HostedReadByte(_) => bytes.push(4),
             BoundaryRealization::HostedWriteByteI32(_) => bytes.push(5),
             BoundaryRealization::ClaimCompletionOnly(_) => bytes.push(6),
             BoundaryRealization::NearestIeeeFloatArithmetic(float) => {

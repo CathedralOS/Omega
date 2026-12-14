@@ -164,14 +164,17 @@ public machine test_domain_spans_qual_types_and_list_resolution()
     prog.domains[|program_arena|::DOM_BIT_TRAPPING as u64].ancestor_mask = |program_arena|::DOM_MASK_TRAPPING;
 
     require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, 0, 0) == |psi|::TY_U32);
-    require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, |program_arena|::DOM_MASK_WRAPPING, 0) == |psi|::TY_U32_WRAP);
-    require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U64, |program_arena|::DOM_MASK_WRAPPING, 0) == |psi|::TY_U64_WRAP);
+    let wrap_u32: u16 = |psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, |program_arena|::DOM_MASK_WRAPPING, 0);
+    let wrap_u64: u16 = |psi|::intern_qual_type(@mutable prog, |psi|::TY_U64, |program_arena|::DOM_MASK_WRAPPING, 0);
+    require_true(wrap_u32 > |psi|::TY_QUAL_BASE && wrap_u64 > |psi|::TY_QUAL_BASE && wrap_u32 != wrap_u64);
+    require_true(|psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, |program_arena|::DOM_MASK_WRAPPING, 0) == wrap_u32);
+    require_true(|psi|::strip_domains(@prog, wrap_u32) == |psi|::TY_U32 && |psi|::strip_domains(@prog, wrap_u64) == |psi|::TY_U64);
     let custom_mask: u64 = |program_arena|::DOM_MASK_SATURATING;
     let first_id: u16 = |psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, custom_mask, 0);
     let second_id: u16 = |psi|::intern_qual_type(@mutable prog, |psi|::TY_U32, custom_mask, 0);
-    require_true(first_id > |psi|::TY_QUAL_BASE && first_id == second_id);
+    require_true(first_id > |psi|::TY_QUAL_BASE && first_id == second_id && first_id != wrap_u32);
     require_true(|psi|::lookup_qual_type(@prog, |psi|::TY_U32, custom_mask) == first_id);
-    require_true(prog.qual_type_count == 1);
+    require_true(prog.qual_type_count == 3);
 
     // Domain list scanners preserve exact comma vs `&` separator and fail-closed unknown semantics.
     let comma_mask_in_file: u64 = |psi|::resolve_domain_list_mask_in_file(@sample_text[..], @prog, |psi|::TY_U32, 0, 19, 0);
@@ -372,7 +375,7 @@ public machine test_bit_ops_simd_shapes_and_scalar_sizing_parity()
     require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CTZ, 0u64) == 64u64);
     require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CTZ, 40u64) == 3u64);
     require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CTZ, 0u64) == 32u64);
-    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32_WRAP, |psi|::BITOP_CTZ, 4294967296u64) == 32u64);
+    require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CTZ, 4294967296u64) == 32u64);
     require_true(|psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CTZ, 48u64) == 4u64);
 
     require_true(|psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CLZ, 0u64) == 64u64);
@@ -401,8 +404,8 @@ public machine test_bit_ops_simd_shapes_and_scalar_sizing_parity()
     // Builtin integer scalar_byte_size_for routes through canonical standalone_integer_geometry.
     require_true(|psi|::scalar_byte_size(|psi|::TY_BOOL) == 1 && |psi|::scalar_byte_size(|psi|::TY_U8) == 1 && |psi|::scalar_byte_size(|psi|::TY_I8) == 1);
     require_true(|psi|::scalar_byte_size(|psi|::TY_U16) == 2 && |psi|::scalar_byte_size(|psi|::TY_I16) == 2);
-    require_true(|psi|::scalar_byte_size(|psi|::TY_U32) == 4 && |psi|::scalar_byte_size(|psi|::TY_I32) == 4 && |psi|::scalar_byte_size(|psi|::TY_U32_WRAP) == 4);
-    require_true(|psi|::scalar_byte_size(|psi|::TY_U64) == 8 && |psi|::scalar_byte_size(|psi|::TY_I64) == 8 && |psi|::scalar_byte_size(|psi|::TY_U64_WRAP) == 8);
+    require_true(|psi|::scalar_byte_size(|psi|::TY_U32) == 4 && |psi|::scalar_byte_size(|psi|::TY_I32) == 4);
+    require_true(|psi|::scalar_byte_size(|psi|::TY_U64) == 8 && |psi|::scalar_byte_size(|psi|::TY_I64) == 8);
     require_true(|psi|::scalar_byte_size(|psi|::TY_F32) == 4 && |psi|::scalar_byte_size(|psi|::TY_F64) == 8 && |psi|::scalar_byte_size(|psi|::TY_CODE_LAYOUT) == 8);
 
     machine simd_pk_checksum(

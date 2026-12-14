@@ -825,7 +825,7 @@ fn indexed_and_frame_memory_rows_reject_foreign_semantics() {
             &declaration(
                 MachineSemanticKind::ExactAddI64,
                 NoneV1,
-                crate::MachineTrapBehavior::HostedReadFailureV1,
+                crate::MachineTrapBehavior::HostedWriteFailureV1,
                 &MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]),
             ),
         )
@@ -1221,7 +1221,7 @@ fn declared_memory_and_trap_surfaces_bind_the_selected_semantic() {
     validate_declaration(target::Architecture::X86_64, &arithmetic, &add).unwrap();
     for (memory, trap) in [
         (NoneV1, crate::MachineTrapBehavior::MayArchitecturalFaultV1),
-        (NoneV1, crate::MachineTrapBehavior::HostedReadFailureV1),
+        (NoneV1, crate::MachineTrapBehavior::HostedWriteFailureV1),
         (crate::MachineMemoryEffect::ReadPointerV1, NeverV1),
         (
             crate::MachineMemoryEffect::WriteFrameStorageV1,

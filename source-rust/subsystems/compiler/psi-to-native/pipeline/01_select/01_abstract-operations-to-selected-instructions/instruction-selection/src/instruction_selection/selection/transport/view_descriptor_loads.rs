@@ -3103,7 +3103,6 @@ fn is_cse_call_barrier(inst: &SelectedInstruction) -> bool {
         || matches!(
             inst.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
-                | SelectedInstructionKind::HostedReadByte { .. }
                 | SelectedInstructionKind::HostedWriteByteI32 { .. }
                 | SelectedInstructionKind::HostedExitProcessI32
         )

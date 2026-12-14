@@ -738,11 +738,6 @@ pub(super) fn bind<'host>(
                 )
             })?;
         let kind = match provision.realization {
-            BoundarySettlementRealization::Builtin(BoundaryRealization::HostedReadByte(_)) => {
-                return Err(TerminalRuntimeError::InvalidProvision(
-                    "sealed byte-read intrinsic is retired; use a checked byte-input provider",
-                ));
-            }
             BoundarySettlementRealization::Builtin(BoundaryRealization::LinuxWriteLine(_)) => {
                 OutputKind::Line
             }

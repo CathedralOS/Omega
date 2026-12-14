@@ -426,8 +426,7 @@ impl StackEscapeInfo {
             for row in &block.instructions {
                 if matches!(
                     row.alternative.family,
-                    MachineAlternativeFamily::HostedReadByte
-                        | MachineAlternativeFamily::HostedWriteByteI32
+                    MachineAlternativeFamily::HostedWriteByteI32
                         | MachineAlternativeFamily::SaveFloatingControl
                         | MachineAlternativeFamily::RestoreFloatingControl
                 ) {

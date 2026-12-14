@@ -34,7 +34,6 @@ public const VIEW_SP: u16 = 62u16;
 public const MEM_NONE: u8 = 0u8;
 public const MEM_WRITE_FRAME_STORAGE: u8 = 4u8;
 public const MEM_HOSTED_WRITE_BYTE: u8 = 6u8;
-public const MEM_HOSTED_READ_BYTE: u8 = 8u8;
 public const MEM_READ_FRAME_STORAGE: u8 = 10u8;
 public const MEM_ATOMIC_POINTER: u8 = 11u8;
 public const MEM_ATOMIC_FENCE: u8 = 18u8;
@@ -45,7 +44,6 @@ public const TRAP_NEVER: u8 = 0u8;
 public const TRAP_MAY_ARCHITECTURAL_FAULT: u8 = 1u8;
 public const TRAP_HOSTED_WRITE_FAILURE: u8 = 2u8;
 public const TRAP_HOSTED_EXIT_RETURNED: u8 = 3u8;
-public const TRAP_HOSTED_READ_FAILURE: u8 = 4u8;
 public const TRAP_EXPLICIT_CRASH: u8 = 5u8;
 public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
 
@@ -53,7 +51,6 @@ public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
 public const CTRL_FALL_THROUGH: u8 = 0u8;
 public const CTRL_HOSTED_WRITE_RETURN_OR_TRAP: u8 = 6u8;
 public const CTRL_HOSTED_EXIT_OR_TRAP: u8 = 7u8;
-public const CTRL_HOSTED_READ_RETURN_OR_TRAP: u8 = 8u8;
 public const CTRL_CRASH: u8 = 9u8;
 public const CTRL_FALL_THROUGH_OR_TRAP: u8 = 10u8;
 public const CTRL_ATOMIC_RETRY_UNTIL_COMMIT: u8 = 12u8;
@@ -108,7 +105,6 @@ public const SEM_FLOAT_RESULT_POLICY: u8 = 8u8;
 public const SEM_IEEE_FLOAT_ARITHMETIC: u8 = 9u8;
 public const SEM_TRAPPING_INTEGER: u8 = 10u8;
 public const SEM_HOSTED_EXIT_PROCESS: u8 = 11u8;
-public const SEM_HOSTED_READ_BYTE: u8 = 12u8;
 public const SEM_HOSTED_WRITE_BYTE: u8 = 13u8;
 
 // Atomic retry update byte size (`memory/atomic.rs`).
@@ -1107,55 +1103,6 @@ public machine hosted_exit_process_declaration(
         barrier: BARRIER_EXTERNAL_EFFECT,
         size: exact_size(16u16),
         effects: hosted_exit_process_effects(target)
-    }
-}
-
-public machine hosted_read_byte_size(
-    target: |tp|::NativeTarget
-) -> SizeKnowledge {
-    match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
-        true -> resolved_size(64u16, 56u16 + 2u16 * MAX_ADDRESS_BYTES),
-        _ -> resolved_size(56u16, 52u16 + MAX_ADDRESS_BYTES)
-    }
-}
-
-public machine hosted_read_byte_effects(
-    target: |tp|::NativeTarget
-) -> EncodedFormEffects {
-    mutable empty4: [u16; 4];
-    let clobbers: UnitList = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
-        true -> unit_list_6(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X9, UNIT_X16, UNIT_NZCV),
-        _ -> unit_list_6(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X8, UNIT_X9, UNIT_NZCV)
-    };
-    EncodedFormEffects {
-        read_count: 0u8,
-        reads: empty4,
-        write_count: 0u8,
-        writes: empty4,
-        uses: unit_list_2(UNIT_SP, UNIT_PC),
-        defs: unit_list_empty(),
-        clobbers: clobbers,
-        memory_tag: MEM_HOSTED_READ_BYTE,
-        memory_sp_or_ptr: VIEW_SP,
-        memory_bytes: 0u16,
-        memory_atomic_ordinal: 0u8,
-        trap: TRAP_HOSTED_READ_FAILURE,
-        control: CTRL_HOSTED_READ_RETURN_OR_TRAP
-    }
-}
-
-public machine hosted_read_byte_declaration(
-    target: |tp|::NativeTarget,
-    constraint_key: u32
-) -> FormEffectDeclaration {
-    FormEffectDeclaration {
-        semantic_kind: SEM_HOSTED_READ_BYTE,
-        constraint_key: constraint_key,
-        memory_effect: MEM_HOSTED_READ_BYTE,
-        trap_behavior: TRAP_HOSTED_READ_FAILURE,
-        barrier: BARRIER_EXTERNAL_EFFECT,
-        size: hosted_read_byte_size(target),
-        effects: hosted_read_byte_effects(target)
     }
 }
 

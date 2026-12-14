@@ -3134,7 +3134,7 @@ public machine check_assume_inst(
         cs: @mutable |cst|::CheckState
     ) -> bool {
         record_embedded_sum_bound(ir, cv, idx, cs);
-        |cbr|::tighten_branch(ir, cv, true, cs);
+        |cbr|::tighten_branch(prog, ir, cv, true, cs);
         propagate_conjunct_facts(prog, ir, cv, idx, cs);
         let nle: u64 = match cs.rel_le_count <= 16 {
             true -> cs.rel_le_count,
@@ -7873,7 +7873,7 @@ public machine check_proof_assume_inst(
     };
     match ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
         true -> {
-            |cbr|::tighten_branch(ir, ins.arg1, true, cs);
+            |cbr|::tighten_branch(prog, ir, ins.arg1, true, cs);
             propagate_conjunct_facts(prog, ir, ins.arg1, idx, cs);
         },
         _ -> {}

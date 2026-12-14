@@ -455,7 +455,6 @@ fn keys() -> SelectedConstraintKeys {
                 family: RegisterConstraintFamily::Return,
                 variant: 10,
             }],
-            hosted_read_byte: Some(instruction(33)),
             hosted_write_byte_i32: Some(instruction(24)),
             hosted_exit_process_i32: Some(instruction(32)),
             load64: Some(instruction(20)),
@@ -1139,7 +1138,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 635] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 634] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1885,7 +1884,6 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 635] = [
     (MachineAlternativeFamily::PackedPermute2x128I16x16Reg, 737),
     (MachineAlternativeFamily::ShiftedAluI64, 604),
     (MachineAlternativeFamily::ShiftedAluI32, 698),
-    (MachineAlternativeFamily::HostedReadByte, 32),
     (MachineAlternativeFamily::HostedWriteByteI32, 23),
     (MachineAlternativeFamily::Store, 24),
     (MachineAlternativeFamily::AddressOffset, 25),
@@ -2144,7 +2142,7 @@ fn encoded_effect_lists_are_length_prefixed_in_pinned_order() {
 
 #[test]
 fn encoded_memory_effect_identity_bytes_are_pinned() {
-    let cases: [(MachineEncodedMemoryEffect, &[u8]); 13] = [
+    let cases: [(MachineEncodedMemoryEffect, &[u8]); 12] = [
         (MachineEncodedMemoryEffect::NoneV1, &[0]),
         (MachineEncodedMemoryEffect::CatalogFenceV1, &[28]),
         (
@@ -2201,12 +2199,6 @@ fn encoded_memory_effect_identity_bytes_are_pinned() {
                 pointer_operand: 0x0201,
             },
             &[7, 0x01, 0x02],
-        ),
-        (
-            MachineEncodedMemoryEffect::HostedReadByteV1 {
-                stack_pointer: RegisterViewId(0x0201),
-            },
-            &[8, 0x01, 0x02],
         ),
         (
             MachineEncodedMemoryEffect::CopyBytesV1 {
@@ -2280,12 +2272,11 @@ fn encoded_stack_effect_identity_bytes_are_pinned() {
 
 #[test]
 fn encoded_trap_behavior_identity_bytes_are_pinned() {
-    let cases: [(MachineEncodedTrapBehavior, u8); 7] = [
+    let cases: [(MachineEncodedTrapBehavior, u8); 6] = [
         (MachineEncodedTrapBehavior::NeverV1, 0),
         (MachineEncodedTrapBehavior::MayArchitecturalFaultV1, 1),
         (MachineEncodedTrapBehavior::HostedWriteFailureV1, 2),
         (MachineEncodedTrapBehavior::HostedExitReturnedV1, 3),
-        (MachineEncodedTrapBehavior::HostedReadFailureV1, 4),
         (MachineEncodedTrapBehavior::ExplicitCrashV1, 5),
         (MachineEncodedTrapBehavior::TrappingIntegerV1, 6),
     ];
@@ -2307,7 +2298,7 @@ fn encoded_trap_behavior_identity_bytes_are_pinned() {
 
 #[test]
 fn encoded_control_effect_identity_bytes_are_pinned() {
-    let cases: [(MachineEncodedControlEffect, &[u8]); 15] = [
+    let cases: [(MachineEncodedControlEffect, &[u8]); 14] = [
         (MachineEncodedControlEffect::FallThroughV1, &[0]),
         row!(MachineEncodedControlEffect::ConditionalRelativeBranchV1 => &[1]),
         row!(MachineEncodedControlEffect::ReturnFromActivationStackV1 => &[2]),
@@ -2321,7 +2312,6 @@ fn encoded_control_effect_identity_bytes_are_pinned() {
         row!(MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => &[5]),
         (MachineEncodedControlEffect::HostedWriteReturnOrTrapV1, &[6]),
         (MachineEncodedControlEffect::HostedExitOrTrapV1, &[7]),
-        (MachineEncodedControlEffect::HostedReadReturnOrTrapV1, &[8]),
         (MachineEncodedControlEffect::CrashV1, &[9]),
         (MachineEncodedControlEffect::FallThroughOrTrapV1, &[10]),
         (MachineEncodedControlEffect::FallThroughOrStopV1, &[15]),

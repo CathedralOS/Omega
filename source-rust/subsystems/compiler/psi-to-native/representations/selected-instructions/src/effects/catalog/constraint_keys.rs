@@ -82,7 +82,6 @@ impl SelectedConstraintKeys {
             self.load_encoded_scalar,
             self.store_encoded_scalar,
             self.zero_bytes,
-            self.hosted_read_byte,
             self.hosted_write_byte_i32,
             self.save_floating_control,
             self.restore_floating_control,
@@ -1071,7 +1070,6 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::Float64ToBits => return self.rows.float64_to_bits,
             MachineSemanticKind::BitsToFloat32 => return self.rows.bits_to_float32,
             MachineSemanticKind::BitsToFloat64 => return self.rows.bits_to_float64,
-            MachineSemanticKind::HostedReadByte => return self.rows.hosted_read_byte,
             MachineSemanticKind::HostedWriteByteI32 => return self.rows.hosted_write_byte_i32,
             MachineSemanticKind::SaveFloatingControl => return self.rows.save_floating_control,
             MachineSemanticKind::RestoreFloatingControl => {

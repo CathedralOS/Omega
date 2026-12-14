@@ -830,17 +830,14 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             let must_flags = call_must_flags(call, &must_summaries);
             let ack = call.acknowledgement;
             if ack.origin == CallOrigin::Authored
-                && ack.acknowledges_suspend
+                && ack.suspend_modality.is_possible()
                 && !ack.suspension_position
             {
                 return Err(violation(
                     "a suspend-marked call is nested outside a legal suspension position",
                 ));
             }
-            let ack_modalities = [
-                ack.effective_suspend_modality(),
-                ack.effective_block_modality(),
-            ];
+            let ack_modalities = [ack.suspend_modality, ack.block_modality];
             for axis in 0..2 {
                 if ack.origin == CallOrigin::Authored
                     && ack_modalities[axis].is_guaranteed()

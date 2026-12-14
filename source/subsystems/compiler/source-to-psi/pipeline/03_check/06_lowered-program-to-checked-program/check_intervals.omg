@@ -1369,8 +1369,6 @@ public machine carrier_max(
         10 -> 18446744073709551615, // TY_SLICE
         4 -> 4294967295,
         5 -> 18446744073709551615,
-        11 -> 4294967295,
-        12 -> 18446744073709551615,
         13 -> 127,
         14 -> 32767,
         15 -> 2147483647,
@@ -1459,10 +1457,8 @@ machine carrier_bits(
         9 -> 16,
         14 -> 16,
         4 -> 32,
-        11 -> 32,
         15 -> 32,
         5 -> 64,
-        12 -> 64,
         16 -> 64,
         24 -> 64,
         27 -> 64,
@@ -1487,7 +1483,7 @@ public machine carrier_min_p(
     prog: @|pops|::ProgramArena,
     ty: u16
 ) -> SmInt {
-    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, ty),
         _ -> ty
     };
@@ -1498,7 +1494,7 @@ public machine carrier_max_sm_p(
     prog: @|pops|::ProgramArena,
     ty: u16
 ) -> SmInt {
-    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, ty),
         _ -> ty
     };
@@ -1509,7 +1505,7 @@ public machine carrier_bits_p(
     prog: @|pops|::ProgramArena,
     ty: u16
 ) -> u64 {
-    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, ty),
         _ -> ty
     };
@@ -2029,8 +2025,6 @@ public machine is_interval_int_ty(
         4 -> true, // TY_U32
         5 -> true, // TY_U64
         9 -> true, // TY_U16
-        11 -> true, // TY_U32_WRAP
-        12 -> true, // TY_U64_WRAP
         13 -> true, // TY_I8
         14 -> true, // TY_I16
         15 -> true, // TY_I32

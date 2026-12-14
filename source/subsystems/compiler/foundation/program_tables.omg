@@ -586,7 +586,7 @@ public const TYK_ACCESSOR: u8 = 18; // Accessor<T>: elem_ty = T, decl_id = dom_s
 public const TYK_QUAL: u8 = 19; // Domain-qualified element type: elem_ty = inner TypeId, decl_id = interned TerminalMachine qual type, array_len = domain_mask.
 
 public const TYF_SIGNED: u8 = 1;
-public const TYF_WRAP: u8 = 2;
+// Bit 2 reserved (wrapping scalars are domain-qualified types).
 public const TYF_MUT: u8 = 4;
 public const TYF_BOOL: u8 = 8;
 public const TYF_UNIT: u8 = 16;

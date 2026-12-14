@@ -13,7 +13,6 @@ pub enum CompilerIntrinsicExecutionIdentity {
     SegmentReload(terminal_psi::SegmentReload),
     SegmentRead(terminal_psi::SegmentRegister),
     HostedWriteByteI32,
-    HostedReadByte,
     ProgramImageRetainedSuffixStart,
     WasmMemoryGrow,
     WasmAtomicWait32,
@@ -221,7 +220,7 @@ enum IntrinsicTag {
     NamedFloatNegation = 3,
     NamedFloatConversion = 4,
     HostedWriteByteI32 = 5,
-    HostedReadByte = 6,
+    // Tag 6 is retired (former hosted byte-read intrinsic) and remains unassigned.
     PrimitiveIntegerComparison = 7,
     AccessorScalarAccess = 8,
     ProgramImageRetainedSuffixStart = 9,
@@ -275,7 +274,6 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         }
         Execution::HostedExitProcessI32 => IntrinsicTag::HostedExitProcessI32,
         Execution::HostedWriteByteI32 => IntrinsicTag::HostedWriteByteI32,
-        Execution::HostedReadByte => IntrinsicTag::HostedReadByte,
         Execution::ProgramImageRetainedSuffixStart => IntrinsicTag::ProgramImageRetainedSuffixStart,
         Execution::WasmMemoryGrow => IntrinsicTag::WasmMemoryGrow,
         Execution::WasmAtomicWait32 => IntrinsicTag::WasmAtomicWait32,
@@ -437,5 +435,27 @@ mod tests {
             );
             seen.push(encoded);
         }
+    }
+
+    #[test]
+    fn retired_tag_six_leaves_adjacent_discriminants_stable() {
+        let write_byte = compiler_intrinsic_execution_identity_bytes(Intrinsic::HostedWriteByteI32);
+        let comparison =
+            compiler_intrinsic_execution_identity_bytes(Intrinsic::PrimitiveIntegerComparison {
+                operation: super::CompilerPrimitiveIntegerComparisonOperation::ALL[0],
+                integer_type: super::CompilerNumericType::Integer(
+                    numerics::integer_carrier::FixedInteger::new(
+                        numerics::integer_carrier::IntegerSign::Signed,
+                        32,
+                    )
+                    .expect("32-bit signed integer"),
+                ),
+            });
+        let interrupt = compiler_intrinsic_execution_identity_bytes(Intrinsic::StaticInterrupt(
+            StaticInterruptOperation::ALL[0],
+        ));
+        assert_eq!(write_byte[0], 5);
+        assert_eq!(comparison[0], 7);
+        assert_eq!(interrupt[0], 17);
     }
 }

@@ -29,7 +29,6 @@ use crate::physical::derivation::evidence::boundary_occurrence_identity;
 use crate::physical::derivation::evidence::operator_occurrence_identity;
 use crate::physical::derivation::evidence::validate_exact_physical_child_coordinates;
 use crate::physical::derivation::settlement_identity::admitted_provider_settlement_identity;
-use crate::physical::derivation::settlement_identity::hosted_builtin_settlement_identity;
 use crate::physical::native_optimization_projection;
 use crate::physical::optimized_boundary_occurrence;
 use crate::physical::optimized_operator_occurrence;
@@ -311,18 +310,12 @@ fn structural_boundary_settlement_identity_binds_the_complete_result_declaration
         .unwrap(),
         home_byte_offset: 16,
     };
-    let projection = physical_projection();
     let identity = |result: &machine_code::BoundaryStructuralResultRecord| {
-        hosted_builtin_settlement_identity(
-            &projection.boundary_occurrences()[0],
-            "Input::read",
-            NativeSelectedProviderPlanDigest::from_digest([7; 32]),
-            NativeTarget::linux_x64(),
-            [3, 3],
-            None,
-            &crate::CompilerBuiltinResult::Structural(result.clone()),
-        )
-        .unwrap()
+        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
+            b"omega.d41-boundary-structural-result.test\0",
+        );
+        super::hashing::hash_boundary_structural_result(&mut digest, result).unwrap();
+        digest.finish()
     };
     let expected = identity(&original);
     for mutation in 0..7 {

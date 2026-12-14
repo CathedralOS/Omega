@@ -33,8 +33,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -48,19 +47,21 @@ public machine call_contexts_and_direct_calls_test(
     satisfies MachineCallsTests::run
     crashes? Trap
 {
-    let gen: |cc|::CallAcknowledgement = |cc|::call_acknowledgement_generated();
-    require_true(gen.origin == |cc|::ORIGIN_COMPILER_GENERATED);
-    require_true(|cc|::effective_suspend_modality(gen) == |cc|::MODALITY_MAY);
-    require_true(|cc|::effective_block_modality(gen) == |cc|::MODALITY_MAY);
+    let generated: |cc|::CallAcknowledgement = |cc|::call_acknowledgement_generated();
+    require_true(generated.origin == |cc|::ORIGIN_COMPILER_GENERATED);
+    require_true(generated.suspend_modality == |cc|::MODALITY_MAY);
+    require_true(generated.block_modality == |cc|::MODALITY_MAY);
+    require_true(generated.suspension_position);
+    require_true(|cc|::call_acknowledgement_has_waiting(generated));
 
     mutable authored: |cc|::CallAcknowledgement;
     authored.origin = |cc|::ORIGIN_AUTHORED;
-    authored.acknowledges_suspend = true;
-    authored.acknowledges_block = false;
-    authored.suspend_modality = |cc|::MODALITY_NEVER;
+    authored.suspend_modality = |cc|::MODALITY_MAY;
     authored.block_modality = |cc|::MODALITY_NEVER;
-    require_true(|cc|::effective_suspend_modality(authored) == |cc|::MODALITY_MAY);
-    require_true(|cc|::effective_block_modality(authored) == |cc|::MODALITY_NEVER);
+    authored.suspension_position = false;
+    require_true(authored.suspend_modality == |cc|::MODALITY_MAY);
+    require_true(authored.block_modality == |cc|::MODALITY_NEVER);
+    require_true(|cc|::call_acknowledgement_has_waiting(authored));
 
     let owner_c: |cc|::InvocationOwner = |cc|::InvocationOwner { kind: |cc|::OWNER_CLEANUP, id: 9u32, action_ordinal: 2u32 };
     let site_c: |cc|::InvocationSite = |cc|::invocation_owner_to_site(owner_c);
