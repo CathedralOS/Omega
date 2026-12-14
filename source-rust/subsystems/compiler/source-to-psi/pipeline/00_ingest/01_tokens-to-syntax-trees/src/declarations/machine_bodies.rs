@@ -1,6 +1,7 @@
 use crate::declarations::items::{ParsedDeclaration, parse_item, starts_machine_declaration};
 use crate::statements::sequence::parse_statements;
 use crate::token_input::cursor::{Input, ParseResult};
+use crate::token_input::delimiters::{LEFT_PAREN, RIGHT_PAREN};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{Item, MachineBody};
 use tokens::{KeywordKind, PunctuationKind};
@@ -103,28 +104,26 @@ fn starts_retired_entry_member(input: Input<'_, '_>) -> bool {
     if after_name.at_name_like() {
         return true;
     }
-    if !after_name.at_punctuation(PunctuationKind::LeftParen) {
+    let [LEFT_PAREN, body @ ..] = after_name.compact_kinds() else {
         return false;
-    }
-    let mut nesting = 0u32;
-    for (position, token) in after_name.iter_tokens().enumerate() {
-        match token.kind {
-            tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => nesting += 1,
-            tokens::TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                nesting = nesting.saturating_sub(1);
-                if nesting == 0 {
-                    let tail = after_name.restarted_from(position + 1);
-                    return matches!(
-                        tail.first_punctuation(),
-                        Some(PunctuationKind::LeftBrace | PunctuationKind::Arrow)
-                    ) || matches!(
-                        tail.current_word_spelling(),
-                        Some(
-                            "requires" | "ensures" | "crashes" | "reaches" | "blocks" | "suspends"
-                        )
-                    );
-                }
+    };
+    // An ordinary entry(...) call is a statement. Inspect only the first
+    // semantic token after the matching close, counting trivia in the offset.
+    let mut depth = 0usize;
+    for (offset, &kind) in body.iter().enumerate() {
+        match kind {
+            LEFT_PAREN => depth += 1,
+            RIGHT_PAREN if depth == 0 => {
+                let tail = after_name.restarted_from(offset + 2);
+                return matches!(
+                    tail.first_punctuation(),
+                    Some(PunctuationKind::LeftBrace | PunctuationKind::Arrow)
+                ) || matches!(
+                    tail.current_word_spelling(),
+                    Some("requires" | "ensures" | "crashes" | "reaches" | "blocks" | "suspends")
+                );
             }
+            RIGHT_PAREN => depth -= 1,
             _ => {}
         }
     }

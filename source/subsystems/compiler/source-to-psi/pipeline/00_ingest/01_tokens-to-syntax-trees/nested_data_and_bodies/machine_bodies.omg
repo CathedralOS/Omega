@@ -1,0 +1,191 @@
+// Stage 01 machine body lookahead. Like declarations/machine_bodies.rs,
+// inspect only compact kinds and the spelling of contextual words.
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+
+const PUBLIC: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
+const MACHINE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
+const STATE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_STATE;
+const ARROW: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
+
+public const BODY_MEMBER_STATEMENT: u8 = 0u8;
+public const BODY_MEMBER_END_OF_BODY: u8 = 1u8;
+public const BODY_MEMBER_NESTED_MACHINE: u8 = 2u8;
+public const BODY_MEMBER_REFUSE_RETIRED_ENTRY: u8 = 10u8;
+public const BODY_MEMBER_REFUSE_RETIRED_STATE: u8 = 11u8;
+public const BODY_MEMBER_REFUSE_RETIRED_INVARIANT: u8 = 12u8;
+
+machine at_contextual(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64,
+    word: @[u8]
+) -> bool {
+    transition |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
+        false -> false,
+        true -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
+            let start: u64 = span.start as u64;
+            let end: u64 = span.end as u64;
+            start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
+        }
+    }
+}
+
+// A boundary prefix only starts a member if the modifiers lead to machine.
+machine starts_machine_declaration(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64
+) -> bool
+    requires index <= kinds.length
+    terminates by kinds.length - index
+{
+    transition index < kinds.length {
+        false -> false,
+        true -> {
+            let kind: u8 = kinds[index];
+            transition {
+                kind == MACHINE -> true,
+                kind == PUBLIC || |tokens|::compact_is_trivia(kind) || at_contextual(source, stream, kinds, index, "boundary") ->
+                    starts_machine_declaration(source, stream, kinds, index + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine is_retired_entry_signature_tail(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64
+) -> bool {
+    let kind: u8 = |tokens|::code_at(kinds, index);
+    transition {
+        kind == |delimiters|::LEFT_BRACE || kind == ARROW -> true,
+        kind == |tokens|::KIND_IDENTIFIER -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
+            let start: u64 = span.start as u64;
+            let end: u64 = span.end as u64;
+            transition start < end && end <= source.length {
+                false -> false,
+                true -> {
+                    let word: @[u8] = @source[start..end];
+                    match word.length {
+                        6u64 -> |keywords|::lexeme_equals(word, "blocks"),
+                        7u64 ->
+                            |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "crashes") || |keywords|::lexeme_equals(
+                                word,
+                                "reaches"
+                            ),
+                        8u64 -> |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "suspends"),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// An entry call with nested arguments is an ordinary statement unless
+// the token after the matching parenthesis introduces a signature or body.
+machine starts_retired_entry_member(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    after_name: u64
+) -> bool {
+    let kind: u8 = |tokens|::code_at(kinds, after_name);
+    transition {
+        |tokens|::compact_is_identifier_for_parser(kind) -> true,
+        kind == |delimiters|::LEFT_PAREN && after_name < kinds.length -> {
+            let close: u64 = find_close(kinds, after_name + 1u64, 0u64);
+            is_retired_entry_signature_tail(source, stream, kinds, |tokens|::following(kinds, close))
+        },
+        _ -> false
+    }
+
+    machine find_close(
+        kinds: @[u8],
+        index: u64,
+        depth: u64
+    ) -> u64
+        requires depth <= index, index <= kinds.length
+        terminates by kinds.length - index
+    {
+        transition index < kinds.length {
+            false -> kinds.length,
+            true -> {
+                transition {
+                    kinds[index] == |delimiters|::LEFT_PAREN -> find_close(kinds, index + 1u64, depth + 1u64),
+                    kinds[index] == |delimiters|::RIGHT_PAREN && depth == 0u64 -> index,
+                    kinds[index] == |delimiters|::RIGHT_PAREN && depth > 0u64 -> find_close(kinds, index + 1u64, depth - 1u64),
+                    _ -> find_close(kinds, index + 1u64, depth)
+                }
+            }
+        }
+    }
+}
+
+public machine classify_machine_body_member_start(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: u64,
+    end: u64
+) -> u8
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let first: u64 = |tokens|::next_semantic(kinds, start);
+    let kind: u8 = |tokens|::code_at(kinds, first);
+    transition {
+        kind == |delimiters|::RIGHT_BRACE -> BODY_MEMBER_END_OF_BODY,
+        kind == MACHINE -> BODY_MEMBER_NESTED_MACHINE,
+        kind == PUBLIC ->
+            match at_contextual(source, stream, kinds, |tokens|::following(kinds, first), "entry") {
+                true -> BODY_MEMBER_REFUSE_RETIRED_ENTRY,
+                false -> BODY_MEMBER_NESTED_MACHINE
+            },
+        kind == STATE && |tokens|::compact_is_identifier_for_parser(|tokens|::code_at(kinds, |tokens|::following(kinds, first))) ->
+            BODY_MEMBER_REFUSE_RETIRED_STATE,
+        kind == |tokens|::KIND_IDENTIFIER -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, first);
+            transition span.start < span.end && (span.end as u64) <= source.length {
+                true -> contextual_member(source, stream, kinds, first, @source[span.start as u64..span.end as u64]),
+                false -> BODY_MEMBER_STATEMENT
+            }
+        },
+        _ -> BODY_MEMBER_STATEMENT
+    }
+
+    // Keep ordinary statement heads on the single-spelling path. Only
+    // the three contextual words need to inspect the following token.
+    machine contextual_member(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        kinds: @[u8],
+        first: u64,
+        word: @[u8]
+    ) -> u8 {
+        transition {
+            |keywords|::lexeme_equals(word, "entry") && starts_retired_entry_member(source, stream, kinds, |tokens|::following(kinds, first)) ->
+                BODY_MEMBER_REFUSE_RETIRED_ENTRY,
+            |keywords|::lexeme_equals(word, "boundary") && starts_machine_declaration(source, stream, kinds, |tokens|::following(kinds, first)) ->
+                BODY_MEMBER_NESTED_MACHINE,
+            |keywords|::lexeme_equals(word, "invariant") -> {
+                let name: u64 = |tokens|::following(kinds, first);
+                match |tokens|::compact_is_identifier_for_parser(|tokens|::code_at(kinds, name)) && |tokens|::code_at(kinds, |tokens|::following(kinds, name)) == |delimiters|::LEFT_BRACE {
+                    true -> BODY_MEMBER_REFUSE_RETIRED_INVARIANT,
+                    false -> BODY_MEMBER_STATEMENT
+                }
+            },
+            _ -> BODY_MEMBER_STATEMENT
+        }
+    }
+}

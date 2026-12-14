@@ -119,12 +119,11 @@ fn has_target_machine_prefix_after(rest: Input<'_, '_>) -> bool {
     }
 }
 
-pub(crate) fn starts_machine_declaration(input: Input<'_, '_>) -> bool {
-    match input.current_word_spelling() {
-        Some("public" | "boundary") => starts_machine_declaration(input.restarted_after_first()),
-        Some("machine") => true,
-        _ => false,
+pub(crate) fn starts_machine_declaration(mut input: Input<'_, '_>) -> bool {
+    while matches!(input.current_word_spelling(), Some("public" | "boundary")) {
+        input = input.restarted_after_first();
     }
+    input.at_keyword(KeywordKind::Machine)
 }
 
 pub(crate) fn parse_item<'tokens, 'source>(
