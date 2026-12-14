@@ -1,0 +1,161 @@
+// Source-backed ParseError. Keep the spelling in the input until rendering.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {omega_source}/source.omg as src;
+use {omega_source}/utf8.omg;
+
+data Reason [copy] {
+    case Identifier;
+    case Import(status: |imports|::ImportStatus);
+    case Duplicate(original: u64);
+    case Packed;
+}
+
+public data ParseError [copy] {
+    start: u64;
+    end: u64;
+    found: u8;
+    reason: Reason;
+}
+
+public machine packed(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::Packed, .. }
+}
+
+public machine duplicate(
+    conflict: |imports|::DuplicateAlias
+) -> ParseError {
+    let end: u64 = match conflict.length <= 18446744073709551615u64 - conflict.second {
+        true -> conflict.second + conflict.length,
+        false -> conflict.second
+    };
+    ParseError {
+        start: conflict.second,
+        end: end,
+        reason: Reason::Duplicate { original: conflict.first },
+        ..
+    }
+}
+
+public machine identifier(
+    refusal: |input|::ParseRefusal
+) -> ParseError {
+    ParseError {
+        start: refusal.source_span.start as u64,
+        end: refusal.source_span.end as u64,
+        found: refusal.found_kind,
+        reason: Reason::Identifier
+    }
+}
+
+public machine import_error(
+    stream: @|tokens|::CompactTokenStream,
+    item: |imports|::ImportResult
+) -> ParseError {
+    ParseError {
+        start: item.error_span.start as u64,
+        end: item.error_span.end as u64,
+        found: |input|::cursor_code(stream, item.rest),
+        reason: Reason::Import { status: item.status }
+    }
+}
+
+machine expected_name(
+    reason: Reason
+) -> @[u8] {
+    match reason {
+        Reason::Identifier -> "identifier",
+        Reason::Import { status } -> {
+            match status {
+                |imports|::ImportStatus::ExpectedRoot -> "identifier",
+                |imports|::ImportStatus::ExpectedRightBrace -> "`}`",
+                |imports|::ImportStatus::ExpectedRootSlash -> "`/`",
+                |imports|::ImportStatus::ExpectedSeparator -> "`/ or the .omg filename extension`",
+                |imports|::ImportStatus::ExpectedExtension -> "`omg`",
+                |imports|::ImportStatus::ExpectedSemicolon -> "`;`",
+                _ -> "token"
+            }
+        },
+        _ -> "token"
+    }
+}
+
+machine describe_token(
+    code: u8
+) -> @[u8] {
+    let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(code);
+    transition kind.tag {
+        |tokens|::TAG_IDENTIFIER -> "identifier",
+        |tokens|::TAG_KEYWORD -> "keyword",
+        |tokens|::TAG_PUNCTUATION -> "punctuation",
+        |tokens|::TAG_STRING_LITERAL -> "string literal",
+        _ -> "numeric literal"
+    }
+}
+
+machine expected_token(
+    source: @[u8],
+    error: ParseError,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition {
+        error.found == |tokens|::TAG_INVALID -> |src|::append_bytes(out, 0, "expected token, found EOF"),
+        error.start <= error.end && error.end <= source.length -> {
+            let a: u64 = |src|::append_bytes(out, 0, "expected ");
+            let b: u64 = |src|::append_bytes(out, a, expected_name(error.reason));
+            let c: u64 = |src|::append_bytes(out, b, ", found ");
+            let d: u64 = |src|::append_bytes(out, c, describe_token(error.found));
+            transition error.found == |tokens|::KIND_STRING_LITERAL {
+                true -> d,
+                false -> {
+                    let e: u64 = |src|::append_bytes(out, d, " `");
+                    let f: u64 = |src|::append_bytes(out, e, @source[error.start..error.end]);
+                    |src|::append_bytes(out, f, "`")
+                }
+            }
+        },
+        _ -> 0
+    }
+}
+
+public machine error_message(
+    source: @[u8],
+    error: ParseError,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition error.reason {
+        Reason::Packed ->
+            |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),
+        Reason::Duplicate { original } -> {
+            let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
+            transition error.start <= error.end && error.end <= source.length {
+                true -> {
+                    let a: u64 = |src|::append_bytes(out, 0, "duplicate file import alias `");
+                    let b: u64 = |src|::append_bytes(out, a, @source[error.start..error.end]);
+                    let c: u64 = |src|::append_bytes(out, b, "`, first imported at line ");
+                    let d: u64 = |src|::append_u64_decimal(out, c, pos.line);
+                    let e: u64 = |src|::append_bytes(out, d, ", column ");
+                    |src|::append_u64_decimal(out, e, pos.column)
+                },
+                false -> 0
+            }
+        },
+        Reason::Import { status } -> {
+            transition status {
+                |imports|::ImportStatus::ExpectedComponent -> |src|::append_bytes(out, 0, "expected a logical filename component"),
+                |imports|::ImportStatus::ExplicitAliasRequired -> |src|::append_bytes(out, 0, "this filename needs an explicit file alias (as name)"),
+                |imports|::ImportStatus::ExpectedAlias -> |src|::append_bytes(out, 0, "expected a file import alias"),
+                _ -> expected_token(source, error, out)
+            }
+        },
+        Reason::Identifier -> expected_token(source, error, out)
+    }
+}

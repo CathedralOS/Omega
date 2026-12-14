@@ -2,15 +2,18 @@
 // The caller owns the stream so parsing and source editing share its spans.
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/compact.omg as tokens;
 
 public data ParsedText {
     tokens: |tokens|::CompactTokenStream;
+    roots: |parser|::ParsedRootItems;
 }
 
 public data ParseResult [copy] {
     case Complete;
     case Lex(error: |lexer|::LexResult);
+    case Parse(error: |expected|::ParseError);
     case TokenCapacity;
     case Incomplete;
 }
@@ -18,12 +21,16 @@ public data ParseResult [copy] {
 public machine parse_text(
     text: @[u8],
     parsed: @mutable ParsedText
-) -> ParseResult {
+) -> ParseResult
+    crashes? Trap
+{
+    |parser|::clear(@mutable parsed.roots);
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
     transition lexed.status {
         |lexer|::OK -> {
-            transition |parser|::parse_into(@parsed.tokens, 0u32) {
+            transition |parser|::parse_into(text, @parsed.tokens, 0u32, 1u32, @mutable parsed.roots) {
                 |parser|::ParseResult::Complete -> ParseResult::Complete,
+                |parser|::ParseResult::Refused { error } -> ParseResult::Parse { error: error },
                 |parser|::ParseResult::Incomplete -> ParseResult::Incomplete
             }
         },
