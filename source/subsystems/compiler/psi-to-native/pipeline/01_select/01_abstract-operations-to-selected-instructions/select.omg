@@ -231,6 +231,16 @@ public machine strength_reduce_from_proved_ranges(
     |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, disable_opt)
 }
 
+public machine strength_reduce_from_proved_ranges_with_selected_ranges(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |psi|::TerminalMachine,
+    ranges: @|vr|::MachineValueRanges,
+    selected_out: @mutable |vr|::SelectedValueRanges,
+    disable_opt: bool
+) -> |rsr|::StrengthReduceCounts {
+    |rsr|::strength_reduce_from_proved_ranges_with_selected_ranges(hdr, ir, ranges, selected_out, disable_opt)
+}
+
 // Re-export v2-B dominance-scoped `ValueRange` propagation analysis.
 public machine analyze_scoped_ranges(
     ir: @|psi|::TerminalMachine,

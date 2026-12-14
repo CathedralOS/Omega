@@ -1020,6 +1020,46 @@ public machine optimize_aegraph_dp_with_ranges(
     g: @mutable AeGraph,
     disable_opt: bool
 ) -> AeDpResult {
+    mutable empty_selected: |vr|::SelectedValueRanges;
+    |vr|::selected_value_ranges_clear(@mutable empty_selected);
+    optimize_aegraph_dp_with_selected_ranges(ir, caps, ranges, @empty_selected, g, disable_opt)
+}
+
+machine seed_selected_ranges(
+    selected_ranges: @|vr|::SelectedValueRanges,
+    g: @mutable AeGraph,
+    idx: u64
+)
+    requires idx <= |vr|::SEL_VR_MAX_ENTRIES
+    terminates by |vr|::SEL_VR_MAX_ENTRIES - idx
+{
+    transition selected_ranges.ok && idx < selected_ranges.count && idx < |vr|::SEL_VR_MAX_ENTRIES {
+        true -> {
+            let entry: |vr|::ParamRangeEntry = selected_ranges.entries[idx];
+            match entry.has_range && entry.value_id > 0u64 && entry.value_id < 1024u64 {
+                true -> {
+                    let ae_r: |aer|::AeRange = |aer|::ae_range_from_vr(|vr|::OptValueRange { some: true, value: entry.range });
+                    match ae_r.valid {
+                        true -> ae_set_val_range(g, entry.value_id, ae_r),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            seed_selected_ranges(selected_ranges, g, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine optimize_aegraph_dp_with_selected_ranges(
+    ir: @mutable |psi|::TerminalMachine,
+    caps: |tp|::SelectTargetCaps,
+    ranges: @|vr|::MachineValueRanges,
+    selected_ranges: @|vr|::SelectedValueRanges,
+    g: @mutable AeGraph,
+    disable_opt: bool
+) -> AeDpResult {
     let zero_r: AeDpResult = AeDpResult {
         rewrites: 0u32,
         reordered: 0u32,
@@ -1031,13 +1071,14 @@ public machine optimize_aegraph_dp_with_ranges(
     };
     transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS || ir.inst_count >= |psi|::MAX_INSTS {
         true -> zero_r,
-        _ -> walk_blocks(ir, caps, ranges, g, 1, zero_r)
+        _ -> walk_blocks(ir, caps, ranges, selected_ranges, g, 1, zero_r)
     }
 
     machine walk_blocks(
         ir: @mutable |psi|::TerminalMachine,
         caps: |tp|::SelectTargetCaps,
         ranges: @|vr|::MachineValueRanges,
+        selected_ranges: @|vr|::SelectedValueRanges,
         g: @mutable AeGraph,
         bi: u64,
         acc: AeDpResult
@@ -1055,12 +1096,13 @@ public machine optimize_aegraph_dp_with_ranges(
                 let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |psi|::MAX_INSTS && end_excl > b.first_inst {
                     true -> {
                         ae_init(g);
+                        seed_selected_ranges(selected_ranges, g, 0u64);
                         seed_ranges_from_ir(ir, ranges, g, 1);
                         ae_opt_block_core(ir, caps, g, b.first_inst, end_excl, acc)
                     },
                     _ -> acc
                 };
-                walk_blocks(ir, caps, ranges, g, bi + 1, next_acc)
+                walk_blocks(ir, caps, ranges, selected_ranges, g, bi + 1, next_acc)
             },
             _ -> acc
         }

@@ -51,11 +51,34 @@ public machine optimize_selected_instructions(
     graph: @mutable |aegraph|::AeGraph,
     stats: @mutable |tp|::SelectOptStats
 ) {
+    mutable empty_selected: |vr|::SelectedValueRanges;
+    |vr|::selected_value_ranges_clear(@mutable empty_selected);
+    optimize_selected_instructions_with_selected_ranges(body, capabilities, ranges, @mutable empty_selected, graph, stats);
+}
+
+public machine optimize_selected_instructions_with_selected_ranges(
+    body: @mutable |psi|::TerminalMachine,
+    capabilities: |tp|::SelectTargetCaps,
+    ranges: @|vr|::MachineValueRanges,
+    selected_ranges: @mutable |vr|::SelectedValueRanges,
+    graph: @mutable |aegraph|::AeGraph,
+    stats: @mutable |tp|::SelectOptStats
+) {
     stats.ext_elided = |extensions|::eliminate_redundant_extensions(body, ranges, false);
-    let result: |aegraph|::AeDpResult = |aegraph|::optimize_aegraph_dp_with_ranges(body, capabilities, ranges, graph, false);
+    // Fail closed: if extension elision rewrote or forwarded any values in place,
+    // drop pre-rewrite value-keyed selected ranges before aegraph runs.
+    match stats.ext_elided > 0u32 {
+        true -> |vr|::selected_value_ranges_invalidate_all(selected_ranges),
+        _ -> {}
+    };
+    let result: |aegraph|::AeDpResult = |aegraph|::optimize_aegraph_dp_with_selected_ranges(body, capabilities, ranges, selected_ranges, graph, false);
     stats.aegraph_rewrites = result.rewrites;
     stats.dp_reordered = result.reordered;
     stats.diamonds_converted = if_convert_diamonds(body, false);
+    match stats.diamonds_converted > 0u32 {
+        true -> |vr|::selected_value_ranges_invalidate_all(selected_ranges),
+        _ -> {}
+    };
 }
 
 // Convert small, strictly pure CFG diamonds (`if c { pure_a } else { pure_b }`)

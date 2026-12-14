@@ -2640,3 +2640,133 @@ public machine verify_proved_ranges_transport_integrity(
         }
     }
 }
+
+public const SEL_VR_MAX_ENTRIES: u64 = 64u64;
+
+// Stage 01_select/01 -> 01_select/02 compact value-keyed proved interval side-table.
+// Must be explicitly invalidated whenever an in-place rewrite mutates or retypes values.
+public data SelectedValueRanges {
+    ok: bool;
+    count: u64;
+    entries: [ParamRangeEntry; 64];
+}
+
+public machine selected_value_ranges_clear(
+    out: @mutable SelectedValueRanges
+) {
+    out.ok = false;
+    out.count = 0u64;
+}
+
+public machine selected_value_ranges_set(
+    out: @mutable SelectedValueRanges,
+    vid: u64,
+    range: ValueRange
+) {
+    match vid > 0u64 && i128_le(range.min, range.max) {
+        true -> set_or_append(out, vid, range, 0u64),
+        _ -> {}
+    }
+
+    machine set_or_append(
+        out: @mutable SelectedValueRanges,
+        vid: u64,
+        range: ValueRange,
+        idx: u64
+    )
+        requires idx <= SEL_VR_MAX_ENTRIES
+        terminates by SEL_VR_MAX_ENTRIES - idx
+    {
+        transition idx < out.count && idx < SEL_VR_MAX_ENTRIES {
+            true -> {
+                match out.entries[idx].value_id == vid {
+                    true -> {
+                        out.entries[idx] = ParamRangeEntry { value_id: vid, has_range: true, range: range };
+                    },
+                    _ -> set_or_append(out, vid, range, idx + 1u64)
+                }
+            },
+            _ -> {
+                match out.count < SEL_VR_MAX_ENTRIES {
+                    true -> {
+                        let slot: u64 = out.count;
+                        out.entries[slot] = ParamRangeEntry { value_id: vid, has_range: true, range: range };
+                        out.count = slot + 1u64;
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+}
+
+public machine selected_value_ranges_invalidate_val(
+    out: @mutable SelectedValueRanges,
+    vid: u64
+) {
+    clear_val(out, vid, 0u64);
+
+    machine clear_val(
+        out: @mutable SelectedValueRanges,
+        vid: u64,
+        idx: u64
+    )
+        requires idx <= SEL_VR_MAX_ENTRIES
+        terminates by SEL_VR_MAX_ENTRIES - idx
+    {
+        transition idx < out.count && idx < SEL_VR_MAX_ENTRIES {
+            true -> {
+                match out.entries[idx].value_id == vid {
+                    true -> {
+                        out.entries[idx].has_range = false;
+                    },
+                    _ -> {}
+                };
+                clear_val(out, vid, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine selected_value_ranges_invalidate_all(
+    out: @mutable SelectedValueRanges
+) {
+    out.ok = false;
+}
+
+public machine selected_value_ranges_lookup(
+    ranges: @SelectedValueRanges,
+    vid: u64
+) -> OptValueRange {
+    match ranges.ok && vid > 0u64 {
+        true -> find_val(ranges, vid, 0u64),
+        _ -> OptValueRange {
+                some: false,
+                value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(0u64) }
+            }
+    }
+
+    machine find_val(
+        ranges: @SelectedValueRanges,
+        vid: u64,
+        idx: u64
+    ) -> OptValueRange
+        requires idx <= SEL_VR_MAX_ENTRIES
+        terminates by SEL_VR_MAX_ENTRIES - idx
+    {
+        transition idx < ranges.count && idx < SEL_VR_MAX_ENTRIES {
+            true -> {
+                let entry: ParamRangeEntry = ranges.entries[idx];
+                match entry.value_id == vid && entry.has_range {
+                    true -> OptValueRange { some: true, value: entry.range },
+                    _ -> find_val(ranges, vid, idx + 1u64)
+                }
+            },
+            _ -> OptValueRange {
+                    some: false,
+                    value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(0u64) }
+                }
+        }
+    }
+}

@@ -70,6 +70,7 @@ machine build(
     _ = builder.tests.group::<|wasm_val_consol_test|::WasmValidatorConsolidationTests::run, |wasm_val_consol_test|::with_wasm_validator_consolidation_bufs>();
     _ = builder.tests.group::<|wasm_emit_consol_test|::WasmEmitConsolidationTests::run, |wasm_emit_consol_test|::with_wasm_emit_consolidation_bufs>();
     _ = builder.tests.group::<|selection_parity_tests|::SelectParityTests::run, |selection_parity_tests|::with_select_arenas>();
+    _ = builder.tests.group::<|selection_parity_tests|::SelectedValueRangesTests::run, |selection_parity_tests|::with_select_arenas>();
     _ = builder.tests.group::<|loop_fusion_tests|::LoopFusionTests::run, |loop_fusion_tests|::with_loop_fusion_arenas>();
     _ = builder.tests.group::<|scoped_ranges_tests|::ScopedRangesTests::run, |scoped_ranges_tests|::with_scoped_arenas>();
     _ = builder.tests.group::<|auto_vectorize_tests|::AutoVecTests::run, |auto_vectorize_tests|::with_autovec_arena>();
