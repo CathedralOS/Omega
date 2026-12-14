@@ -2267,6 +2267,53 @@ public machine lower_inline_record_lit_by_did(
     }
 }
 
+// Streamed variants have a restored member type but no type spelling.
+// Resolving the empty span as a return type would select unit.
+machine case_argument_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ty: u16,
+    slot: u64
+) -> |lcor|::ParamTypeInfo
+    requires slot < |arena|::MAX_MEMBERS
+    terminates?
+{
+    let member: |ptab|::Member = prog.members[slot];
+    let stored: u16 = |lcor|::arena_tid_to_ir_tid(prog, member.type_id);
+    let owner: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
+    let instantiated: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].mono_origin_decl > 0 && member.type_id != |psi|::TY_NONE;
+    transition {
+        member.type_len == 0 -> {
+            let tid: u64 = member.type_id as u64;
+            let elem: u16 = match tid > 31 && tid <= prog.type_count && tid < |arena|::MAX_TYPES {
+                true -> |lcor|::arena_tid_to_ir_tid(prog, prog.types[tid].elem_ty),
+                _ -> |psi|::TY_NONE
+            };
+            |lcor|::ParamTypeInfo { type_id: stored, elem_type: elem, is_mut: 0 }
+        },
+        instantiated && owner < |arena|::MAX_DECLS -> {
+            let declared: |lcor|::ParamTypeInfo = |lcac|::resolve_declared_field_type(src, prog, mono, owner, slot);
+            |lcor|::ParamTypeInfo { type_id: stored, elem_type: declared.elem_type, is_mut: declared.is_mut }
+        },
+        _ -> {
+            let caller: u64 = prog.mods.active_fid;
+            let subst: |mcor|::TypeSubst = mono.cur_subst;
+            let depth: u64 = mono.cur_depth;
+            match owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].file_id > 0 {
+                true -> { prog.mods.active_fid = prog.decls[owner].file_id; },
+                _ -> {}
+            };
+            let field: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, member.type_start, member.type_len, @subst, depth);
+            prog.mods.active_fid = caller;
+            match field.type_id == |psi|::TY_NONE {
+                true -> |lcor|::ParamTypeInfo { type_id: stored, elem_type: field.elem_type, is_mut: field.is_mut },
+                _ -> field
+            }
+        }
+    }
+}
+
 // Lower a sum case expression `Type::Case`, `Type::Case { f: e, ... }`, or `Type::Case(e, ...)` (also qualified).
 machine lower_nested_inline_sum_case_by_did(
     src: @[u8],
@@ -2530,31 +2577,8 @@ machine lower_nested_inline_sum_case_by_did(
         terminates?
     {
         let m: |ptab|::Member = prog.members[m_slot];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, m_slot),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
+        let pti: |lcor|::ParamTypeInfo = case_argument_type(src, prog, mono, ty, m_slot);
+        let fty: u16 = pti.type_id;
         let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, expr_i, fty, pti.elem_type, base, ir);
         let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
@@ -2873,31 +2897,8 @@ machine lower_nested_inline_sum_case_by_did(
         terminates?
     {
         let m: |ptab|::Member = prog.members[vi.first_field + k];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, vi.first_field + k),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
+        let pti: |lcor|::ParamTypeInfo = case_argument_type(src, prog, mono, ty, vi.first_field + k);
+        let fty: u16 = pti.type_id;
         let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, cur, fty, pti.elem_type, base, ir);
         let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
@@ -3244,31 +3245,8 @@ public machine lower_inline_sum_case_by_did(
         terminates?
     {
         let m: |ptab|::Member = prog.members[m_slot];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, m_slot),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
+        let pti: |lcor|::ParamTypeInfo = case_argument_type(src, prog, mono, ty, m_slot);
+        let fty: u16 = pti.type_id;
         let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, expr_i, fty, pti.elem_type, base, ir);
         let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
@@ -3653,31 +3631,8 @@ public machine lower_inline_sum_case_by_did(
         terminates?
     {
         let m: |ptab|::Member = prog.members[vi.first_field + k];
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let prev_fid: u64 = prog.mods.active_fid;
-        let m_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
-        match m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].file_id > 0 {
-            true -> {
-                prog.mods.active_fid = prog.decls[m_did].file_id;
-            },
-            _ -> {}
-        };
-        let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
-        let use_stored: bool = is_mono_d && m.type_id != |psi|::TY_NONE;
-        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
-            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, vi.first_field + k),
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
-        };
-        prog.mods.active_fid = prev_fid;
-        let fty: u16 = match use_stored {
-            true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
-            _ ->
-                match pti.type_id != |psi|::TY_NONE {
-                    true -> pti.type_id,
-                    _ -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id)
-                }
-        };
+        let pti: |lcor|::ParamTypeInfo = case_argument_type(src, prog, mono, ty, vi.first_field + k);
+        let fty: u16 = pti.type_id;
         let e: |lcor|::ExprResult = eval_sum_field_val(src, prog, mono, prov, ts, cur, fty, pti.elem_type, base, ir);
         let dr_ok: bool = e.val_id > 0 && |lcor|::ret_ty_compat(prog, e.type_id, fty) && |lcst|::emit_deferred_recast_arg_reqs(src, prog, e.val_id, pos, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {

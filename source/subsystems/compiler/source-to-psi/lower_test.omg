@@ -4351,6 +4351,35 @@ machine lower_system_result_match(
     }
 }
 
+machine lower_streamed_case_arguments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Location { case At(offset: u64); case Other; } machine fixed() -> Location { Location::At { offset: 8 } } machine wrong() -> Location { Location::At { offset: true } }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(|index|::resolve_layouts(source, prog));
+    let field: u64 = prog.variants[1].first_field;
+    require_true(field > 0 && field < |arena|::MAX_MEMBERS && prog.members[field].type_id == |psi|::TY_U64);
+    // Recreate the name hash and type-only member restored from another batch.
+    match field < |arena|::MAX_MEMBERS {
+        true -> {
+            prog.members[field].name_start = |arena|::fnv1a_span("offset", 0, 6);
+            prog.members[field].name_len = 0;
+            prog.members[field].type_start = 0;
+            prog.members[field].type_len = 0;
+        },
+        _ -> { crash Trap; }
+    };
+    require_true(lower_plain(source, prog, mono, 2, ts, ir) && ir.ok);
+    require_true(!lower_plain(source, prog, mono, 3, ts, ir) && !ir.ok);
+}
+
 machine lower_streamed_console_result(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
