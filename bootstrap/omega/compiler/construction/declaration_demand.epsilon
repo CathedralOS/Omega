@@ -542,6 +542,7 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
         OmegaStatementKind::LocalData -> local_stmt(self.parser.local_data_statements[stmt.item_index])
         OmegaStatementKind::Transition -> transition_stmt(self.parser.transition_statements[stmt.item_index])
         OmegaStatementKind::Expression -> expr_stmt(stmt.item_index)
+        OmegaStatementKind::UnitExpression -> expr_stmt(stmt.item_index)
         OmegaStatementKind::Discard -> expr_stmt(stmt.item_index)
         OmegaStatementKind::ArmResult -> expr_stmt(stmt.item_index)
         OmegaStatementKind::MatchTest -> expr_stmt(stmt.item_index)

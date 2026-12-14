@@ -1,0 +1,8 @@
+data K [copy] { case A; case B; }
+
+machine main() -> u8 {
+    match K::A { K::B -> fetch(), _ -> fetch() };
+    42
+}
+
+machine fetch() -> u8 { 42 }

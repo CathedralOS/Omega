@@ -124,6 +124,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
             OmegaStatementKind::LocalData -> local(index, stable, item.item_index, self.parser.local_data_statements[item.item_index])
             OmegaStatementKind::Assignment -> store(index, stable, self.parser.assignment_statements[item.item_index])
             OmegaStatementKind::Call -> call_stmt(index, stable)
+            OmegaStatementKind::UnitExpression -> check_statement_value(index, self.retain_statement_fact(state, stable, item.item_index), item.item_index, 2)
             OmegaStatementKind::Discard -> discard_stmt(index, stable, item.item_index)
             OmegaStatementKind::MatchTest -> match_test(index, stable, item.item_index)
             OmegaStatementKind::MatchOtherwise -> next(index + 1, stable)
@@ -197,20 +198,16 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         transition self.parser.expressions[expr].kind {
             OmegaExpressionKind::Call -> discard_kind(index, stable, expr,
                 self.expression_type(source, owner, state, index - base, expr))
-            OmegaExpressionKind::CaseMatch -> discard_kind(index, stable, expr,
-                self.expression_type(source, owner, state, index - base, expr))
-            OmegaExpressionKind::Match -> discard_kind(index, stable, expr,
-                self.expression_type(source, owner, state, index - base, expr))
             _ -> unsupported()
         }
     }
     machine discard_kind(index: i32, stable: i32, expr: i32, kind: i32) {
         transition (kind > 0) && (self.type_copy(source, kind) == 1) {
-            true -> discard_check(index, self.retain_statement_fact(state, stable, expr), expr, kind)
+            true -> check_statement_value(index, self.retain_statement_fact(state, stable, expr), expr, kind)
             _ -> unsupported()
         }
     }
-    machine discard_check(index: i32, next_stable: i32, expr: i32, kind: i32) {
+    machine check_statement_value(index: i32, next_stable: i32, expr: i32, kind: i32) {
         transition true { true -> advance(index, next_stable, self.check_value(source, owner, state, index - base, expr, kind)) }
     }
     machine match_test(index: i32, stable: i32, subject: i32) {

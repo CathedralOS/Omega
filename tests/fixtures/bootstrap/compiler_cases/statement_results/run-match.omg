@@ -1,0 +1,7 @@
+machine set(value: @mutable u8) { $value = 42; }
+
+machine main() -> u8 {
+    mutable n: u8 = 7;
+    match true { true -> set(@mutable n), _ -> set(@mutable n) };
+    n
+}
