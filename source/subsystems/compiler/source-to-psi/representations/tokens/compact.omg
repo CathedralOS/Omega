@@ -1,6 +1,9 @@
-// Compact Structure-of-Arrays (SoA) token stream (`5 bytes/token`: `1B kind + 4B start`)
-// and lossless 1-byte `CompactTokenKind` codec (`120` dense codes `0..120`), ported 1:1 from
-// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/compact.rs`.
+// The shared compact stream stores one kind byte and one 32-bit start per token.
+// Its codec and span layout follow source-rust/subsystems/compiler/source-to-psi/
+// representations/tokens/{lexemes/compact.rs,token_stream.rs}.
+
+use keywords.omg;
+use punctuation.omg;
 
 public const COMPACT_MAX_TOKENS: u64 = 128u64;
 public const COMPACT_MAX_STARTS: u64 = 129u64;
@@ -15,20 +18,20 @@ public const KIND_COMMENT_BLOCK: u8 = 4u8;
 
 // Keywords: 5..33 (28 variants)
 public const KEYWORD_BASE: u8 = 5u8;
-public const KEYWORD_COUNT: u8 = 28u8;
+public const KEYWORD_COUNT: u8 = |keywords|::KW_COUNT;
 
 // Punctuation: 33..96 (63 variants)
-public const PUNCT_BASE: u8 = 33u8;
-public const PUNCT_COUNT: u8 = 63u8;
+public const PUNCT_BASE: u8 = KEYWORD_BASE + KEYWORD_COUNT;
+public const PUNCT_COUNT: u8 = |punctuation|::PUNCT_COUNT;
 
 // Integer literals: 96..112 (4 bases * 2 empty_digits * 2 has_suffix = 16 variants)
-public const INT_BASE: u8 = 96u8;
+public const INT_BASE: u8 = PUNCT_BASE + PUNCT_COUNT;
 public const INT_COUNT: u8 = 16u8;
 
 // Float literals: 112..120 (2 has_exponent * 2 empty_exponent * 2 has_suffix = 8 variants)
-public const FLOAT_BASE: u8 = 112u8;
+public const FLOAT_BASE: u8 = INT_BASE + INT_COUNT;
 public const FLOAT_COUNT: u8 = 8u8;
-public const COMPACT_KIND_COUNT: u8 = 120u8;
+public const COMPACT_KIND_COUNT: u8 = FLOAT_BASE + FLOAT_COUNT;
 
 public const NUM_BASE_BINARY: u8 = 0u8;
 public const NUM_BASE_OCTAL: u8 = 1u8;
@@ -272,27 +275,27 @@ public machine compact_reencode(
 // --- CompactTokenStream operations ---
 
 public machine stream_init(
-    s: @mutable CompactTokenStream,
+    stream: @mutable CompactTokenStream,
     source_len: u32
 ) {
-    s.token_len = 0u64;
-    s.source_len = source_len;
-    s.finished = false;
-    s.decoded_len = 0u64;
-    s.decoded_byte_len = 0u64;
+    stream.token_len = 0u64;
+    stream.source_len = source_len;
+    stream.finished = false;
+    stream.decoded_len = 0u64;
+    stream.decoded_byte_len = 0u64;
 }
 
 public machine stream_push_raw(
-    s: @mutable CompactTokenStream,
-    kind_u8: u8,
+    stream: @mutable CompactTokenStream,
+    kind_code: u8,
     start: u32
 ) -> bool {
-    let n: u64 = s.token_len;
-    match !s.finished && n < COMPACT_MAX_TOKENS && kind_u8 < COMPACT_KIND_COUNT {
+    let token_count: u64 = stream.token_len;
+    match !stream.finished && token_count < COMPACT_MAX_TOKENS && kind_code < COMPACT_KIND_COUNT {
         true -> {
-            s.kinds[n] = kind_u8;
-            s.starts[n] = start;
-            s.token_len = n + 1u64;
+            stream.kinds[token_count] = kind_code;
+            stream.starts[token_count] = start;
+            stream.token_len = token_count + 1u64;
             true
         },
         _ -> false
@@ -351,24 +354,27 @@ public machine stream_push_string_literal(
 }
 
 public machine stream_finish(
-    s: @mutable CompactTokenStream
+    stream: @mutable CompactTokenStream
 ) {
-    let n: u64 = s.token_len;
-    match !s.finished && n <= COMPACT_MAX_TOKENS {
+    let token_count: u64 = stream.token_len;
+    match !stream.finished && token_count <= COMPACT_MAX_TOKENS {
         true -> {
-            s.starts[n] = s.source_len;
-            s.finished = true;
+            stream.starts[token_count] = stream.source_len;
+            stream.finished = true;
         },
         _ -> {}
     }
 }
 
 public machine stream_span(
-    s: @CompactTokenStream,
+    stream: @CompactTokenStream,
     index: u64
 ) -> TokenSpan {
-    match s.finished && index < s.token_len && s.token_len <= COMPACT_MAX_TOKENS {
-        true -> TokenSpan { start: s.starts[index], end: s.starts[index + 1u64] },
+    match stream.finished && index < stream.token_len && stream.token_len <= COMPACT_MAX_TOKENS {
+        true -> TokenSpan {
+                start: stream.starts[index],
+                end: stream.starts[index + 1u64]
+            },
         _ -> TokenSpan { start: 0u32, end: 0u32 }
     }
 }

@@ -1582,6 +1582,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_bignum",
             "source_admission",
             "source_declarations",
+            "psi_tokens",
         ],
         "compiler_source_to_psi must not depend on psi-to-native or interpreter",
     ),
@@ -1727,6 +1728,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi",
         "compiler_source_to_psi",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/representations/tokens",
+        "psi_tokens",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
@@ -3545,6 +3550,11 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            source_to_psi.join("parser.omg"),
+            "use {psi_tokens}/compact.omg as compact;\n",
+        )
+        .unwrap();
+        fs::write(
             source_to_psi.join("clean_sync.omg"),
             "use {sync_model}/sync_model.omg as sm;\n",
         )
@@ -3592,7 +3602,8 @@ mod tests {
         .unwrap();
         fs::write(
             interpreter.join("build.omg"),
-            "let s = Source::Path { location: \"../compiler/psi/semantics/sync-model\" };\n",
+            "let s = Source::Path { location: \"../compiler/psi/semantics/sync-model\" };\n\
+             let t = Source::Path { location: \"../compiler/source-to-psi/representations/tokens\" };\n",
         )
         .unwrap();
         let violations = source_subsystem_violations(&dir);
@@ -3609,6 +3620,12 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("interpreter/build.omg:1") && v.contains("sync_model")),
             "the interpreter bypassed the protocol adapter: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("interpreter/build.omg:2") && v.contains("psi_tokens")),
+            "the interpreter imported source tokens: {violations:?}"
         );
         assert!(
             violations

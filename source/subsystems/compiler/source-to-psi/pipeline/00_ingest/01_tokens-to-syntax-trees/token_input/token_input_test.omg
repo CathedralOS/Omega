@@ -1,6 +1,6 @@
 // Unit & parity tests for `token_input.omg`.
 
-use {source_lexer_compact}/compact.omg as cm;
+use {psi_tokens}/compact.omg as cm;
 use token_input.omg as ti;
 
 public data TokenInputTestBufs {
