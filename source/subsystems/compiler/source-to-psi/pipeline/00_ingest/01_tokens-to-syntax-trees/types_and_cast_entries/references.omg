@@ -274,13 +274,13 @@ public machine parse_type_reference_handle(
     mutable stack: [TypeFrame; 128];
     let used: u64 = tables.type_references.used;
     let count: u64 = tables.type_references.count;
-    let expressions: u64 = tables.expressions.count;
+    let expressions: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
     let first: Step = enter_type(source, stream, cursor, generation, @mutable tables.type_references);
     let result: TypeResult = run_type_parser(source, stream, generation, tables, @mutable stack[..], 0, first, 2 * |tokens|::COMPACT_MAX_TOKENS);
     match result {
         TypeResult::Parsed { handle, rest } -> {},
         _ -> {
-            tables.expressions.count = expressions;
+            |values|::rewind(@mutable tables.expressions, expressions);
             tables.type_references.used = used;
             tables.type_references.count = count;
         }

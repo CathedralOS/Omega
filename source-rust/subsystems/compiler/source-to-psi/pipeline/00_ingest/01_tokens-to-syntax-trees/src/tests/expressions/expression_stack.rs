@@ -84,6 +84,43 @@ fn parse_expression(source: &str) -> (SyntaxTrees, ExpressionHandle) {
 }
 
 #[test]
+fn utf16_literals_append_only_their_own_integer_handles() {
+    let source =
+        r#"[utf16"", utf16 /* gap */ "A\0\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80", utf16"Z"]"#;
+    let (parsed, root) = parse_expression(source);
+    let expressions = &parsed.expressions;
+    let ExpressionNode::ArrayLiteral(outer) = expressions.expression(root) else {
+        panic!("expected outer array");
+    };
+    let literals = expressions.expression_handles(*outer);
+    let expected: [(&str, &[i64]); 3] = [
+        (r#"utf16"""#, &[]),
+        (
+            r#"utf16 /* gap */ "A\0\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80""#,
+            &[65, 0, 0xe9, 0x20ac, 0xd83d, 0xde00],
+        ),
+        (r#"utf16"Z""#, &[90]),
+    ];
+    assert_eq!(literals.len(), expected.len());
+    for (&literal, (spelling, units)) in literals.iter().zip(expected) {
+        let span = expressions.source_span(literal).span;
+        assert_eq!(&source[span.start..span.end], spelling);
+        let ExpressionNode::ArrayLiteral(elements) = expressions.expression(literal) else {
+            panic!("expected UTF-16 array");
+        };
+        assert_eq!(elements.start().is_valid(), !units.is_empty());
+        let handles = expressions.expression_handles(*elements);
+        assert_eq!(handles.len(), units.len());
+        for (&handle, &unit) in handles.iter().zip(units) {
+            let ExpressionNode::Integer(value) = expressions.expression(handle) else {
+                panic!("expected UTF-16 code unit");
+            };
+            assert_eq!(value.value_i64(), Some(unit));
+        }
+    }
+}
+
+#[test]
 fn string_expressions_retain_decoded_bytes_and_quoted_spans() {
     let source = r#"data Buffers { count: [T; 18446744073709551616]; raw: [T; "\xFF\0"]; empty: [T; ""]; last: [T; "tail"] }"#;
     let parsed = crate::tests::parse_source(source);

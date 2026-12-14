@@ -10,6 +10,7 @@ use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/expressions/values.omg;
 
 public data Issue [copy] {
     case Expected(code: u8);
@@ -38,14 +39,14 @@ public machine parse_statements(
     crashes? Trap
 {
     let first: u32 = table.statements.count;
-    let expressions_before: u64 = table.expressions.count;
+    let expressions_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
     let target: u32 = table.statements.target_count;
     let parsed: Result = sequence(source, stream, cursor, generation, table, first, first);
     match parsed {
         Result::Parsed { .. } -> {},
         _ -> {
             table.statements.count = first;
-            table.expressions.count = expressions_before;
+            |values|::rewind(@mutable table.expressions, expressions_before);
             table.statements.target_count = target;
         }
     };

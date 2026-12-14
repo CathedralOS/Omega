@@ -344,3 +344,78 @@ public machine test_expression_statement_and_value_target()
     check(|syntax|::parse_text("machine f() { x; 123abc }", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.tables.expressions.count == 0 && text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
 }
+
+public machine test_utf16_arrays_use_disjoint_handle_spans()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { utf16\"\"; utf16 /* gap */ \"A\\0\\xC3\\xA9\\xE2\\x82\\xAC\\xF0\\x9F\\x98\\x80\"; utf16\"Z\"; utf16 }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 11 && file.roots.tables.expressions.handle_count == 7);
+    check_array(file.roots.tables.expressions.nodes[0], 0u32, 0u32);
+    check_array(file.roots.tables.expressions.nodes[7], 1u32, 6u32);
+    check_array(file.roots.tables.expressions.nodes[9], 7u32, 1u32);
+    check(file.roots.tables.expressions.nodes[10] in |values|::ExpressionNode::Name);
+    check(file.roots.tables.expressions.spans[7].span.start == 23 && file.roots.tables.expressions.spans[7].span.end == 80);
+    check_unit(@file.roots.tables.expressions, 0, 65);
+    check_unit(@file.roots.tables.expressions, 1, 0);
+    check_unit(@file.roots.tables.expressions, 2, 0xE9);
+    check_unit(@file.roots.tables.expressions, 3, 0x20AC);
+    check_unit(@file.roots.tables.expressions, 4, 0xD83D);
+    check_unit(@file.roots.tables.expressions, 5, 0xDE00);
+    check_unit(@file.roots.tables.expressions, 6, 90);
+
+    match |syntax|::parse_text("machine f() { utf16\"ok\"; utf16\"\\x80\" }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 30 && error.end == 36),
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
+    // Filling all 128 node slots with units leaves no slot for the array.
+    let full: @[u8] = "machine f() { utf16\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\" }";
+    check(|syntax|::parse_text(full, @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
+    check(|syntax|::parse_text("machine f() { utf16\"Z\" }", @mutable file) in |syntax|::ParseResult::Complete);
+    check_array(file.roots.tables.expressions.nodes[1], 1u32, 1u32);
+
+    machine check_array(
+        node: |values|::ExpressionNode,
+        first: u32,
+        length: u32
+    )
+        crashes? Trap
+    {
+        transition node {
+            |values|::ExpressionNode::ArrayLiteral { elements } -> {
+                check(elements.count == length && elements.start.arena_index == first);
+                check(
+                    elements.start.generation == match length == 0 {
+                        true -> 0u32,
+                        false -> 1u32
+                    }
+                );
+            },
+            _ -> check(false)
+        }
+    }
+
+    machine check_unit(
+        table: @|values|::ExpressionTable,
+        index: u64,
+        expected: u64
+    )
+        requires index < table.expression_handles.length
+        crashes? Trap
+    {
+        let slot: u64 = table.expression_handles[index].arena_index as u64;
+        transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
+            false -> check(false),
+            true -> {
+                transition table.nodes[slot - 1] {
+                    |values|::ExpressionNode::Integer { value, digits } -> check(value.magnitude == expected && !value.has_landing && !value.negative),
+                    _ -> check(false)
+                }
+            }
+        }
+    }
+}
