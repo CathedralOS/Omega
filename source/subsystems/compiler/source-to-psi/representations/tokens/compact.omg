@@ -5,10 +5,12 @@
 use keywords.omg;
 use punctuation.omg;
 
-public const COMPACT_MAX_TOKENS: u64 = 128u64;
-public const COMPACT_MAX_STARTS: u64 = 129u64;
-public const COMPACT_MAX_LITERALS: u64 = 24u64;
-public const COMPACT_MAX_LITERAL_BYTES: u64 = 256u64;
+// One Stage 00 batch slot of kinds, one start per kind plus the sentinel,
+// and a kind-column-sized budget each for decoded bytes and their index.
+public const COMPACT_MAX_TOKENS: u64 = 131072u64;
+public const COMPACT_MAX_STARTS: u64 = COMPACT_MAX_TOKENS + 1u64;
+public const COMPACT_MAX_LITERALS: u64 = COMPACT_MAX_TOKENS / 8u64;
+public const COMPACT_MAX_LITERAL_BYTES: u64 = COMPACT_MAX_TOKENS;
 
 public const KIND_IDENTIFIER: u8 = 0u8;
 public const KIND_STRING_LITERAL: u8 = 1u8;
@@ -146,12 +148,12 @@ public data CompactTokenStream {
     token_len: u64;
     source_len: u32;
     finished: bool;
-    kinds: [u8; 128];
-    starts: [u32; 129];
+    kinds: [u8; COMPACT_MAX_TOKENS];
+    starts: [u32; COMPACT_MAX_STARTS];
     decoded_len: u64;
-    decoded_entries: [DecodedLiteralEntry; 24];
+    decoded_entries: [DecodedLiteralEntry; COMPACT_MAX_LITERALS];
     decoded_byte_len: u64;
-    decoded_bytes: [u8; 256];
+    decoded_bytes: [u8; COMPACT_MAX_LITERAL_BYTES];
 }
 
 // --- O(1) category predicates directly on the 1-byte compact code ---
@@ -499,13 +501,13 @@ public machine stream_literal_bytes(
         let middle: u64 = low + half;
         transition {
             count == 0u64 || middle >= COMPACT_MAX_LITERALS -> missing(),
-            half > count - 1u64 -> missing(),
+            half > count - 1u64 || half > COMPACT_MAX_LITERALS - low -> missing(),
             stream.decoded_entries[middle].token_index < target -> search(stream, target, middle + 1u64, count - 1u64 - half),
             stream.decoded_entries[middle].token_index > target -> search(stream, target, low, half),
             _ -> {
-                let start: u32 = match middle == 0u64 {
-                    true -> 0u32,
-                    false -> stream.decoded_entries[middle - 1u64].byte_end
+                let start: u32 = match middle > 0u64 {
+                    true -> stream.decoded_entries[middle - 1u64].byte_end,
+                    false -> 0u32
                 };
                 let end: u32 = stream.decoded_entries[middle].byte_end;
                 match start <= end && (end as u64) <= stream.decoded_byte_len {

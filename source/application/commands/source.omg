@@ -4,6 +4,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.
 use commands/read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
 use {system}/filesystem.omg as fs;
@@ -33,24 +34,18 @@ machine read_error(
     };
 }
 
-machine parse_bytes(
+machine parse_in_workspace(
     path: @[u8],
-    bytes: @[u8]
+    bytes: @[u8],
+    slots: @mutable [|syntax|::ParsedText]
 ) -> bool
     reaches |process|::StandardError
     crashes? Trap
 {
-    mutable message: [u8; 1152];
-    transition |src|::validate_source_encoding(bytes) {
-        |src|::SourceEncoding::Invalid { diagnostic } -> {
-            let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write_line(@message[0..length]);
-            (false)
-        },
-        |src|::SourceEncoding::Valid -> {
-            mutable parsed: |syntax|::ParsedText;
-            transition |syntax|::parse_text(bytes, @mutable parsed) {
+    transition slots.length > 0 {
+        false -> allocation_failed(),
+        true -> {
+            transition |syntax|::parse_text(bytes, @mutable slots[0]) {
                 |syntax|::ParseResult::Complete -> true,
                 |syntax|::ParseResult::Lex { error } -> {
                     mutable reason: [u8; 128];
@@ -71,6 +66,69 @@ machine parse_bytes(
                     (false)
                 }
             }
+        }
+    }
+}
+
+machine allocation_failed(
+) -> bool
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
+    false
+}
+
+// Keep the token columns and syntax tables in the same owner across all
+// outcomes. Retire the run before returning the status to the file reader.
+machine parse_valid_source(
+    path: @[u8],
+    bytes: @[u8]
+) -> bool
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let size: u64 = size_of::<|syntax|::ParsedText>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition rounded >= size && rounded > 0 {
+        false -> allocation_failed(),
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code } -> allocation_failed(),
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
+                    let success: bool = parse_in_workspace(
+                        path,
+                        bytes,
+                        |run|::Run::as_mut_slice::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(@mutable storage)
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    (success)
+                }
+            }
+        }
+    }
+}
+
+machine parse_bytes(
+    path: @[u8],
+    bytes: @[u8]
+) -> bool
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    mutable message: [u8; 1152];
+    transition |src|::validate_source_encoding(bytes) {
+        |src|::SourceEncoding::Invalid { diagnostic } -> {
+            let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
+            |err|::ErrorConsole::write(path);
+            |err|::ErrorConsole::write_line(@message[0..length]);
+            (false)
+        },
+        |src|::SourceEncoding::Valid -> {
+            parse_valid_source(path, bytes)
         }
     }
 }
