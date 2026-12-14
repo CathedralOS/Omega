@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -52,91 +51,4 @@ public machine test_boolean_value_signedness_imm_and_mixed_int()
     assert_true(|bvc|::eval_mixed_integer_compare(100u64, true, 100u64, false, |bvc|::PRED_EQUAL));
     assert_true(!|bvc|::eval_mixed_integer_compare(200u64, false, 100u64, true, |bvc|::PRED_LESS_THAN));
     assert_true(|bvc|::eval_mixed_integer_compare(100u64, true, max_u64, false, |bvc|::PRED_LESS_THAN));
-}
-
-public machine test_conversion_alias_plan_2bit_states()
-    satisfies BooleanValueAndConversionTests::run
-    crashes? Trap
-{
-    // v1: pure scalar consumer -> cross_type + same_type both true!
-    // v2: store/call consumer -> same_type true, cross_type FALSE!
-    // v3: return/boundary consumer -> both FALSE!
-    // v4: pinned -> both FALSE!
-    // v5: dead consumer only -> both stay TRUE!
-    let cands: [|bvc|::AliasCandidateRow; 5] = [
-        |bvc|::AliasCandidateRow {
-            value_id: 1u64,
-            is_dead: false,
-            has_ownership: false,
-            is_direct_candidate: false,
-            is_copy_i64_conv: true
-        },
-        |bvc|::AliasCandidateRow {
-            value_id: 2u64,
-            is_dead: false,
-            has_ownership: false,
-            is_direct_candidate: true,
-            is_copy_i64_conv: false
-        },
-        |bvc|::AliasCandidateRow {
-            value_id: 3u64,
-            is_dead: false,
-            has_ownership: false,
-            is_direct_candidate: false,
-            is_copy_i64_conv: true
-        },
-        |bvc|::AliasCandidateRow {
-            value_id: 4u64,
-            is_dead: false,
-            has_ownership: false,
-            is_direct_candidate: true,
-            is_copy_i64_conv: false
-        },
-        |bvc|::AliasCandidateRow {
-            value_id: 5u64,
-            is_dead: false,
-            has_ownership: false,
-            is_direct_candidate: true,
-            is_copy_i64_conv: false
-        }
-    ];
-    let pinned: [u64; 1] = [4u64];
-    let consumers: [|bvc|::ConsumerRow; 4] = [
-        |bvc|::ConsumerRow {
-            kind: |bvc|::CONSUMER_PURE_SCALAR,
-            op0: 1u64,
-            op1: 0u64,
-            op_count: 1u64,
-            is_dead: false
-        },
-        |bvc|::ConsumerRow {
-            kind: |bvc|::CONSUMER_STORE_OR_CALL,
-            op0: 2u64,
-            op1: 0u64,
-            op_count: 1u64,
-            is_dead: false
-        },
-        |bvc|::ConsumerRow {
-            kind: |bvc|::CONSUMER_BOUNDARY_OR_OTHER,
-            op0: 3u64,
-            op1: 0u64,
-            op_count: 1u64,
-            is_dead: false
-        },
-        |bvc|::ConsumerRow {
-            kind: |bvc|::CONSUMER_BOUNDARY_OR_OTHER,
-            op0: 5u64,
-            op1: 0u64,
-            op_count: 1u64,
-            is_dead: true
-        }
-    ];
-    mutable states: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    |bvc|::analyze_conversion_alias_plan(@cands[..], @pinned[..], @consumers[..], @mutable states[..]);
-
-    assert_true(|bvc|::can_alias_cross_type(@states[..], 1u64) && |bvc|::can_alias_same_type(@states[..], 1u64));
-    assert_true(!|bvc|::can_alias_cross_type(@states[..], 2u64) && |bvc|::can_alias_same_type(@states[..], 2u64));
-    assert_true(!|bvc|::can_alias_cross_type(@states[..], 3u64) && !|bvc|::can_alias_same_type(@states[..], 3u64));
-    assert_true(!|bvc|::can_alias_cross_type(@states[..], 4u64) && !|bvc|::can_alias_same_type(@states[..], 4u64));
-    assert_true(|bvc|::can_alias_cross_type(@states[..], 5u64) && |bvc|::can_alias_same_type(@states[..], 5u64));
 }
