@@ -8,6 +8,7 @@ use {compiler_psi}/psi.omg;
 use driver/compile_body.omg as body_driver;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/target_program.omg as tp;
+use representations/psi_constants.omg;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit.omg as adm;
 use pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
@@ -745,6 +746,41 @@ machine t6_bitop_width_exhaustive_rewrite_and_ifconv_exact_guard(
     let ok_c4: bool = |sel02|::if_convert_diamonds(ir, false) == 1u32 && r3_c1 < |psi|::MAX_INSTS && ir.insts[r3_c1].op == |psi|::OP_SELECT;
 
     require_true(ok_a1 && ok_a2 && ok_b1 && ok_b2 && ok_c1 && ok_c2 && ok_c3 && ok_c4);
+}
+
+machine constant_reuse_requires_one_live_binary_operand(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    checks: @mutable |cst|::CheckState,
+    graph: @mutable |aedp|::AeGraph
+)
+    satisfies SelectParityTests::run
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(body);
+    body.ok = true;
+    let input: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 13, 0u8);
+    let factor: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 8, 0u8);
+    _ = emit_val_inst(body, |psi|::OP_MUL_TRAP, |psi|::TY_U64, input, factor, 0, 0u8);
+    let product_index: u64 = body.inst_count;
+    _ = emit_val_inst(body, |psi|::OP_BIT_AND, |psi|::TY_U64, factor, factor, 0, |psi|::INST_ERASED);
+    require_true(|psi_constants|::can_reuse_binary_constant(body, factor, product_index));
+    require_true(!|psi_constants|::can_reuse_binary_constant(body, 0, product_index));
+    require_true(!|psi_constants|::can_reuse_binary_constant(body, factor, 0));
+
+    // The same constant in both slots of one live instruction is shared.
+    let repeated: u64 = emit_val_inst(body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4, 0u8);
+    _ = emit_val_inst(body, |psi|::OP_MUL_TRAP, |psi|::TY_U64, repeated, repeated, 0, 0u8);
+    require_true(!|psi_constants|::can_reuse_binary_constant(body, repeated, body.inst_count));
+
+    let first: u64 = |psi|::push_call_arg(body, factor, 0);
+    _ = emit_raw_inst(body, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_NONE, dst: 0, arg0: 1, arg1: first, imm: 1, src_tok: 0 }, 0u8);
+    require_true(!|psi_constants|::can_reuse_binary_constant(body, factor, product_index));
+    require_true(|psi_constants|::can_reuse_binary_constant(body, input, product_index));
+
+    // An out-of-bounds argument span cannot establish exclusive use.
+    _ = emit_raw_inst(body, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_NONE, dst: 0, arg0: 1, arg1: |psi|::MAX_CALL_ARGS, imm: 1, src_tok: 0 }, 0u8);
+    require_true(!|psi_constants|::can_reuse_binary_constant(body, input, product_index));
 }
 
 // Test 7: Soundness gates for `range_strength_reduce`, `aegraph_ir_helpers`, and `aegraph_dp`:

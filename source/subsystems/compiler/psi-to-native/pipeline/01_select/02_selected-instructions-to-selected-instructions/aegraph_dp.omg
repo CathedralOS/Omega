@@ -24,6 +24,7 @@ Pure proof-checked Omega (zero `Unsafe`, zero heap allocations):
 use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
+use representations/psi_constants.omg;
 use representations/operation-evidence/value_ranges.omg as vr;
 use {selected_aegraph_dp_extract}/cost_model.omg as cm;
 use {selected_aegraph_dp_extract}/dp_extract.omg as dp;
@@ -2141,7 +2142,7 @@ machine ae_opt_block_core(
         xv: u16,
         di: u16
     ) {
-        let k: u64 = |aeir|::pow2_log2_ae(cval);
+        let k: u64 = |psi_constants|::decode_power_of_two_shift(cval);
         transition {
             k >= 1 && k < w && k < 64 -> {
                 let sh_c: u16 = ae_new_const_ec(g, k);

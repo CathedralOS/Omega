@@ -39,14 +39,43 @@ pub(crate) fn bitwise_logical_immediate_supported(
     }
 }
 
+// Only a single later instruction in the defining block can absorb a constant.
+// Reuse the definition index's storage for the consumer and final fold decision.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConstantUse {
+    Unused { definition_index: usize },
+    Single { instruction_index: usize },
+    Retain,
+    Folded(semantic_vocabulary::OperationId),
+}
+
 struct ConstantEntry<'a> {
     value: semantic_vocabulary::ValueId,
     constant: IntegerValue,
     scalar_type: semantic_vocabulary::ClosedScalarType,
-    block: semantic_vocabulary::BlockId,
-    index: usize,
+    block_index: usize,
     row: &'a legalized_operations::LegalizedScalarInstruction,
-    folded_into: Option<semantic_vocabulary::OperationId>,
+    usage: ConstantUse,
+}
+
+impl<'a> ConstantEntry<'a> {
+    fn record_use(&mut self, block_index: usize, instruction_index: usize) {
+        self.usage = match self.usage {
+            ConstantUse::Unused { definition_index }
+                if self.block_index == block_index && definition_index < instruction_index =>
+            {
+                ConstantUse::Single { instruction_index }
+            }
+            _ => ConstantUse::Retain,
+        };
+    }
+
+    fn folded_for(
+        &self,
+        consumer: semantic_vocabulary::OperationId,
+    ) -> Option<&'a legalized_operations::LegalizedScalarInstruction> {
+        (self.usage == ConstantUse::Folded(consumer)).then_some(self.row)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -265,7 +294,7 @@ impl<'a> ImmediateConstants<'a> {
     ) -> Self {
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
-        for block in &source.blocks {
+        for (block_index, block) in source.blocks.iter().enumerate() {
             for (index, row) in block.instructions.iter().enumerate() {
                 if let LegalizedScalarInstructionKind::ByteSequenceSubslice { result, .. } =
                     &row.kind
@@ -293,10 +322,11 @@ impl<'a> ImmediateConstants<'a> {
                     value: result.value,
                     constant,
                     scalar_type: result.scalar_type,
-                    block: block.id,
-                    index,
+                    block_index,
                     row,
-                    folded_into: None,
+                    usage: ConstantUse::Unused {
+                        definition_index: index,
+                    },
                 });
             }
         }
@@ -312,12 +342,9 @@ impl<'a> ImmediateConstants<'a> {
         }
         subslice_byte_places.dedup();
 
-        let mut use_counts = vec![0u32; constants.entries.len()];
-        let mut single_consumer: Vec<Option<(usize, usize)>> = vec![None; constants.entries.len()];
-
         for value in pinned_values {
             if let Some(slot) = constants.slot(*value) {
-                use_counts[slot] = use_counts[slot].saturating_add(2);
+                constants.entries[slot].usage = ConstantUse::Retain;
             }
         }
         for (block_index, block) in source.blocks.iter().enumerate() {
@@ -346,34 +373,29 @@ impl<'a> ImmediateConstants<'a> {
                 }
                 instruction.visit_scalar_operands(|value| {
                     if let Some(slot) = constants.slot(value) {
-                        use_counts[slot] = use_counts[slot].saturating_add(1);
-                        if use_counts[slot] == 1 {
-                            single_consumer[slot] = Some((block_index, index));
-                        }
+                        constants.entries[slot].record_use(block_index, index);
                     }
                 });
             }
             visit_terminator_values(&block.terminator, |value| {
                 if let Some(slot) = constants.slot(value) {
-                    use_counts[slot] = use_counts[slot].saturating_add(2);
+                    constants.entries[slot].usage = ConstantUse::Retain;
                 }
             });
         }
 
         let mut folded_constant_ops = Vec::new();
         for slot in 0..constants.entries.len() {
-            if use_counts[slot] != 1 {
-                continue;
-            }
-            let Some((block_index, index)) = single_consumer[slot] else {
+            let entry = &constants.entries[slot];
+            let ConstantUse::Single { instruction_index } = entry.usage else {
                 continue;
             };
-            let block = &source.blocks[block_index];
-            let entry = &constants.entries[slot];
-            if entry.block != block.id || entry.index >= index || !entry.row.ownership.is_empty() {
+            if !entry.row.ownership.is_empty() {
                 continue;
             }
-            let instruction = &block.instructions[index];
+            let block_index = entry.block_index;
+            let block = &source.blocks[block_index];
+            let instruction = &block.instructions[instruction_index];
             if instruction
                 .result
                 .is_some_and(|result| required_values.mask_source(result.value).is_some())
@@ -381,8 +403,8 @@ impl<'a> ImmediateConstants<'a> {
                 continue;
             }
             let branch_suffix = branch_suffix_starts[block_index];
-            let is_branch_compare =
-                index == branch_suffix && scoped_ranges.boolean_guards.get(instruction).is_none();
+            let is_branch_compare = instruction_index == branch_suffix
+                && scoped_ranges.boolean_guards.get(instruction).is_none();
             let allow_static_compare =
                 !is_branch_compare || block.terminator.cleanup_calls().next().is_none();
             let Some(constant_value) = selected_constant_for(
@@ -396,8 +418,8 @@ impl<'a> ImmediateConstants<'a> {
             ) else {
                 continue;
             };
-            if constant_value == constants.entries[slot].value {
-                constants.entries[slot].folded_into = Some(instruction.operation);
+            if constant_value == entry.value {
+                constants.entries[slot].usage = ConstantUse::Folded(instruction.operation);
                 folded_constant_ops.push(constants.entries[slot].row.operation);
             }
         }
@@ -439,7 +461,7 @@ impl<'a> ImmediateConstants<'a> {
         Some(FoldedByteSubsliceIndex {
             immediate,
             scalar_type: entry.scalar_type,
-            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+            folded_constant: entry.folded_for(operation.operation),
         })
     }
 
@@ -480,8 +502,7 @@ impl<'a> ImmediateConstants<'a> {
                 other,
                 constant: constant_value,
                 width,
-                folded_constant: (entry.folded_into == Some(operation.operation))
-                    .then_some(entry.row),
+                folded_constant: entry.folded_for(operation.operation),
             });
         }
         None
@@ -525,8 +546,7 @@ impl<'a> ImmediateConstants<'a> {
                 other,
                 constant: constant_value,
                 kind: make_kind(mask),
-                folded_constant: (entry.folded_into == Some(operation.operation))
-                    .then_some(entry.row),
+                folded_constant: entry.folded_for(operation.operation),
             });
         }
         None
@@ -551,7 +571,7 @@ impl<'a> ImmediateConstants<'a> {
         Some(FoldedShiftImmediate {
             shift,
             count_type: entry.scalar_type,
-            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+            folded_constant: entry.folded_for(operation.operation),
         })
     }
 
@@ -569,7 +589,7 @@ impl<'a> ImmediateConstants<'a> {
             constant_is_left,
             is_add,
             immediate,
-            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+            folded_constant: entry.folded_for(operation.operation),
         })
     }
 
@@ -585,7 +605,7 @@ impl<'a> ImmediateConstants<'a> {
             constant_type: entry.scalar_type,
             shift,
             is_divide,
-            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+            folded_constant: entry.folded_for(operation.operation),
         })
     }
 
@@ -600,7 +620,7 @@ impl<'a> ImmediateConstants<'a> {
             constant,
             constant_type: entry.scalar_type,
             shift,
-            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+            folded_constant: entry.folded_for(operation.operation),
         })
     }
 
@@ -611,10 +631,7 @@ impl<'a> ImmediateConstants<'a> {
         let (result, folded_entry) =
             match_static_compare(operation, &self.constants, &self.scoped_ranges)?;
         let (folded_constant_value, folded_constant) = match folded_entry {
-            Some(entry) => (
-                Some(entry.value),
-                (entry.folded_into == Some(operation.operation)).then_some(entry.row),
-            ),
+            Some(entry) => (Some(entry.value), entry.folded_for(operation.operation)),
             None => (None, None),
         };
         Some(FoldedStaticCompare {
@@ -637,7 +654,7 @@ impl<'a> ImmediateConstants<'a> {
             constant,
             immediate,
             invert_branch,
-            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+            folded_constant: entry.folded_for(operation.operation),
         })
     }
 }
