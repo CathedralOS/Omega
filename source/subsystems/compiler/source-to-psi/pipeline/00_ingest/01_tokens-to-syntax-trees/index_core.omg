@@ -468,10 +468,9 @@ public machine parse_import(
             true -> a_l,
             _ -> stem_l
         };
-        let alias_legal: bool = |kw|::is_identifier(src, eff_s, eff_l);
-        let is_builtin: bool = alias_legal && |arena|::is_builtin_type_name(src, eff_s, eff_l);
-        transition {
-            !alias_legal ->
+        // File prefixes use |alias|:: and never compete with bare type names.
+        transition |kw|::is_identifier(src, eff_s, eff_l) {
+            false ->
                 invalid_import(
                     |arena|::CHK_IMPORT_INVALID_PATH,
                     match a_l > 0 {
@@ -479,8 +478,7 @@ public machine parse_import(
                         _ -> p_s
                     }
                 ),
-            is_builtin -> invalid_import(|arena|::CHK_IMPORT_BUILTIN_ALIAS, eff_s),
-            _ -> {
+            true -> {
                 let binding: ImportBinding = ImportBinding {
                     path_start: p_s,
                     path_len: p_l,

@@ -287,7 +287,6 @@ public const CHK_HOST_IO_PATH: u8 = 181;
 // Exact-file module imports, namespace resolution, and visibility diagnostic codes (182..=188):
 public const CHK_IMPORT_INVALID_PATH: u8 = 182;
 public const CHK_IMPORT_DUP_ALIAS: u8 = 183;
-public const CHK_IMPORT_BUILTIN_ALIAS: u8 = 184;
 public const CHK_IMPORT_DEP_DENIED: u8 = 185;
 public const CHK_IMPORT_VISIBILITY: u8 = 186;
 public const CHK_IMPORT_FILE_COLLISION: u8 = 187;
@@ -2222,77 +2221,6 @@ public machine is_logical_filename(
                 }
             },
             _ -> (comp_len > 0)
-        }
-    }
-}
-
-// Builtin type spellings (`bool`, `f32`, `f64`, `address`, `i`, `u`, `i<digits>`, `u<digits>`).
-public machine is_builtin_type_name(
-    src: @[u8],
-    start: u64,
-    len: u64
-) -> bool {
-    transition len > 0 && start < 1000000000 && len < 1000000000 && start < src.length && len <= src.length - start {
-        true -> check_b(src, start, len),
-        _ -> false
-    }
-    machine check_b(
-        src: @[u8],
-        s: u64,
-        l: u64
-    ) -> bool
-        requires s < 1000000000, l > 0, l < 1000000000, s < src.length, l <= src.length - s
-    {
-        let b0: u8 = src[s];
-        transition {
-            (b0 == 105 || b0 == 117) && all_digits(src, s + 1, s + l) -> true,
-            l == 3 && s + 3 <= src.length -> is_flt(src, s),
-            l == 4 && s + 4 <= src.length -> is_bool(src, s),
-            l == 7 && s + 7 <= src.length -> is_addr(src, s),
-            _ -> false
-        }
-    }
-    machine is_flt(
-        src: @[u8],
-        s: u64
-    ) -> bool
-        requires s < 1000000000, s + 3 <= src.length
-    {
-        src[s] == 102 && ((src[s + 1] == 51 && src[s + 2] == 50) || (src[s + 1] == 54 && src[s + 2] == 52))
-    }
-    machine is_bool(
-        src: @[u8],
-        s: u64
-    ) -> bool
-        requires s < 1000000000, s + 4 <= src.length
-    {
-        src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108
-    }
-    machine is_addr(
-        src: @[u8],
-        s: u64
-    ) -> bool
-        requires s < 1000000000, s + 7 <= src.length
-    {
-        src[s] == 97 && src[s + 1] == 100 && src[s + 2] == 100 && src[s + 3] == 114 && src[s + 4] == 101 && src[s + 5] == 115 && src[s + 6] == 115
-    }
-    machine all_digits(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> bool
-        requires i <= end, end < 2000000000, end <= src.length
-        terminates by end - i
-    {
-        transition i < end {
-            true -> {
-                let b: u8 = src[i];
-                transition b >= 48 && b <= 57 {
-                    true -> all_digits(src, i + 1, end),
-                    _ -> false
-                }
-            },
-            _ -> true
         }
     }
 }

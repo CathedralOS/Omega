@@ -3757,7 +3757,6 @@ public const CHK_HW_MAT_SPLIT: u8 = |ptab|::CHK_HW_MAT_SPLIT;
 public const CHK_HW_VALIDATOR_IMPURE: u8 = |ptab|::CHK_HW_VALIDATOR_IMPURE;
 public const CHK_IMAGE_SECTION_OVERFLOW: u8 = |ptab|::CHK_IMAGE_SECTION_OVERFLOW;
 public const CHK_IMMUTABLE_WRITE: u8 = |ptab|::CHK_IMMUTABLE_WRITE;
-public const CHK_IMPORT_BUILTIN_ALIAS: u8 = |ptab|::CHK_IMPORT_BUILTIN_ALIAS;
 public const CHK_IMPORT_DEP_DENIED: u8 = |ptab|::CHK_IMPORT_DEP_DENIED;
 public const CHK_IMPORT_DUP_ALIAS: u8 = |ptab|::CHK_IMPORT_DUP_ALIAS;
 public const CHK_IMPORT_FILE_COLLISION: u8 = |ptab|::CHK_IMPORT_FILE_COLLISION;
@@ -4070,14 +4069,6 @@ public machine intern_invoke_bit(
     nl: u64
 ) -> u8 {
     |pops|::intern_invoke_bit(src, eff, ns, nl)
-}
-
-public machine is_builtin_type_name(
-    src: @[u8],
-    start: u64,
-    len: u64
-) -> bool {
-    |ptab|::is_builtin_type_name(src, start, len)
 }
 
 public machine is_logical_filename(
