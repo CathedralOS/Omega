@@ -110,6 +110,82 @@ machine destination_span(
     }
 }
 
+// Machine bodies and blocks have separate handle pages. Reserve the whole
+// row before descending into later statements, which can append nested rows.
+// Each occurrence gets its own copied statement, even for shared operands.
+public data StatementRow [copy] {
+    span: |rel|::PageHandleSpan;
+    written: u32;
+}
+
+public machine reserve_statement_row(
+    used: u32,
+    capacity: u64,
+    generation: u32,
+    count: u32
+) -> StatementRow {
+    StatementRow {
+        span: destination_span(used, capacity, count as u64, generation),
+        ..
+    }
+}
+
+public machine append_statement_handle(
+    row: @mutable StatementRow,
+    destination: @mutable [|rel|::PageHandle],
+    generation: u32,
+    statement: |rel|::PageHandle
+) -> bool {
+    let start: |rel|::PageHandle = row.span.start;
+    transition {
+        row.written >= row.span.count || statement.arena_index == 0u32 -> false,
+        start.generation != generation || start.arena_index == 0u32 -> false,
+        _ -> {
+            let index: u64 = (start.arena_index as u64) - 1u64 + (row.written as u64);
+            transition index < destination.length {
+                false -> false,
+                true -> {
+                    destination[index] = statement;
+                    row.written = row.written + 1u32;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public data BlockCopy [copy] {
+    case Unresolved;
+    case Copied(block: |values|::TableBlockExpression);
+}
+
+public machine copy_block_expression(
+    source: |values|::TableBlockExpression,
+    statements: StatementRow,
+    expression_copies: @[ExpressionCopy]
+) -> BlockCopy {
+    transition {
+        source.statements.count != statements.span.count || statements.written != statements.span.count -> BlockCopy::Unresolved,
+        statements.span.count != 0u32 && statements.span.start.arena_index == 0u32 -> BlockCopy::Unresolved,
+        _ -> {
+            let tail: |rel|::PageHandle = copied_expression(expression_copies, source.tail);
+            transition source.tail.arena_index != 0u32 && tail.arena_index == 0u32 {
+                true -> BlockCopy::Unresolved,
+                false ->
+                    BlockCopy::Copied {
+                        block: |values|::TableBlockExpression {
+                            statements: match statements.span.count == 0u32 {
+                                true -> |rel|::PageHandleSpan { .. },
+                                false -> statements.span
+                            },
+                            tail: tail
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // A transition dispatch stores expressions directly in the statement page.
 // Its arms use the same subject slot for each occurrence of a column.
 public machine copy_dispatch_subjects(

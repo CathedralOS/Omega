@@ -121,6 +121,48 @@ fn nested_block_statements_keep_their_tails_out_of_the_enclosing_body() {
 }
 
 #[test]
+fn copied_trait_defaults_keep_each_body_and_its_statement_order() {
+    let parsed = crate::tests::parse_source(
+        "trait Tasks {
+            machine start() { prepare(); run(); finish(); }
+            machine idle() {}
+            machine stop() { close(); }
+        }",
+    );
+    let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
+    copied.extend_from(&parsed);
+    let definition = crate::tests::root_trait(&copied, "copied trait");
+    let signatures = copied.items.state_signatures(definition.machines);
+    assert_eq!(signatures.len(), 3);
+    for (&signature, expected) in
+        signatures
+            .iter()
+            .zip([&["prepare", "run", "finish"][..], &[], &["close"]])
+    {
+        let body = copied
+            .items
+            .state_signature(signature)
+            .default_body
+            .expect("default body");
+        let statements = copied.items.statements(body.statements);
+        assert_eq!(statements.len(), expected.len());
+        for (&handle, &name) in statements.iter().zip(expected) {
+            let StatementNode::Call(call) = copied.statements.statement(handle) else {
+                panic!("call in trait default")
+            };
+            assert_eq!(
+                copied
+                    .expressions
+                    .call(call.expression)
+                    .target
+                    .as_str(&copied),
+                name
+            );
+        }
+    }
+}
+
+#[test]
 fn nested_machine_declarations_and_copies_retain_direct_child_cohorts() {
     let source =
         "machine outer() -> u64 { 42 machine first() { machine inner() {} } machine second() {} }";

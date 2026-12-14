@@ -1,11 +1,11 @@
 use crate::SyntaxTrees;
 use crate::expression::{
     ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
-    StaticMachineArgument, TableAtomicExpression, TableBinaryExpression, TableBorrowExpression,
-    TableCallExpression, TableCastExpression, TableDestructurePattern, TableIndexedExpression,
-    TableMatchArm, TableMatchExpression, TableMatchField, TableMemberExpression,
-    TableMembershipExpression, TableRangeExpression, TableSavedSubject, TableStructLiteral,
-    TableStructLiteralField, TableUnaryExpression,
+    StaticMachineArgument, TableAtomicExpression, TableBinaryExpression, TableBlockExpression,
+    TableBorrowExpression, TableCallExpression, TableCastExpression, TableDestructurePattern,
+    TableIndexedExpression, TableMatchArm, TableMatchExpression, TableMatchField,
+    TableMemberExpression, TableMembershipExpression, TableRangeExpression, TableSavedSubject,
+    TableStructLiteral, TableStructLiteralField, TableUnaryExpression,
 };
 use crate::identifier::Identifier;
 use crate::item::{
@@ -283,22 +283,51 @@ impl SyntaxCopy<'_> {
         )
     }
 
+    fn copy_statement_handle(
+        &mut self,
+        other: &SyntaxTrees,
+        handle: StatementHandle,
+    ) -> StatementHandle {
+        let statement = self.copy_statement_node(other, other.statements.statement(handle));
+        self.statements.insert(statement)
+    }
+
     fn copy_statement_handle_span(
         &mut self,
         other: &SyntaxTrees,
         span: HandleSpan<StatementHandle>,
     ) -> HandleSpan<StatementHandle> {
-        if span.is_empty() {
-            return HandleSpan::empty();
-        }
-        self.copy_mapped_span(
-            other.items.statements(span).iter().copied(),
-            |this, handle| {
-                let statement = this.copy_statement_node(other, other.statements.statement(handle));
-                this.statements.insert(statement)
+        self.copy_handle_row(
+            other,
+            other.items.statements(span),
+            Self::copy_statement_handle,
+            |this, first, remaining| {
+                this.items
+                    .insert_statement_handles(row_slots(first, remaining))
             },
-            |this, handle| this.items.append_statement_handle(handle),
+            |this, slot, statement| this.items.set_statement_handle(slot, statement),
         )
+    }
+
+    fn copy_block_expression(
+        &mut self,
+        other: &SyntaxTrees,
+        block: TableBlockExpression,
+    ) -> TableBlockExpression {
+        let statements = self.copy_handle_row(
+            other,
+            other.statements.block_statements(block.statements),
+            Self::copy_statement_handle,
+            |this, first, remaining| {
+                this.statements
+                    .insert_block_statements(row_slots(first, remaining))
+            },
+            |this, slot, statement| this.statements.set_block_statement(slot, statement),
+        );
+        TableBlockExpression {
+            statements,
+            tail: self.copy_expression_handle(other, block.tail),
+        }
     }
 
     pub(crate) fn copy_authored_assembly(
@@ -383,13 +412,7 @@ impl SyntaxCopy<'_> {
                             .statements
                             .assembly_instructions(block.instructions)
                             .iter()
-                            .map(|handle| {
-                                let statement = self.copy_statement_node(
-                                    other,
-                                    other.statements.statement(*handle),
-                                );
-                                self.statements.insert(statement)
-                            })
+                            .map(|&handle| self.copy_statement_handle(other, handle))
                             .collect();
                         let ranking: Vec<_> = other
                             .statements
@@ -866,9 +889,10 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<ExpressionHandle>,
     ) -> HandleSpan<ExpressionHandle> {
-        self.copy_expression_row(
+        self.copy_handle_row(
             other,
             other.expressions.expression_handles(span),
+            Self::copy_expression_handle,
             |this, first, remaining| {
                 this.expressions
                     .insert_expression_handles(row_slots(first, remaining))
@@ -882,9 +906,10 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         subjects: HandleSpan<ExpressionHandle>,
     ) -> HandleSpan<ExpressionHandle> {
-        self.copy_expression_row(
+        self.copy_handle_row(
             other,
             other.statements.expression_handles(subjects),
+            Self::copy_expression_handle,
             |this, first, remaining| {
                 this.statements
                     .insert_expression_handles(row_slots(first, remaining))
@@ -893,22 +918,23 @@ impl SyntaxCopy<'_> {
         )
     }
 
-    // Both tables store expression handles. Keep only slots across recursive
-    // copies so nested calls, arrays and dispatches cannot split the outer row.
-    fn copy_expression_row(
+    // Copy the first node before allocating its row. Reserve the remaining
+    // slots together so recursive copies cannot split the enclosing span.
+    fn copy_handle_row<T: Copy>(
         &mut self,
         other: &SyntaxTrees,
-        source: &[ExpressionHandle],
-        insert_row: impl FnOnce(&mut Self, ExpressionHandle, usize) -> HandleSpan<ExpressionHandle>,
-        set: impl Fn(&mut Self, Handle<ExpressionHandle>, ExpressionHandle),
-    ) -> HandleSpan<ExpressionHandle> {
+        source: &[T],
+        copy: impl Fn(&mut Self, &SyntaxTrees, T) -> T,
+        insert_row: impl FnOnce(&mut Self, T, usize) -> HandleSpan<T>,
+        set: impl Fn(&mut Self, Handle<T>, T),
+    ) -> HandleSpan<T> {
         let Some((&first, remaining)) = source.split_first() else {
             return HandleSpan::empty();
         };
-        let first = self.copy_expression_handle(other, first);
+        let first = copy(self, other, first);
         let copied = insert_row(self, first, remaining.len());
-        for (&value, slot) in remaining.iter().zip(copied.handles().skip(1)) {
-            let value = self.copy_expression_handle(other, value);
+        for (&handle, slot) in remaining.iter().zip(copied.handles().skip(1)) {
+            let value = copy(self, other, handle);
             set(self, slot, value);
         }
         copied
@@ -919,19 +945,16 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         dispatch: TableMatchExpression,
     ) -> HandleSpan<Handle<MatchSubjectCapture>> {
-        let Some((&first, remaining)) = other.expressions.match_captures(dispatch).split_first()
-        else {
-            return HandleSpan::empty();
-        };
-        let first = self.copy_match_subject(other, first);
-        let captures = self
-            .expressions
-            .insert_match_captures(row_slots(first, remaining.len()));
-        for (&source, slot) in remaining.iter().zip(captures.handles().skip(1)) {
-            let capture = self.copy_match_subject(other, source);
-            self.expressions.set_match_capture(slot, capture);
-        }
-        captures
+        self.copy_handle_row(
+            other,
+            other.expressions.match_captures(dispatch),
+            Self::copy_match_subject,
+            |this, first, remaining| {
+                this.expressions
+                    .insert_match_captures(row_slots(first, remaining))
+            },
+            |this, slot, capture| this.expressions.set_match_capture(slot, capture),
+        )
     }
 
     fn copy_match_subject(
@@ -1126,29 +1149,7 @@ impl SyntaxCopy<'_> {
                 ExpressionNode::Match(TableMatchExpression { subjects, arms })
             }
             ExpressionNode::Block(block) => {
-                let statements = if block.statements.is_empty() {
-                    HandleSpan::empty()
-                } else {
-                    let statements = other
-                        .statements
-                        .block_statements(block.statements)
-                        .iter()
-                        .map(|statement| {
-                            let statement = self
-                                .copy_statement_node(other, other.statements.statement(*statement));
-                            self.statements.insert(statement)
-                        })
-                        .collect::<Vec<_>>();
-                    self.statements.insert_block_statements(statements)
-                };
-                ExpressionNode::Block(crate::expression::TableBlockExpression {
-                    statements,
-                    tail: if block.tail.is_valid() {
-                        self.copy_expression_handle(other, block.tail)
-                    } else {
-                        ExpressionHandle::invalid()
-                    },
-                })
+                ExpressionNode::Block(self.copy_block_expression(other, *block))
             }
             ExpressionNode::SavedSubject(saved) => {
                 ExpressionNode::SavedSubject(TableSavedSubject {
