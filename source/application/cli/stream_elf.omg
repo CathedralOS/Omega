@@ -1,0 +1,96 @@
+// Assemble the staged image around the patched code file. All offsets,
+// including PLT displacements, come from the same target layout.
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/elf64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/elf64_arm64.omg;
+use cli/executable_output.omg;
+use cli/stream_code.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/filesystem.omg as fs;
+use cli/live_runner_helpers.omg as lr_hlp;
+
+public machine write_image(
+    path: @[u8],
+    image: |fs|::File,
+    out_view: @|slab|::OutputView,
+    code: |fs|::File,
+    main_off: u64,
+    is_arm64: bool,
+    imports: @|elf64|::ElfLinkSpec,
+    layout: @|elf64|::Elf64LinkedLayout
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
+    let clen: u64 = out_view.len;
+    transition layout.ok {
+        true -> {
+            let written: bool = !is_arm64 && layout.code_len == clen && blocks? write_linked(image, code, main_off, imports, layout);
+            |lr_hlp|::stream_write_status(path, written)
+        },
+        _ -> blocks? write_static(path, image, code, clen, main_off, is_arm64)
+    }
+}
+
+machine write_static(
+    path: @[u8],
+    image: |fs|::File,
+    code: |fs|::File,
+    clen: u64,
+    main_off: u64,
+    is_arm64: bool
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
+    mutable hdr_buf: [u8; 256];
+    mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
+    let hlen: u64 = match is_arm64 {
+        true -> |elf64_arm64|::write_elf64_arm64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..]),
+        _ -> |elf64|::write_elf64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..])
+    };
+    transition hlen >= 134 && hlen <= 256 {
+        true -> {
+            let wr_ok: bool = blocks? |executable_output|::write_bytes(image, @hdr_buf[0..hlen]) && blocks? |stream_code|::copy_to(image, code, clen);
+            |lr_hlp|::stream_write_status(path, wr_ok)
+        },
+        _ -> {
+            |lr_hlp|::report_err_simple("build", path, "elf64 streaming image emission failed");
+            1
+        }
+    }
+}
+
+machine write_linked(
+    image: |fs|::File,
+    code: |fs|::File,
+    main_off: u64,
+    imports: @|elf64|::ElfLinkSpec,
+    layout: @|elf64|::Elf64LinkedLayout
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
+    terminates?
+{
+    mutable segments: [u8; 65536];
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 65536, 0);
+    let prefix: u64 = layout.user_code_off;
+    let data: u64 = layout.data_seg_size;
+    let count: u64 = layout.code_len;
+    let ready: bool = |elf64|::write_elf64_x64_segments(imports, $layout, main_off, prefix, @mutable view, @mutable segments[..]);
+    transition ready && prefix <= 65536 && data <= 65536 - prefix && count <= |elf64|::ELF64_LINKED_CODE_CAP && prefix + count <= layout.data_file_off {
+        true -> {
+            let padding: u64 = layout.data_file_off - (prefix + count);
+            mutable zeros: [u8; 4096];
+            padding < 4096 && blocks? |executable_output|::write_bytes(image, @segments[0..prefix]) && blocks? |stream_code|::copy_to(image, code, count)
+                && blocks? |lr_hlp|::stream_write_zeros(image, @zeros[..], padding) && blocks? |executable_output|::write_bytes(
+                image,
+                @segments[prefix..prefix + data]
+            )
+        },
+        _ -> false
+    }
+}

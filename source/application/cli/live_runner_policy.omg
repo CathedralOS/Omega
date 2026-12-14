@@ -1,3 +1,4 @@
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64.omg as arm;
 use cli/native_bindings.omg;
 use cli/project_inventory.omg as inv;
 use cli/build_report.omg;
@@ -3650,8 +3651,14 @@ public machine flush_batch_link(
         requires batch_base <= |loader|::STREAM_CODE_CAP, k < 2048
         terminates?
     {
-        let ok: bool = match f.kind == |emit|::FIXUP_CALL || f.kind == 5 {
-            true -> {
+        let site: |elf64|::ElfImportSite = |elf64|::import_site(out, f, prog, @link.batch_imports, link.batch_import_count);
+        let ok: bool = match {
+            !site.ok -> false,
+            site.slot != |elf64|::NO_ELF_IMPORT -> {
+                link.has_elf_calls = true;
+                |slab|::out_view_push_fixup(@mutable link.out_view, fk, fp, ft, |obuf|::FIXUP_ELF_IMPORT, gpos, site.slot as u32)
+            },
+            f.kind == |emit|::FIXUP_CALL || f.kind == |arm|::FIXUP_A64_BL26 -> {
                 let tid: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, sidx, pkg_id, fhash, f.target_id as u64, link);
                 tid > 0 && |slab|::out_view_push_fixup(@mutable link.out_view, fk, fp, ft, f.kind, gpos, tid)
             },
@@ -3860,38 +3867,6 @@ public machine do_refill(
         }
     }
 }
-// Streaming static ELF64 image emitter (`linux_x86_64` and `linux_arm64`, up to 10 MiB).
-public machine emit_stream_elf64_leaf(
-    path: @[u8],
-    image: |fs|::File,
-    out_view: @|slab|::OutputView,
-    code: |fs|::File,
-    main_off: u64,
-    is_arm64: bool
-) -> i32
-    blocks?
-    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
-    terminates?
-{
-    let clen: u64 = out_view.len;
-    mutable hdr_buf: [u8; 256];
-    mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
-    let hlen: u64 = match is_arm64 {
-        true -> |elf64_arm64|::write_elf64_arm64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..]),
-        _ -> |elf64|::write_elf64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..])
-    };
-    transition hlen >= 134 && hlen <= 256 {
-        true -> {
-            let wr_ok: bool = blocks? |executable_output|::write_bytes(image, @hdr_buf[0..hlen]) && blocks? |stream_code|::copy_to(image, code, clen);
-            |lr_hlp|::stream_write_status(path, wr_ok)
-        },
-        _ -> {
-            |lr_hlp|::report_err_simple("build", path, "elf64 streaming image emission failed");
-            1
-        }
-    }
-}
-
 // Streaming PE32+ ARM64 image emitter (`windows_arm64`, up to 10 MiB).
 public machine emit_stream_pe64_arm64_leaf(
     path: @[u8],

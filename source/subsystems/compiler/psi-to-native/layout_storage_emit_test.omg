@@ -1535,6 +1535,16 @@ machine versioned_elf_tail_call(
     let bound: bool = |elf64|::bind_versioned_import(@mutable imports, 2, "libc.so.6", "strlen", "GLIBC_2.2.5");
     let second_version: bool = |elf64|::bind_versioned_import(@mutable imports, 3, "libc.so.6", "write", "GLIBC_2.17");
     let wrote_branch: bool = |xops|::push_u8(out, 233) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, 1, 2);
+    mutable local: [u64; 32];
+    local[1] = 2;
+    let mapped: |elf64|::ElfImportSite = |elf64|::import_site(out, out.fixups[0], prog, @local, 2);
+    require_true(mapped.ok && mapped.slot == 1 && |elf64|::import_site(out, out.fixups[0], prog, @local, 1).slot == |elf64|::NO_ELF_IMPORT);
+    out.decl_emitted[2] = 1;
+    require_true(|elf64|::import_site(out, out.fixups[0], prog, @local, 2).slot == |elf64|::NO_ELF_IMPORT);
+    out.decl_emitted[2] = 0;
+    out.bytes[0] = 195;
+    require_true(!|elf64|::import_site(out, out.fixups[0], prog, @local, 2).ok);
+    out.bytes[0] = 233;
     out.decl_needs_result_issuer[2] = restricted_result;
     let refusal: |elf64|::ElfImportPatchResult = |elf64|::collect_elf_import_patches(out, @mutable imports, prog, 0);
     let refused: bool = !refusal.ok && refusal.refused_issuer_decl == 2 && imports.spec.call_patch_count == 0;

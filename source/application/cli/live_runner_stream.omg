@@ -20,6 +20,7 @@ use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/executable_output.omg;
 use cli/stream_code.omg;
+use cli/stream_elf.omg;
 use cli/command_spec.omg as cli_spec;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
@@ -1062,10 +1063,15 @@ machine link_build(
     };
     let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_WINDOWS_X86_64 || eff_target == |cli|::TGT_MACOS_X86_64;
     let base_ok: bool = ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0;
-    let patched: bool = base_ok && blocks? |stream_code|::patch_calls(
+    let elf: |elf64|::Elf64LinkedLayout = match base_ok && link.has_elf_calls && eff_target == |cli|::TGT_LINUX_X86_64 {
+        true -> |elf64|::compute_elf64_linked_layout(@pol.bindings.elf_imports.spec, link.out_view.len),
+        _ -> |elf64|::elf_fail_linked_layout()
+    };
+    let patched: bool = base_ok && (!link.has_elf_calls || elf.ok) && blocks? |stream_code|::patch_calls(
         code,
         @link.out_view,
         is_x64,
+        @elf,
         @fix_kind[..],
         @fix_pos[..],
         @fix_target[..],
@@ -1090,8 +1096,17 @@ machine link_build(
             |lr_hlp|::report_err_simple("build", path, "streaming build: call-fixup patching failed");
             1
         },
-        eff_target == |cli|::TGT_LINUX_X86_64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(path, image, @link.out_view, code, link.main_code_off, false),
-        eff_target == |cli|::TGT_LINUX_ARM64 -> blocks? |lr_pol|::emit_stream_elf64_leaf(path, image, @link.out_view, code, link.main_code_off, true),
+        eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_LINUX_ARM64 ->
+            blocks? |stream_elf|::write_image(
+                path,
+                image,
+                @link.out_view,
+                code,
+                link.main_code_off,
+                eff_target == |cli|::TGT_LINUX_ARM64,
+                @pol.bindings.elf_imports.spec,
+                @elf
+            ),
         eff_target == |cli|::TGT_MACOS_ARM64 -> blocks? |lr_pol|::emit_stream_macho64_leaf(path, image, @link.out_view, code, link.main_code_off, false),
         eff_target == |cli|::TGT_WINDOWS_X86_64 ->
             blocks? |lr_pol|::emit_linked_pe64_leaf(

@@ -1,3 +1,6 @@
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/elf64.omg;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {wire}/codec_bytes.omg as cb;
 use cli/executable_output.omg as output;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/emit.omg;
@@ -258,6 +261,7 @@ public machine patch_calls(
     file: |fs|::File,
     view: @|slab|::OutputView,
     x64: bool,
+    elf: @|elf64|::Elf64LinkedLayout,
     kinds: @[u8],
     positions: @[u32],
     targets: @[u32],
@@ -271,13 +275,14 @@ public machine patch_calls(
     let count: u64 = view.fixup_count;
     transition view.ok && view.len <= |slab|::SLAB_MAX_IMAGE_BYTES && (x64 || (view.len & 3) == 0) && count <= kinds.length && count <= positions.length
             && count <= targets.length {
-        true -> blocks? walk(file, view.len, x64, kinds, positions, targets, offsets, emitted, count, 0, count, @mutable page),
+        true -> blocks? walk(file, view.len, x64, elf, kinds, positions, targets, offsets, emitted, count, 0, count, @mutable page),
         _ -> false
     }
     machine walk(
         file: |fs|::File,
         clen: u64,
         x64: bool,
+        elf: @|elf64|::Elf64LinkedLayout,
         kinds: @[u8],
         positions: @[u32],
         targets: @[u32],
@@ -300,9 +305,9 @@ public machine patch_calls(
                     true -> i + PATCH_CHUNK,
                     _ -> count
                 };
-                let ok: bool = blocks? walk_chunk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, i, PATCH_CHUNK, page);
+                let ok: bool = blocks? walk_chunk(file, clen, x64, elf, kinds, positions, targets, offsets, emitted, count, i, PATCH_CHUNK, page);
                 transition ok {
-                    true -> blocks? walk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, end_i, steps - 1, page),
+                    true -> blocks? walk(file, clen, x64, elf, kinds, positions, targets, offsets, emitted, count, end_i, steps - 1, page),
                     _ -> false
                 }
             },
@@ -313,6 +318,7 @@ public machine patch_calls(
         file: |fs|::File,
         clen: u64,
         x64: bool,
+        elf: @|elf64|::Elf64LinkedLayout,
         kinds: @[u8],
         positions: @[u32],
         targets: @[u32],
@@ -332,12 +338,13 @@ public machine patch_calls(
             true -> {
                 let kind: u8 = kinds[i];
                 let pos: u64 = positions[i] as u64;
-                let ok: bool = match kind == |emit|::FIXUP_CALL || (!x64 && kind == |arm|::FIXUP_A64_BL26) {
-                    true -> blocks? cover(file, clen, pos, 4, page) && patch_site(page, clen, x64, pos, targets[i] as u64, offsets, emitted),
+                let imported: bool = x64 && kind == |obuf|::FIXUP_ELF_IMPORT;
+                let ok: bool = match imported || kind == |emit|::FIXUP_CALL || (!x64 && kind == |arm|::FIXUP_A64_BL26) {
+                    true -> blocks? cover(file, clen, pos, 4, page) && patch_site(page, clen, x64, elf, imported, pos, targets[i] as u64, offsets, emitted),
                     _ -> true
                 };
                 transition ok {
-                    true -> blocks? walk_chunk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, i + 1, left - 1, page),
+                    true -> blocks? walk_chunk(file, clen, x64, elf, kinds, positions, targets, offsets, emitted, count, i + 1, left - 1, page),
                     _ -> false
                 }
             },
@@ -348,6 +355,8 @@ public machine patch_calls(
         page: @mutable Window,
         clen: u64,
         x64: bool,
+        elf: @|elf64|::Elf64LinkedLayout,
+        imported: bool,
         pos: u64,
         target: u64,
         offsets: @[u64],
@@ -359,8 +368,12 @@ public machine patch_calls(
         };
         transition at <= WINDOW_PATCH_LIMIT {
             true ->
-                match x64 {
-                    true -> |pe|::patch_call_site(@mutable page.bytes[at..at + 4], pos, target, offsets, emitted),
+                match {
+                    imported -> {
+                        let displacement: |cb|::OptU32 = |elf64|::import_displacement($elf, pos, target);
+                        elf.code_len == clen && displacement.some && |cb|::write_u32(@mutable page.bytes[..], at, displacement.value).ok
+                    },
+                    x64 -> |pe|::patch_call_site(@mutable page.bytes[at..at + 4], pos, target, offsets, emitted),
                     _ -> |arm|::patch_call_site(@mutable page.bytes[at..at + 4], clen, pos, target, offsets, emitted)
                 },
             _ -> false
