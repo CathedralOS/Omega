@@ -1,4 +1,5 @@
 use data_identity_and_members.omg;
+use imports.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
@@ -304,7 +305,7 @@ machine test_capability_contract_and_state_boundaries()
     assert_true(!|rules|::stops_capability_state(@name[..1u64], "", true));
 }
 
-machine test_import_packed_contracts_and_duplicate_aliases()
+machine test_import_packed_contracts()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -332,37 +333,32 @@ machine test_import_packed_contracts_and_duplicate_aliases()
         0u64
     ];
     assert_true(|rules|::is_packed_contract_import_path(false, 0u64, unrooted_components, 4u64));
+}
 
-    let unique_aliases: [u64; 12] = [
-        11u64,
-        22u64,
-        33u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(!|rules|::has_duplicate_import_alias(unique_aliases, 1u64));
-    assert_true(!|rules|::has_duplicate_import_alias(unique_aliases, 3u64));
+machine test_file_aliases_follow_spelling_then_source_order()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use z.omg; use other.omg as z;\nuse a.omg; use ab.omg; use last.omg as a; use a.omg;";
+    let starts: [u64; 6] = [4, 28, 35, 46, 70, 77];
+    let lengths: [u64; 6] = [1, 1, 1, 2, 1, 1];
+    let conflict: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @starts[..], @lengths[..]);
+    assert_true(conflict.first == 35 && conflict.second == 70 && conflict.length == 1);
+    let first_pair: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @starts[..2], @lengths[..2]);
+    assert_true(first_pair.first == 4 && first_pair.second == 28 && first_pair.length == 1);
+    assert_true(|imports|::check_file_aliases(source, @starts[1..4], @lengths[1..4]).length == 0);
+}
 
-    let duplicate_aliases: [u64; 12] = [
-        11u64,
-        22u64,
-        11u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|rules|::has_duplicate_import_alias(duplicate_aliases, 3u64));
+machine test_file_aliases_use_the_entire_file_slice()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "abcdefghijkla";
+    let starts: [u64; 13] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    let lengths: [u64; 13] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    assert_true(|imports|::check_file_aliases(source, @starts[..0], @lengths[..0]).length == 0);
+    assert_true(|imports|::check_file_aliases(source, @starts[..1], @lengths[..1]).length == 0);
+    assert_true(|imports|::check_file_aliases(source, @starts[..12], @lengths[..12]).length == 0);
+    let conflict: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @starts[..], @lengths[..]);
+    assert_true(conflict.length == 1 && conflict.first == 0 && conflict.second == 12);
 }

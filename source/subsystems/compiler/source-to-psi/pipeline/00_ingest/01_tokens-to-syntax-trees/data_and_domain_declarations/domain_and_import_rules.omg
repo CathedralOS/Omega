@@ -1,5 +1,3 @@
-use {omega}/language/core/math/nat.omg;
-
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
@@ -171,76 +169,6 @@ public machine is_packed_contract_import_path(
                 },
                 false -> {
                     false
-                }
-            }
-        }
-    }
-}
-
-public machine has_duplicate_import_alias(
-    alias_hashes: [u64; 12],
-    alias_count: u64
-) -> bool
-    requires alias_count <= 12u64
-{
-    transition alias_count <= 1u64 {
-        true -> {
-            false
-        },
-        false -> {
-            scan_outer(alias_hashes, alias_count, 0u64)
-        }
-    }
-
-    machine scan_outer(
-        hashes: [u64; 12],
-        count: u64,
-        outer_index: u64
-    ) -> bool
-        requires count <= 12u64
-        requires outer_index <= count
-        terminates by (count - outer_index) -> |nat|::Nat::Descending
-    {
-        transition outer_index == count {
-            true -> {
-                false
-            },
-            false -> {
-                let duplicate_found: bool = scan_inner(hashes, count, hashes[outer_index], outer_index + 1u64);
-                transition duplicate_found {
-                    true -> {
-                        true
-                    },
-                    false -> {
-                        scan_outer(hashes, count, outer_index + 1u64)
-                    }
-                }
-            }
-        }
-    }
-
-    machine scan_inner(
-        hashes: [u64; 12],
-        count: u64,
-        needle_hash: u64,
-        inner_index: u64
-    ) -> bool
-        requires count <= 12u64
-        requires inner_index <= count
-        terminates by (count - inner_index) -> |nat|::Nat::Descending
-    {
-        transition inner_index == count {
-            true -> {
-                false
-            },
-            false -> {
-                transition hashes[inner_index] == needle_hash {
-                    true -> {
-                        true
-                    },
-                    false -> {
-                        scan_inner(hashes, count, needle_hash, inner_index + 1u64)
-                    }
                 }
             }
         }

@@ -1,0 +1,110 @@
+// File aliases are nonempty and arrive in source order. A zero length
+// leaves both diagnostic sites invalid, even when offset zero is valid.
+public data DuplicateAlias [copy] {
+    first: u64;
+    second: u64;
+    length: u64;
+}
+
+data Alias [copy] {
+    start: u64;
+    length: u64;
+}
+
+data Order [copy] {
+    case Before;
+    case Equal;
+    case After;
+}
+
+machine compare(
+    source: @[u8],
+    left: Alias,
+    right: Alias,
+    offset: u64
+) -> Order
+    requires offset <= left.length
+    terminates by left.length - offset
+{
+    transition {
+        offset == left.length && offset == right.length -> Order::Equal,
+        offset == left.length -> Order::Before,
+        offset >= right.length -> Order::After,
+        left.start >= source.length || offset >= source.length - left.start -> Order::Before,
+        right.start >= source.length || offset >= source.length - right.start -> Order::After,
+        source[left.start + offset] < source[right.start + offset] -> Order::Before,
+        source[left.start + offset] > source[right.start + offset] -> Order::After,
+        _ -> compare(source, left, right, offset + 1u64)
+    }
+}
+
+// Borrow the effective import columns directly. A new maximum cannot
+// repeat an earlier spelling, so strictly ordered files take one pass.
+// Keep the alphabetically first conflict, then its first two sites.
+public machine check_file_aliases(
+    source: @[u8],
+    starts: @[u64],
+    lengths: @[u64]
+) -> DuplicateAlias
+    requires starts.length == lengths.length
+{
+    scan(source, starts, lengths, 0u64, Alias { .. }, DuplicateAlias { .. })
+
+    machine scan(
+        source: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        index: u64,
+        greatest: Alias,
+        duplicate: DuplicateAlias
+    ) -> DuplicateAlias
+        requires starts.length == lengths.length, index <= starts.length
+        terminates by starts.length - index
+    {
+        transition index == starts.length {
+            true -> duplicate,
+            false -> {
+                let current: Alias = Alias { start: starts[index], length: lengths[index] };
+                let best: Alias = Alias { start: duplicate.first, length: duplicate.length };
+                transition {
+                    current.length == 0u64 || current.start > source.length || current.length > source.length - current.start ->
+                        scan(source, starts, lengths, index + 1u64, greatest, duplicate),
+                    compare(source, greatest, current, 0u64) in Order::Before -> scan(source, starts, lengths, index + 1u64, current, duplicate),
+                    best.length > 0u64 && !(compare(source, current, best, 0u64) in Order::Before) ->
+                        scan(source, starts, lengths, index + 1u64, greatest, duplicate),
+                    _ -> {
+                        let found: DuplicateAlias = find_first(source, starts, lengths, current, 0u64, index);
+                        let next: DuplicateAlias = match found.length == 0u64 {
+                            true -> duplicate,
+                            false -> found
+                        };
+                        scan(source, starts, lengths, index + 1u64, greatest, next)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_first(
+        source: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        current: Alias,
+        index: u64,
+        end: u64
+    ) -> DuplicateAlias
+        requires starts.length == lengths.length, index <= end, end <= starts.length
+        terminates by end - index
+    {
+        transition {
+            index == end -> DuplicateAlias { .. },
+            lengths[index] == current.length && compare(source, Alias { start: starts[index], length: lengths[index] }, current, 0u64) in Order::Equal ->
+                DuplicateAlias {
+                    first: starts[index],
+                    second: current.start,
+                    length: current.length
+                },
+            _ -> find_first(source, starts, lengths, current, index + 1u64, end)
+        }
+    }
+}

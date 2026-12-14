@@ -452,6 +452,26 @@ fn file_imports_keep_their_roots_filenames_and_local_aliases() {
 }
 
 #[test]
+fn file_alias_conflicts_follow_spelling_then_source_order() {
+    let source =
+        "use z.omg; use other.omg as z;\nuse a.omg; use ab.omg; use last.omg as a; use a.omg;";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let error = parse(&mut SyntaxTrees::new(SourceId(1)), SourceId(1), &tokens).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("duplicate file import alias `a`, first imported at line 2, column 5"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        error.source_span.span.start,
+        source.find("as a;").unwrap() + 3
+    );
+    assert_eq!(error.source_span.span.end, error.source_span.span.start + 1);
+}
+
+#[test]
 fn invalid_file_paths_and_aliases_are_refused_at_the_import() {
     let parse_error = |text: &str| {
         let tokens = Lexer::new(text).tokenize().unwrap();
