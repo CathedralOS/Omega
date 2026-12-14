@@ -4,6 +4,8 @@ use {syntax_trees_text}/relocation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {stage01_pattern_rows}/pattern_rows.omg as rows;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_pattern_rows}/dispatch_subjects.omg as subjects;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 
@@ -32,6 +34,27 @@ public machine classify_transition_arm_target(
         },
         starts_named_target && is_static_call_without_machine_arguments && has_empty_receiver_path -> ARM_TARGET_NAMED_MACHINE,
         _ -> ARM_TARGET_VALUE_EXPRESSION
+    }
+}
+
+// The cursor is just past transition. Bound expression parsing at the first
+// top-level block opener, leaving that token for the arm loop in blocks.rs.
+public machine begin_transition_subjects(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |subjects|::SubjectStep {
+    let brace: |input|::OptionalTokenOffset = |input|::find_top_level_punctuation(stream, cursor, |input|::PUNCT_LEFT_BRACE);
+    transition {
+        !brace.found -> |subjects|::SubjectStep::ExpectedBlock,
+        brace.offset == 0u64 -> |subjects|::SubjectStep::Ready {
+                captures: |relocation|::PageHandleSpan { .. },
+                block_pos: cursor.pos
+            },
+        _ -> {
+            mutable header: |input|::ParserCursor = cursor;
+            header.end = cursor.pos +| brace.offset;
+            |subjects|::begin_dispatch_subjects(stream, header)
+        }
     }
 }
 
