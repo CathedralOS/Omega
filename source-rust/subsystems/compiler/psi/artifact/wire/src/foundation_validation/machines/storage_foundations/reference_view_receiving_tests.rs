@@ -355,44 +355,36 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     );
     // Saving the field loan before recasting it must give the same answer
     // as a direct view. Its u64 presentation alone cannot prove eight bytes.
-    let saved = |module: &TerminalModule, replaced: bool| {
+    let saved = |module: &TerminalModule, replaced: bool, moved: bool| {
         let mut body = machine.clone();
-        let descriptor = PlaceId::new(3).unwrap();
+        let define = |body: &mut TerminalMachine, mut op: Operation| {
+            let next = body.blocks[0].operations.len() as u64 + 1;
+            let place = PlaceId::new(next + 1).unwrap();
+            op.id = OperationId::new(next).unwrap();
+            let OperationResult::Structural(result) = &mut op.result else {
+                unreachable!()
+            };
+            result.place = place;
+            result.structural_type = ty(6);
+            body.structural_places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op.id,
+                    structural_type: ty(6),
+                },
+            });
+            body.blocks[0].operations.push(op);
+            place
+        };
         let mut parent = formation.clone();
         let OperationKind::EstablishReference { storage, .. } = &mut parent.kind else {
             unreachable!()
         };
         *storage = None;
-        let OperationResult::Structural(result) = &mut parent.result else {
-            unreachable!()
-        };
-        result.place = descriptor;
-        result.structural_type = ty(6);
-        body.structural_places.push(StructuralPlaceDeclaration {
-            id: descriptor,
-            kind: StructuralPlaceKind::OperationResult {
-                producer: parent.id,
-                structural_type: ty(6),
-            },
-        });
-        body.blocks[0].operations.push(parent.clone());
+        let mut descriptor = define(&mut body, parent.clone());
         if replaced {
-            // Even a valid original capture says nothing about replacement
-            // bytes. A whole descriptor store must invalidate that evidence.
-            let replacement = PlaceId::new(4).unwrap();
-            parent.id = OperationId::new(3).unwrap();
-            let OperationResult::Structural(result) = &mut parent.result else {
-                unreachable!()
-            };
-            result.place = replacement;
-            body.structural_places.push(StructuralPlaceDeclaration {
-                id: replacement,
-                kind: StructuralPlaceKind::OperationResult {
-                    producer: parent.id,
-                    structural_type: ty(6),
-                },
-            });
-            body.blocks[0].operations.push(parent);
+            // A whole descriptor store must invalidate the original capture.
+            let replacement = define(&mut body, parent);
             body.blocks[0].operations.push(Operation {
                 id: OperationId::new(4).unwrap(),
                 kind: OperationKind::StoreStructuralField {
@@ -411,8 +403,19 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
                 ..formation.clone()
             });
         }
+        if moved {
+            let mut transfer = formation.clone();
+            transfer.kind = OperationKind::MoveStructuralValue {
+                source: StructuralArgument {
+                    place: descriptor,
+                    path: Vec::new(),
+                    access: StructuralAccess::Owned,
+                },
+            };
+            descriptor = define(&mut body, transfer);
+        }
         let mut child = formation.clone();
-        child.id = OperationId::new(if replaced { 5 } else { 3 }).unwrap();
+        child.id = OperationId::new(body.blocks[0].operations.len() as u64 + 1).unwrap();
         let OperationKind::EstablishReference { source, .. } = &mut child.kind else {
             unreachable!()
         };
@@ -421,12 +424,14 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         body.blocks[0].operations.push(child.clone());
         validate_establish_reference(module, &body, &child)
     };
-    assert_eq!(
-        saved(&module, false),
-        Err(CodecError::MalformedStructuralFoundation(
-            "reference establishment has incompatible source storage geometry"
-        ))
-    );
+    for moved in [false, true] {
+        assert_eq!(
+            saved(&module, false, moved),
+            Err(CodecError::MalformedStructuralFoundation(
+                "reference establishment has incompatible source storage geometry"
+            ))
+        );
+    }
     let StructuralTypeShape::Record { fields, storage } =
         &mut module.types.structural_types[2].shape
     else {
@@ -445,13 +450,15 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         Ok(())
     );
 
-    assert_eq!(saved(&module, false), Ok(()));
-    assert_eq!(
-        saved(&module, true),
-        Err(CodecError::MalformedStructuralFoundation(
-            "reference view crossing requires its captured physical storage correspondence"
-        ))
-    );
+    for moved in [false, true] {
+        assert_eq!(saved(&module, false, moved), Ok(()));
+        assert_eq!(
+            saved(&module, true, moved),
+            Err(CodecError::MalformedStructuralFoundation(
+                "reference view crossing requires its captured physical storage correspondence"
+            ))
+        );
+    }
     // The source producer marks shared references as copyable. The
     // importer must retain that permission without granting it to
     // an exclusive reference or inventing a linear claim.

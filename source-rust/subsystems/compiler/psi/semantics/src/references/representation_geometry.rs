@@ -199,6 +199,10 @@ fn saved_reference_source(
         Unknown,
     }
 
+    let whole_move = |source: &terminal_psi::StructuralArgument| {
+        source.path.is_empty() && source.access == StructuralAccess::Owned
+    };
+
     // Index only homes of this descriptor type. Following an arbitrarily
     // long chain of moves must not rescan the machine at every hop.
     let mut homes: FlatIdMap<_, _> = machine
@@ -211,6 +215,17 @@ fn saved_reference_source(
         for op in &block.operations {
             match &op.kind {
                 Op::ReleaseReference { .. } => continue,
+                // An explicit move can introduce a temporary before the
+                // vacant store. It transfers the descriptor unchanged.
+                Op::MoveStructuralValue { source }
+                    if whole_move(source)
+                        && op
+                            .result
+                            .structural()
+                            .is_some_and(|r| r.structural_type == reference) =>
+                {
+                    continue;
+                }
                 Op::StoreStructuralField {
                     destination,
                     path,
@@ -218,10 +233,7 @@ fn saved_reference_source(
                     value,
                     disposition: terminal_psi::StructuralStoreDisposition::Vacant,
                     ..
-                } if path.is_empty()
-                    && value.path.is_empty()
-                    && value.access == StructuralAccess::Owned =>
-                {
+                } if path.is_empty() && whole_move(value) => {
                     if let Some(home) = homes.get_mut(destination) {
                         *home = match home {
                             Definition::Fresh => Definition::Moved(value.place),
@@ -269,6 +281,9 @@ fn saved_reference_source(
                 },
                 Definition::Fresh,
             ) => return Some(source),
+            (Op::MoveStructuralValue { source }, Definition::Fresh) if whole_move(source) => {
+                place = source.place;
+            }
             (Op::EstablishStructuralLocal {}, Definition::Moved(original)) => place = original,
             _ => return None,
         }
