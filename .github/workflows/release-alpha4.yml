@@ -40,7 +40,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 34b75d74e372e92676f2d7414d0eed89d93e1ed9
+          ref: 0fc54473afde620ebf28f30891dcebe1b6901b07
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 34b75d74e372e92676f2d7414d0eed89d93e1ed9
+          ref: 0fc54473afde620ebf28f30891dcebe1b6901b07
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -127,7 +127,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 34b75d74e372e92676f2d7414d0eed89d93e1ed9
+          ref: 0fc54473afde620ebf28f30891dcebe1b6901b07
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
