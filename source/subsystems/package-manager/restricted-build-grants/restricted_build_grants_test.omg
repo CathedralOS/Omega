@@ -33,8 +33,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -55,8 +54,7 @@ machine copy_bytes_at(
             dst[off + idx] = src[idx];
             copy_bytes_at(dst, off, src, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -136,8 +134,10 @@ machine test_occurrence_build_grants(
     require_true(!|rbg|::occurrence_build_grants_admits(false, @bufs.dep_masks[..], 2u64, 2u64));
     require_true(|rbg|::occurrence_build_grants_admits(true, @bufs.dep_masks[..], 2u64, 2u64));
 
-    // Empty deployments denies without phase grant.
+    // Empty deployments and empty request masks fail closed.
     require_true(!|rbg|::occurrence_build_grants_admits(false, @bufs.dep_masks[..], 0u64, 1u64));
+    require_true(!|rbg|::occurrence_build_grants_admits(false, @bufs.dep_masks[..], 2u64, 0u64));
+    require_true(!|rbg|::occurrence_build_grants_admits(true, @bufs.dep_masks[..], 2u64, 0u64));
 
     // Divergent package name across sections refuses selection.
     bufs.sections[1].package_name_id = 8;

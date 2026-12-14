@@ -496,24 +496,25 @@ public machine git_tree_mode_length(
 machine digest_byte_len(
     algorithm: u64
 ) -> u64 {
-    transition (algorithm == ALG_SHA256) {
-        true -> 32u64,
-        false -> 20u64
+    transition {
+        algorithm == ALG_SHA256 -> 32u64,
+        algorithm == ALG_SHA1 -> 20u64,
+        _ -> 0u64
     }
 }
 
 // Canonical Git tree object entry byte count: "<mode> <name>\0<raw-digest>".
+// Returns 0 on empty/oversized entry names or unknown hash algorithms.
 public machine git_tree_entry_wire_bytes(
     kind: TreeEntryKind,
     raw_name_len: u64,
     algorithm: u64
 ) -> u64 {
-    let name_len: u64 = cap_u64(raw_name_len, 1048576u64);
-    let mode_len: u64 = cap_u64(git_tree_mode_length(kind), 16u64);
-    let digest_len: u64 = cap_u64(digest_byte_len(algorithm), 64u64);
-    transition (name_len <= 1048576u64 && mode_len <= 16u64 && digest_len <= 64u64) {
+    let mode_len: u64 = git_tree_mode_length(kind);
+    let digest_len: u64 = digest_byte_len(algorithm);
+    transition (raw_name_len > 0u64 && raw_name_len <= 1048576u64 && mode_len <= 16u64 && digest_len > 0u64 && digest_len <= 64u64) {
         true -> {
-            mode_len + 1u64 + name_len + 1u64 + digest_len
+            mode_len + 1u64 + raw_name_len + 1u64 + digest_len
         },
         false -> 0u64
     }
@@ -591,8 +592,7 @@ machine shift_right_loop(
             slots[cur] = slots[prev];
             shift_right_loop(slots, pos, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -600,11 +600,16 @@ machine table_can_fast_append(
     table: @DirectoryTable,
     key: u64
 ) -> bool {
-    transition (table.len == 0u64) {
-        true -> true,
+    transition (table.len > 8u64) {
+        true -> false,
         false -> {
-            let last_idx: u64 = (table.len - 1u64) & 7u64;
-            table.slots[last_idx].key < key
+            transition (table.len == 0u64) {
+                true -> true,
+                false -> {
+                    let last_idx: u64 = table.len - 1u64;
+                    table.slots[last_idx].key < key
+                }
+            }
         }
     }
 }
@@ -627,9 +632,9 @@ machine table_last_matches(
     table: @DirectoryTable,
     key: u64
 ) -> bool {
-    transition (table.len > 0u64) {
+    transition (table.len > 0u64 && table.len <= 8u64) {
         true -> {
-            let last_idx: u64 = (table.len - 1u64) & 7u64;
+            let last_idx: u64 = table.len - 1u64;
             table.slots[last_idx].key == key
         },
         false -> false
@@ -709,55 +714,64 @@ public machine insert_directory_entry(
 
 // 1:1 port of parent-component descent in `insert_authenticated_git_entry`,
 // using the O(1) last-entry fast path before binary search and enforcing
-// missing-parent and blob-traversal refusals.
+// missing-parent, out-of-range table length, and blob-traversal refusals.
 public machine resolve_parent_directory(
     table: DirectoryTable,
     parent_key: u64
 ) -> InsertOutcome {
-    let hit_last: bool = table_last_matches(@table, parent_key);
-    transition (hit_last && table.len > 0u64) {
-        true -> {
-            let last_idx: u64 = (table.len - 1u64) & 7u64;
-            let updated: DirectoryTable = DirectoryTable {
-                slots: table.slots,
-                len: table.len,
-                fast_append_hits: table.fast_append_hits,
-                fast_parent_hits: inc_counter(table.fast_parent_hits),
-                binary_search_hits: table.binary_search_hits
-            };
-            transition (table.slots[last_idx].is_tree) {
-                true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: last_idx },
-                false -> InsertOutcome {
-                        err: INSERT_ERR_TRAVERSES_BLOB,
-                        table: updated,
-                        found_index: last_idx
-                    }
-            }
-        },
+    transition (table.len > 8u64) {
+        true -> InsertOutcome {
+                err: INSERT_ERR_CAPACITY_FULL,
+                table: table,
+                found_index: 0u64
+            },
         false -> {
-            let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len);
-            let updated: DirectoryTable = DirectoryTable {
-                slots: table.slots,
-                len: table.len,
-                fast_append_hits: table.fast_append_hits,
-                fast_parent_hits: table.fast_parent_hits,
-                binary_search_hits: inc_counter(table.binary_search_hits)
-            };
-            let found: bool = slot_matches_key(@table.slots, table.len, pos, parent_key);
-            transition (found && pos < 8u64) {
-                false -> InsertOutcome {
-                        err: INSERT_ERR_MISSING_PARENT_TREE,
-                        table: updated,
-                        found_index: 0u64
-                    },
+            let hit_last: bool = table_last_matches(@table, parent_key);
+            transition (hit_last && table.len > 0u64) {
                 true -> {
-                    transition (table.slots[pos].is_tree) {
-                        true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: pos },
+                    let last_idx: u64 = table.len - 1u64;
+                    let updated: DirectoryTable = DirectoryTable {
+                        slots: table.slots,
+                        len: table.len,
+                        fast_append_hits: table.fast_append_hits,
+                        fast_parent_hits: inc_counter(table.fast_parent_hits),
+                        binary_search_hits: table.binary_search_hits
+                    };
+                    transition (table.slots[last_idx].is_tree) {
+                        true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: last_idx },
                         false -> InsertOutcome {
                                 err: INSERT_ERR_TRAVERSES_BLOB,
                                 table: updated,
-                                found_index: pos
+                                found_index: last_idx
                             }
+                    }
+                },
+                false -> {
+                    let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len);
+                    let updated: DirectoryTable = DirectoryTable {
+                        slots: table.slots,
+                        len: table.len,
+                        fast_append_hits: table.fast_append_hits,
+                        fast_parent_hits: table.fast_parent_hits,
+                        binary_search_hits: inc_counter(table.binary_search_hits)
+                    };
+                    let found: bool = slot_matches_key(@table.slots, table.len, pos, parent_key);
+                    transition (found && pos < 8u64) {
+                        false -> InsertOutcome {
+                                err: INSERT_ERR_MISSING_PARENT_TREE,
+                                table: updated,
+                                found_index: 0u64
+                            },
+                        true -> {
+                            transition (table.slots[pos].is_tree) {
+                                true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: pos },
+                                false -> InsertOutcome {
+                                        err: INSERT_ERR_TRAVERSES_BLOB,
+                                        table: updated,
+                                        found_index: pos
+                                    }
+                            }
+                        }
                     }
                 }
             }

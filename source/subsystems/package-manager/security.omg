@@ -217,7 +217,220 @@ machine authority_has_byte(
     }
 }
 
-// Reject `:` before `@` (embedded password) or duplicate `@` in authority [start..end).
+machine is_ascii_alnum(
+    c: u8
+) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+machine validate_ssh_user(
+    s: @[u8],
+    start: u64,
+    end: u64
+) -> bool {
+    transition start < end && end <= s.length {
+        true -> walk(s, start, end),
+        _ -> false
+    }
+    machine walk(
+        s: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires end <= s.length, i <= end
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                let c: u8 = s[i];
+                transition is_ascii_alnum(c) || c == 45 || c == 95 {
+                    true -> walk(s, i + 1, end),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine validate_port(
+    s: @[u8],
+    start: u64,
+    end: u64
+) -> bool {
+    transition start < end && end <= s.length {
+        true -> {
+            let len: u64 = end - start;
+            transition len >= 1 && len <= 5 && s[start] != 48 {
+                true -> walk(s, start, end, 0),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine walk(
+        s: @[u8],
+        i: u64,
+        end: u64,
+        acc: u64
+    ) -> bool
+        requires end <= s.length, i <= end, acc <= 65535
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                let c: u8 = s[i];
+                transition c >= 48 && c <= 57 {
+                    true -> {
+                        let digit: u64 = (c - 48) as u64;
+                        let next: u64 = acc * 10 + digit;
+                        transition next <= 65535 {
+                            true -> walk(s, i + 1, end, next),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> acc >= 1
+        }
+    }
+}
+
+machine validate_host(
+    s: @[u8],
+    start: u64,
+    end: u64
+) -> bool {
+    transition start < end && end <= s.length {
+        true -> {
+            transition s[start] == 46 || s[end - 1] == 46 {
+                true -> false,
+                _ -> walk(s, start, end, 0, false)
+            }
+        },
+        _ -> false
+    }
+    machine walk(
+        s: @[u8],
+        i: u64,
+        end: u64,
+        label_len: u64,
+        prev_hyphen: bool
+    ) -> bool
+        requires end <= s.length, i <= end, label_len <= i
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                let c: u8 = s[i];
+                transition {
+                    c == 46 -> {
+                        transition label_len == 0 || prev_hyphen {
+                            true -> false,
+                            _ -> walk(s, i + 1, end, 0, false)
+                        }
+                    },
+                    c == 45 -> {
+                        transition label_len == 0 {
+                            true -> false,
+                            _ -> walk(s, i + 1, end, label_len + 1, true)
+                        }
+                    },
+                    is_ascii_alnum(c) -> walk(s, i + 1, end, label_len + 1, false),
+                    _ -> false
+                }
+            },
+            _ -> label_len > 0 && !prev_hyphen
+        }
+    }
+}
+
+machine validate_host_and_port(
+    s: @[u8],
+    start: u64,
+    end: u64
+) -> bool {
+    transition start < end && end <= s.length {
+        true -> {
+            let colon: u64 = find_byte(s, start, 58);
+            transition colon < end {
+                true -> {
+                    let second_colon: u64 = find_byte(s, colon + 1, 58);
+                    second_colon >= end && validate_host(s, start, colon) && validate_port(s, colon + 1, end)
+                },
+                _ -> validate_host(s, start, end)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine validate_repository_path(
+    s: @[u8],
+    start: u64,
+    end: u64
+) -> bool {
+    transition start < end && end <= s.length {
+        true -> {
+            transition s[start] == 47 || s[end - 1] == 47 {
+                true -> false,
+                _ -> walk(s, start, end, start)
+            }
+        },
+        _ -> false
+    }
+    machine component_ok(
+        s: @[u8],
+        seg_start: u64,
+        seg_end: u64
+    ) -> bool
+        requires seg_start <= seg_end, seg_end <= s.length
+    {
+        transition seg_start == seg_end {
+            true -> false,
+            _ -> {
+                transition seg_start + 1 == seg_end {
+                    true -> s[seg_start] != 46,
+                    _ -> {
+                        transition seg_start + 2 == seg_end {
+                            true -> !(s[seg_start] == 46 && s[seg_start + 1] == 46),
+                            _ -> true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine walk(
+        s: @[u8],
+        i: u64,
+        end: u64,
+        seg_start: u64
+    ) -> bool
+        requires end <= s.length, seg_start <= i, i <= end
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                let c: u8 = s[i];
+                transition {
+                    c == 47 -> {
+                        transition component_ok(s, seg_start, i) {
+                            true -> walk(s, i + 1, end, i + 1),
+                            _ -> false
+                        }
+                    },
+                    is_ascii_alnum(c) || c == 46 || c == 45 || c == 95 -> walk(s, i + 1, end, seg_start),
+                    _ -> false
+                }
+            },
+            _ -> component_ok(s, seg_start, end)
+        }
+    }
+}
+
+// Require `user@host[:port]` with no embedded password (`:` before `@`) or duplicate `@`.
 machine ssh_authority_valid(
     s: @[u8],
     start: u64,
@@ -228,19 +441,17 @@ machine ssh_authority_valid(
             let at_pos: u64 = find_byte(s, start, 64);
             transition at_pos < end {
                 true -> {
-                    // Reject empty user, empty host after '@', ':' in user (password), or second '@'.
-                    let colon_before_at: u64 = find_byte(s, start, 58);
                     let second_at: u64 = find_byte(s, at_pos + 1, 64);
-                    at_pos > start && at_pos + 1 < end && colon_before_at >= at_pos && second_at >= end && s[at_pos + 1] != 58
+                    second_at >= end && validate_ssh_user(s, start, at_pos) && validate_host_and_port(s, at_pos + 1, end)
                 },
-                _ -> s[start] != 58
+                _ -> false
             }
         },
         _ -> false
     }
 }
 
-// Validate transport locator: admits HTTPS (without credentials), SSH URL (without password), or SCP-like `user@host:path`.
+// Validate transport locator: admits HTTPS (without credentials), SSH URL (requiring user, without password), or SCP-like `user@host:path`.
 public machine check_transport_locator(
     loc: @[u8]
 ) -> u8 {
@@ -261,9 +472,13 @@ public machine check_transport_locator(
     machine check_https(
         loc: @[u8]
     ) -> u8 {
-        // Reject embedded credentials (`@` in authority), empty host, or missing path.
+        // Reject embedded credentials (`@` in authority), invalid host/port, or invalid repository path.
         let slash: u64 = find_byte(loc, 8, 47);
-        transition loc.length > 8 && slash > 8 && slash < loc.length && slash + 1 < loc.length && !authority_has_byte(loc, 8, 64) {
+        transition loc.length > 8 && slash > 8 && slash < loc.length && slash + 1 < loc.length && !authority_has_byte(loc, 8, 64) && validate_host_and_port(
+                loc,
+                8,
+                slash
+            ) && validate_repository_path(loc, slash + 1, loc.length) {
             true -> 0,
             _ -> CHK_RESOLVER_SECURITY
         }
@@ -272,7 +487,11 @@ public machine check_transport_locator(
         loc: @[u8]
     ) -> u8 {
         let slash: u64 = find_byte(loc, 6, 47);
-        transition loc.length > 6 && slash > 6 && slash < loc.length && slash + 1 < loc.length && ssh_authority_valid(loc, 6, slash) {
+        transition loc.length > 6 && slash > 6 && slash < loc.length && slash + 1 < loc.length && ssh_authority_valid(loc, 6, slash) && validate_repository_path(
+                loc,
+                slash + 1,
+                loc.length
+            ) {
             true -> 0,
             _ -> CHK_RESOLVER_SECURITY
         }
@@ -287,13 +506,16 @@ public machine check_transport_locator(
                 let at_pos: u64 = find_byte(loc, 0, 64);
                 let colon_pos: u64 = find_byte(loc, 0, 58);
                 let slash_pos: u64 = find_byte(loc, 0, 47);
-                // Require non-empty user, '@' before ':', non-empty host between '@' and ':', non-empty path after ':', no '/' before ':'.
+                // Require valid user before '@', valid host between '@' and ':', valid repository path after ':', no '/' before ':'.
                 transition at_pos > 0 && at_pos < colon_pos && colon_pos < loc.length && at_pos + 1 < colon_pos && colon_pos + 1 < loc.length
                         && slash_pos > colon_pos {
                     true -> {
-                        // Reject second '@' before ':' (credential confusion).
                         let second_at: u64 = find_byte(loc, at_pos + 1, 64);
-                        transition second_at > colon_pos {
+                        transition second_at > colon_pos && validate_ssh_user(loc, 0, at_pos) && validate_host(loc, at_pos + 1, colon_pos) && validate_repository_path(
+                                loc,
+                                colon_pos + 1,
+                                loc.length
+                            ) {
                             true -> 0,
                             _ -> CHK_RESOLVER_SECURITY
                         }
@@ -341,15 +563,71 @@ public machine path_has_escape_hazard(
     }
 }
 
-// Validate snapshot entry path & git mode: rejects traversal (`..`), absolute paths, NUL, gitlinks, and `.gitmodules`.
+// Return true if any `/`-delimited path component equals `.gitmodules` (ASCII case-insensitive).
+machine has_gitmodules_component(
+    path: @[u8]
+) -> bool {
+    let dot_gm: [u8; 11] = ".gitmodules";
+    walk(path, @dot_gm[..], 0, 0)
+    machine seg_matches(
+        s: @[u8],
+        pat: @[u8],
+        seg_start: u64,
+        seg_end: u64,
+        idx: u64
+    ) -> bool
+        requires seg_start <= seg_end, seg_end <= s.length, pat.length == 11, idx <= pat.length
+        terminates by pat.length - idx
+    {
+        transition seg_end - seg_start == pat.length {
+            true -> {
+                transition idx < pat.length {
+                    true -> {
+                        transition to_lower(s[seg_start + idx]) == to_lower(pat[idx]) {
+                            true -> seg_matches(s, pat, seg_start, seg_end, idx + 1),
+                            _ -> false
+                        }
+                    },
+                    _ -> true
+                }
+            },
+            _ -> false
+        }
+    }
+    machine walk(
+        s: @[u8],
+        pat: @[u8],
+        i: u64,
+        seg_start: u64
+    ) -> bool
+        requires pat.length == 11, seg_start <= i, i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            true -> {
+                transition s[i] == 47 {
+                    true -> {
+                        transition seg_matches(s, pat, seg_start, i, 0) {
+                            true -> true,
+                            _ -> walk(s, pat, i + 1, i + 1)
+                        }
+                    },
+                    _ -> walk(s, pat, i + 1, seg_start)
+                }
+            },
+            _ -> seg_matches(s, pat, seg_start, s.length, 0)
+        }
+    }
+}
+
+// Validate snapshot entry path & git mode: rejects traversal (`..`), absolute paths, NUL, gitlinks, and any `.gitmodules` path component.
 public machine check_snapshot_entry(
     path: @[u8],
     git_mode: u32
 ) -> u8 {
-    let dot_gm: [u8; 11] = ".gitmodules";
     transition {
         git_mode == GIT_MODE_GITLINK -> CHK_RESOLVER_SECURITY,
-        ends_with_ci(path, @dot_gm[..]) -> CHK_RESOLVER_SECURITY,
+        has_gitmodules_component(path) -> CHK_RESOLVER_SECURITY,
         path_has_escape_hazard(path) -> CHK_RESOLVER_SECURITY,
         _ -> 0
     }
