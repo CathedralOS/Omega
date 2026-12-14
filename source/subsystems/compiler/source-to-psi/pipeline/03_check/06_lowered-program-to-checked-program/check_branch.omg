@@ -3346,6 +3346,8 @@ public machine tighten_branch(
         |crel|::record_rel_le(a, b, cs);
         |crel|::record_rel_le(b, a, cs);
         commit_eq(ir, a, b, new_lo, new_hi, cs);
+        try_record_sum_le(ir, a, new_lo, new_hi, cs);
+        try_record_sum_le(ir, b, new_lo, new_hi, cs);
         try_tighten_sum_eq(ir, a, new_lo, new_hi, cs);
     }
     machine try_tighten_sum_eq(

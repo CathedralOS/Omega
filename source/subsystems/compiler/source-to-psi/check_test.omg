@@ -8085,6 +8085,29 @@ machine check_track_a_r4_arr_recast(
     require_true(test_check_track_a_r4_arr_recast(ts, prog, mono, ir, cs));
 }
 
+machine check_sum_remaining_bound(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let guarded: @[u8] = "machine take(s:u64,n:u64) requires s<=8 && n<=8-s {} machine f(s:u64,n:u64) { match s<=8 && n<=8 && s+n<=8 { true -> take(s,n), _ -> {} } }";
+    require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
+    let equal: @[u8] = "machine take(s:u64,n:u64) requires s<=8 && n<=8-s {} machine f(s:u64,n:u64) { match s<=8 && n<=8 && n+s==8 { true -> take(s,n), _ -> {} } }";
+    require_true(compile_and_check_mono(equal, ts, prog, mono, ir, cs));
+    let other: @[u8] = "machine take(s:u64,n:u64) requires s<=8 && n<=8-s {} machine f(s:u64,n:u64,m:u64) { match s<=8 && m<=8 && s+m<=8 { true -> take(s,n), _ -> {} } }";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrapped: @[u8] = "machine take(s:u64,n:u64) requires s<=8 && n<=8-s {} machine f(s:u64,n:u64) { match s<=8 && s+%n<=8 { true -> take(s,n), _ -> {} } }";
+    require_true(!compile_and_check_mono(wrapped, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let larger: @[u8] = "machine take(s:u64,n:u64) requires s<=8 && n<=8-s {} machine f(s:u64,n:u64) { match s<=8 && n<=8 && s+n<=9 { true -> take(s,n), _ -> {} } }";
+    require_true(!compile_and_check_mono(larger, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_sum_order(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
