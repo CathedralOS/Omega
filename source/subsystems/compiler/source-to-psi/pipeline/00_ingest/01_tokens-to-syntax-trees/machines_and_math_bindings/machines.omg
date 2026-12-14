@@ -9,7 +9,6 @@ use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as spans;
 use clauses.omg;
 use {stage01_statements_and_transitions}/sequence.omg as body;
-use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {stage01_parameters_and_properties}/callable.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
@@ -25,7 +24,6 @@ public data MachineResult [copy] {
 public machine parse_machine(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
-    statements: @mutable |flow|::StatementTable,
     parameters: @mutable |declarations|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
@@ -41,14 +39,13 @@ public machine parse_machine(
     // Operators and file-qualified heads need their own spelling parser.
     transition |tokens|::compact_is_punctuation(head) && head != |input|::PUNCT_SEMICOLON {
         true -> MachineResult::Incomplete,
-        false -> parse_machine_path(source, page, statements, parameters, table, stream, cursor, cursor, is_public, generation, members, used, used)
+        false -> parse_machine_path(source, page, parameters, table, stream, cursor, cursor, is_public, generation, members, used, used)
     }
 }
 
 machine parse_machine_path(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
-    statements: @mutable |flow|::StatementTable,
     parameters: @mutable |declarations|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
@@ -81,7 +78,6 @@ machine parse_machine_path(
                                     parse_machine_path(
                                         source,
                                         page,
-                                        statements,
                                         parameters,
                                         table,
                                         stream,
@@ -107,7 +103,7 @@ machine parse_machine_path(
                             let initial: |declarations|::Machine = |declarations|::Machine { path: path, is_public: is_public, entry_name: entry, .. };
                             transition |callable|::parse_signature(source, stream, rest, initial, parameters, table) {
                                 |callable|::Result::Parsed { declaration, after_signature } ->
-                                    parse_contracts(source, page, statements, stream, start, after_signature, declaration),
+                                    parse_contracts(source, page, table, stream, start, after_signature, declaration),
                                 |callable|::Result::Refused { error, site } -> MachineResult::Signature { error: error, site: site },
                                 |callable|::Result::Incomplete -> MachineResult::Incomplete
                             }
@@ -123,7 +119,7 @@ machine parse_machine_path(
 // state with an empty statement range. Never skip a nonempty body.
 machine parse_body(
     source: @[u8],
-    statements: @mutable |flow|::StatementTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
@@ -136,7 +132,7 @@ machine parse_body(
     transition {
         code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, true),
         code == |input|::PUNCT_LEFT_BRACE -> {
-            transition |body|::parse_statements(source, stream, next, declaration.path.start.generation, statements) {
+            transition |body|::parse_statements(source, stream, next, declaration.path.start.generation, table) {
                 |body|::Result::Parsed { handles, rest } -> {
                     mutable item: |declarations|::Machine = declaration;
                     item.statements = handles;
@@ -172,7 +168,7 @@ machine finish(
 machine parse_contracts(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
-    statements: @mutable |flow|::StatementTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
@@ -181,7 +177,7 @@ machine parse_contracts(
     crashes? Trap
 {
     transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page) {
-        |clauses|::Result::Parsed { declaration, rest } -> parse_body(source, statements, stream, start, rest, declaration),
+        |clauses|::Result::Parsed { declaration, rest } -> parse_body(source, table, stream, start, rest, declaration),
         |clauses|::Result::Identifier { refusal } -> MachineResult::Refused { refusal: refusal },
         |clauses|::Result::Invalid { issue, site } -> MachineResult::InvalidClause { issue: issue, site: site },
         |clauses|::Result::Incomplete -> MachineResult::Incomplete

@@ -7,7 +7,6 @@ use {psi_tokens}/keywords.omg;
 use {stage01_machines_and_math_bindings}/machines.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/machine_declarations.omg;
-use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
@@ -32,7 +31,6 @@ public data Root [copy] {
 public data ParsedRootItems {
     items: [Root; 128];
     clauses: |machine_declarations|::ClausePage;
-    statements: |flow|::StatementTable;
     parameters: |machine_declarations|::ParameterPage;
     count: u64;
     members: [|ids|::Identifier; 128];
@@ -56,8 +54,6 @@ public machine clear(
 {
     roots.count = 0;
     roots.clauses.used = 0;
-    roots.statements.count = 0;
-    roots.statements.target_count = 0;
     roots.parameters.used = 0;
     roots.used = 0;
     roots.import_count = 0;
@@ -214,7 +210,6 @@ machine parse_input_items(
                     transition |machines|::parse_machine(
                             source,
                             @mutable roots.clauses,
-                            @mutable roots.statements,
                             @mutable roots.parameters,
                             @mutable roots.tables,
                             stream,
