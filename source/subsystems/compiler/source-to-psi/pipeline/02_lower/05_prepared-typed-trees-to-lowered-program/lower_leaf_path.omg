@@ -2475,13 +2475,7 @@ public machine lower_leaf_slice(
         // The spelling must still identify an in-scope, correctly typed place.
         _ ->
             match |lcor|::local_name_token(k) {
-                true -> {
-                    let view_ty: u16 = match as_next == |lex|::TOK_AT && atom_end < 4093 {
-                        true -> borrow_type_after_at(|lcor|::stok_kind(toks, tcnt, atom_end + 2)),
-                        _ -> |psi|::TY_NONE
-                    };
-                    lower_ident_read(src, i, pos, len, leaf_ty, view_ty, ir)
-                },
+                true -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             }
     }
@@ -2955,20 +2949,13 @@ public machine lower_leaf_slice(
         pos: u64,
         len: u64,
         expected_ty: u16,
-        view_ty: u16,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, len);
         transition pid > 0 && pid < |psi|::MAX_PLACES && i < |lex|::TOK_LAST {
-            // A named view borrows the original referent. Only an explicit move
-            // transfers the descriptor when it is the operand of a recast.
-            true ->
-                match view_ty != |psi|::TY_NONE && |psi|::is_borrow_type(ir.places[pid].type_id) {
-                    true -> emit_whole_reborrow(i + 1, pid, view_ty, borrow_access(view_ty), pos, ir),
-                    _ -> check_place_type(i + 1, pos, pid, expected_ty, false, ir)
-                },
+            true -> check_place_type(i + 1, pos, pid, expected_ty, false, ir),
             _ -> |lcor|::err_expr_d(ir, 214, pos)
         }
     }
@@ -7314,11 +7301,21 @@ public machine compute_atom_base_exp(
         true -> |lcor|::tok_kind(ts, i + 2),
         _ -> k1
     };
-    let has_at_cast: bool = k0 == |lex|::TOK_AT && ((i < 4093 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS) || (i < 4092 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_AS)
-        || (i < 4090 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LBRACKET) || (i < 4089 && |lcor|::tok_kind(
-        ts,
-        i + 1
-    ) == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LBRACKET));
+    // A recast supplies the result type, not the access of its operand.
+    // Skip the optional access modifier before inspecting a direct or dereferenced place.
+    let has_at_cast: bool = match k0 == |lex|::TOK_AT && i < 4090 {
+        true -> {
+            let place: u64 = match k1 == |lex|::TOK_MUTABLE || k1 == |lex|::TOK_WRITE {
+                true -> i + 2,
+                _ -> i + 1
+            };
+            let head: u16 = |lcor|::tok_kind(ts, place);
+            let tail_token: u16 = |lcor|::tok_kind(ts, place + 1);
+            tail_token == |lex|::TOK_AS || (head == |lex|::TOK_DOLLAR && |lcor|::tok_kind(ts, place + 2) == |lex|::TOK_AS) || (head == |lex|::TOK_IDENT
+                && tail_token == |lex|::TOK_LBRACKET)
+        },
+        _ -> false
+    };
     let has_cast: bool = has_at_cast || (as_i < 4094 && k_as == |lex|::TOK_AS) || (k0 == |lex|::TOK_MOVE && i < 4092 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS)
         || (k0 == |lex|::TOK_IDENT && k1 == |lex|::TOK_DOT && i < 4091 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_AS) || (k0 == |lex|::TOK_PIPE
         && i < 4089 && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_AS);

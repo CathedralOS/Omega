@@ -1570,3 +1570,56 @@ public machine soundness_saved_recast_parent_access(
         }
     );
 }
+
+public machine soundness_saved_recast_shared_and_moved(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let released: bool = |drv|::check_source(
+        "machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let x: @i8 = (p) as @i8; let y: @i8 = p as @i8; let a: i8 = $x; let c: i8 = $y; $p = 6u8; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let frozen: bool = !|drv|::check_source(
+        "machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let x: @i8 = (p) as @i8; let y: @i8 = p as @i8; let a: i8 = $x; $p = 6u8; let c: i8 = $y; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
+    let recast: bool = |drv|::check_source(
+        "machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let v: @mutable u8 = move p as @mutable u8; $v = 6u8; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let consumed: bool = !|drv|::check_source(
+        "machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let v: @mutable u8 = move p; $v = 6u8; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
+    let explicit: bool = |drv|::check_source(
+        "data Packet [copy] requires count >= 5 { count: u8; } machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let v: @write Packet = @mutable $p as @write Packet; $v = Packet { count: 6u8 }; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match released && frozen && recast && consumed && explicit {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
