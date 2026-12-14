@@ -663,3 +663,234 @@ fn arm64_immediate_graph_preserves_magnitudes_and_register_alternatives() {
     assert!(!contains(mixed, ENode::SubImm(source, (41 << 12) + 1)));
     assert!(!contains(mixed, ENode::AddImm(source, -((41 << 12) + 1))));
 }
+
+#[test]
+fn exact_subtract_immediate_1023_prefers_exact_over_equal_cost_negative_add() {
+    use SelectedInstructionKind as Kind;
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let obligation = semantic_vocabulary::ObligationId::new(6).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([19; 32]);
+    let build = |node, destination| {
+        rows.build_instruction(
+            node,
+            VirtualRegisterId(destination),
+            SelectedInstructionId(destination - 1),
+            SelectedInstructionProvenance::default(),
+            |child| Some(VirtualRegisterId(child.0)),
+        )
+        .unwrap()
+    };
+    let literal = build(ENode::Const(1023), 1);
+    let mut subtract = build(ENode::Sub(EClassId(0), EClassId(1)), 2);
+    subtract.kind = Kind::ExactSubtractI64 {
+        obligation,
+        accepted_fact,
+    };
+    let (mut function, environment, keys, class) =
+        tests::build_single_block_fn(target, 1, 2, vec![literal, subtract], VirtualRegisterId(2));
+    optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+    let selected = &function.blocks[0].instructions;
+    assert_eq!(selected.len(), 1);
+    assert_eq!(
+        selected[0].kind,
+        Kind::ExactSubtractI64Immediate {
+            immediate: IntegerValue::Unsigned(1023),
+            obligation,
+            accepted_fact,
+        }
+    );
+}
+
+#[test]
+fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
+    use SelectedInstructionKind as Kind;
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let first_obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let first_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([53; 32]);
+    let second_obligation = semantic_vocabulary::ObligationId::new(2).unwrap();
+    let second_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([110; 32]);
+
+    let literal = rows
+        .build_instruction(
+            ENode::Const(65536),
+            VirtualRegisterId(1),
+            SelectedInstructionId(0),
+            SelectedInstructionProvenance::default(),
+            |_| None,
+        )
+        .unwrap();
+    let mut first_add = rows
+        .build_instruction(
+            ENode::AddImm(EClassId(0), 65536),
+            VirtualRegisterId(2),
+            SelectedInstructionId(1),
+            SelectedInstructionProvenance::default(),
+            |_| Some(VirtualRegisterId(0)),
+        )
+        .unwrap();
+    first_add.kind = Kind::ExactAddI64Immediate {
+        immediate: IntegerValue::Unsigned(65536),
+        obligation: first_obligation,
+        accepted_fact: first_fact,
+    };
+    let mut second_add = rows
+        .build_instruction(
+            ENode::Add(EClassId(0), EClassId(1)),
+            VirtualRegisterId(3),
+            SelectedInstructionId(2),
+            SelectedInstructionProvenance::default(),
+            |child| Some(VirtualRegisterId(child.0)),
+        )
+        .unwrap();
+    second_add.kind = Kind::ExactAddI64 {
+        obligation: second_obligation,
+        accepted_fact: second_fact,
+    };
+    let mut dead_extra = rows
+        .build_instruction(
+            ENode::AddImm(EClassId(0), 0),
+            VirtualRegisterId(4),
+            SelectedInstructionId(3),
+            SelectedInstructionProvenance::default(),
+            |_| Some(VirtualRegisterId(0)),
+        )
+        .unwrap();
+    dead_extra.kind = Kind::WrappingAddI64Immediate { offset: 0 };
+
+    let compare_row = environment
+        .constraint(keys.compare_i64)
+        .expect("compare row");
+    let barrier = SelectedInstruction {
+        id: SelectedInstructionId(4),
+        kind: Kind::CompareI64,
+        constraint: keys.compare_i64,
+        operands: vec![
+            selected_instructions::SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(2),
+                class: compare_row.operands[0].class,
+                access: RegisterOperandAccess::Use,
+                fixed_view: compare_row.operands[0].fixed_view,
+                tied_to: compare_row.operands[0].tied_to,
+                early_clobber: compare_row.operands[0].early_clobber,
+            },
+            selected_instructions::SelectedOperand {
+                operand: 1,
+                virtual_register: VirtualRegisterId(3),
+                class: compare_row.operands[1].class,
+                access: RegisterOperandAccess::Use,
+                fixed_view: compare_row.operands[1].fixed_view,
+                tied_to: compare_row.operands[1].tied_to,
+                early_clobber: compare_row.operands[1].early_clobber,
+            },
+        ],
+        implicit_uses: compare_row.implicit_uses.clone(),
+        implicit_defs: compare_row.implicit_defs.clone(),
+        clobbers: compare_row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let (mut function, environment, keys, class) = tests::build_single_block_fn(
+        target,
+        1,
+        4,
+        vec![literal, first_add, second_add, dead_extra, barrier],
+        VirtualRegisterId(2),
+    );
+    optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+
+    let retained_obligations: Vec<_> = function.blocks[0]
+        .instructions
+        .iter()
+        .filter_map(|instruction| {
+            if let Kind::ExactAddI64 {
+                obligation,
+                accepted_fact,
+            }
+            | Kind::ExactAddI64Immediate {
+                obligation,
+                accepted_fact,
+                ..
+            } = instruction.kind
+            {
+                Some((obligation, accepted_fact))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        retained_obligations.contains(&(first_obligation, first_fact)),
+        "first exact add token must be preserved: {retained_obligations:?}"
+    );
+    assert!(
+        retained_obligations.contains(&(second_obligation, second_fact)),
+        "second duplicate live-out exact add token must be preserved: {retained_obligations:?}"
+    );
+}
+
+#[test]
+fn selected_value_ranges_seed_aegraph_and_without_selected_drops_them() {
+    use SelectedInstructionKind as Kind;
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+
+    // v1 = ZeroExtendU8(v0); v2 = BitwiseNotI64(v1).
+    // When SelectedValueRanges proves v0 in [0, 200], aegraph elides ZeroExtendU8.
+    let body = [ENode::Zext(EClassId(0), 8), ENode::Not(EClassId(1))]
+        .into_iter()
+        .enumerate()
+        .map(|(index, node)| {
+            rows.build_instruction(
+                node,
+                VirtualRegisterId(index as u32 + 1),
+                SelectedInstructionId(index as u32),
+                SelectedInstructionProvenance::default(),
+                |child| Some(VirtualRegisterId(child.0)),
+            )
+            .unwrap()
+        })
+        .collect();
+    let (mut function, environment, keys, class) =
+        tests::build_single_block_fn(target, 1, 2, body, VirtualRegisterId(2));
+    let selected_ranges = selected_instructions::SelectedValueRanges {
+        register_ranges: std::sync::Arc::from([(
+            VirtualRegisterId(0),
+            operation_evidence::value_ranges::ValueRange::new(0, 200).unwrap(),
+        )]),
+        block_offsets: std::sync::Arc::from([]),
+        block_entries: std::sync::Arc::from([]),
+    };
+    let entry_ranges = crate::aegraph::EntryRanges::with_selected(&selected_ranges);
+    assert!(entry_ranges.without_selected().is_none());
+    let changed = optimize_function_aegraph(
+        &mut function,
+        &environment,
+        &keys,
+        class,
+        Some(entry_ranges),
+    );
+    assert!(
+        changed,
+        "SelectedValueRanges should enable ZeroExtendU8 elision"
+    );
+    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+    assert!(
+        matches!(
+            &function.blocks[0].instructions[..],
+            [row] if row.kind == Kind::BitwiseNotI64
+        ),
+        "redundant ZeroExtendU8 must be elided using SelectedValueRanges: {:?}",
+        function.blocks[0].instructions
+    );
+}

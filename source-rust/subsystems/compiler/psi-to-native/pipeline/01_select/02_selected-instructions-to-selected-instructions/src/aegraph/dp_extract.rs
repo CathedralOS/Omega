@@ -345,7 +345,16 @@ impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
     #[cfg(any(test, feature = "dag-profile"))]
     pub(crate) fn solve(eg: &AeGraph, model: &TargetCostModel) -> Self {
-        Self::solve_ordered(eg, model, &eg.topological_order(), &[], &|_| true, &[], &[])
+        Self::solve_ordered(
+            eg,
+            model,
+            &eg.topological_order(),
+            &[],
+            &|_| true,
+            &[],
+            &|_, _| true,
+            &[],
+        )
     }
 
     #[cfg(test)]
@@ -356,6 +365,7 @@ impl DpExtraction {
 
     /// Rank only existing legal alternatives. Neither instrumentation nor
     /// host resources can select a different algorithm or budget.
+    #[cfg(test)]
     pub(crate) fn solve_legal_roots(
         eg: &AeGraph,
         model: &TargetCostModel,
@@ -363,8 +373,31 @@ impl DpExtraction {
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
     ) -> Option<Self> {
+        Self::solve_legal_roots_with_exact_preference(eg, model, roots, can_emit, price, |_, _| {
+            true
+        })
+    }
+
+    /// Rank only existing legal alternatives, breaking equal-cost ties in favor
+    /// of alternatives that preserve checked exact arithmetic (`preserves_exact`).
+    pub(crate) fn solve_legal_roots_with_exact_preference(
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        roots: &[EClassId],
+        can_emit: impl Fn(ENode) -> bool,
+        price: impl Fn(ENode) -> Option<u32>,
+        preserves_exact: impl Fn(EClassId, ENode) -> bool,
+    ) -> Option<Self> {
         let mut route = Err("no_legal_plan");
-        let result = Self::solve_recorded(eg, model, roots, can_emit, price, Some(&mut route));
+        let result = Self::solve_recorded_with_exact_preference(
+            eg,
+            model,
+            roots,
+            can_emit,
+            price,
+            preserves_exact,
+            Some(&mut route),
+        );
         {
             static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if *AUDIT.get_or_init(|| {
@@ -387,12 +420,33 @@ impl DpExtraction {
 
     // Tests also run the previous sharing heuristic alone (None) for
     // differential measurements. Production always requests a result.
+    #[cfg(test)]
     pub(crate) fn solve_recorded(
         eg: &AeGraph,
         model: &TargetCostModel,
         roots: &[EClassId],
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
+        route: Option<&mut ExtractionRoute>,
+    ) -> Option<Self> {
+        Self::solve_recorded_with_exact_preference(
+            eg,
+            model,
+            roots,
+            can_emit,
+            price,
+            |_, _| true,
+            route,
+        )
+    }
+
+    pub(crate) fn solve_recorded_with_exact_preference(
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        roots: &[EClassId],
+        can_emit: impl Fn(ENode) -> bool,
+        price: impl Fn(ENode) -> Option<u32>,
+        preserves_exact: impl Fn(EClassId, ENode) -> bool,
         mut route: Option<&mut ExtractionRoute>,
     ) -> Option<Self> {
         let order = eg.topological_order();
@@ -418,7 +472,16 @@ impl DpExtraction {
                 prices[index] = bytes;
             }
         }
-        let tree = Self::solve_ordered(eg, model, &order, &[], &can_emit, &prices, &[]);
+        let tree = Self::solve_ordered(
+            eg,
+            model,
+            &order,
+            &[],
+            &can_emit,
+            &prices,
+            &preserves_exact,
+            &[],
+        );
         // A schedule omits classes with no cover. Reject incomplete plans
         // before comparing costs or recording a partial schedule.
         for &root in roots {
@@ -484,9 +547,18 @@ impl DpExtraction {
         let exact = route
             .as_ref()
             .map(|_| bounded::extract(eg, roots, &order, &tree, &reachable, &can_emit, &prices));
-        let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices, &[]);
-        let tree_score = tree.forest_score(eg, model, roots, &prices);
-        let proposal_score = proposal.forest_score(eg, model, roots, &prices);
+        let proposal = Self::solve_ordered(
+            eg,
+            model,
+            &order,
+            &shared,
+            &can_emit,
+            &prices,
+            &preserves_exact,
+            &[],
+        );
+        let tree_score = tree.forest_score(eg, model, roots, &prices, &preserves_exact);
+        let proposal_score = proposal.forest_score(eg, model, roots, &prices, &preserves_exact);
         let (mut winner, mut score) = if proposal_score < tree_score {
             (proposal, proposal_score)
         } else {
@@ -523,9 +595,17 @@ impl DpExtraction {
                 .into_iter()
                 .take(1 + usize::from(has_private_work))
             {
-                let reuse =
-                    Self::solve_ordered(eg, model, &order, available, &can_emit, &prices, &[]);
-                let reuse_score = reuse.forest_score(eg, model, roots, &prices);
+                let reuse = Self::solve_ordered(
+                    eg,
+                    model,
+                    &order,
+                    available,
+                    &can_emit,
+                    &prices,
+                    &preserves_exact,
+                    &[],
+                );
+                let reuse_score = reuse.forest_score(eg, model, roots, &prices, &preserves_exact);
                 if reuse_score < score {
                     winner = reuse;
                     score = reuse_score;
@@ -545,9 +625,18 @@ impl DpExtraction {
                         && !reachable[index]
                         && winner.costs[index].is_some_and(|cost| cost.cycle_cost != 0)
                 }) {
-                    let outputs =
-                        Self::solve_ordered(eg, model, &order, &reachable, &can_emit, &prices, &[]);
-                    let output_score = outputs.forest_score(eg, model, roots, &prices);
+                    let outputs = Self::solve_ordered(
+                        eg,
+                        model,
+                        &order,
+                        &reachable,
+                        &can_emit,
+                        &prices,
+                        &preserves_exact,
+                        &[],
+                    );
+                    let output_score =
+                        outputs.forest_score(eg, model, roots, &prices, &preserves_exact);
                     if output_score < score {
                         winner = outputs;
                         score = output_score;
@@ -580,9 +669,11 @@ impl DpExtraction {
                             &[],
                             &can_emit,
                             &prices,
+                            &preserves_exact,
                             &plan.selected,
                         );
-                        let actual = candidate.forest_score(eg, model, roots, &prices);
+                        let actual =
+                            candidate.forest_score(eg, model, roots, &prices, &preserves_exact);
                         if actual.0 != plan.bytes {
                             *report = Err("reconstruction");
                         } else if actual < score {
@@ -605,24 +696,37 @@ impl DpExtraction {
         model: &TargetCostModel,
         roots: &[EClassId],
         prices: &[u32],
-    ) -> (u64, u64, u64, u64) {
+        preserves_exact: &impl Fn(EClassId, ENode) -> bool,
+    ) -> (u64, u64, u64, u64, u64) {
         let mut bytes = 0u64;
         let mut cycles = 0u64;
         let mut throughput = 0u64;
         let mut spill = 0u32;
+        let mut exact_losses = 0u64;
         for class in self.schedule_roots(eg, roots) {
             let cost = self.costs[class.0 as usize].expect("scheduled class has a selected node");
             if !prices.is_empty() {
                 bytes += u64::from(prices[cost.best_node.0 as usize]);
             }
-            let op = model.node_cost(eg.node(cost.best_node));
+            let node = eg.node(cost.best_node);
+            if !preserves_exact(class, node) {
+                exact_losses += 1;
+            }
+            let op = model.node_cost(node);
             cycles += u64::from(op.latency);
             throughput += u64::from(op.recip_throughput_q4);
             spill = spill.max(cost.total_cost - cost.cycle_cost);
         }
-        (bytes, cycles + u64::from(spill), cycles, throughput)
+        (
+            bytes,
+            cycles + u64::from(spill),
+            cycles,
+            throughput,
+            exact_losses,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn solve_ordered(
         eg: &AeGraph,
         model: &TargetCostModel,
@@ -630,11 +734,12 @@ impl DpExtraction {
         shared: &[bool],
         can_emit: &impl Fn(ENode) -> bool,
         prices: &[u32],
+        preserves_exact: &impl Fn(EClassId, ENode) -> bool,
         selected: &[Option<ENodeId>],
     ) -> Self {
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
-            type Rank = (u64, u8, u32, u32, u32, u16, u8);
+            type Rank = (u64, u8, u32, u32, u32, u16, u8, u8);
             let mut best: Option<(Rank, ClassCost)> = None;
             let alternatives = match selected.get(class.0 as usize) {
                 Some(Some(wanted)) => std::slice::from_ref(wanted),
@@ -723,6 +828,7 @@ impl DpExtraction {
                         u32::from(vec_excess).saturating_mul(model.vec_spill_penalty_per_reg),
                     );
                 let total_cost = cycle_cost.saturating_add(spill_penalty);
+                let exact_penalty = u8::from(!preserves_exact(class, node));
                 let tie_rank = node_tie_rank(node);
 
                 let candidate = ClassCost {
@@ -744,6 +850,7 @@ impl DpExtraction {
                     cycle_cost,
                     throughput_q4,
                     regs_needed,
+                    exact_penalty,
                     tie_rank,
                 );
                 if best.is_none_or(|(prior, _)| key < prior) {
@@ -753,6 +860,7 @@ impl DpExtraction {
                         && cycle_cost == 0
                         && throughput_q4 == 0
                         && regs_needed == 1
+                        && exact_penalty == 0
                         && tie_rank == 0
                     {
                         break;
