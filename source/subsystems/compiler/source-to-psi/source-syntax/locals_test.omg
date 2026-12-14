@@ -378,20 +378,26 @@ public machine test_statement_handles_across_machine_bodies()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; 1100];
-    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine a() {");
-    let split: u64 = write_statements(@mutable source[..], first, 128);
-    let second: u64 = |src|::append_bytes(@mutable source[..], split, "} machine b() {");
-    let end: u64 = write_statements(@mutable source[..], second, 384);
+    check(|syntax|::parse_text("machine a() { 0; } machine b() { 1; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.handle_count == 2);
+    let source: @[u8] = "2; 3; }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
 
-    let overflow: u64 = |src|::append_bytes(@mutable source[..], end, "0;}");
-    check(|syntax|::parse_text(@source[..overflow], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.count == 0 && file.roots.tables.statements.count == 0 && file.roots.tables.statements.handle_count == 0);
-    let length: u64 = |src|::append_bytes(@mutable source[..], end, "}");
-    check(|syntax|::parse_text(@source[..length], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 2 && file.roots.tables.statements.count == 512 && file.roots.tables.statements.handle_count == 512);
-    check(file.roots.tables.statements.handles[127].arena_index == 128 && file.roots.tables.statements.handles[128].arena_index == 129);
-    check(file.roots.tables.statements.handles[511].arena_index == 512);
+    // Leave one free slot for two statements. The refused sequence must
+    // rewind both pages before the retry with two slots.
+    file.roots.tables.statements.count = 511u32;
+    file.roots.tables.statements.handle_count = 511u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.statements.count == 511 && file.roots.tables.statements.handle_count == 511);
+    check(file.roots.tables.expressions.count == 2);
+    file.roots.tables.statements.count = 510u32;
+    file.roots.tables.statements.handle_count = 510u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.statements.count == 512 && file.roots.tables.statements.handle_count == 512);
+    check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 2);
+    check(file.roots.tables.statements.handles[510].arena_index == 511 && file.roots.tables.statements.handles[511].arena_index == 512);
 }
 
 public machine test_large_nested_block_keeps_its_own_statement_range()
