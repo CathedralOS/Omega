@@ -183,119 +183,90 @@ machine test_entry_contract_tails()
     check_entry_tail("entry() required", 16u32, |bodies|::BODY_MEMBER_STATEMENT);
 }
 
+machine span(
+    start: u32,
+    end: u32
+) -> |tokens|::TokenSpan {
+    |tokens|::TokenSpan { start: start, end: end }
+}
+
+machine static_binder(
+    start: u32,
+    end: u32
+) -> |nested_data_scopes|::ScopedBinderRecord {
+    |nested_data_scopes|::ScopedBinderRecord {
+        namespace: |nested_data_scopes|::Namespace::Static,
+        name: span(start, end)
+    }
+}
+
 machine test_nested_data_binder_shadowing()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
 {
-    let empty_binder: |nested_data_scopes|::ScopedBinderRecord = |nested_data_scopes|::ScopedBinderRecord { namespace_kind: 0u64, spelling_hash: 0u64 };
-    let static_t: |nested_data_scopes|::ScopedBinderRecord = |nested_data_scopes|::ScopedBinderRecord {
-        namespace_kind: |nested_data_scopes|::BINDER_NAMESPACE_STATIC,
-        spelling_hash: 100u64
-    };
-    let lifetime_t: |nested_data_scopes|::ScopedBinderRecord = |nested_data_scopes|::ScopedBinderRecord {
-        namespace_kind: |nested_data_scopes|::BINDER_NAMESPACE_LIFETIME,
-        spelling_hash: 100u64
-    };
-
-    // Single top-level binder takes the fast path (0 shadowed).
-    let single_scope: [|nested_data_scopes|::ScopedBinderRecord; 12] = [
-        static_t,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder
+    let source: @[u8] = "T T TT A B C D E F G H I J T T";
+    let binders: [|nested_data_scopes|::ScopedBinderRecord; 15] = [
+        static_binder(0u32, 1u32),
+        |nested_data_scopes|::ScopedBinderRecord {
+            namespace: |nested_data_scopes|::Namespace::Lifetime,
+            name: span(2u32, 3u32)
+        },
+        static_binder(4u32, 6u32),
+        static_binder(7u32, 8u32),
+        static_binder(9u32, 10u32),
+        static_binder(11u32, 12u32),
+        static_binder(13u32, 14u32),
+        static_binder(15u32, 16u32),
+        static_binder(17u32, 18u32),
+        static_binder(19u32, 20u32),
+        static_binder(21u32, 22u32),
+        static_binder(23u32, 24u32),
+        static_binder(25u32, 26u32),
+        static_binder(27u32, 28u32),
+        static_binder(29u32, 30u32)
     ];
-    assert_true(|nested_data_scopes|::count_shadowed_binders(single_scope, 1u64, false) == 0u64);
+    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[0u64..0u64]) == 0u64);
+    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[0u64..1u64]) == 0u64);
+    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[0u64..13u64]) == 0u64);
+    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[..]) == 2u64);
 
-    // Same spelling in distinct namespaces (static vs lifetime) does not shadow.
-    let distinct_namespaces: [|nested_data_scopes|::ScopedBinderRecord; 12] = [
-        static_t,
-        lifetime_t,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder
-    ];
-    assert_true(|nested_data_scopes|::count_shadowed_binders(distinct_namespaces, 2u64, true) == 0u64);
-
-    // Same spelling in same namespace counts as shadowed.
-    let shadowed_static: [|nested_data_scopes|::ScopedBinderRecord; 12] = [
-        static_t,
-        lifetime_t,
-        static_t,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder,
-        empty_binder
-    ];
-    assert_true(|nested_data_scopes|::count_shadowed_binders(shadowed_static, 3u64, true) == 1u64);
+    let invalid: [|nested_data_scopes|::ScopedBinderRecord; 2] = [static_binder(0u32, 0u32), static_binder(0u32, 0u32)];
+    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @invalid[..]) == 0u64);
 }
 
 machine test_nested_type_reference_qualification_filter()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
 {
-    let empty_candidate: |nested_data_scopes|::TypeReferenceCandidate = |nested_data_scopes|::TypeReferenceCandidate {
-        in_scope: false,
-        already_qualified: false,
-        head_segment_hash: 0u64
-    };
-    let matching_new: |nested_data_scopes|::TypeReferenceCandidate = |nested_data_scopes|::TypeReferenceCandidate {
-        in_scope: true,
-        already_qualified: false,
-        head_segment_hash: 42u64
-    };
-    let matching_already_qualified: |nested_data_scopes|::TypeReferenceCandidate = |nested_data_scopes|::TypeReferenceCandidate {
-        in_scope: true,
-        already_qualified: true,
-        head_segment_hash: 42u64
-    };
-    let non_matching_in_scope: |nested_data_scopes|::TypeReferenceCandidate = |nested_data_scopes|::TypeReferenceCandidate {
-        in_scope: true,
-        already_qualified: false,
-        head_segment_hash: 99u64
-    };
-    let matching_out_of_scope: |nested_data_scopes|::TypeReferenceCandidate = |nested_data_scopes|::TypeReferenceCandidate {
-        in_scope: false,
-        already_qualified: false,
-        head_segment_hash: 42u64
-    };
-
-    let candidates: [|nested_data_scopes|::TypeReferenceCandidate; 12] = [
-        matching_new,
-        matching_already_qualified,
-        non_matching_in_scope,
-        matching_out_of_scope,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate,
-        empty_candidate
+    let source: @[u8] = "A B C D E F Row Rows Row";
+    let names: [|tokens|::TokenSpan; 7] = [
+        span(0u32, 1u32),
+        span(2u32, 3u32),
+        span(4u32, 5u32),
+        span(6u32, 7u32),
+        span(8u32, 9u32),
+        span(10u32, 11u32),
+        span(12u32, 15u32)
     ];
-    let nested_names: [u64; 6] = [42u64, 77u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|nested_data_scopes|::count_matching_nested_type_references(candidates, 4u64, nested_names, 2u64) == 1u64);
-    assert_true(|nested_data_scopes|::count_matching_nested_type_references(candidates, 4u64, nested_names, 0u64) == 0u64);
+    let row: |tokens|::TokenSpan = span(21u32, 24u32);
+    let candidates: [|nested_data_scopes|::TypeReferenceCandidate; 5] = [
+        |nested_data_scopes|::TypeReferenceCandidate { in_scope: true, already_qualified: false, head_segment: row },
+        |nested_data_scopes|::TypeReferenceCandidate { in_scope: true, already_qualified: true, head_segment: row },
+        |nested_data_scopes|::TypeReferenceCandidate { in_scope: false, already_qualified: false, head_segment: row },
+        |nested_data_scopes|::TypeReferenceCandidate {
+            in_scope: true,
+            already_qualified: false,
+            head_segment: span(16u32, 20u32)
+        },
+        |nested_data_scopes|::TypeReferenceCandidate {
+            in_scope: true,
+            already_qualified: false,
+            head_segment: span(21u32, 25u32)
+        }
+    ];
+    assert_true(|nested_data_scopes|::count_matching_nested_type_references(source, @candidates[..], @names[..]) == 1u64);
+    assert_true(|nested_data_scopes|::count_matching_nested_type_references(source, @candidates[..], @names[0u64..6u64]) == 0u64);
+    assert_true(|nested_data_scopes|::count_matching_nested_type_references(source, @candidates[..], @names[0u64..0u64]) == 0u64);
 }
 
 machine test_data_family_member_summary_and_item_prefix()

@@ -39,6 +39,25 @@ impl ScopeStart {
     }
 }
 
+fn nominal_head(node: &TypeReferenceNode) -> Option<&Identifier> {
+    match node {
+        TypeReferenceNode::Named(name)
+        | TypeReferenceNode::Generic {
+            base_name: name, ..
+        } => Some(name),
+        TypeReferenceNode::ConstructorCarrier(selection)
+        | TypeReferenceNode::StaticSelection(selection) => selection.path.first(),
+        _ => None,
+    }
+}
+
+fn qualified_name(syntax: &SyntaxTrees, owner: &Identifier, name: &Identifier) -> Identifier {
+    Identifier::new(
+        format!("{}::{}", owner.as_str(syntax), name.as_str(syntax)),
+        name.source_span(),
+    )
+}
+
 impl NestedData {
     /// Inner declarations finish first. A sibling reference selects the enclosing
     /// arguments visible at the reference even if its own declaration shadows one.
@@ -64,66 +83,30 @@ impl NestedData {
         if names.is_empty() {
             return;
         }
-        let owner = scope.qualified.as_str(syntax);
         let applied = scope.requires_arguments(syntax);
         let names: Vec<_> = names.iter().map(|name| name.as_str(syntax)).collect();
-        let qualify = |name: &Identifier, head: &str| {
-            names.contains(&head).then(|| {
-                Identifier::new(
-                    format!("{owner}::{}", name.as_str(syntax)),
-                    name.source_span(),
-                )
-            })
-        };
-        let joined = |name: &Identifier| {
+        let matches_head = |name: &Identifier| {
             let text = name.as_str(syntax);
-            qualify(name, text.split("::").next().unwrap_or(text))
+            names.contains(&text.split_once("::").map_or(text, |(head, _)| head))
         };
         // A path retains separate identifiers. Once its head is qualified,
         // it cannot match another scope's single-segment declaration name.
         let path = |members: &[Identifier]| {
             let first = members.first()?;
-            qualify(first, first.as_str(syntax))
+            names
+                .contains(&first.as_str(syntax))
+                .then(|| qualified_name(syntax, &scope.qualified, first))
         };
 
-        let mut types = Vec::new();
+        // The arena visits each handle once. Only earlier scopes can have
+        // qualified it already. Keep this scope's work in the same handle list.
+        let previous_types = self.qualified_types.len();
         for (handle, node) in syntax.type_references.iter_type_references() {
-            if !start.types.contains(handle) || self.qualified_types.contains(&handle) {
-                continue;
-            }
-            let head_name = match node {
-                TypeReferenceNode::Named(name)
-                | TypeReferenceNode::Generic {
-                    base_name: name, ..
-                } => name,
-                TypeReferenceNode::ConstructorCarrier(selection)
-                | TypeReferenceNode::StaticSelection(selection) => {
-                    let Some(head) = selection.path.first() else {
-                        continue;
-                    };
-                    head
-                }
-                _ => continue,
-            };
-            if let Some(qualified) = joined(head_name) {
-                let span = head_name.source_span();
-                let mut node = node.clone();
-                if !applied {
-                    match &mut node {
-                        TypeReferenceNode::Named(name)
-                        | TypeReferenceNode::Generic {
-                            base_name: name, ..
-                        } => *name = qualified,
-                        TypeReferenceNode::ConstructorCarrier(selection)
-                        | TypeReferenceNode::StaticSelection(selection) => {
-                            if let Some(head) = selection.path.first_mut() {
-                                *head = qualified;
-                            }
-                        }
-                        _ => unreachable!("matched nominal type reference above"),
-                    }
-                }
-                types.push((handle, node, span));
+            if start.types.contains(handle)
+                && nominal_head(node).is_some_and(matches_head)
+                && !self.qualified_types[..previous_types].contains(&handle)
+            {
+                self.qualified_types.push(handle);
             }
         }
 
@@ -138,10 +121,11 @@ impl NestedData {
                 ExpressionNode::Name { members, .. } if members.len() > 1 => *members,
                 ExpressionNode::StructLiteral(literal) => {
                     if !self.qualified_constructors.contains(&handle)
-                        && let Some(qualified) = joined(&literal.constructor_name)
+                        && matches_head(&literal.constructor_name)
                     {
                         let mut literal = literal.clone();
-                        literal.constructor_name = qualified;
+                        literal.constructor_name =
+                            qualified_name(syntax, &scope.qualified, &literal.constructor_name);
                         constructors.push((handle, literal));
                     }
                     continue;
@@ -165,8 +149,11 @@ impl NestedData {
             })
             .collect();
 
-        for (handle, node, span) in types {
+        for &handle in &self.qualified_types[previous_types..] {
+            let node = syntax.type_references.type_reference(handle);
+            let head = nominal_head(node).expect("matched a nominal head");
             let node = if applied {
+                let carrier = matches!(node, TypeReferenceNode::ConstructorCarrier(_));
                 let hidden = self
                     .hidden_scopes
                     .iter()
@@ -175,17 +162,29 @@ impl NestedData {
                 let leaf = node
                     .nominal_selection(&syntax.type_references)
                     .expect("a nested type name has a nominal head");
-                let path = scope.applied_member(syntax, leaf, span, hidden);
-                if matches!(node, TypeReferenceNode::ConstructorCarrier(_)) {
+                let path = scope.applied_member(syntax, leaf, head.source_span(), hidden);
+                if carrier {
                     TypeReferenceNode::ConstructorCarrier(Box::new(path))
                 } else {
                     TypeReferenceNode::StaticSelection(Box::new(path))
                 }
             } else {
+                let qualified = qualified_name(syntax, &scope.qualified, head);
+                let mut node = node.clone();
+                match &mut node {
+                    TypeReferenceNode::Named(name)
+                    | TypeReferenceNode::Generic {
+                        base_name: name, ..
+                    } => *name = qualified,
+                    TypeReferenceNode::ConstructorCarrier(selection)
+                    | TypeReferenceNode::StaticSelection(selection) => {
+                        selection.path[0] = qualified
+                    }
+                    _ => unreachable!("matched a nominal head"),
+                }
                 node
             };
             syntax.type_references.replace_type_reference(handle, node);
-            self.qualified_types.push(handle);
         }
         for (handle, literal) in constructors {
             syntax

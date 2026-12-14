@@ -385,6 +385,38 @@ fn a_nested_declaration_retains_enclosing_static_parameters_even_when_unused() {
 }
 
 #[test]
+fn large_scopes_only_hide_binders_in_the_same_namespace() {
+    let syntax = crate::tests::parse_source(
+        "data Scope<'T, TT, A, B, C, D, E, F, G, H, I, J, T> {
+            data Pair<T> { value: T; }
+        }",
+    );
+    let pair = data(&syntax, "Scope::Pair");
+    assert_eq!(pair.lifetime_parameters[0].as_str(&syntax), "T");
+    let parameters = syntax.items.type_parameters(pair.type_parameters);
+    assert_eq!(parameters.len(), 13);
+    assert_eq!(parameters[0].name.as_str(&syntax), "TT");
+    assert_eq!(parameters[11].name.as_str(&syntax), "Scope.T");
+    assert_eq!(parameters[12].name.as_str(&syntax), "T");
+}
+
+#[test]
+fn nested_type_names_match_whole_segments_beyond_the_first_six_declarations() {
+    let syntax = crate::tests::parse_source(
+        "data Owner {
+            hit: Row;
+            miss: Rows;
+            data A {} data B {} data C {} data D {} data E {} data F {}
+            data Row {}
+        }",
+    );
+    assert_eq!(
+        member_types(&syntax, data(&syntax, "Owner")),
+        pairs(&[("hit", "Owner::Row"), ("miss", "Rows")])
+    );
+}
+
+#[test]
 fn shadowing_preserves_the_enclosing_argument_on_implicit_sibling_types() {
     let source = "data Scope<T> {
         data Sibling { value: T; }
