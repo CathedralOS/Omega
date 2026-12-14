@@ -4,9 +4,9 @@ use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
     StaticMachineArgument, TableAtomicExpression, TableBinaryExpression, TableBlockExpression,
-    TableBorrowExpression, TableCastExpression, TableIndexedExpression, TableMemberExpression,
-    TableMembershipExpression, TableRangeExpression, TableSavedSubject, TableStructLiteral,
-    TableUnaryExpression,
+    TableBorrowExpression, TableCastExpression, TableDestructurePattern, TableIndexedExpression,
+    TableMatchField, TableMemberExpression, TableMembershipExpression, TableRangeExpression,
+    TableSavedSubject, TableStructLiteral, TableUnaryExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -51,15 +51,86 @@ fn lookup_copied_capture(
     Handle::invalid()
 }
 
-#[derive(Clone)]
-pub(crate) struct DestructureBinding {
-    pub(crate) component: language_core::PatternComponent,
-    pub(crate) binding: Identifier,
-    pub(crate) member: Option<Identifier>,
-    /// Set when a positional pattern introduced the binding: each use reads
-    /// the field at this place, and `member` names no field.
-    pub(crate) position: Option<u32>,
-    pub(crate) case_variant: Option<Identifier>,
+/// Keep one compact reference per active binding. The syntax tree already
+/// owns the spelling, selector and member span for each pattern row.
+#[derive(Clone, Copy)]
+pub(crate) struct BoundField {
+    pub(crate) subject: ExpressionHandle,
+    source: BindingSource,
+}
+
+#[derive(Clone, Copy)]
+enum BindingSource {
+    Whole(ExpressionHandle),
+    Field(Handle<TableMatchField>),
+}
+
+impl BoundField {
+    pub(crate) fn for_pattern(
+        trees: &SyntaxTrees,
+        subject: ExpressionHandle,
+        pattern: &TableDestructurePattern,
+    ) -> impl Iterator<Item = Self> {
+        let whole = pattern.subject_binding.is_valid().then_some(Self {
+            subject,
+            source: BindingSource::Whole(pattern.subject_binding),
+        });
+        whole
+            .into_iter()
+            .chain(pattern.fields.handles().filter_map(move |handle| {
+                let field = trees.expressions.match_field(handle);
+                matches!(field.action, MatchFieldAction::Bind(_)).then_some(Self {
+                    subject,
+                    source: BindingSource::Field(handle),
+                })
+            }))
+    }
+
+    pub(crate) fn name(self, trees: &SyntaxTrees) -> &str {
+        match self.source {
+            BindingSource::Whole(name) => {
+                bare_binding(trees, name).expect("a whole binding has one name")
+            }
+            BindingSource::Field(handle) => {
+                let MatchFieldAction::Bind(binding) = &trees.expressions.match_field(handle).action
+                else {
+                    unreachable!("only bound fields enter a row's scope")
+                };
+                binding.as_str(trees)
+            }
+        }
+    }
+
+    fn read(self, trees: &SyntaxTrees) -> ExpressionNode {
+        match self.source {
+            BindingSource::Whole(_) => {
+                let ExpressionNode::SavedSubject(saved) =
+                    trees.expressions.expression(self.subject)
+                else {
+                    unreachable!("pattern aliases read a saved subject")
+                };
+                ExpressionNode::SavedSubject(*saved)
+            }
+            BindingSource::Field(handle) => {
+                let field = trees.expressions.match_field(handle);
+                let position = match field.selector {
+                    language_core::PatternSelector::Name => None,
+                    language_core::PatternSelector::Position(position) => Some(position),
+                    language_core::PatternSelector::Rest => {
+                        unreachable!("a rest marker never binds")
+                    }
+                };
+                ExpressionNode::Member(TableMemberExpression {
+                    receiver: self.subject,
+                    access_source_span: Default::default(),
+                    qualifier: None,
+                    member: field.member.clone(),
+                    position,
+                    case_variant: None,
+                })
+            }
+        }
+    }
 }
 
 /// A pattern keeps the argument-bearing carrier and the separately selected
@@ -80,13 +151,6 @@ pub(crate) fn retain_applied_head(
         .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
     (span, carrier)
 }
-
-pub(crate) struct DestructureBindings {
-    pub(crate) subject: ExpressionHandle,
-    pub(crate) fields: Vec<DestructureBinding>,
-}
-
-type BoundField<'a> = (ExpressionHandle, &'a DestructureBinding);
 
 // Check each outer binding once. Keep borrowing a contiguous range until
 // a gap forces compaction, then reuse that storage for later declarations.
@@ -129,56 +193,27 @@ fn filter_shadowed_bindings<T: Copy>(
 pub(crate) fn rewrite_row_bindings(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
-    bindings: &[DestructureBindings],
+    bindings: &[BoundField],
 ) -> ExpressionHandle {
-    let total: usize = bindings.iter().map(|group| group.fields.len()).sum();
-    if total == 0 {
-        return expression;
-    }
-    let mut captures = Vec::new();
-    if total <= 8 {
-        let Some(first) = bindings
-            .iter()
-            .find_map(|group| group.fields.first().map(|field| (group.subject, field)))
-        else {
-            return expression;
-        };
-        let mut inline_fields = [first; 8];
-        let mut count = 0usize;
-        for group in bindings {
-            for field in &group.fields {
-                inline_fields[count] = (group.subject, field);
-                count += 1;
-            }
-        }
-        rewrite_expression(
-            syntax_trees,
-            expression,
-            &inline_fields[..count],
-            &mut captures,
-        )
-    } else {
-        let mut fields = Vec::with_capacity(total);
-        for group in bindings {
-            for field in &group.fields {
-                fields.push((group.subject, field));
-            }
-        }
-        rewrite_expression(syntax_trees, expression, &fields, &mut captures)
-    }
+    rewrite_expression(
+        syntax_trees,
+        expression,
+        bindings,
+        &mut SubjectCopies::new(),
+    )
 }
 
 fn rewrite_expression(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
-    fields: &[BoundField<'_>],
+    fields: &[BoundField],
     captures: &mut SubjectCopies,
 ) -> ExpressionHandle {
     if fields.is_empty() && captures.is_empty() {
         return expression;
     }
 
-    enum RewritePlan<'fields> {
+    enum RewritePlan {
         Identity,
         Match(syntax_trees::expression::TableMatchExpression),
         Block(TableBlockExpression),
@@ -199,7 +234,7 @@ fn rewrite_expression(
             receiver: ExpressionHandle,
         },
         Borrow(TableBorrowExpression),
-        Name(BoundField<'fields>),
+        Name(BoundField),
         Range(TableRangeExpression),
         StructLiteral(HandleSpan<syntax_trees::expression::TableStructLiteralField>),
         Unary(TableUnaryExpression),
@@ -446,31 +481,7 @@ fn rewrite_expression(
                 access: inner.access,
             })
         }
-        RewritePlan::Name((subject, bound)) => {
-            match (&bound.member, bound.component) {
-                (Some(member), language_core::PatternComponent::Fields) => {
-                    ExpressionNode::Member(TableMemberExpression {
-                        receiver: subject,
-                        access_source_span: Default::default(),
-                        qualifier: None,
-                        member: member.clone(),
-                        position: bound.position,
-                        case_variant: bound.case_variant.clone().map(Box::new),
-                    })
-                }
-                (_, component) => {
-                    // Both the whole binding and its case view reuse the
-                    // dispatch capture. Neither evaluates the subject again.
-                    let ExpressionNode::SavedSubject(mut saved) =
-                        *syntax_trees.expressions.expression(subject)
-                    else {
-                        unreachable!("pattern aliases are produced from a saved subject")
-                    };
-                    saved.component = component;
-                    ExpressionNode::SavedSubject(saved)
-                }
-            }
-        }
+        RewritePlan::Name(bound) => bound.read(syntax_trees),
         RewritePlan::Range(range) => {
             let start = rewrite_optional_expression(syntax_trees, range.start, fields, captures);
             let end = rewrite_optional_expression(syntax_trees, range.end, fields, captures);
@@ -545,7 +556,7 @@ fn rewrite_expression(
 fn rewrite_block_statements(
     syntax_trees: &mut SyntaxTrees,
     block: TableBlockExpression,
-    fields: &[BoundField<'_>],
+    fields: &[BoundField],
     captures: &mut SubjectCopies,
 ) -> Option<ExpressionNode> {
     use syntax_trees::statement::{StatementNode, TableAssignment};
@@ -598,8 +609,8 @@ fn rewrite_block_statements(
                         syntax_trees.statements.statement(statement)
                 {
                     let name = local.name.as_str(syntax_trees);
-                    filter_shadowed_bindings(&mut visible, |(_, field)| {
-                        field.binding.as_str(syntax_trees) == name
+                    filter_shadowed_bindings(&mut visible, |field| {
+                        field.name(syntax_trees) == name
                     });
                 }
             }
@@ -664,8 +675,8 @@ fn rewrite_block_statements(
 fn rewrite_arm_pattern(
     trees: &mut SyntaxTrees,
     pattern: &mut MatchPattern,
-    outer: &[BoundField<'_>],
-    visible: &mut Cow<'_, [BoundField<'_>]>,
+    outer: &[BoundField],
+    visible: &mut Cow<'_, [BoundField]>,
     captures: &mut SubjectCopies,
 ) -> bool {
     let pattern = match pattern {
@@ -685,8 +696,8 @@ fn rewrite_arm_pattern(
         let selectors = trees
             .statements
             .outcome_proof_selectors(pattern.proof_selectors);
-        filter_shadowed_bindings(visible, |(_, field)| {
-            let name = field.binding.as_str(trees);
+        filter_shadowed_bindings(visible, |field| {
+            let name = field.name(trees);
             whole == Some(name)
                 || members.iter().any(|member| {
                     matches!(&member.action, MatchFieldAction::Bind(binding)
@@ -722,7 +733,7 @@ fn rewrite_arm_pattern(
 fn rewrite_dispatch_statement(
     syntax_trees: &mut SyntaxTrees,
     dispatch: arena::Handle<syntax_trees::statement::TableDispatch>,
-    fields: &[BoundField<'_>],
+    fields: &[BoundField],
     captures: &mut SubjectCopies,
 ) -> arena::Handle<syntax_trees::statement::TableDispatch> {
     use syntax_trees::statement::{TransitionGuardNode, TransitionTargetNode};
@@ -791,7 +802,7 @@ fn rewrite_dispatch_statement(
 fn rewrite_optional_expression(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
-    fields: &[BoundField<'_>],
+    fields: &[BoundField],
     captures: &mut SubjectCopies,
 ) -> ExpressionHandle {
     if expression.is_valid() {
@@ -804,7 +815,7 @@ fn rewrite_optional_expression(
 fn rewrite_expression_span(
     syntax_trees: &mut SyntaxTrees,
     expressions: HandleSpan<ExpressionHandle>,
-    fields: &[BoundField<'_>],
+    fields: &[BoundField],
     captures: &mut SubjectCopies,
 ) -> HandleSpan<ExpressionHandle> {
     if expressions.is_empty() || (fields.is_empty() && captures.is_empty()) {
@@ -831,11 +842,11 @@ fn rewrite_expression_span(
     }
 }
 
-fn single_destructured_field_name<'fields>(
+fn single_destructured_field_name(
     syntax_trees: &SyntaxTrees,
     path: HandleSpan<Identifier>,
-    fields: &[BoundField<'fields>],
-) -> Option<BoundField<'fields>> {
+    fields: &[BoundField],
+) -> Option<BoundField> {
     if fields.is_empty() || path.len() != 1 {
         return None;
     }
@@ -846,7 +857,7 @@ fn single_destructured_field_name<'fields>(
     fields
         .iter()
         .copied()
-        .find(|(_, field)| field.binding.as_str(syntax_trees) == member_name)
+        .find(|field| field.name(syntax_trees) == member_name)
 }
 
 #[cfg(test)]

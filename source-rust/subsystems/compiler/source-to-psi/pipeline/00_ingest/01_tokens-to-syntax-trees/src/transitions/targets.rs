@@ -1,7 +1,7 @@
 use crate::expressions::context::ExpressionContext;
 use crate::expressions::operators::{UnaryPrefix, take_unary_prefix};
 use crate::expressions::parse::parse_expression_handle;
-use crate::patterns::bindings::{DestructureBindings, rewrite_row_bindings};
+use crate::patterns::bindings::{BoundField, rewrite_row_bindings};
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
@@ -18,7 +18,7 @@ pub(crate) fn parse_transition_block_target_handle<'tokens, 'source>(
 pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    bindings: &[DestructureBindings],
+    bindings: &[BoundField],
 ) -> ParseResult<'tokens, 'source, TransitionTargetHandle> {
     // Use the expression parser's decision about contextual calls such as
     // blocks(args) versus blocks (callee)(args).

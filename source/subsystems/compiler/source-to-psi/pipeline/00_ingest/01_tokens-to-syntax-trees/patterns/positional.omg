@@ -1,6 +1,7 @@
 // Positional data pattern lookahead and parser over CompactTokenStream, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/patterns/positional.rs`.
 
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -14,10 +15,6 @@ public const PUNCT_DOT_DOT: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT
 public const ACTION_WAIVE: u8 = 0u8;
 public const ACTION_BIND: u8 = 1u8;
 
-// PatternSelector kinds.
-public const SELECTOR_POSITION: u8 = 0u8;
-public const SELECTOR_REST: u8 = 1u8;
-
 // Positional parse status codes.
 public const POS_OK: u8 = 0u8;
 public const POS_ERR_EXPECTED_OPEN: u8 = 1u8;
@@ -30,8 +27,7 @@ public const POS_ERR_EXPECTED_CLOSE: u8 = 7u8;
 public const POS_ERR_TOO_MANY_COMPONENTS: u8 = 8u8;
 
 public data PositionalFieldRow [copy] {
-    selector_kind: u8;
-    position: u32;
+    selector: |semantics|::PatternSelector;
     action_kind: u8;
     // Source extent of the written name, underscore or rest marker.
     written: |cm|::TokenSpan;
@@ -188,8 +184,7 @@ public machine parse_positional_pattern(
                             count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
                             _ -> {
                                 rows[count] = PositionalFieldRow {
-                                    selector_kind: SELECTOR_REST,
-                                    position: 0u32,
+                                    selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, position: 0u32 },
                                     action_kind: ACTION_WAIVE,
                                     written: written
                                 };
@@ -215,8 +210,10 @@ public machine parse_positional_pattern(
                             count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
                             _ -> {
                                 rows[count] = PositionalFieldRow {
-                                    selector_kind: SELECTOR_POSITION,
-                                    position: count as u32,
+                                    selector: |semantics|::PatternSelector {
+                                        tag: |semantics|::PATTERN_SELECTOR_POSITION,
+                                        position: count as u32
+                                    },
                                     action_kind: match waived {
                                         true -> ACTION_WAIVE,
                                         false -> ACTION_BIND

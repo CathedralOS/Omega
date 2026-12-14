@@ -1,6 +1,7 @@
 // Stage 01 dispatch row routing and flat binding subject tracking.
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/rows.rs`.
 
+use {syntax_trees_text}/relocation.omg;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 
@@ -13,13 +14,13 @@ public const ROW_PATH_MULTI_VALUE: u8 = 6u8;
 
 public data BindingSubjectEntry [copy] {
     name: |cm|::TokenSpan;
-    subject_index: u64;
+    subject: |relocation|::PageHandle;
 }
 
 public data RecordSubjectResult [copy] {
     case Full;
     case Inserted(entry_count: u64);
-    case Duplicate(existing_subject: u64);
+    case Duplicate(existing_subject: |relocation|::PageHandle);
 }
 
 // The caller supplies the pattern range before the arrow. A comma inside
@@ -51,7 +52,7 @@ public machine classify_dispatch_row_path(
     }
 }
 
-// Mirrors `Decomposition::into_parts`: skip duplicate scan when there is at most one binding and no proof selectors.
+// Mirrors `Decomposition::into_pattern`: skip duplicate scan when there is at most one binding and no proof selectors.
 public machine needs_arm_duplicate_check(
     binding_count: u64,
     proof_selector_count: u64
@@ -67,11 +68,12 @@ public machine record_binding_subject(
     entry_count: u64,
     candidate: BindingSubjectEntry
 ) -> RecordSubjectResult
-    requires entry_count <= entries.length, candidate.name.start < candidate.name.end && (candidate.name.end as u64) <= source.length
+    requires entry_count <= entries.length, candidate.subject.arena_index != 0u32, candidate.name.start < candidate.name.end
+        && (candidate.name.end as u64) <= source.length
 {
     let found_index: u64 = find_subject_entry(source, entries, entry_count, 0u64, candidate.name);
     match {
-        found_index < entry_count -> RecordSubjectResult::Duplicate { existing_subject: entries[found_index].subject_index },
+        found_index < entry_count -> RecordSubjectResult::Duplicate { existing_subject: entries[found_index].subject },
         entry_count == entries.length -> RecordSubjectResult::Full,
         _ -> {
             entries[entry_count] = candidate;
@@ -109,7 +111,7 @@ public data BindingCheck [copy] {
     case DuplicateAcrossTupleSubjects(name: |cm|::TokenSpan);
 }
 
-// As in Decomposition::into_parts, selectors are already unique. Check their
+// As in Decomposition::into_pattern, selectors are already unique. Check their
 // local bindings against the fields in declaration order.
 public machine validate_arm_bindings(
     source: @[u8],
@@ -144,14 +146,20 @@ public machine validate_arm_bindings(
     }
 }
 
-// Each arm has already checked its own fields. Reuse the earlier entries
-// as the subject table and report the first name bound by another subject.
+machine same_subject(
+    left: |relocation|::PageHandle,
+    right: |relocation|::PageHandle
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+// Entries are in pattern order. Each subject contributes one contiguous run
+// and has already checked its own fields.
 public machine validate_tuple_destructure_bindings(
     source: @[u8],
-    entries: @[BindingSubjectEntry],
-    bound_subject_count: u64
+    entries: @[BindingSubjectEntry]
 ) -> BindingCheck {
-    match bound_subject_count > 1u64 && entries.length > 1u64 {
+    transition entries.length > 1u64 && !same_subject(entries[0u64].subject, entries[entries.length - 1u64].subject) {
         true -> scan(source, entries, 1u64),
         false -> BindingCheck::Valid
     }
@@ -169,7 +177,7 @@ public machine validate_tuple_destructure_bindings(
             true -> {
                 let entry: BindingSubjectEntry = entries[index];
                 let earlier: u64 = find_subject_entry(source, entries, index, 0u64, entry.name);
-                transition earlier < index && entries[earlier].subject_index != entry.subject_index {
+                transition earlier < index && !same_subject(entries[earlier].subject, entry.subject) {
                     true -> BindingCheck::DuplicateAcrossTupleSubjects { name: entry.name },
                     false -> scan(source, entries, index + 1u64)
                 }

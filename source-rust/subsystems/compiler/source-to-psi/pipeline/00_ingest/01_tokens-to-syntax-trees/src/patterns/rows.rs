@@ -4,18 +4,17 @@ use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
 use arena::{Handle, HandleSpan};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
-    TableDestructurePattern,
+    ExpressionHandle, ExpressionNode, MatchPattern, MatchSubjectCapture, TableDestructurePattern,
 };
 use syntax_trees::statement::DispatchPattern;
 use tokens::{KeywordKind, PunctuationKind};
 
-use crate::patterns::bindings::{DestructureBinding, DestructureBindings, rewrite_row_bindings};
+use crate::patterns::bindings::{BoundField, rewrite_row_bindings};
 
 struct Decomposition {
     capture: Handle<MatchSubjectCapture>,
     pattern: TableDestructurePattern,
-    bindings: DestructureBindings,
+    subject: ExpressionHandle,
 }
 
 impl Decomposition {
@@ -23,7 +22,6 @@ impl Decomposition {
         trees: &mut SyntaxTrees,
         capture: Handle<MatchSubjectCapture>,
         pattern: TableDestructurePattern,
-        fields: Vec<DestructureBinding>,
     ) -> Self {
         let saved = trees.expressions.insert(ExpressionNode::SavedSubject(
             syntax_trees::expression::TableSavedSubject {
@@ -38,19 +36,16 @@ impl Decomposition {
         Self {
             capture,
             pattern,
-            bindings: DestructureBindings {
-                subject: saved,
-                fields,
-            },
+            subject: saved,
         }
     }
 
-    fn into_parts(
+    fn into_pattern(
         self,
         trees: &SyntaxTrees,
         input: Input<'_, '_>,
-    ) -> Result<(DispatchPattern, DestructureBindings), ParseError> {
-        let fields = &self.bindings.fields;
+        fields: &[BoundField],
+    ) -> Result<DispatchPattern, ParseError> {
         if !fields.is_empty() {
             let selectors = trees
                 .statements
@@ -58,8 +53,8 @@ impl Decomposition {
             if fields.len() > 1 || !selectors.is_empty() {
                 let mut names = FlatBindingSubjectSet::new(fields.len());
                 for field in fields {
-                    let name = field.binding.as_str(trees);
-                    if names.record(name, 0).is_some()
+                    let name = field.name(trees);
+                    if names.record(name, field.subject).is_valid()
                         || selectors
                             .iter()
                             .any(|selector| selector.binding.as_str(trees) == name)
@@ -71,20 +66,17 @@ impl Decomposition {
                 }
             }
         }
-        Ok((
-            DispatchPattern {
-                capture: self.capture,
-                pattern: MatchPattern::Destructure(self.pattern),
-            },
-            self.bindings,
-        ))
+        Ok(DispatchPattern {
+            capture: self.capture,
+            pattern: MatchPattern::Destructure(self.pattern),
+        })
     }
 }
 
 pub(crate) struct ParsedRow {
     pub(crate) guard: ExpressionHandle,
     pub(crate) patterns: Box<[DispatchPattern]>,
-    pub(crate) bindings: Vec<DestructureBindings>,
+    pub(crate) bindings: Vec<BoundField>,
 }
 
 impl ParsedRow {
@@ -111,17 +103,16 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
         && let (Some(decomposition), tail) =
             parse_decomposition(syntax_trees, pattern_input, subject)?
     {
-        let guard = parse_row_guard(
-            syntax_trees,
-            tail,
-            std::slice::from_ref(&decomposition.bindings),
-        )?;
-        let (pattern, bindings) = decomposition.into_parts(syntax_trees, pattern_input)?;
+        let bindings =
+            BoundField::for_pattern(syntax_trees, decomposition.subject, &decomposition.pattern)
+                .collect::<Vec<_>>();
+        let guard = parse_row_guard(syntax_trees, tail, &bindings)?;
+        let pattern = decomposition.into_pattern(syntax_trees, pattern_input, &bindings)?;
         return Ok((
             ParsedRow {
                 guard,
                 patterns: Box::new([pattern]),
-                bindings: vec![bindings],
+                bindings,
             },
             rest,
         ));
@@ -202,14 +193,20 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         };
         let (decomposition, tail) = parse_decomposition(syntax_trees, cursor, subject)?;
         if let Some(decomposition) = decomposition {
-            let (pattern, bindings) = decomposition.into_parts(syntax_trees, cursor)?;
+            let start = all_bindings.len();
+            all_bindings.extend(BoundField::for_pattern(
+                syntax_trees,
+                decomposition.subject,
+                &decomposition.pattern,
+            ));
+            let pattern =
+                decomposition.into_pattern(syntax_trees, cursor, &all_bindings[start..])?;
             if !pattern.proof_selectors().is_empty() {
                 return Err(cursor.error_here(
                     "outcome proof selectors are only allowed on a single exact result-case arm",
                 ));
             }
             patterns.push(pattern);
-            all_bindings.push(bindings);
             cursor = tail;
         } else {
             let (value, tail) = parse_component(syntax_trees, cursor, true)?;
@@ -229,19 +226,18 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         )));
     }
 
-    if all_bindings.len() > 1 {
-        let binding_count = all_bindings.iter().map(|group| group.fields.len()).sum();
-        let mut binding_subjects = FlatBindingSubjectSet::new(binding_count);
-        for (subject_index, bindings) in all_bindings.iter().enumerate() {
-            for field in &bindings.fields {
-                let name = field.binding.as_str(syntax_trees);
-                if let Some(existing_subject) = binding_subjects.record(name, subject_index)
-                    && existing_subject != subject_index
-                {
-                    return Err(input.error_here(format!(
-                        "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
-                    )));
-                }
+    // Each subject appended its bindings as one run.
+    if let [first, .., last] = all_bindings.as_slice()
+        && first.subject != last.subject
+    {
+        let mut binding_subjects = FlatBindingSubjectSet::new(all_bindings.len());
+        for field in &all_bindings {
+            let name = field.name(syntax_trees);
+            let existing = binding_subjects.record(name, field.subject);
+            if existing.is_valid() && existing != field.subject {
+                return Err(input.error_here(format!(
+                    "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
+                )));
             }
         }
     }
@@ -255,7 +251,7 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
 
 const INLINE_BINDING_CAPACITY: usize = 8;
 
-type BindingSubjectSlot<'a> = Option<(&'a str, usize)>;
+type BindingSubjectSlot<'a> = Option<(&'a str, ExpressionHandle)>;
 
 enum FlatBindingSubjectSet<'a> {
     Inline([BindingSubjectSlot<'a>; INLINE_BINDING_CAPACITY]),
@@ -282,7 +278,7 @@ impl<'a> FlatBindingSubjectSet<'a> {
         (hash ^ (hash >> 32)) as usize
     }
 
-    fn record(&mut self, name: &'a str, subject_index: usize) -> Option<usize> {
+    fn record(&mut self, name: &'a str, subject: ExpressionHandle) -> ExpressionHandle {
         let (slots, start) = match self {
             Self::Inline(slots) => (slots.as_mut_slice(), 0),
             Self::Hashed(slots) => {
@@ -293,11 +289,11 @@ impl<'a> FlatBindingSubjectSet<'a> {
         let (before, after) = slots.split_at_mut(start);
         for slot in after.iter_mut().chain(before) {
             match slot {
-                Some((existing, subject)) if *existing == name => return Some(*subject),
+                Some((existing, previous)) if *existing == name => return *previous,
                 Some(_) => {}
                 None => {
-                    *slot = Some((name, subject_index));
-                    return None;
+                    *slot = Some((name, subject));
+                    return ExpressionHandle::invalid();
                 }
             }
         }
@@ -308,7 +304,7 @@ impl<'a> FlatBindingSubjectSet<'a> {
 fn parse_row_guard(
     syntax_trees: &mut SyntaxTrees,
     tail: Input<'_, '_>,
-    bindings: &[DestructureBindings],
+    bindings: &[BoundField],
 ) -> Result<ExpressionHandle, ParseError> {
     if tail.is_empty() {
         return Ok(ExpressionHandle::invalid());
@@ -412,36 +408,13 @@ fn parse_decomposition<'tokens, 'source>(
         // place its field once the subject is typed.
         let (written, pattern_rest) =
             crate::patterns::positional::parse_positional_pattern(syntax_trees, pattern_input)?;
-        let fields = syntax_trees
-            .expressions
-            .match_fields(written.rows)
-            .iter()
-            .filter_map(|row| match (&row.action, row.selector) {
-                (
-                    MatchFieldAction::Bind(binding),
-                    language_core::PatternSelector::Position(position),
-                ) => Some(DestructureBinding {
-                    component: row.component,
-                    binding: binding.clone(),
-                    member: Some(row.member.clone()),
-                    position: Some(position),
-                    case_variant: None,
-                }),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
         let pattern = TableDestructurePattern {
             fields: written.rows,
             has_rest: written.has_rest,
             ..Default::default()
         };
         return Ok((
-            Some(Decomposition::capture(
-                syntax_trees,
-                subject,
-                pattern,
-                fields,
-            )),
+            Some(Decomposition::capture(syntax_trees, subject, pattern)),
             pattern_rest,
         ));
     }
@@ -476,33 +449,19 @@ fn parse_decomposition<'tokens, 'source>(
             Some("_" | "true" | "false")
         )
     {
-        let binding = syntax_trees.expressions.identifier_path_members(path)[0].clone();
+        let binding_span = syntax_trees.expressions.identifier_path_members(path)[0].source_span();
         let name = syntax_trees.expressions.insert(ExpressionNode::Name {
             members: path,
             application: None,
         });
-        syntax_trees
-            .expressions
-            .set_source_span(name, binding.source_span());
-        let fields = vec![DestructureBinding {
-            binding,
-            member: None,
-            position: None,
-            component: Default::default(),
-            case_variant: None,
-        }];
+        syntax_trees.expressions.set_source_span(name, binding_span);
         let pattern = TableDestructurePattern {
             subject_binding: name,
             has_rest: true,
             ..Default::default()
         };
         return Ok((
-            Some(Decomposition::capture(
-                syntax_trees,
-                subject,
-                pattern,
-                fields,
-            )),
+            Some(Decomposition::capture(syntax_trees, subject, pattern)),
             after_path,
         ));
     }
@@ -513,22 +472,6 @@ fn parse_decomposition<'tokens, 'source>(
 
     let (parsed_fields, pattern_rest) =
         crate::patterns::fields::parse_destructure_fields(syntax_trees, after_path)?;
-    let fields = parsed_fields
-        .fields
-        .iter()
-        .filter_map(|field| {
-            let MatchFieldAction::Bind(binding) = &field.action else {
-                return None;
-            };
-            Some(DestructureBinding {
-                component: field.component,
-                binding: binding.clone(),
-                member: Some(field.member.clone()),
-                position: None,
-                case_variant: None,
-            })
-        })
-        .collect();
     let head = syntax_trees.expressions.insert(ExpressionNode::Name {
         members: path,
         application: None,
@@ -549,19 +492,18 @@ fn parse_decomposition<'tokens, 'source>(
         ..Default::default()
     };
     Ok((
-        Some(Decomposition::capture(
-            syntax_trees,
-            subject,
-            pattern,
-            fields,
-        )),
+        Some(Decomposition::capture(syntax_trees, subject, pattern)),
         pattern_rest,
     ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FlatBindingSubjectSet, INLINE_BINDING_CAPACITY};
+    use super::{ExpressionHandle, FlatBindingSubjectSet, INLINE_BINDING_CAPACITY};
+
+    fn subject(index: usize) -> ExpressionHandle {
+        ExpressionHandle::from_parts(3, index as u32 + 1)
+    }
 
     #[test]
     fn inline_bindings_keep_the_first_subject_even_when_full() {
@@ -572,10 +514,10 @@ mod tests {
         let mut subjects = FlatBindingSubjectSet::new(names.len());
         assert!(matches!(subjects, FlatBindingSubjectSet::Inline(_)));
         for (index, name) in names.into_iter().enumerate() {
-            assert_eq!(subjects.record(name, index), None);
+            assert!(!subjects.record(name, subject(index)).is_valid());
         }
-        assert_eq!(subjects.record("nameX", 2), Some(0));
-        assert_eq!(subjects.record("center", 0), Some(7));
+        assert_eq!(subjects.record("nameX", subject(2)), subject(0));
+        assert_eq!(subjects.record("center", subject(0)), subject(7));
     }
 
     #[test]
@@ -587,9 +529,9 @@ mod tests {
         let mask = slots.len() - 1;
         for (index, name) in ["field32", "field58", "field94"].into_iter().enumerate() {
             assert_eq!(FlatBindingSubjectSet::hash_name(name) & mask, mask);
-            assert_eq!(subjects.record(name, index), None);
+            assert!(!subjects.record(name, subject(index)).is_valid());
         }
-        assert_eq!(subjects.record("field94", 0), Some(2));
-        assert_eq!(subjects.record("field32", 1), Some(0));
+        assert_eq!(subjects.record("field94", subject(0)), subject(2));
+        assert_eq!(subjects.record("field32", subject(1)), subject(0));
     }
 }
