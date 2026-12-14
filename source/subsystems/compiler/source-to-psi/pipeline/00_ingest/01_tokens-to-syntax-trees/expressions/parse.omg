@@ -329,7 +329,17 @@ machine chain_operand(
                                     }
                             }
                         },
-                        Frame::Match { state } -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest),
+                        Frame::Match { state } -> {
+                            // An unconsumed cast or membership suffix still belongs to
+                            // the operand, not to the separator between match arms.
+                            transition code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
+                                    |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
+                                    "in"
+                                )) {
+                                true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                false -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest)
+                            }
+                        },
                         Frame::Arguments { callee, items, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -1233,9 +1243,11 @@ machine begin_match(
         ..
     };
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, start);
-    transition |input|::cursor_code(stream, first) == |input|::PUNCT_LEFT_BRACE {
-        true -> match_arms(source, stream, generation, table, stack, depth, frame, |input|::cursor_advance(stream, first)),
-        false -> descend(stack, depth, Frame::Match { state: frame }, first)
+    transition {
+        |input|::leading_paren_group_has_top_level_comma(stream, first) -> Step::Stop { result: ExpressionResult::Incomplete },
+        |input|::cursor_code(stream, first) == |input|::PUNCT_LEFT_BRACE ->
+            match_arms(source, stream, generation, table, stack, depth, frame, |input|::cursor_advance(stream, first)),
+        _ -> descend(stack, depth, Frame::Match { state: frame }, first)
     }
 }
 

@@ -90,6 +90,9 @@ public machine test_nested_match_arms_remain_contiguous()
     check(|syntax|::parse_text("machine f() { match !flag { true -> a, false -> b } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.subject_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 2);
     check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Unary);
+    // Unsupported operands must not turn into false missing-comma diagnostics.
+    check(!(|syntax|::parse_text("machine f() { match x { true -> value as u32, _ -> 0u32 } }", @mutable file) in |syntax|::ParseResult::Parse));
+    check(!(|syntax|::parse_text("machine f() { match (a,b) { _ -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse));
     check(|syntax|::parse_text("machine f() { g(match x { _ -> 1 }, match { a > b -> a, _ -> b }) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.arm_count == 3 && file.roots.tables.expressions.handle_count == 2);
 }
