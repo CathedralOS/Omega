@@ -2,6 +2,8 @@
 // Zero means this token is not a binary operator.
 use {omega_source}/lexer.omg as lex;
 
+public const COMPARISON: u8 = 3;
+
 public machine binding_power(
     k: u16
 ) -> u8 {
@@ -12,14 +14,14 @@ public machine binding_power(
         |lex|::TOK_STAR -> 9,
         |lex|::TOK_SLASH -> 9,
         |lex|::TOK_PERCENT -> 9,
-        |lex|::TOK_LT -> 3,
-        |lex|::TOK_GT -> 3,
+        |lex|::TOK_LT -> COMPARISON,
+        |lex|::TOK_GT -> COMPARISON,
         |lex|::TOK_AMP -> 6,
         |lex|::TOK_CARET -> 5,
-        |lex|::TOK_EQ2 -> 3,
-        |lex|::TOK_NEQ -> 3,
-        |lex|::TOK_LE -> 3,
-        |lex|::TOK_GE -> 3,
+        |lex|::TOK_EQ2 -> COMPARISON,
+        |lex|::TOK_NEQ -> COMPARISON,
+        |lex|::TOK_LE -> COMPARISON,
+        |lex|::TOK_GE -> COMPARISON,
         |lex|::TOK_AMP2 -> 2,
         |lex|::TOK_PIPE2 -> 1,
         |lex|::TOK_SHL -> 7,

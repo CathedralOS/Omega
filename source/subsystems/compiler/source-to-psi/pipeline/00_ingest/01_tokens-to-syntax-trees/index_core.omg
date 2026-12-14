@@ -700,7 +700,7 @@ public machine is_access_ident_tok(
     cur < 4094 && tok_kind(ts, cur) == |lex|::TOK_IDENT && span_eq_lit(src, tok_start(ts, cur), ts.tokens[cur].len, @k_access[..])
 }
 
-// The enclosing body is implicit. Only an empty stack can start a nested machine.
+// The enclosing body is implicit. Nested machines can start inside other machine bodies.
 // Size the stack by the syntax depth limit, independent of lexer windows.
 const BRACKET_ARRAY: u8 = 1;
 const PAREN_GROUP: u8 = 2;
@@ -712,6 +712,8 @@ public data BodyDelimiter [copy] {
     closer: u8;
     role: u8;
     angles: u16;
+    comparison: u16;
+    scrutinee: u16;
 }
 
 public data BodyDelimiters {
@@ -719,6 +721,9 @@ public data BodyDelimiters {
     count: u64;
     braces: u64;
     previous: u16;
+    angles: u16;
+    comparison: u16;
+    scrutinee: u16;
     binding: u8;
     nested_header: bool;
     type_head: bool;
@@ -791,7 +796,7 @@ machine check_index(
 {
     let kind: u16 = token.kind;
     let previous: u16 = delimiters.previous;
-    let angles: u16 = delimiters.expected[slot].angles;
+    let angles: u16 = delimiters.angles;
     let separator: bool = kind == |lex|::TOK_DOT2 || kind == |lex|::TOK_DOT2EQ;
     let after_separator: bool = previous == |lex|::TOK_DOT2 || previous == |lex|::TOK_DOT2EQ;
     let next_angles: u16 = type_angles(delimiters, angles, kind);
@@ -813,7 +818,6 @@ machine check_index(
                 },
                 _ -> {}
             };
-            delimiters.expected[slot].angles = next_angles;
             true
         },
         delimiters.expected[slot].role == BRACKET_TYPE && kind == |lex|::TOK_SEMI -> true,
@@ -868,18 +872,111 @@ public machine start_body(
     delimiters.count = 0;
     delimiters.braces = 0;
     delimiters.previous = |lex|::TOK_LBRACE;
+    delimiters.angles = 0;
+    delimiters.comparison = 0;
+    delimiters.scrutinee = 0;
     delimiters.binding = 0;
     delimiters.nested_header = false;
     delimiters.type_head = false;
     delimiters.domain_only = false;
 }
 
+machine equality(
+    kind: u16
+) -> bool {
+    kind == |lex|::TOK_EQ2 || kind == |lex|::TOK_NEQ
+}
+
+// An applied type is an expression operand on either side of equality.
+// Look through grouping parentheses, but never through a call argument.
+machine equality_type(
+    ts: @|lex|::TokenStream,
+    at: u64,
+    delimiters: @BodyDelimiters
+) -> bool {
+    let end: u64 = skip_turbofish_to_lparen(ts, at);
+    end != 0 && operand(ts, end, delimiters, delimiters.count, delimiters.comparison)
+
+    machine operand(
+        ts: @|lex|::TokenStream,
+        after: u64,
+        delimiters: @BodyDelimiters,
+        depth: u64,
+        comparison: u16
+    ) -> bool
+        terminates by depth
+    {
+        let k: u16 = tok_kind(ts, after);
+        transition {
+            equality(k) -> true,
+            k == |lex|::TOK_RPAREN && depth > 0 && depth <= MAX_SYNTAX_DEPTH && after < |lex|::TOK_CAP && delimiters.expected[depth - 1].role == PAREN_GROUP ->
+                operand(ts, after + 1, delimiters, depth - 1, delimiters.expected[depth - 1].comparison),
+            equality(comparison) ->
+                k == |lex|::TOK_PIPE2 || k == |lex|::TOK_AMP2 || k == |lex|::TOK_COMMA || k == |lex|::TOK_SEMI || k == |lex|::TOK_ARROW || k == |lex|::TOK_RBRACE
+                    || k == |lex|::TOK_RPAREN || k == |lex|::TOK_EOF,
+            _ -> false
+        }
+    }
+}
+
+// A logical operator starts a fresh comparison. Tighter arithmetic and
+// postfix operations leave the enclosing comparison pending.
+machine check_comparison(
+    delimiters: @mutable BodyDelimiters,
+    token: |lex|::Token,
+    next: u16,
+    program: @mutable |pops|::ProgramArena
+) -> bool {
+    let kind: u16 = token.kind;
+    let power: u8 = |infix|::binding_power(kind);
+    let pending: u16 = delimiters.comparison;
+    transition {
+        delimiters.nested_header || delimiters.angles > 0 || type_angles(delimiters, 0, kind) > 0 -> true,
+        power == |infix|::COMPARISON && pending != 0 -> {
+            let hint: bool = pending == |lex|::TOK_LT && kind == |lex|::TOK_GT && next == |lex|::TOK_LPAREN;
+            match hint {
+                true -> fail_parse(program, |ptab|::PARSE_GENERIC_COMPARISON, token),
+                _ -> fail_parse(program, |ptab|::PARSE_CHAINED_COMPARISON, token)
+            }
+        },
+        power == |infix|::COMPARISON -> {
+            delimiters.comparison = kind;
+            true
+        },
+        kind == |lex|::TOK_MATCH || kind == |lex|::TOK_TRANSITION -> {
+            delimiters.scrutinee = match pending == 0 {
+                true -> |lex|::TOK_MATCH,
+                _ -> pending
+            };
+            delimiters.comparison = 0;
+            true
+        },
+        kind == |lex|::TOK_LBRACE && delimiters.scrutinee != 0 -> {
+            delimiters.comparison = match delimiters.scrutinee == |lex|::TOK_MATCH {
+                true -> 0,
+                _ -> delimiters.scrutinee
+            };
+            delimiters.scrutinee = 0;
+            true
+        },
+        (power > 0 && power < |infix|::COMPARISON) || kind == |lex|::TOK_COMMA || kind == |lex|::TOK_SEMI || kind == |lex|::TOK_EQ || kind == |lex|::TOK_ARROW || kind == |lex|::TOK_COLON || kind == |lex|::TOK_DOT2 || kind == |lex|::TOK_DOT2EQ -> {
+            delimiters.comparison = 0;
+            true
+        },
+        _ -> true
+    }
+}
+
 public machine check_body_syntax(
     src: @[u8],
+    ts: @|lex|::TokenStream,
+    at: u64,
     delimiters: @mutable BodyDelimiters,
     token: |lex|::Token,
     program: @mutable |pops|::ProgramArena
-) -> bool {
+) -> bool
+    requires at < |lex|::TOK_CAP
+{
     let kind: u16 = token.kind;
     let previous: u16 = delimiters.previous;
     let binding: u8 = delimiters.binding;
@@ -889,6 +986,13 @@ public machine check_body_syntax(
     let pattern_start: bool = kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_LT;
     let in_properties: bool = binding == LOCAL_RELEVANCE || binding == AFTER_ERASED || binding == AFTER_ERASED_COMMA;
     let path: bool = binding == LOCAL_PATH;
+    match (named && kind == |lex|::TOK_COLON) || kind == |lex|::TOK_LT && (pattern_name || path || (delimiters.angles == 0 && !delimiters.type_head
+            && |lex|::is_word_token(previous) && equality_type(ts, at, delimiters))) {
+        true -> {
+            delimiters.type_head = true;
+        },
+        _ -> {}
+    };
     let depth: u64 = delimiters.count;
     transition {
         delimiters.count >= MAX_SYNTAX_DEPTH -> |pops|::fail_program_span(program, |ptab|::CHK_SYNTAX_DEPTH, token.start, token.len),
@@ -900,6 +1004,7 @@ public machine check_body_syntax(
         missing_operand(delimiters, kind) -> |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
         depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role >= BRACKET_INDEX && !check_index(delimiters, depth - 1, token, program) ->
             false,
+        !check_comparison(delimiters, token, tok_kind(ts, at + 1), program) -> false,
         // "let mutable: T" names a local. A following name instead makes
         // mutable the retired modifier, even across a token window.
         binding == LOCAL_AMBIGUOUS_MUTABLE && (|lex|::is_word_token(kind) || kind == |lex|::TOK_AT) ->
@@ -940,10 +1045,12 @@ public machine accept_body_token(
 ) -> bool {
     let depth: u64 = delimiters.count;
     let previous: u16 = delimiters.previous;
+    delimiters.angles = type_angles(delimiters, delimiters.angles, kind);
     // The whole-file walk also crosses nested machine parameter lists.
     // Their property brackets are checked when the nested header is indexed.
     match {
-        kind == |lex|::TOK_MACHINE && depth == 0 && previous != |lex|::TOK_DOT -> {
+        kind == |lex|::TOK_MACHINE && depth == delimiters.braces && previous != |lex|::TOK_DOT -> {
+            delimiters.comparison = 0;
             delimiters.nested_header = true;
         },
         kind == |lex|::TOK_LBRACE -> {
@@ -953,8 +1060,9 @@ public machine accept_body_token(
     };
     delimiters.domain_only = delimiters.type_head && (delimiters.domain_only || ((previous == |lex|::TOK_AS || previous == |lex|::TOK_LBRACKET)
         && cast_entry(kind))) && kind != |lex|::TOK_AS;
-    delimiters.type_head = kind == |lex|::TOK_AS || kind == |lex|::TOK_IN || (delimiters.type_head && (|lex|::is_word_token(kind) || kind == |lex|::TOK_COLON2
-        || kind == |lex|::TOK_PIPE || kind == |lex|::TOK_AT || cast_entry(kind) || kind == |lex|::TOK_LBRACKET));
+    delimiters.type_head = (delimiters.type_head && kind == |lex|::TOK_COLON) || kind == |lex|::TOK_AS || kind == |lex|::TOK_IN || (delimiters.type_head
+        && (|lex|::is_word_token(kind) || kind == |lex|::TOK_COLON2 || kind == |lex|::TOK_PIPE || kind == |lex|::TOK_AT || (cast_entry(kind) && (kind != |lex|::TOK_EQ
+        || delimiters.domain_only)) || kind == |lex|::TOK_LBRACKET));
     delimiters.previous = kind;
     let closer: u8 = match kind {
         |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE as u8,
@@ -977,7 +1085,16 @@ public machine accept_body_token(
                 kind == |lex|::TOK_LPAREN && (starts_array(previous) || previous == |lex|::TOK_BANG || previous == |lex|::TOK_TILDE) -> PAREN_GROUP,
                 _ -> 0
             };
-            delimiters.expected[depth] = BodyDelimiter { closer: closer, role: role, angles: 0 };
+            delimiters.expected[depth] = BodyDelimiter {
+                closer: closer,
+                role: role,
+                angles: delimiters.angles,
+                comparison: delimiters.comparison,
+                scrutinee: delimiters.scrutinee
+            };
+            delimiters.angles = 0;
+            delimiters.comparison = 0;
+            delimiters.scrutinee = 0;
             delimiters.count = depth + 1;
             true
         },
@@ -985,6 +1102,9 @@ public machine accept_body_token(
         kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET ->
             match depth > 0 && depth <= MAX_SYNTAX_DEPTH && (delimiters.expected[depth - 1].closer as u16) == kind {
                 true -> {
+                    delimiters.angles = delimiters.expected[depth - 1].angles;
+                    delimiters.comparison = delimiters.expected[depth - 1].comparison;
+                    delimiters.scrutinee = delimiters.expected[depth - 1].scrutinee;
                     delimiters.count = depth - 1;
                     match kind == |lex|::TOK_RBRACE && delimiters.braces > 0 {
                         true -> {
@@ -1017,7 +1137,7 @@ public machine const_initializer_end(
     mutable delimiters: BodyDelimiters;
     start_body(@mutable delimiters);
     delimiters.previous = |lex|::TOK_EQ;
-    walk(src, ts, first, first, !annotated, syntax_only, 0, @mutable delimiters, prog)
+    walk(src, ts, first, first, !annotated, syntax_only, @mutable delimiters, prog)
 
     machine walk(
         src: @[u8],
@@ -1026,7 +1146,6 @@ public machine const_initializer_end(
         cur: u64,
         anonymous: bool,
         syntax_only: bool,
-        angles: u16,
         delimiters: @mutable BodyDelimiters,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
@@ -1068,10 +1187,7 @@ public machine const_initializer_end(
             _ -> {
                 let token: |lex|::Token = ts.tokens[cur];
                 let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(src, token);
-                let next_angles: u16 = match top {
-                    true -> type_angles(delimiters, angles, k),
-                    _ -> angles
-                };
+                let angles: u16 = delimiters.angles;
                 let finish: bool = top && k == |lex|::TOK_SEMI;
                 let depth: u64 = delimiters.count;
                 match prev == |lex|::TOK_LBRACKET && depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == BRACKET_ARRAY {
@@ -1081,7 +1197,7 @@ public machine const_initializer_end(
                     _ -> {}
                 };
                 transition {
-                    !check_body_syntax(src, delimiters, token, prog) -> 0,
+                    !check_body_syntax(src, ts, cur, delimiters, token, prog) -> 0,
                     finish && angles > 0 -> fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_RANGLE),
                     finish && (prev == |lex|::TOK_AS || prev == |lex|::TOK_DOT || prev == |lex|::TOK_COLON2) ->
                         fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_IDENTIFIER),
@@ -1096,7 +1212,7 @@ public machine const_initializer_end(
                     },
                     !check_initializer_token(ts, cur, src.length, delimiters, angles, prog) -> 0,
                     !accept_body_token(delimiters, k) -> fail_zero(prog, token.start),
-                    _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token, suffix.length), syntax_only, next_angles, delimiters, prog)
+                    _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token, suffix.length), syntax_only, delimiters, prog)
                 }
             }
         }
@@ -1222,7 +1338,7 @@ public machine skip_braced_body(
             true -> {
                 let kind: u16 = ts.tokens[i].kind;
                 transition {
-                    !check_body_syntax(src, delimiters, ts.tokens[i], prog) -> 0,
+                    !check_body_syntax(src, ts, i, delimiters, ts.tokens[i], prog) -> 0,
                     kind == |lex|::TOK_RBRACE && delimiters.count == 0 -> i + 1,
                     accept_body_token(delimiters, kind) -> walk(src, ts, i + 1, delimiters, b_start, prog),
                     _ -> fail_zero(prog, ts.tokens[i].start)
@@ -3839,13 +3955,14 @@ public machine skip_turbofish_to_lparen(
     lt_idx: u64
 ) -> u64 {
     transition lt_idx < |lex|::TOK_LAST {
-        true -> walk(ts, lt_idx + 1, 1),
+        true -> walk(ts, lt_idx + 1, 1, 0),
         _ -> 0
     }
     machine walk(
         ts: @|lex|::TokenStream,
         cur: u64,
-        depth: u64
+        depth: u64,
+        groups: u64
     ) -> u64
         requires cur <= |lex|::TOK_LAST
         terminates by |lex|::TOK_LAST - cur
@@ -3854,13 +3971,19 @@ public machine skip_turbofish_to_lparen(
             true -> {
                 let k: u16 = ts.tokens[cur].kind;
                 transition {
-                    k == |lex|::TOK_LT && depth < 16 -> walk(ts, cur + 1, depth + 1),
+                    // A fixed array owns its semicolon. Comparisons and
+                    // shifts inside a grouped static argument are local too.
+                    (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && groups < MAX_SYNTAX_DEPTH -> walk(ts, cur + 1, depth, groups + 1),
+                    (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && groups > 0 -> walk(ts, cur + 1, depth, groups - 1),
+                    k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN -> 0,
+                    groups > 0 -> walk(ts, cur + 1, depth, groups),
+                    k == |lex|::TOK_LT && depth < MAX_SYNTAX_DEPTH -> walk(ts, cur + 1, depth + 1, groups),
                     k == |lex|::TOK_GT && depth == 1 -> (cur + 1),
-                    k == |lex|::TOK_GT && depth > 1 -> walk(ts, cur + 1, depth - 1),
+                    k == |lex|::TOK_GT && depth > 1 -> walk(ts, cur + 1, depth - 1, groups),
                     k == |lex|::TOK_SHR && depth == 2 -> (cur + 1),
-                    k == |lex|::TOK_SHR && depth > 2 -> walk(ts, cur + 1, depth - 2),
+                    k == |lex|::TOK_SHR && depth > 2 -> walk(ts, cur + 1, depth - 2, groups),
                     k == |lex|::TOK_SEMI || k == |lex|::TOK_LBRACE || k == |lex|::TOK_RBRACE -> 0,
-                    _ -> walk(ts, cur + 1, depth)
+                    _ -> walk(ts, cur + 1, depth, groups)
                 }
             },
             _ -> 0

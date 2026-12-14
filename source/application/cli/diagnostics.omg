@@ -235,6 +235,8 @@ public machine parse_message(
         |ptab|::PARSE_EOF -> "expected token, found EOF",
         |ptab|::PARSE_STATIC_ARGUMENT -> "expected static argument expression",
         |ptab|::PARSE_GENERIC_CALL -> "expected explicit generic arguments followed by a call",
+        |ptab|::PARSE_CHAINED_COMPARISON -> "comparison operators cannot be chained without parentheses",
+        |ptab|::PARSE_GENERIC_COMPARISON -> "comparison operators cannot be chained without parentheses; use `name::<T>(...)` for a generic call",
         |ptab|::PARSE_INTEGER_SUFFIX -> "unknown integer literal suffix",
         |ptab|::PARSE_INTEGER_LITERAL -> "invalid integer literal",
         |ptab|::PARSE_FLOAT_LITERAL -> "invalid float literal",
