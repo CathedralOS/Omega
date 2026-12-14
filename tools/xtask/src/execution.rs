@@ -7,6 +7,7 @@ use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use bounded_process::ToolCommandChild;
+use sha2::{Digest, Sha256};
 
 pub fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
@@ -224,32 +225,16 @@ pub fn output(command: &mut Command, directory: &Path, name: &str) -> Result<Out
     })
 }
 
+/// Compute the lowercase hex SHA-256 digest of a file in-process.
+///
+/// Streaming with `sha2` over `std::fs::File` avoids spawning platform tools
+/// such as Windows `certutil`, which fails on paths at or above `MAX_PATH`
+/// (260 characters) and on empty files.
 pub fn digest(path: &Path) -> Result<String, String> {
-    let mut command = if cfg!(windows) {
-        let mut command = Command::new("certutil");
-        command.args(["-hashfile"]).arg(path).arg("SHA256");
-        command
-    } else if cfg!(target_os = "macos") {
-        let mut command = Command::new("shasum");
-        command.args(["-a", "256"]).arg(path);
-        command
-    } else {
-        let mut command = Command::new("sha256sum");
-        command.arg(path);
-        command
-    };
-    let output = command
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("hash {}: {e}", path.display()))?;
-    if !output.status.success() {
-        return Err(format!("hash {} failed", path.display()));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .split_whitespace()
-        .find(|word| word.len() == 64 && word.bytes().all(|c| c.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| "SHA256 tool returned no digest".to_owned())
+    let mut file = fs::File::open(path).map_err(|e| format!("hash {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).map_err(|e| format!("hash {}: {e}", path.display()))?;
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 #[cfg(test)]
@@ -552,5 +537,43 @@ mod tests {
         assert!(run(&mut command, &first, "operation").is_err());
         assert_eq!(fs::read(first.join("operation.json")).unwrap(), receipt);
         fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn digest_hashes_long_and_empty_paths_in_process() {
+        let root = test_directory("digest-long-path");
+        let deep_directory = root.join(
+            "samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/refinement/controls/component_launders_raw_result/producer/accepted-inputs",
+        );
+        let mut padded_directory = deep_directory;
+        while padded_directory.as_os_str().len() < 270 {
+            padded_directory = padded_directory.join("nested_segment_beyond_max_path");
+        }
+        fs::create_dir_all(&padded_directory).unwrap();
+
+        let lock_file = padded_directory.join("omega.lock");
+        assert!(
+            lock_file.as_os_str().len() > 280,
+            "test path should exceed Windows MAX_PATH: {}",
+            lock_file.display()
+        );
+        fs::write(&lock_file, b"hello\n").unwrap();
+        assert_eq!(
+            digest(&lock_file).unwrap(),
+            "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+        );
+
+        let empty_file = padded_directory.join("empty.lock");
+        fs::write(&empty_file, b"").unwrap();
+        assert_eq!(
+            digest(&empty_file).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+
+        let missing_file = padded_directory.join("missing.lock");
+        let error = digest(&missing_file).unwrap_err();
+        assert!(error.starts_with("hash "), "{error}");
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

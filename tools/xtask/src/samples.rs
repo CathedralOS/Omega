@@ -1649,6 +1649,35 @@ fn failure_report(sample: &str, reason: &str, evidence: &Path) -> String {
     )
 }
 
+/// Build a bounded-length, collision-free per-sample evidence directory under
+/// `run_evidence`.
+///
+/// Mirroring deep `samples/...` paths directly under `build/sample-gate-runs/`
+/// pushes Windows child working directories, published executables, and
+/// retained inputs past `MAX_PATH` (260 characters), and also nests a nested
+/// sample's evidence directory inside its parent sample's evidence directory.
+fn sample_evidence_directory(run_evidence: &Path, sample_rel_path: &str) -> PathBuf {
+    let leaf = sample_rel_path.rsplit('/').next().unwrap_or("sample");
+    let mut slug = String::new();
+    for character in leaf.chars() {
+        if slug.len() >= 24 {
+            break;
+        }
+        if character.is_ascii_alphanumeric() || matches!(character, '_' | '-') {
+            slug.push(character);
+        } else {
+            slug.push('_');
+        }
+    }
+    if slug.is_empty() {
+        slug.push_str("sample");
+    }
+    let digest = format!("{:x}", Sha256::digest(sample_rel_path.as_bytes()));
+    run_evidence
+        .join("samples")
+        .join(format!("{slug}-{}", &digest[..12]))
+}
+
 pub fn run(args: &[String]) -> Result<(), u8> {
     #[cfg(target_os = "macos")]
     if let [mode, artifact, record] = args
@@ -1801,8 +1830,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         );
         return Err(2);
     }
-    let evidence =
-        execution::reserve_directory(&repo.join("build/sample-gate-runs")).map_err(|e| {
+    let evidence = execution::reserve_directory(&repo.join("build").join("sample-gate-runs"))
+        .map_err(|e| {
             eprintln!("sample-gate: {e}");
             4u8
         })?;
@@ -1874,13 +1903,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         *results[index].lock().expect("sample result") = Some(Ok(cached));
                         continue;
                     }
-                    let outcome = verify_sample_in_mode(
-                        cli,
-                        proj,
-                        &target,
-                        &evidence.join(&proj.rel_path),
-                        mode,
-                    );
+                    let sample_evidence = sample_evidence_directory(&evidence, &proj.rel_path);
+                    let outcome = verify_sample_in_mode(cli, proj, &target, &sample_evidence, mode);
                     match &outcome {
                         Ok(state) => {
                             if let (Some(c), Some(key)) = (cache, cache_key.as_deref()) {
@@ -1890,7 +1914,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         }
                         Err(reason) => eprintln!(
                             "{}",
-                            failure_report(&proj.rel_path, reason, &evidence.join(&proj.rel_path))
+                            failure_report(&proj.rel_path, reason, &sample_evidence)
                         ),
                     }
                     *results[index].lock().expect("sample result") = Some(outcome);
@@ -3926,5 +3950,34 @@ mod result_file_tests {
         assert_eq!(rel_paths, vec!["samples/spec/build/endpoint/local"]);
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sample_evidence_directory_stays_short_unique_and_non_nested() {
+        let run_evidence = Path::new(
+            r"C:\Users\jarod\omega-agent\worktrees\orchestrator\build\sample-gate-runs\7092-1797149667830651800",
+        );
+        let parent_sample = "samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/refinement/controls/component_launders_raw_result";
+        let nested_producer = "samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/refinement/controls/component_launders_raw_result/producer";
+        let sibling_producer = "samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/controls/component_launders_raw_result/producer";
+
+        let parent_evidence = sample_evidence_directory(run_evidence, parent_sample);
+        let nested_evidence = sample_evidence_directory(run_evidence, nested_producer);
+        let sibling_evidence = sample_evidence_directory(run_evidence, sibling_producer);
+
+        assert_eq!(
+            nested_evidence,
+            sample_evidence_directory(run_evidence, nested_producer)
+        );
+        assert_ne!(nested_evidence, sibling_evidence);
+        assert!(!nested_evidence.starts_with(&parent_evidence));
+        assert!(!parent_evidence.starts_with(&nested_evidence));
+
+        let retained_lock = nested_evidence.join("accepted-inputs").join("omega.lock");
+        assert!(
+            retained_lock.as_os_str().len() < 200,
+            "retained input path should stay well below Windows MAX_PATH: {}",
+            retained_lock.display()
+        );
     }
 }
