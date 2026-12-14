@@ -12,6 +12,7 @@ public const ERR_STACK_OVERFLOW: u64 = 4u64;
 public const ERR_BAD_ROOT_ARRIVAL: u64 = 5u64;
 public const ERR_BAD_TRANSITION: u64 = 6u64;
 public const ERR_MISSING_TRANSITION: u64 = 7u64;
+public const ERR_SCOPE_CAPACITY: u64 = 8u64;
 
 public const FORMAT_COFF: u64 = 0u64;
 public const FORMAT_ELF: u64 = 1u64;
@@ -91,7 +92,7 @@ public data PhysicalEntryPlanResult [copy] {
 }
 
 data ReserveScanState [copy] {
-    ok: bool;
+    status: u64;
     max_reserve: u64;
     scope_count: u64;
 }
@@ -154,7 +155,7 @@ machine scan_reserves_and_scopes_step(
     requires row_index <= rows.length
     terminates by rows.length - row_index
 {
-    match scan_state.ok && row_index < rows.length {
+    match scan_state.status == PLAN_OK && row_index < rows.length {
         false -> scan_state,
         true -> {
             let row: StackRequirementRow = rows[row_index];
@@ -165,7 +166,7 @@ machine scan_reserves_and_scopes_step(
                         && row.psi_id == contract.psi_id && row.target_matches;
                     match valid_root {
                         false -> ReserveScanState {
-                                ok: false,
+                                status: ERR_BAD_ROOT_ARRIVAL,
                                 max_reserve: scan_state.max_reserve,
                                 scope_count: scan_state.scope_count
                             },
@@ -175,24 +176,42 @@ machine scan_reserves_and_scopes_step(
                                 false -> scan_state.max_reserve
                             };
                             let existing: ScopeLookup = find_scope_step(out_scopes, scan_state.scope_count, row.installation_machine, row.operation, 0u64);
-                            let next_count: u64 = match existing.found {
-                                true -> scan_state.scope_count,
+                            match existing.found {
+                                true ->
+                                    scan_reserves_and_scopes_step(
+                                        rows,
+                                        contract,
+                                        row_index + 1u64,
+                                        out_scopes,
+                                        ReserveScanState {
+                                            status: PLAN_OK,
+                                            max_reserve: next_reserve,
+                                            scope_count: scan_state.scope_count
+                                        }
+                                    ),
                                 false ->
                                     match scan_state.scope_count < out_scopes.length && scan_state.scope_count < 64u64 {
                                         true -> {
                                             out_scopes[scan_state.scope_count] = ScopeKey { machine: row.installation_machine, operation: row.operation };
-                                            scan_state.scope_count + 1u64
+                                            scan_reserves_and_scopes_step(
+                                                rows,
+                                                contract,
+                                                row_index + 1u64,
+                                                out_scopes,
+                                                ReserveScanState {
+                                                    status: PLAN_OK,
+                                                    max_reserve: next_reserve,
+                                                    scope_count: scan_state.scope_count + 1u64
+                                                }
+                                            )
                                         },
-                                        false -> scan_state.scope_count
+                                        false -> ReserveScanState {
+                                                status: ERR_SCOPE_CAPACITY,
+                                                max_reserve: next_reserve,
+                                                scope_count: scan_state.scope_count
+                                            }
                                     }
-                            };
-                            scan_reserves_and_scopes_step(
-                                rows,
-                                contract,
-                                row_index + 1u64,
-                                out_scopes,
-                                ReserveScanState { ok: true, max_reserve: next_reserve, scope_count: next_count }
-                            )
+                            }
                         }
                     }
                 }
@@ -256,7 +275,11 @@ machine observe_private_entries_step(
                                                         false -> observe_state
                                                     }
                                                 },
-                                                false -> observe_state
+                                                false -> ObserveState {
+                                                        ok: false,
+                                                        mask: observe_state.mask,
+                                                        observed_count: observe_state.observed_count
+                                                    }
                                             };
                                             observe_private_entries_step(privates, scopes, scope_count, expected_psi, entry_index + 1u64, next_state)
                                         }
@@ -307,11 +330,11 @@ public machine plan_physical_entry(
                                 contract,
                                 0u64,
                                 out_scopes,
-                                ReserveScanState { ok: true, max_reserve: 0u64, scope_count: 0u64 }
+                                ReserveScanState { status: PLAN_OK, max_reserve: 0u64, scope_count: 0u64 }
                             );
-                            match scanned.ok {
-                                false -> reject_plan(ERR_BAD_ROOT_ARRIVAL),
-                                true ->
+                            match scanned.status != PLAN_OK {
+                                true -> reject_plan(scanned.status),
+                                false ->
                                     match !contract.has_finite_ceiling {
                                         true -> reject_plan(ERR_STACK_OVERFLOW),
                                         false -> {

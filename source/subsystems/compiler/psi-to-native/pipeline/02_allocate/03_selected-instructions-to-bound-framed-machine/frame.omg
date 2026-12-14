@@ -113,28 +113,30 @@ machine summarize_frame_body(
     let spec: |fa_proto|::NativeTargetSpec = target_id_to_frame_spec(hdr.target_id);
     let abi: u8 = |fa_proto|::frame_abi_preservation_convention(spec);
     let contract_res: |fl|::CallSiteStackContractResult = |fl|::call_site_stack_contract(spec, abi);
-    let stack_align: u64 = match contract_res.supported && contract_res.contract.stack_alignment_bytes > 0u16 {
-        true -> contract_res.contract.stack_alignment_bytes as u64,
-        _ -> 16u64
-    };
-    let aligned: u64 = |psi|::align_up(raw_frame, stack_align);
-    let frame32: u32 = match aligned <= 4294967295u64 {
-        true -> aligned as u32,
-        _ -> 4294967295u32
-    };
-    let fixed_ok: bool = validate_frame_extent_for_target(hdr.target_id, raw_frame, aligned, plan.has_call != 0, total_cs);
-    |tp|::MachineBodySummary {
-        ok: true,
-        err_code: |tp|::NATIVE_OK,
-        target_id: hdr.target_id,
-        arch: hdr.arch,
-        decl_id: hdr.decl_id,
-        frame_bytes: frame32,
-        callee_saved_count: plan.callee_saved_count,
-        is_leaf_frameless: plan.is_leaf_frameless != 0,
-        has_call: plan.has_call != 0,
-        fixed_frame_ok: fixed_ok,
-        opt_applied: false
+    transition contract_res.supported && contract_res.contract.stack_alignment_bytes > 0u16 {
+        false -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr),
+        true -> {
+            let stack_align: u64 = contract_res.contract.stack_alignment_bytes as u64;
+            let aligned: u64 = |psi|::align_up(raw_frame, stack_align);
+            let fixed_ok: bool = validate_frame_extent_for_target(hdr.target_id, raw_frame, aligned, plan.has_call != 0, total_cs);
+            transition fixed_ok && aligned <= 4294967295u64 {
+                false -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr),
+                true ->
+                    |tp|::MachineBodySummary {
+                        ok: true,
+                        err_code: |tp|::NATIVE_OK,
+                        target_id: hdr.target_id,
+                        arch: hdr.arch,
+                        decl_id: hdr.decl_id,
+                        frame_bytes: aligned as u32,
+                        callee_saved_count: plan.callee_saved_count,
+                        is_leaf_frameless: plan.is_leaf_frameless != 0,
+                        has_call: plan.has_call != 0,
+                        fixed_frame_ok: true,
+                        opt_applied: false
+                    }
+            }
+        }
     }
 }
 
@@ -168,11 +170,25 @@ public machine allocate_machine_body_with_ipra_opts(
             |ra|::plan_regalloc_with_ipra_opts(prog, ir, hdr.regalloc_arch, self_sret, ipra_tbl, preserve_arg_regs, plan);
             let ok_plan: bool = |ipra|::verify_ipra_plan(ir, plan);
             transition ok_plan {
+                false -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr),
                 true -> {
-                    let _rec: bool = |ipra|::record_finalized_callee(prog, ir, plan, record_callee, ipra_tbl);
-                    summarize_frame_body(hdr, ir, plan)
-                },
-                _ -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr)
+                    let summary: |tp|::MachineBodySummary = summarize_frame_body(hdr, ir, plan);
+                    transition summary.ok {
+                        false -> summary,
+                        true -> {
+                            transition record_callee {
+                                false -> summary,
+                                true -> {
+                                    let rec: bool = |ipra|::record_finalized_callee(prog, ir, plan, true, ipra_tbl);
+                                    transition rec {
+                                        true -> summary,
+                                        false -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -85,26 +85,6 @@ machine checked_add_u64(
     }
 }
 
-machine saturating_add_u64(
-    lhs: u64,
-    rhs: u64
-) -> u64 {
-    match rhs > MAX_U64_VAL - lhs {
-        true -> MAX_U64_VAL,
-        false -> lhs + rhs
-    }
-}
-
-machine saturating_sub_u64(
-    lhs: u64,
-    rhs: u64
-) -> u64 {
-    match lhs >= rhs {
-        true -> lhs - rhs,
-        false -> 0u64
-    }
-}
-
 machine is_pow2_u64(
     value: u64
 ) -> bool {
@@ -138,8 +118,8 @@ public machine check_loader_stack_supply(
     supply_bytes: u64,
     headroom_bytes: u64
 ) -> bool {
-    let needed: u64 = saturating_add_u64(known_stack_bytes, adapter_bytes);
-    has_supply && needed <= saturating_sub_u64(supply_bytes, headroom_bytes)
+    let needed: CheckedU64 = checked_add_u64(known_stack_bytes, adapter_bytes);
+    has_supply && needed.ok && supply_bytes >= headroom_bytes && needed.value <= supply_bytes - headroom_bytes
 }
 
 machine lay_out_private_ram_step(

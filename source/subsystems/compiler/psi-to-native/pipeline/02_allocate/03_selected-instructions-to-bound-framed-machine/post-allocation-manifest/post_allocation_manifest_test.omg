@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -97,32 +96,65 @@ public machine test_manifest_root_mismatch_and_transition_rejection()
     };
     let r2: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(unresolved, @trans[..], @views[..], @mutable scratch[..]);
     require_ok(r2.verdict == |pm|::MANIFEST_UNRESOLVED_TRANSITIONS);
+
+    // Overflow scratch exhaustion for distinct views >= 128 must fail closed.
+    let valid_roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
+        legality_selected_id: 10u64,
+        ranges_selected_id: 10u64,
+        homes_selected_id: 10u64,
+        homes_env_id: 20u64,
+        legality_env_id: 20u64,
+        homes_avail_id: 30u64,
+        legality_avail_id: 30u64,
+        homes_func_count: 1u64,
+        ranges_func_count: 1u64,
+        legality_func_count: 1u64,
+        entry_transition_count: 0u64,
+        interference_count: 0u64
+    };
+    let overflow_views: [u16; 2] = [200u16, 201u16];
+    mutable tiny_scratch: [u16; 1] = [0u16];
+    let r3: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(valid_roots, @trans[..], @overflow_views[..], @mutable tiny_scratch[..]);
+    require_ok(r3.verdict == |pm|::MANIFEST_OVERFLOW);
+
+    // Unknown transformation tag must fail closed.
+    let bad_trans: [u8; 1] = [99u8];
+    let r4: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(valid_roots, @bad_trans[..], @views[..], @mutable scratch[..]);
+    require_ok(r4.verdict == |pm|::MANIFEST_INVALID_TRANSFORMATION);
 }
 
 public machine test_flat_use_reloads_resolution()
     satisfies PostAllocationManifestTests::run
     crashes? Trap
 {
-    mutable entries: [|pm|::UseReloadEntry; 4] = [
-        |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
+    mutable entries: [|pm|::UseReloadEntry; 3] = [
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 }
     ];
-    let n1: u64 = |pm|::record_first_use_reload(@mutable entries[..], 0u64, 10u32, 50u32);
-    // Duplicate inst_id keeps first reload_vreg (or_insert semantics).
-    let n2: u64 = |pm|::record_first_use_reload(@mutable entries[..], n1, 10u32, 99u32);
-    let n3: u64 = |pm|::record_first_use_reload(@mutable entries[..], n2, 11u32, 50u32);
-    let n4: u64 = |pm|::record_first_use_reload(@mutable entries[..], n3, 12u32, 51u32);
-    require_ok(n4 == 3u64);
+    let r1: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], 0u64, 10u32, 50u32);
+    require_ok(r1.ok && r1.len == 1u64);
+    // Adjacent duplicate inst_id keeps first reload_vreg (or_insert semantics).
+    let r2: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], r1.len, 10u32, 99u32);
+    require_ok(r2.ok && r2.len == 1u64);
+    let r3: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], r2.len, 11u32, 50u32);
+    require_ok(r3.ok && r3.len == 2u64);
+    let r4: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], r3.len, 12u32, 51u32);
+    require_ok(r4.ok && r4.len == 3u64);
+    // Non-adjacent duplicate inst_id must also keep first reload_vreg without failing capacity.
+    let r5: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], r4.len, 10u32, 77u32);
+    require_ok(r5.ok && r5.len == 3u64);
+    // New distinct inst_id when buffer is full must fail closed instead of silently dropping.
+    let r6: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], r5.len, 13u32, 52u32);
+    require_ok(!r6.ok && r6.len == 3u64);
 
     let same_loads: [u32; 2] = [10u32, 11u32];
-    let ok: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], n4, @same_loads[..]);
+    let ok: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], r5.len, @same_loads[..]);
     require_ok(ok.found);
     require_ok(ok.reload_vreg == 50u32);
 
     // Mismatched reload_vreg across chunk loads must fail closed.
     let diff_loads: [u32; 2] = [10u32, 12u32];
-    let bad: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], n4, @diff_loads[..]);
+    let bad: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], r5.len, @diff_loads[..]);
     require_ok(!bad.found);
 }
