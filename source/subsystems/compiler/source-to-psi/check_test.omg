@@ -772,21 +772,30 @@ machine test_check_general_contracts(
 ) -> bool
     terminates?
 {
-    // Positive: multi-var `requires a + b <= 100` + `ensures result >= a` (callee proof, caller check, and caller use).
-    let pos: [u8; 144] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog) && lower_plain(@pos[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && lower_plain(@pos[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && cs.ok;
+    // The sum must be total before its predicate can establish a bound.
+    let unguarded: @[u8] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b }";
+    let refused: bool = !compile_and_check(unguarded, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
+
+    // Neither operand bound establishes the joint limit of 100.
+    let pos: @[u8] = "machine add_b(a: u8, b: u8) -> u8 requires a <= 150, b <= 100, a + b <= 100 ensures result >= a { a + b } machine caller() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
+    let ok_p: bool = |index|::scan_file(pos, ts, prog) && lower_plain(pos, prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && lower_plain(
+        pos,
+        prog,
+        mono,
+        2,
+        ts,
+        ir
+    ) && |chk|::check_machine(prog, ir, cs) && cs.ok;
 
     // Negative 1: caller violates `requires a + b <= 100` (60 + 50 = 110 > 100) -> CHK_CALL_PRECOND!
-    let neg1: [u8; 124] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { add_b(60, 50) }";
-    let ok_n1: bool = |index|::scan_file(@neg1[..], ts, prog) && lower_plain(@neg1[..], prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+    let neg1: @[u8] = "machine add_b(a: u8, b: u8) -> u8 requires a <= 150, b <= 100, a + b <= 100 ensures result >= a { a + b } machine caller() -> u8 { add_b(60, 50) }";
+    let ok_n1: bool = |index|::scan_file(neg1, ts, prog) && lower_plain(neg1, prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
     // Negative 2: callee violates `ensures result >= 200` -> CHK_POSTCOND!
-    let neg2: [u8; 85] = "machine bad(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= 200 { a + b }";
-    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND;
+    let neg2: @[u8] = "machine bad(a: u8, b: u8) -> u8 requires a <= 150, b <= 100, a + b <= 100 ensures result >= 200 { a + b }";
+    let ok_n2: bool = !compile_and_check(neg2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND;
 
-    ok_p && ok_n1 && ok_n2
+    refused && ok_p && ok_n1 && ok_n2
 }
 
 machine test_check_loop_invariants(
