@@ -1,3 +1,6 @@
+use {source_files}/source_files.omg as files;
+use {wire}/digest_encoder.omg as dde;
+use source_bytes.omg;
 use {omega_diagnostics}/diagnostic.omg;
 use batch_paging.omg as paging_mod;
 use toolchain_store.omg;
@@ -405,4 +408,193 @@ public machine test_interleaved_imports_keep_late_rows_and_usage_across_stages()
             }
         }
     }
+}
+
+// Reference bytes from parse_key_with_identities with the registered
+// core_artifact_store.rs BLAKE3 backend.
+public machine test_retained_parse_key_framing()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+    let expected_1: [u8; 32] = [
+        196,
+        65,
+        81,
+        168,
+        129,
+        137,
+        172,
+        33,
+        39,
+        19,
+        41,
+        207,
+        212,
+        202,
+        80,
+        128,
+        38,
+        26,
+        108,
+        25,
+        229,
+        228,
+        111,
+        172,
+        121,
+        12,
+        25,
+        60,
+        91,
+        133,
+        209,
+        217
+    ];
+    let expected_2: [u8; 32] = [
+        56,
+        149,
+        235,
+        189,
+        23,
+        86,
+        64,
+        55,
+        52,
+        43,
+        198,
+        196,
+        164,
+        3,
+        148,
+        118,
+        132,
+        139,
+        234,
+        53,
+        193,
+        57,
+        53,
+        188,
+        134,
+        208,
+        17,
+        73,
+        109,
+        255,
+        225,
+        222
+    ];
+    let expected_3: [u8; 32] = [
+        220,
+        196,
+        200,
+        238,
+        25,
+        83,
+        126,
+        66,
+        255,
+        102,
+        85,
+        247,
+        117,
+        247,
+        125,
+        59,
+        217,
+        14,
+        66,
+        179,
+        20,
+        236,
+        138,
+        38,
+        46,
+        119,
+        158,
+        221,
+        235,
+        121,
+        235,
+        90
+    ];
+    let expected_4: [u8; 32] = [
+        8,
+        176,
+        218,
+        53,
+        211,
+        28,
+        29,
+        60,
+        189,
+        23,
+        183,
+        90,
+        223,
+        126,
+        9,
+        250,
+        157,
+        95,
+        101,
+        141,
+        79,
+        79,
+        115,
+        49,
+        17,
+        40,
+        229,
+        12,
+        11,
+        141,
+        188,
+        237
+    ];
+    let first: [u8; 32] = |toolchain_store|::parse_key_with_identities(@mutable enc, "cc", "lib", "data Item {}");
+    let other: [u8; 32] = |toolchain_store|::parse_key_with_identities(@mutable enc, "cc", "lib", "data Else {}");
+    let split: [u8; 32] = |toolchain_store|::parse_key_with_identities(@mutable enc, "c", "clib", "data Item {}");
+    let empty: [u8; 32] = |toolchain_store|::parse_key_with_identities(@mutable enc, "cc", "lib", "");
+    require_true(|source_bytes|::compare_bytes(@first[..], @expected_1[..], 0) in |source_bytes|::Ordering::Equal);
+    require_true(|source_bytes|::compare_bytes(@other[..], @expected_2[..], 0) in |source_bytes|::Ordering::Equal);
+    require_true(|source_bytes|::compare_bytes(@split[..], @expected_3[..], 0) in |source_bytes|::Ordering::Equal);
+    require_true(|source_bytes|::compare_bytes(@empty[..], @expected_4[..], 0) in |source_bytes|::Ordering::Equal);
+}
+
+public machine test_load_and_store_retained_toolchain_sources()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable store: |toolchain_store|::RetainedParseStore;
+    |toolchain_store|::clear_in_process_parses(@mutable store);
+    mutable ids: |toolchain_store|::ParseIdentities = |toolchain_store|::ParseIdentities {
+        toolchain_available: true,
+        compiler: |files|::ByteSliceRange { offset: 0, len: 2 },
+        toolchain: |files|::ByteSliceRange { offset: 2, len: 3 }
+    };
+    mutable loaded: |files|::LoadedSources;
+    |files|::loaded_sources_init(@mutable loaded);
+    require_true(|files|::loaded_sources_push(@mutable loaded, 1, "local.omg", "data Item {}", |files|::SOURCE_ORIGIN_USER, 0));
+    require_true(|files|::loaded_sources_push(@mutable loaded, 2, "core.omg", "data Item {}", |files|::SOURCE_ORIGIN_TOOLCHAIN, 0));
+    require_true(|files|::loaded_sources_push(@mutable loaded, 3, "lib.omg", "data Else {}", |files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, 1));
+    require_true(|files|::loaded_sources_push(@mutable loaded, 4, "copy.omg", "data Item {}", |files|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT, 1));
+    let original: [u64; 4] = [10, 20, 30, 0];
+    let bytes: @[u8] = @loaded.text_bytes[0..48];
+    let requests: @[|files|::LoadedSourceRecord] = @loaded.items[0..4];
+    |toolchain_store|::store_retained_parses(@mutable store, "cclib", ids, bytes, requests, @original[..]);
+    require_true(store.count == 2);
+    mutable found: [u64; 4] = [0, 0, 99, 0];
+    |toolchain_store|::load_retained_parses(@store, "cclib", ids, bytes, requests, @mutable found[..]);
+    require_true(found[0] == 0 && found[1] == 20 && found[2] == 99 && found[3] == 20);
+    mutable misses: [u64; 4];
+    |toolchain_store|::load_retained_parses(@store, "CCLib", ids, bytes, requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses(@store, "cclib", ids, @bytes[..10], requests, @mutable misses[..]);
+    ids.toolchain_available = false;
+    |toolchain_store|::load_retained_parses(@store, "cclib", ids, bytes, requests, @mutable misses[..]);
+    ids.toolchain_available = true;
+    ids.toolchain.offset = 18446744073709551615u64;
+    |toolchain_store|::load_retained_parses(@store, "cclib", ids, bytes, requests, @mutable misses[..]);
+    require_true(misses[0] == 0 && misses[1] == 0 && misses[2] == 0 && misses[3] == 0);
 }
