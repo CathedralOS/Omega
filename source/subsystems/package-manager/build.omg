@@ -16,6 +16,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/build_session" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/compare" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/decision" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/inspect" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "reviewed-host-packages" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "transaction-review-and-state" }));
     _ = builder.tests.group::<|pmtest|::PackageManagerTests::run, |pmtest|::with_package_manager_bufs>();
