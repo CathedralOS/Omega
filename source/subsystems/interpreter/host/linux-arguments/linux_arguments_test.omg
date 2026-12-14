@@ -147,4 +147,10 @@ public machine test_refusals_on_malformed_stacks()
     stack[8u64] = 0u8;
     stack[9u64] = 0u8;
     require_true(|la|::parse_initial_stack(rsp, @stack[0..28], @mutable ranges[..]).err == |la|::ELF_ARGS_ERR_PTR_PRECEDES_RSP);
+
+    // 8. Overflowing initial_rsp + total_bytes refused without mutating out_stack.
+    mutable guard_stack: [u8; 64];
+    guard_stack[0u64] = 171u8;
+    let ov_res: |la|::BuildStackResult = |la|::build_initial_stack(18446744073709551600u64, @spans1[..], @pool_ok[..], @mutable guard_stack[..]);
+    require_true(ov_res.err == |la|::ELF_ARGS_ERR_PTR_OUT_OF_RANGE && ov_res.total_bytes == 0u64 && guard_stack[0u64] == 171u8);
 }

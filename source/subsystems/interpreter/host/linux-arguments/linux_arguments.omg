@@ -48,8 +48,7 @@ machine copy_slice_loop(
     terminates by src.length - idx
 {
     transition idx < src.length && idx < dst.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[idx];
             copy_slice_loop(dst, src, idx + 1u64)
@@ -63,12 +62,10 @@ machine put_u64_le(
     value: u64
 ) {
     transition 8u64 <= dst.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             transition offset <= dst.length - 8u64 {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let le: [u8; 8] = |cb|::u64_to_le_bytes(value);
                     copy_slice_loop(@mutable dst[offset..offset + 8u64], @le[..], 0u64)
@@ -241,17 +238,25 @@ public machine build_initial_stack(
                         true -> BuildStackResult { err: measured.err, total_bytes: 0u64 },
                         false -> {
                             let header_bytes: u64 = (arg_spans.length + 2u64) * 8u64;
-                            transition measured.strings_bytes <= MAX_ELF_STACK_BYTES {
+                            transition header_bytes <= MAX_ELF_STACK_BYTES && measured.strings_bytes <= MAX_ELF_STACK_BYTES - header_bytes {
                                 false -> BuildStackResult { err: ELF_ARGS_ERR_BUFFER_TOO_SMALL, total_bytes: 0u64 },
                                 true -> {
                                     let total: u64 = header_bytes + measured.strings_bytes;
                                     transition total > out_stack.length {
                                         true -> BuildStackResult { err: ELF_ARGS_ERR_BUFFER_TOO_SMALL, total_bytes: 0u64 },
                                         false -> {
-                                            put_u64_le(out_stack, 0u64, arg_spans.length);
-                                            put_u64_le(out_stack, header_bytes - 8u64, 0u64);
-                                            let werr: u8 = write_args_into_stack(initial_rsp, arg_spans, arg_pool, out_stack, 0u64, header_bytes);
-                                            BuildStackResult { err: werr, total_bytes: total }
+                                            transition initial_rsp <= 18446744073709551615u64 - total {
+                                                false -> BuildStackResult { err: ELF_ARGS_ERR_PTR_OUT_OF_RANGE, total_bytes: 0u64 },
+                                                true -> {
+                                                    put_u64_le(out_stack, 0u64, arg_spans.length);
+                                                    put_u64_le(out_stack, header_bytes - 8u64, 0u64);
+                                                    let werr: u8 = write_args_into_stack(initial_rsp, arg_spans, arg_pool, out_stack, 0u64, header_bytes);
+                                                    transition werr != ELF_ARGS_OK {
+                                                        true -> BuildStackResult { err: werr, total_bytes: 0u64 },
+                                                        false -> BuildStackResult { err: ELF_ARGS_OK, total_bytes: total }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

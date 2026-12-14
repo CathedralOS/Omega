@@ -49,6 +49,11 @@ public data SlotAllocationResult [copy] {
     state: FreeListState;
 }
 
+public data SlotRecycleResult [copy] {
+    ok: bool;
+    state: FreeListState;
+}
+
 public data ResizeResult [copy] {
     errno: i64;
     next_stored_bytes: u64;
@@ -109,14 +114,17 @@ public machine recycle_slot_to_free_list(
     state: FreeListState,
     free_stack: @mutable [u64],
     freed_slot_index: u64
-) -> FreeListState {
-    match state.free_count < free_stack.length {
-        false -> state,
+) -> SlotRecycleResult {
+    match state.free_count < free_stack.length && freed_slot_index < state.allocated_slot_count {
+        false -> SlotRecycleResult { ok: false, state: state },
         true -> {
             free_stack[state.free_count] = freed_slot_index;
-            FreeListState {
-                allocated_slot_count: state.allocated_slot_count,
-                free_count: state.free_count + 1u64
+            SlotRecycleResult {
+                ok: true,
+                state: FreeListState {
+                    allocated_slot_count: state.allocated_slot_count,
+                    free_count: state.free_count + 1u64
+                }
             }
         }
     }
@@ -267,7 +275,7 @@ machine directory_ancestry_loop(
         true -> true,
         false ->
             match remaining_steps == 0u64 || current_ancestor_id >= node_count {
-                true -> false,
+                true -> true,
                 false -> {
                     let entry: DirectoryParentEntry = nodes[current_ancestor_id];
                     match !entry.is_directory || current_ancestor_id == 0u64 {
@@ -286,7 +294,7 @@ public machine directory_is_ancestor_of(
     destination_parent_id: u64
 ) -> bool {
     match node_count > nodes.length {
-        true -> false,
+        true -> true,
         false -> directory_ancestry_loop(nodes, node_count, moving_node_id, destination_parent_id, node_count)
     }
 }

@@ -56,6 +56,11 @@ public data WindowsHandleAcquireResult [copy] {
     table_state: WindowsHandleTableState;
 }
 
+public data WindowsMarkUncertainResult [copy] {
+    succeeded: bool;
+    table_state: WindowsHandleTableState;
+}
+
 public data WindowsHandleTranslateResult [copy] {
     status: u8;
     native_handle: i64;
@@ -258,31 +263,34 @@ public machine mark_windows_handle_uncertain(
     slots: @mutable [WindowsHandleSlot],
     table_state: WindowsHandleTableState,
     guest_handle: i64
-) -> WindowsHandleTableState
+) -> WindowsMarkUncertainResult
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
-    ensures result.active_length <= slots.length
-    ensures result.first_free_slot <= result.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
 {
     match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
-        false -> table_state,
+        false -> WindowsMarkUncertainResult { succeeded: false, table_state: table_state },
         true -> {
             let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
             match slot_index < slots.length {
-                false -> table_state,
+                false -> WindowsMarkUncertainResult { succeeded: false, table_state: table_state },
                 true ->
                     match slot_index < table_state.active_length {
                         true -> {
                             slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_UNCERTAIN, native_handle: 0i64 };
-                            table_state
+                            WindowsMarkUncertainResult { succeeded: true, table_state: table_state }
                         },
                         false -> {
                             let previous_length: u64 = table_state.active_length;
                             clear_gap_slots(slots, previous_length, slot_index);
                             slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_UNCERTAIN, native_handle: 0i64 };
-                            WindowsHandleTableState {
-                                active_length: slot_index + 1u64,
-                                first_free_slot: table_state.first_free_slot
+                            WindowsMarkUncertainResult {
+                                succeeded: true,
+                                table_state: WindowsHandleTableState {
+                                    active_length: slot_index + 1u64,
+                                    first_free_slot: table_state.first_free_slot
+                                }
                             }
                         }
                     }
@@ -666,11 +674,20 @@ public machine translate_windows_call_result(
                                     }
                                 },
                                 false -> {
-                                    let next_state: WindowsHandleTableState = mark_windows_handle_uncertain(slots, table_state, closed_guest_handle);
-                                    WindowsCallResultOutcome {
-                                        status: WIN_CALL_OK,
-                                        returned_value: native_result_value,
-                                        table_state: next_state
+                                    let marked: WindowsMarkUncertainResult = mark_windows_handle_uncertain(slots, table_state, closed_guest_handle);
+                                    match marked.succeeded {
+                                        true ->
+                                            WindowsCallResultOutcome {
+                                                status: WIN_CALL_OK,
+                                                returned_value: native_result_value,
+                                                table_state: marked.table_state
+                                            },
+                                        false ->
+                                            WindowsCallResultOutcome {
+                                                status: WIN_CALL_ERR_HANDLE_EXHAUSTED,
+                                                returned_value: native_result_value,
+                                                table_state: marked.table_state
+                                            }
                                     }
                                 }
                             }

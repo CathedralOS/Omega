@@ -102,19 +102,19 @@ machine translate_guest_descriptor(
                 true -> {
                     let entry: GuestSlotEntry = guest_slots[guest_descriptor as u64];
                     transition {
-                        entry.slot_state == |mhf|::MAPPED_SLOT_UNCERTAIN ->
-                            TranslatedDescriptorResult {
-                                status: SyscallPackStatus::UncertainDescriptor,
-                                native_descriptor: -1i64
-                            },
                         entry.slot_state == |mhf|::MAPPED_SLOT_FREE ->
                             TranslatedDescriptorResult {
                                 status: SyscallPackStatus::PackedOk,
                                 native_descriptor: -1i64
                             },
-                        _ -> TranslatedDescriptorResult {
+                        entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_ONLY || entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_WRITE ->
+                            TranslatedDescriptorResult {
                                 status: SyscallPackStatus::PackedOk,
                                 native_descriptor: entry.native_descriptor as i64
+                            },
+                        _ -> TranslatedDescriptorResult {
+                                status: SyscallPackStatus::UncertainDescriptor,
+                                native_descriptor: -1i64
                             }
                     }
                 }
