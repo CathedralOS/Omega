@@ -123,6 +123,12 @@ machine access_reference_and_scalar_correspondence_test()
         @mutable out[..]
     );
     expect(ok.status == |arc|::CORR_OK && ok.field_count == 1u64);
+    expect(|arc|::validate_access_ram_plan_correspondence(5u64, 5u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == ok.status);
+    expect(|arc|::validate_access_ram_plan_correspondence(5u64, 5u64, true, @types[..], @schema_fields[..], @plan_fields[..]) == |arc|::CORR_SCHEMA_MISMATCH);
+    // A valid first field must not hide a missing later field.
+    plan_fields[1].inaccessible = false;
+    expect(|arc|::validate_access_ram_plan_correspondence(5u64, 5u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == |arc|::CORR_MISSING_UNIQUE_FIELD);
+    plan_fields[1].inaccessible = true;
     expect(out[0u64].source_field == 10u64 && out[0u64].transfer_width_bits == 32u16 && out[0u64].codec_kind == |arc|::CODEC_SCALAR);
 
     // Mismatched layout bit offset is refused.
@@ -137,6 +143,7 @@ machine access_reference_and_scalar_correspondence_test()
         @mutable out[..]
     );
     expect(bad.status == |arc|::CORR_BAD_SCALAR_ENCODING);
+    expect(|arc|::validate_access_ram_plan_correspondence(5u64, 5u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == bad.status);
     plan_fields[0].desc_layout_bit_offset = 32u64;
     schema_fields[1] = schema_fields[0];
     let duplicate: |arc|::PlanCorrResult = |arc|::access_ram_plan_correspondence(
@@ -293,6 +300,7 @@ machine access_ram_region_resident_correspondence_test()
         @mutable out[..0u64]
     );
     expect(short_output.status == |arc|::CORR_BAD_SCALAR_ENCODING && short_output.field_count == 0u64);
+    expect(|arc|::validate_access_ram_plan_correspondence(1u64, 1u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == scalar.status);
     types[0].child_type = 0u64;
     let invalid: |arc|::PlanCorrResult = |arc|::access_ram_plan_correspondence(
         1u64,
@@ -304,6 +312,7 @@ machine access_ram_region_resident_correspondence_test()
         @mutable out[..]
     );
     expect(invalid.status == |arc|::CORR_UNSUPPORTED_RESIDENT);
+    expect(|arc|::validate_access_ram_plan_correspondence(1u64, 1u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == invalid.status);
 }
 
 machine nested_ram_resident_test()

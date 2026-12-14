@@ -1,4 +1,6 @@
 use super::*;
+use crate::access::access_ram_correspondence::validate_access_ram_plan_correspondence;
+use crate::exactly_one::exactly_one;
 
 impl FlowAdapter<'_> {
     pub(super) fn resolve_direct_call<'op>(
@@ -484,16 +486,12 @@ impl FlowAdapter<'_> {
                         .operations
                         .iter()
                         .any(|accessor| accessor.boundary == boundary)
-                }) && self
-                    .module
-                    .access
-                    .access_view_plans
-                    .iter()
-                    .filter(|other| other.carrier == plan.carrier)
-                    .count()
-                    == 1
-                    && crate::access_ram_plan_correspondence(
-                        &self.module.types.structural_types,
+                }) && exactly_one(self.module.access.access_view_plans.iter(), |other| {
+                    other.carrier == plan.carrier
+                })
+                .is_some()
+                    && validate_access_ram_plan_correspondence(
+                        self.zeroed_cases.types(),
                         &self.module.access.access_view_plans,
                         plan,
                         plan.schema,

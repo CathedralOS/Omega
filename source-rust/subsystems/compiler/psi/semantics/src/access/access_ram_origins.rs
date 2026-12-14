@@ -270,8 +270,8 @@ impl<'a> AccessRamOriginAnalysis<'a> {
             .iter()
             .any(|origin| !matches!(origin, AccessRamOrigin::ProviderFormation(_)))
         {
-            crate::access_ram_plan_correspondence(
-                &self.module.types.structural_types,
+            super::access_ram_correspondence::validate_access_ram_plan_correspondence(
+                self.analysis.type_index(),
                 &self.module.access.access_view_plans,
                 plan,
                 plan.schema,
