@@ -136,11 +136,17 @@ def main(reader):
                       build_sources=[(1, 'defaults/build.omg', build)], build_entries=[(0, 0), (1, 0)])[0]
     assert subprocess.run([reader], input=fallback, capture_output=True).returncode == 0
 
-    # The last Product row and the last Build row both survive publication.
-    names = [f'unit{i}.omg' for i in range(3584)]
-    builds = [(0, 'build.omg', b'')] + [(0, f'helper{i}.omg', b'') for i in range(511)]
+    def changed(packet, offset, value):
+        result = bytearray(packet)
+        struct.pack_into('<I', result, offset, value)
+        return result
+
+    # Select the final Build file. Earlier helpers must not displace the
+    # local root when the table crosses its former 512-file limit.
+    names = [f'unit{i}.omg' for i in range(7168)]
+    builds = [(0, f'helper{i}.omg', b'') for i in range(1023)] + [(0, 'build.omg', b'')]
     full = encode([('app', 0)], [], [(0, b'')] * len(names), 0, b'main', paths=names,
-                  build_sources=builds, build_entries=[(0, 0)])[0]
+                  build_sources=builds, build_entries=[(0, len(builds) - 1)])[0]
     observation = subprocess.run([reader], input=full, capture_output=True, check=True)
     assert observation.stdout[:4] == b'DRW2'
     owners, size = struct.unpack_from('<II', observation.stdout, 4)
@@ -155,14 +161,16 @@ def main(reader):
     unit_end = 40 + 12 + 20 * len(names)
     over = bytearray(full[:unit_end] + full[unit_end - 20:unit_end] + full[unit_end:])
     struct.pack_into('<I', over, 16, len(names) + 1)
-    bad_packets = [wire[:39], wire[:-1], wire + b'x', over]
+    bad_packets = [wire[:39], wire[:-1], wire + b'x', over,
+                   changed(full, unit_end + 4, len(builds) - 2),
+                   changed(full, unit_end + 4, len(builds))]
     def replacing(offset, value):
         damaged = bytearray(wire)
         struct.pack_into('<I', damaged, offset, value)
         bad_packets.append(damaged)
 
-    for offset, value in [(0, 1), (4, 1), (8, 0), (8, 513), (12, 1025),
-                          (16, 0), (16, 4097), (32, 0xffffffff), (36, 0), (36, 513)]:
+    for offset, value in [(0, 1), (4, 1), (8, 0), (8, 1025), (12, 2049),
+                          (16, 0), (16, 8193), (32, 0xffffffff), (36, 0), (36, 1025)]:
         replacing(offset, value)
     unit_table = 40 + 2 * 12 + 16
     build_table = unit_table + 2 * 20 + 2 * 8
@@ -176,11 +184,6 @@ def main(reader):
         replacing(offset, value)
     bad_packets.extend([wire.replace(b'build.omg', b'build.omx', 1),
                         fallback.replace(b'defaults/build.omg', b'defaults/build.omx')])
-
-    def changed(packet, offset, value):
-        result = bytearray(packet)
-        struct.pack_into('<I', result, offset, value)
-        return result
 
     # Alter only the supplier's role, introduce a second core, or select the
     # core default in a package with its own root Build.
@@ -198,7 +201,7 @@ def main(reader):
                       paths=['main.omg'], build_sources=[(0, 'build.omg', build), (1, 'build.omg', build)],
                       build_entries=[(0, 0), (1, 1)])[0]
 
-    for count in (256, 257, 512, 513, 1024):
+    for count in (256, 257, 512, 513, 1024, 1025, 2048):
         packet = many_edges(count)
         accepted = subprocess.run([reader], input=packet, capture_output=True, check=True)
         assert accepted.stdout[:8] == b'DRW2' + struct.pack('<I', 2) and not accepted.stderr
@@ -208,12 +211,12 @@ def main(reader):
         assert arena[rows[0][1]:rows[0][2]] == lib
 
     try:
-        many_edges(1025)
+        many_edges(2049)
     except ValueError as error:
         assert 'capacity exceeded' in str(error)
     else:
-        raise AssertionError('captured 1025 dependencies')
-    oversized = subprocess.run([reader], input=changed(packet, 12, 1025), capture_output=True)
+        raise AssertionError('captured 2049 dependencies')
+    oversized = subprocess.run([reader], input=changed(packet, 12, 2049), capture_output=True)
     assert oversized.returncode == 1 and not oversized.stdout and b'unsupported deployment header' in oversized.stderr
 
     # The final package supplies both the Product and a local Build. Every
@@ -224,7 +227,7 @@ def main(reader):
                       build_sources=[(0, 'defaults/build.omg', build), (count - 1, 'build.omg', build)],
                       build_entries=[(index, 0) for index in range(count - 1)] + [(count - 1, 1)])[0]
 
-    for count in (64, 65, 128, 129, 512):
+    for count in (64, 65, 128, 129, 512, 513, 1024):
         packet = many_packages(count)
         accepted = subprocess.run([reader], input=packet, capture_output=True, check=True)
         assert accepted.stdout[:8] == b'DRW2' + struct.pack('<I', count) and not accepted.stderr
@@ -236,12 +239,12 @@ def main(reader):
                             changed(packet, last_selection + 4, 2)])
 
     try:
-        many_packages(513)
+        many_packages(1025)
     except ValueError as error:
         assert 'capacity exceeded' in str(error)
     else:
-        raise AssertionError('captured 513 packages')
-    oversized = subprocess.run([reader], input=changed(packet, 8, 513), capture_output=True)
+        raise AssertionError('captured 1025 packages')
+    oversized = subprocess.run([reader], input=changed(packet, 8, 1025), capture_output=True)
     assert oversized.returncode == 1 and not oversized.stdout and b'unsupported deployment header' in oversized.stderr
 
     for packet in bad_packets:
