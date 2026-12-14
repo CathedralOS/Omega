@@ -632,14 +632,15 @@ impl<'t> Program<'t> {
                     )?;
                 }
                 if !open.is_empty() {
+                    let extent_count = open.len();
                     extent_definitions = self.bind_open_extents(
                         id,
                         requirement.symbol,
                         open,
                         &prepared,
-                        &mut rigid,
                         Some(&inputs),
                     )?;
+                    rigid.extend((0..extent_count).map(open_extent_binder));
                 }
             }
         }

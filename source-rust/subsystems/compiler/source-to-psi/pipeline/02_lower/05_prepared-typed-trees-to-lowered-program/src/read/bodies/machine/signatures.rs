@@ -224,19 +224,17 @@ impl<'t> Program<'t> {
         } else {
             Vec::new()
         };
-        let open_extents = if prepared.is_some() {
-            self.open_extent_identities(state)
-        } else {
-            Vec::new()
-        };
-        let prepared = match prepared {
-            Some(()) => Some(self.prepare_const_scope(
-                id,
-                machine,
-                state,
-                carrier_width_binders.len() + open_widths.len() + open_extents.len(),
-            )?),
-            None => None,
+        let (prepared, open_extents) = match prepared {
+            Some(()) => {
+                let inputs = self.prepare_const_scope(
+                    id,
+                    machine,
+                    state,
+                    carrier_width_binders.len() + open_widths.len(),
+                )?;
+                (Some(inputs.formals), inputs.extents)
+            }
+            None => (None, Vec::new()),
         };
         // The argument may use this machine's own width or extent binder.
         // Form it after the static input slots have their real identities.
@@ -254,6 +252,20 @@ impl<'t> Program<'t> {
                 self.scope[position].1 = value;
             }
         }
+        // A binder's own type can use a computed length. Resolve it before
+        // reading the binder, but keep its input after all width inputs.
+        let extent_count = open_extents.len();
+        let extent_definitions = if let Some(prepared) = &prepared {
+            self.bind_open_extents(
+                id,
+                self.typed.symbols.authored_origin(symbol),
+                open_extents,
+                prepared,
+                None,
+            )?
+        } else {
+            Vec::new()
+        };
         let mut binders = if prepared.is_some() {
             self.value_binders(id, machine)?
         } else {
@@ -269,7 +281,7 @@ impl<'t> Program<'t> {
             let start = prepared.values.len()
                 - carrier_width_binders.len()
                 - open_widths.len()
-                - open_extents.len();
+                - extent_count;
             for (index, ((param_symbol, sign), width_slot)) in carrier_width_binders
                 .iter()
                 .zip(&prepared.values[start..])
@@ -306,25 +318,14 @@ impl<'t> Program<'t> {
                 self.typed.symbols.authored_origin(symbol),
                 open_widths,
                 prepared,
-                open_extents.len(),
+                extent_count,
                 &mut binders,
                 None,
             )?
         } else {
             Vec::new()
         };
-        let extent_definitions = if let Some(prepared) = &prepared {
-            self.bind_open_extents(
-                id,
-                self.typed.symbols.authored_origin(symbol),
-                open_extents,
-                prepared,
-                &mut binders,
-                None,
-            )?
-        } else {
-            Vec::new()
-        };
+        binders.extend((0..extent_count).map(open_extent_binder));
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
             || (self.rigid && matches!(reading, Reading::Implementation))
         {
