@@ -1,6 +1,7 @@
 // Exercise Stage 01 with the same Stage 00 stream as source_syntax::parse_text.
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted;
@@ -166,6 +167,67 @@ public machine test_retired_words_and_conflicting_properties()
     let clause: @[u8] = "machine f(n: u64) decreases n { n }";
     let func: |input|::ParserCursor = lex(clause, @mutable stream);
     check(|clauses|::classify_machine_clause_word(word(clause, @stream, advance(@stream, func, 7))) == |clauses|::CLAUSE_WORD_RETIRED_DECREASES);
+}
+
+// Follow source.rs::parse_file through the actual lexer and grammar. The
+// diagnostic for a misplaced closer depends on the grammar at that token.
+public machine test_import_delimiter_diagnostics()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(|syntax|::parse_text("use {pkg}/x.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+    refused(@mutable text, "use {pkg]/x.omg;", 8, 9, "expected `}`, found punctuation `]`");
+    refused(@mutable text, "use {pkg\n", 9, 9, "expected token, found EOF");
+    refused(@mutable text, "use x.omg);", 9, 10, "expected `;`, found punctuation `)`");
+
+    machine refused(
+        text: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        start: u64,
+        end: u64,
+        message: @[u8]
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, text) {
+            |syntax|::ParseResult::Parse { error } -> {
+                check(error.start == start && error.end == end);
+                mutable bytes: [u8; 128];
+                let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+                check(|keywords|::lexeme_equals(@bytes[..size], message));
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+        check(text.roots.count == 0 && text.roots.import_count == 0);
+    }
+}
+
+public machine test_unterminated_literals_follow_the_lexer()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(
+        match |syntax|::parse_text("const S = \"oops\n", @mutable text) {
+            |syntax|::ParseResult::Lex { error } -> error.status == |lexer|::OUTSIDE_LEXICAL_PROFILE && error.span_start == 15 && error.span_end == 16,
+            _ -> false
+        }
+    );
+    check(
+        match |syntax|::parse_text("const S = \"oops", @mutable text) {
+            |syntax|::ParseResult::Lex { error } -> error.status == |quoted|::QUOTED_ERR_UNTERMINATED_STRING && error.span_start == 10 && error.span_end == 15,
+            _ -> false
+        }
+    );
+    check(
+        match |syntax|::parse_text("/* outer /* inner", @mutable text) {
+            |syntax|::ParseResult::Lex { error } -> error.status == |lexer|::UNTERMINATED_BLOCK_COMMENT && error.span_start == 0 && error.span_end == 17,
+            _ -> false
+        }
+    );
 }
 
 public machine test_parse_text_refuses_retired_and_public_roots()
