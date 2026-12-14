@@ -11,6 +11,7 @@ public const ERR_INVALID_RELATIVE_PATH: u64 = 1u64;
 public const ERR_INVALID_CANONICAL_PATH: u64 = 2u64;
 public const ERR_RECURSIVE_WORKSPACE_LINEAGE: u64 = 3u64;
 public const ERR_INVALID_DIGEST: u64 = 4u64;
+public const ERR_INVALID_FAMILY: u64 = 5u64;
 
 public const FAMILY_GIT: u64 = 1u64;
 public const FAMILY_BUNDLED: u64 = 2u64;
@@ -252,10 +253,15 @@ public machine workspace_identity_from_root(
 ) -> WorkspaceIdentityResult {
     transition (root_family == FAMILY_WORKSPACE) {
         true -> WorkspaceIdentityResult { err: ERR_RECURSIVE_WORKSPACE_LINEAGE, digest: 0u64 },
-        false -> WorkspaceIdentityResult {
-                err: LOCAL_OK,
-                digest: (((canonical_seed & 4294967295u64) * 131u64) + (root_family & 255u64)) & 4294967295u64
+        false -> {
+            transition (root_family < FAMILY_GIT || root_family > FAMILY_EXTERNAL_LOCAL) {
+                true -> WorkspaceIdentityResult { err: ERR_INVALID_FAMILY, digest: 0u64 },
+                false -> WorkspaceIdentityResult {
+                        err: LOCAL_OK,
+                        digest: (((canonical_seed & 4294967295u64) * 131u64) + root_family) & 4294967295u64
+                    }
             }
+        }
     }
 }
 
@@ -356,8 +362,7 @@ machine encode_hex32_loop(
             out[hi_pos + 1u64] = lower_hex_digit(b);
             encode_hex32_loop(src, out, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

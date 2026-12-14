@@ -206,7 +206,12 @@ public machine git_recovery_owned_bytes(
             40u64 + GIT_TREE_DOMAIN_LEN + 1u64 + 64u64
         },
         false -> {
-            64u64 + GIT_TREE_DOMAIN_LEN + 1u64 + 64u64
+            transition (algorithm == ALG_SHA256) {
+                true -> {
+                    64u64 + GIT_TREE_DOMAIN_LEN + 1u64 + 64u64
+                },
+                false -> 0u64
+            }
         }
     }
 }
@@ -415,5 +420,5 @@ public machine resolution_matches_lineage(
     res_family: u64,
     lineage_family: u64
 ) -> bool {
-    res_family == lineage_family
+    res_family >= FAMILY_GIT && res_family <= FAMILY_EXTERNAL_LOCAL && res_family == lineage_family
 }

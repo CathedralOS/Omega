@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -263,6 +262,66 @@ public machine test_path_limits_unreachable_and_step_reversal()
     assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 50u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
     // Unknown key 99 rejected with ERR_INVALID_SOURCE_PATH.
     assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 99u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+
+    // Failed BFS table status or invalid root_idx fails closed on both reconstructors.
+    mutable bad_status_table: |bpr|::BfsTable = tc;
+    bad_status_table.status = |bpr|::ERR_INVALID_SOURCE_PATH;
+    assert_true(|bpr|::reconstruct_shortest_path(bad_status_table, @pkgs, @chain, 3u64, 10u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed(bad_status_table, @pkgs, @chain, 3u64, 10u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+
+    // Parent link pointing outside pkg_count (index 6 >= pkg_count 5) fails closed.
+    mutable bad_link_table: |bpr|::BfsTable = tc;
+    bad_link_table.parents[1u64] = |bpr|::ParentLink { requester_idx: 6u64, edge_idx: 0u64 };
+    assert_true(|bpr|::reconstruct_shortest_path(bad_link_table, @pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+
+    // 16-node parent cycle without reaching root fails closed instead of exiting depth == 16 as PATH_OK.
+    let full_pkgs: [u64; 16] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64
+    ];
+    let cyc_link: |bpr|::ParentLink = |bpr|::ParentLink { requester_idx: 1u64, edge_idx: 0u64 };
+    mutable cyc_table: |bpr|::BfsTable = |bpr|::BfsTable {
+        status: |bpr|::PATH_OK,
+        root_idx: 0u64,
+        root_identity: 1u64,
+        pkg_count: 16u64,
+        bfs_pops: 0u64,
+        parents: [
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link,
+            cyc_link
+        ],
+        package_identities: full_pkgs
+    };
+    assert_true(|bpr|::reconstruct_shortest_path(cyc_table, @full_pkgs, @chain, 3u64, 2u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed(cyc_table, @full_pkgs, @chain, 3u64, 2u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 }
 
 public machine test_root_role_contract_breaks_and_fingerprint_fast_path()

@@ -529,13 +529,13 @@ machine measure_depth_loop(
                     WalkDepthOutcome { status: ERR_STEP_LIMIT_EXCEEDED, depth: next_depth }
                 },
                 false -> {
-                    transition (next_depth > table.pkg_count || cur >= 16u64) {
+                    transition (next_depth > table.pkg_count || cur >= table.pkg_count || cur >= 16u64) {
                         true -> {
                             WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
                         },
                         false -> {
                             let link: ParentLink = table.parents[cur];
-                            transition (link.edge_idx >= edge_count || link.edge_idx >= 32u64) {
+                            transition (link.edge_idx >= edge_count || link.edge_idx >= 32u64 || link.requester_idx >= table.pkg_count || link.requester_idx >= 16u64) {
                                 true -> {
                                     WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
                                 },
@@ -549,7 +549,10 @@ machine measure_depth_loop(
             }
         },
         false -> {
-            WalkDepthOutcome { status: PATH_OK, depth: depth }
+            transition (cur != table.root_idx) {
+                true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth },
+                false -> WalkDepthOutcome { status: PATH_OK, depth: depth }
+            }
         }
     }
 }
@@ -642,11 +645,7 @@ public machine reconstruct_shortest_path(
     max_steps: u64
 ) -> ReconstructedPath {
     mutable steps: [PathStep; 16] = empty_steps();
-    let idx: u64 = match table.pkg_count <= 16u64 {
-        true -> lookup_pkg_key(pkg_keys, table.pkg_count, target_key),
-        false -> NONE_IDX
-    };
-    transition (idx >= table.pkg_count || idx >= 16u64) {
+    transition (table.status != PATH_OK || table.pkg_count > 16u64 || table.root_idx >= table.pkg_count || edge_count > 32u64) {
         true -> {
             ReconstructedPath {
                 status: ERR_INVALID_SOURCE_PATH,
@@ -657,10 +656,11 @@ public machine reconstruct_shortest_path(
             }
         },
         false -> {
-            transition (idx == table.root_idx) {
+            let idx: u64 = lookup_pkg_key(pkg_keys, table.pkg_count, target_key);
+            transition (idx >= table.pkg_count || idx >= 16u64) {
                 true -> {
                     ReconstructedPath {
-                        status: PATH_OK,
+                        status: ERR_INVALID_SOURCE_PATH,
                         root_identity: table.root_identity,
                         step_count: 0u64,
                         identity_hashes: 0u64,
@@ -668,11 +668,10 @@ public machine reconstruct_shortest_path(
                     }
                 },
                 false -> {
-                    let md: WalkDepthOutcome = measure_depth_loop(table, edge_count, idx, 0u64, max_steps);
-                    transition (md.status != PATH_OK) {
+                    transition (idx == table.root_idx) {
                         true -> {
                             ReconstructedPath {
-                                status: md.status,
+                                status: PATH_OK,
                                 root_identity: table.root_identity,
                                 step_count: 0u64,
                                 identity_hashes: 0u64,
@@ -680,26 +679,40 @@ public machine reconstruct_shortest_path(
                             }
                         },
                         false -> {
-                            let start_id: u64 = key_identity(pkg_keys[idx]);
-                            let total_hashes: u64 = collect_steps_loop(table, edges, idx, start_id, @mutable steps, 0u64, 1u64);
-                            transition (md.depth > 1u64 && md.depth <= 16u64) {
+                            let md: WalkDepthOutcome = measure_depth_loop(table, edge_count, idx, 0u64, max_steps);
+                            transition (md.status != PATH_OK) {
                                 true -> {
-                                    _ = reverse_steps_loop(@mutable steps, 0u64, md.depth - 1u64);
                                     ReconstructedPath {
-                                        status: PATH_OK,
+                                        status: md.status,
                                         root_identity: table.root_identity,
-                                        step_count: md.depth,
-                                        identity_hashes: total_hashes,
+                                        step_count: 0u64,
+                                        identity_hashes: 0u64,
                                         steps: steps
                                     }
                                 },
                                 false -> {
-                                    ReconstructedPath {
-                                        status: PATH_OK,
-                                        root_identity: table.root_identity,
-                                        step_count: md.depth,
-                                        identity_hashes: total_hashes,
-                                        steps: steps
+                                    let start_id: u64 = key_identity(pkg_keys[idx]);
+                                    let total_hashes: u64 = collect_steps_loop(table, edges, idx, start_id, @mutable steps, 0u64, 1u64);
+                                    transition (md.depth > 1u64 && md.depth <= 16u64) {
+                                        true -> {
+                                            _ = reverse_steps_loop(@mutable steps, 0u64, md.depth - 1u64);
+                                            ReconstructedPath {
+                                                status: PATH_OK,
+                                                root_identity: table.root_identity,
+                                                step_count: md.depth,
+                                                identity_hashes: total_hashes,
+                                                steps: steps
+                                            }
+                                        },
+                                        false -> {
+                                            ReconstructedPath {
+                                                status: PATH_OK,
+                                                root_identity: table.root_identity,
+                                                step_count: md.depth,
+                                                identity_hashes: total_hashes,
+                                                steps: steps
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -761,11 +774,7 @@ public machine reconstruct_shortest_path_precomputed(
     max_steps: u64
 ) -> ReconstructedPath {
     mutable steps: [PathStep; 16] = empty_steps();
-    let package_index: u64 = match table.pkg_count <= 16u64 {
-        true -> lookup_pkg_key(pkg_keys, table.pkg_count, target_key),
-        false -> NONE_IDX
-    };
-    transition (package_index >= table.pkg_count || package_index >= 16u64) {
+    transition (table.status != PATH_OK || table.pkg_count > 16u64 || table.root_idx >= table.pkg_count || edge_count > 32u64) {
         true -> {
             ReconstructedPath {
                 status: ERR_INVALID_SOURCE_PATH,
@@ -776,10 +785,11 @@ public machine reconstruct_shortest_path_precomputed(
             }
         },
         false -> {
-            transition (package_index == table.root_idx) {
+            let package_index: u64 = lookup_pkg_key(pkg_keys, table.pkg_count, target_key);
+            transition (package_index >= table.pkg_count || package_index >= 16u64) {
                 true -> {
                     ReconstructedPath {
-                        status: PATH_OK,
+                        status: ERR_INVALID_SOURCE_PATH,
                         root_identity: table.root_identity,
                         step_count: 0u64,
                         identity_hashes: 0u64,
@@ -787,11 +797,10 @@ public machine reconstruct_shortest_path_precomputed(
                     }
                 },
                 false -> {
-                    let measured: WalkDepthOutcome = measure_depth_loop(table, edge_count, package_index, 0u64, max_steps);
-                    transition (measured.status != PATH_OK) {
+                    transition (package_index == table.root_idx) {
                         true -> {
                             ReconstructedPath {
-                                status: measured.status,
+                                status: PATH_OK,
                                 root_identity: table.root_identity,
                                 step_count: 0u64,
                                 identity_hashes: 0u64,
@@ -799,26 +808,40 @@ public machine reconstruct_shortest_path_precomputed(
                             }
                         },
                         false -> {
-                            let start_identity: u64 = table.package_identities[package_index];
-                            _ = collect_steps_precomputed_loop(table, edges, package_index, start_identity, @mutable steps, 0u64);
-                            transition (measured.depth > 1u64 && measured.depth <= 16u64) {
+                            let measured: WalkDepthOutcome = measure_depth_loop(table, edge_count, package_index, 0u64, max_steps);
+                            transition (measured.status != PATH_OK) {
                                 true -> {
-                                    _ = reverse_steps_loop(@mutable steps, 0u64, measured.depth - 1u64);
                                     ReconstructedPath {
-                                        status: PATH_OK,
+                                        status: measured.status,
                                         root_identity: table.root_identity,
-                                        step_count: measured.depth,
+                                        step_count: 0u64,
                                         identity_hashes: 0u64,
                                         steps: steps
                                     }
                                 },
                                 false -> {
-                                    ReconstructedPath {
-                                        status: PATH_OK,
-                                        root_identity: table.root_identity,
-                                        step_count: measured.depth,
-                                        identity_hashes: 0u64,
-                                        steps: steps
+                                    let start_identity: u64 = table.package_identities[package_index];
+                                    _ = collect_steps_precomputed_loop(table, edges, package_index, start_identity, @mutable steps, 0u64);
+                                    transition (measured.depth > 1u64 && measured.depth <= 16u64) {
+                                        true -> {
+                                            _ = reverse_steps_loop(@mutable steps, 0u64, measured.depth - 1u64);
+                                            ReconstructedPath {
+                                                status: PATH_OK,
+                                                root_identity: table.root_identity,
+                                                step_count: measured.depth,
+                                                identity_hashes: 0u64,
+                                                steps: steps
+                                            }
+                                        },
+                                        false -> {
+                                            ReconstructedPath {
+                                                status: PATH_OK,
+                                                root_identity: table.root_identity,
+                                                step_count: measured.depth,
+                                                identity_hashes: 0u64,
+                                                steps: steps
+                                            }
+                                        }
                                     }
                                 }
                             }
