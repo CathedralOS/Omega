@@ -7,11 +7,11 @@
 // Verified with `omega build --compare-tests` (Psi == native).
 
 use {compiler_psi}/psi.omg;
-use {compiler_psi_to_native}/representations/target_program.omg as tp;
-use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use representations/target_program.omg as tp;
+use representations/operation-evidence/value_ranges.omg as vr;
 use {selected_aegraph_dp_extract}/cost_model.omg as cm;
-use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_cost.omg as aec;
-use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aedp;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_cost.omg as aec;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aedp;
 
 public trait AegraphV2aWave6Tests {
     machine run(

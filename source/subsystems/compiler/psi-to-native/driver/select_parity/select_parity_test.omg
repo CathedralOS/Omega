@@ -6,17 +6,17 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/representations/target_program.omg as tp;
-use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
-use {compiler_psi_to_native}/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit.omg as adm;
-use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
-use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-selected-instructions/range_strength_reduce.omg as rsr;
-use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/range_ext_elision.omg as ree;
-use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aedp;
-use {compiler_psi_to_native}/pipeline/01_select/02_selected-instructions-to-selected-instructions/opt.omg as sel02;
-use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
-use {compiler_psi_to_native}/representations/verify_plan.omg as vplan;
-use {compiler_psi_to_native}/representations/verify_install.omg as vinst;
+use representations/target_program.omg as tp;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit.omg as adm;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/range_strength_reduce.omg as rsr;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/range_ext_elision.omg as ree;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg as aedp;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/opt.omg as sel02;
+use representations/regalloc_plan.omg as ra;
+use representations/verify_plan.omg as vplan;
+use representations/verify_install.omg as vinst;
 
 public trait SelectParityTests {
     machine run(

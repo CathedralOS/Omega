@@ -1,4 +1,10 @@
 use {omega}/build/dependency.omg;
+use driver/select_parity/select_parity_test.omg as selection_parity_tests;
+use pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/tests/loop_fusion_test.omg as loop_fusion_tests;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/tests/scoped_ranges_test.omg as scoped_ranges_tests;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/tests/auto_vectorize_test.omg as auto_vectorize_tests;
+use pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/aegraph_v2a_wave6_test.omg as aegraph_tests;
+use pipeline/03_emit/04_bound-framed-machine-to-image/tests/post_alloc_opt_test.omg as post_allocation_tests;
 use tail_call_test.omg as tail_test;
 use layout_storage_emit_test.omg as ls_test;
 use array_field_write_test.omg as array_test;
@@ -48,4 +54,10 @@ machine build(
     _ = builder.tests.group::<|macho_consol_test|::MachO64ConsolidationTests::run, |macho_consol_test|::with_macho64_consolidation_bufs>();
     _ = builder.tests.group::<|elf64_test|::Elf64ConsolidationTests::run, |elf64_test|::with_elf64_consolidation_bufs>();
     _ = builder.tests.group::<|wasm_val_consol_test|::WasmValidatorConsolidationTests::run, |wasm_val_consol_test|::with_wasm_validator_consolidation_bufs>();
+    _ = builder.tests.group::<|selection_parity_tests|::SelectParityTests::run, |selection_parity_tests|::with_select_arenas>();
+    _ = builder.tests.group::<|loop_fusion_tests|::LoopFusionTests::run, |loop_fusion_tests|::with_loop_fusion_arenas>();
+    _ = builder.tests.group::<|scoped_ranges_tests|::ScopedRangesTests::run, |scoped_ranges_tests|::with_scoped_arenas>();
+    _ = builder.tests.group::<|auto_vectorize_tests|::AutoVecTests::run, |auto_vectorize_tests|::with_autovec_arena>();
+    _ = builder.tests.group::<|aegraph_tests|::AegraphV2aWave6Tests::run, |aegraph_tests|::with_ae_arenas>();
+    _ = builder.tests.group::<|post_allocation_tests|::PostAllocOptTests::run>();
 }

@@ -37,6 +37,26 @@ The image driver plans reachable private callables and emits callback thunks. Ru
 
 ELF, Mach-O and PE writer tests use fixed encoded inputs with known instruction bytes, relocations, register effects and stack use. The Cargo boundary check records which production packages can read each stage. [Writer fixtures](pipeline/03_emit/04_bound-framed-machine-to-image/image/src/test_support.rs) · [Stage dependency check](../../../../tools/xtask/src/boundary/native_stages.rs)
 
+### Running native pipeline tests
+
+Rust keeps stage tests with the crate that implements the transformation. The
+[Omega backend build](../../../../source/subsystems/compiler/psi-to-native/build.omg)
+registers the matching test groups. Tests import local stage modules from that
+package, so a test can exercise several stages without adding a dependency on
+the backend itself. Use `--group` to run a focused comparison from the repository root.
+
+```sh
+omega build --compare-tests --group SelectParityTests::run source/subsystems/compiler/psi-to-native/build.omg
+```
+
+| Rust test command | Omega test group |
+| --- | --- |
+| `mbx test -p admitted-native-inputs-to-abstract-operations --lib loop_fusion` | `LoopFusionTests::run` |
+| `mbx test -p target-operations-to-selected-instructions --lib scoped_ranges` | `ScopedRangesTests::run` |
+| `mbx test -p target-operations-to-selected-instructions --lib auto_vectorize` | `AutoVecTests::run` |
+| `mbx test -p selected-instructions-to-selected-instructions --lib aegraph` | `AegraphV2aWave6Tests::run` |
+| `mbx test -p selected-form-encoding-to-resolved-layout --lib post_alloc_opt` | `PostAllocOptTests::run` |
+
 ## Stage map
 
 Each numbered stage, the form it hands on, and what reads that form. Lines are

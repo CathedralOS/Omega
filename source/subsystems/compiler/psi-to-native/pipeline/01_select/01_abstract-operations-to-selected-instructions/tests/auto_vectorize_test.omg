@@ -4,9 +4,9 @@
 
 use {compiler_foundation}/program_ops.omg as programs;
 use {compiler_psi}/psi.omg;
-use {compiler_psi_to_native}/representations/target_program.omg as tp;
-use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-selected-instructions/auto_vectorize.omg as av;
-use {compiler_psi_to_native}/pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
+use representations/target_program.omg as tp;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/auto_vectorize.omg as av;
+use pipeline/01_select/01_abstract-operations-to-selected-instructions/select.omg as sel01;
 
 public trait AutoVecTests {
     machine run(
