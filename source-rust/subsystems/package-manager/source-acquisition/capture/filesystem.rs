@@ -645,7 +645,7 @@ enum SourcePath<'a> {
     Physical(Cow<'a, Path>),
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod unit_tests {
     use super::*;
 
@@ -656,7 +656,6 @@ mod unit_tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn deepest_capture_handles_nested_and_sibling_mounts_and_subtree_listing() {
         let root_tree = Arc::new(

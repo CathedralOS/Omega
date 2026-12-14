@@ -320,7 +320,7 @@ mod tests {
         );
         assert_eq!(
             elf_interpreter_selections(&[(arm.into(), BuildTimeValue::Unit)]).unwrap_err(),
-            format!("Build.elf_interpreter.{arm} is not bytes: Unit"),
+            format!("Build.elf_interpreter.{arm} must be bytes, got Unit"),
         );
     }
 
@@ -398,7 +398,7 @@ mod tests {
         set(&mut malformed, "elf_interpreter", BuildTimeValue::Unit);
         assert_eq!(
             admission.extract(&malformed).unwrap_err(),
-            "Build.elf_interpreter is not an ElfInterpreterSelection struct: Unit"
+            "Build.elf_interpreter must be an ElfInterpreterSelection struct, got Unit"
         );
 
         assert_eq!(

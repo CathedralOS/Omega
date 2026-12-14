@@ -352,7 +352,7 @@ machine build(b: @mutable BuildPlan) {{
     Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|preview|::Preview, |preview|::QuietPreview>(b, linux_x86_64, CompositionMode::Independent);
 }}"#,
-            supplier_dir.path().display()
+            supplier_dir.path().display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -576,7 +576,7 @@ machine build(b: @mutable BuildPlan) {{
     {mid_allowed}
     _ = |dep|::add(b, leaf_desc, @allowed[..]);
 }}"#,
-                leaf_dir.path().display()
+                leaf_dir.path().display().to_string().replace('\\', "/")
             ),
         )
         .unwrap();
@@ -618,8 +618,8 @@ machine build(b: @mutable BuildPlan) {{
     _ = |dep|::add(b, mid_desc, @allowed[..]);
     Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
 }}"#,
-                leaf_dir.path().display(),
-                mid_dir.path().display()
+                leaf_dir.path().display().to_string().replace('\\', "/"),
+                mid_dir.path().display().to_string().replace('\\', "/")
             ),
         )
         .unwrap();
