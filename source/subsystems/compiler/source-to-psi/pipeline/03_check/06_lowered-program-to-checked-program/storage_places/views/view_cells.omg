@@ -106,23 +106,20 @@ public data CapturedArrayCellInput [copy] {
     viewed_element_type: u64;
     origin_count: u64;
     origin_kind: u64;
-    fixed_cell_resolved: bool;
+    // Zero when no fixed cell resolved to a declared element type.
     resolved_cell_element_type: u64;
-    resolved_cell_elem_spec: ElementTypeSpec;
+    resolved_cell_element_spec: ElementTypeSpec;
 }
 
 // 1:1 port of `view_cells.rs::captured_array_cell`.
 public machine captured_array_cell_admitted(
     input: CapturedArrayCellInput
 ) -> bool {
-    let single_backing: bool = input.is_view_descriptor && input.origin_count == 1u64 && input.origin_kind == SRC_ORIGIN_BACKING_ARG && input.fixed_cell_resolved;
-    match single_backing {
-        false -> false,
-        true ->
-            match input.is_element_view {
-                true -> input.viewed_element_type == input.resolved_cell_element_type,
-                false -> is_plain_byte_element(input.resolved_cell_elem_spec)
-            }
+    transition {
+        !input.is_view_descriptor || input.origin_count != 1 || input.origin_kind != SRC_ORIGIN_BACKING_ARG -> false,
+        input.resolved_cell_element_type == 0 -> false,
+        input.is_element_view -> input.viewed_element_type == input.resolved_cell_element_type,
+        _ -> is_plain_byte_element(input.resolved_cell_element_spec)
     }
 }
 
@@ -136,7 +133,7 @@ public data IncomingViewCellInput [copy] {
     payload_backing_count: u64;
     payload_is_incoming_view: bool;
     payload_incoming_place: u64;
-    descriptor_single_backing_valid: bool;
+    // The exact backing place, or zero for a missing, ambiguous or inexact backing.
     descriptor_single_backing_place: u64;
 }
 
@@ -144,19 +141,14 @@ public data IncomingViewCellInput [copy] {
 public machine incoming_view_cell_admitted(
     input: IncomingViewCellInput
 ) -> bool {
-    match !input.is_view_shape || input.origin_count != 1u64 {
-        true -> false,
-        false -> {
-            let unsubsliced: bool = match input.origin_kind == SRC_ORIGIN_INCOMING_SLOT {
-                true -> true,
-                false ->
-                    match input.origin_kind == SRC_ORIGIN_INCOMING_CONTENTS {
-                        true -> input.projection_empty && input.query_has_exact_location,
-                        false -> input.origin_kind == SRC_ORIGIN_BACKING_ARG && input.projection_empty && input.backing_root_is_view_descriptor
-                    }
-            };
-            unsubsliced && input.payload_backing_count == 1u64 && input.payload_is_incoming_view && input.descriptor_single_backing_valid && input.descriptor_single_backing_place == input.payload_incoming_place
-        }
+    transition {
+        !input.is_view_shape || input.origin_count != 1 -> false,
+        input.payload_backing_count != 1 || !input.payload_is_incoming_view -> false,
+        input.payload_incoming_place == 0 || input.descriptor_single_backing_place != input.payload_incoming_place -> false,
+        input.origin_kind == SRC_ORIGIN_INCOMING_SLOT -> true,
+        input.origin_kind == SRC_ORIGIN_INCOMING_CONTENTS -> input.projection_empty && input.query_has_exact_location,
+        input.origin_kind == SRC_ORIGIN_BACKING_ARG -> input.projection_empty && input.backing_root_is_view_descriptor,
+        _ -> false
     }
 }
 

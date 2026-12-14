@@ -3,9 +3,10 @@
 use super::super::reads::read_selectors::{fixed_index, selector_literal};
 use super::super::{
     BlockId, Checked, Construct, DescriptorAnalysis, Lineage, MachineTables, Operation,
-    OperationKind, Segment, Storage, StructuralPathSegment, StructuralTypeShape, ValueId,
+    OperationKind, Segment, Shape, Storage, StructuralPathSegment, StructuralTypeShape, ValueId,
 };
 use terminal_semantics::borrowed_storage::Projection;
+use terminal_semantics::descriptor_lifetimes::DescriptorPosition;
 use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
 
 pub(in crate::storage::places) struct ViewAccess {
@@ -125,18 +126,36 @@ impl<'a> Storage<'a> {
         if !view_type.is_view_descriptor() {
             return Ok(None);
         }
-        let Some(location) = view.descriptor_location() else {
+        let Some((_, origin)) = self.single_view_origin(references, view, point) else {
             return Ok(None);
         };
-        let Some(at) = self.descriptor_position(point) else {
-            return Ok(None);
-        };
-        let Some(origins) = references.symbolic_source_origins(self.machine, at, &location) else {
-            return Ok(None);
-        };
-        let [
-            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument { source, projection }),
-        ] = origins.as_slice()
+        self.array_cell_from_origin(view_type, &origin, index)
+    }
+
+    fn single_view_origin(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        view: &Lineage,
+        point: (BlockId, usize),
+    ) -> Option<(DescriptorPosition, DescriptorSourceOrigin)> {
+        let location = view.descriptor_location()?;
+        let at = self.descriptor_position(point)?;
+        let mut origins = references.symbolic_source_origins(self.machine, at, &location)?;
+        if origins.len() != 1 {
+            return None;
+        }
+        Some((at, origins.pop()?))
+    }
+
+    fn array_cell_from_origin(
+        &self,
+        view_type: &StructuralTypeShape,
+        origin: &DescriptorSourceOrigin,
+        index: u64,
+    ) -> Checked<Option<Lineage>> {
+        let concerns = Construct::Machine;
+        let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument { source, projection }) =
+            origin
         else {
             return Ok(None);
         };
@@ -166,65 +185,53 @@ impl<'a> Storage<'a> {
         view: &Lineage,
         index: u64,
         point: (BlockId, usize),
+        at: DescriptorPosition,
+        origin: &DescriptorSourceOrigin,
     ) -> Checked<Option<Lineage>> {
         let concerns = Construct::Machine;
-        let is_view = match self.shape(view, concerns)? {
-            super::super::Shape::View => true,
-            super::super::Shape::Typed(row) => {
-                self.declaration(row, concerns)?.shape.is_view_descriptor()
-            }
-            _ => false,
-        };
-        if !is_view {
-            return Ok(None);
-        }
-        let Some(location) = view.descriptor_location() else {
-            return Ok(None);
-        };
-        let Some(at) = self.descriptor_position(point) else {
-            return Ok(None);
-        };
-        let Some(origins) = references.symbolic_source_origins(self.machine, at, &location) else {
-            return Ok(None);
-        };
-        let [origin] = origins.as_slice() else {
-            return Ok(None);
-        };
-        let unsubsliced_incoming = match origin {
-            DescriptorSourceOrigin::IncomingSlot(_) => true,
-            DescriptorSourceOrigin::IncomingContents { query, projection } => {
-                *projection == Projection::new(&[]) && query.exact_location().is_some()
+        // An exact descriptor with one incoming origin already identifies
+        // its payload. Only a backing argument needs region expansion.
+        let incoming = match origin {
+            DescriptorSourceOrigin::IncomingSlot(_) => self.incoming_view_backing(origin, concerns),
+            DescriptorSourceOrigin::IncomingContents { query, projection }
+                if *projection == Projection::new(&[]) && query.exact_location().is_some() =>
+            {
+                self.incoming_view_backing(origin, concerns)
             }
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                 source,
                 projection,
-            }) => {
-                *projection == Projection::new(&[])
-                    && self
-                        .root_type(*source, concerns)
-                        .ok()
-                        .and_then(|ty| self.declaration(ty, concerns).ok())
-                        .is_some_and(|declared| declared.shape.is_view_descriptor())
+            }) if *projection == Projection::new(&[])
+                && self
+                    .root_type(*source, concerns)
+                    .ok()
+                    .and_then(|row| self.declaration(row, concerns).ok())
+                    .is_some_and(|declaration| declaration.shape.is_view_descriptor()) =>
+            {
+                let Ok(mut backings) = self.payload_backings(references, view, at, concerns) else {
+                    return Ok(None);
+                };
+                if backings.len() != 1 {
+                    return Ok(None);
+                }
+                let Some(super::view_payloads::PayloadBacking::IncomingView(place)) =
+                    backings.pop()
+                else {
+                    return Ok(None);
+                };
+                Ok(place)
             }
-            _ => false,
+            _ => return Ok(None),
         };
-        if !unsubsliced_incoming {
-            return Ok(None);
-        }
-        let Ok(backings) = self.payload_backings(references, view, at, concerns) else {
-            return Ok(None);
-        };
-        let [super::view_payloads::PayloadBacking::IncomingView(incoming)] = backings.as_slice()
-        else {
+        let Ok(mut incoming) = incoming else {
             return Ok(None);
         };
         let descriptor_backing = self.backing(references, view, point.0, point.1, concerns)?;
-        if descriptor_backing.single_place() != Some(incoming) {
+        if descriptor_backing.single_place() != Some(&incoming) {
             return Ok(None);
         }
-        let mut cell = incoming.clone();
-        cell.segments.push(Segment::FixedIndex(index));
-        Ok(Some(cell))
+        incoming.segments.push(Segment::FixedIndex(index));
+        Ok(Some(incoming))
     }
 
     pub(in crate::storage::places) fn captured_access_cell(
@@ -245,11 +252,28 @@ impl<'a> Storage<'a> {
         let Some(index) = selector_literal(self, tables, *selector).and_then(fixed_index) else {
             return Ok(None);
         };
-        let cell = match self.captured_array_cell(references, &access.descriptor, index, point)? {
-            Some(cell) => Some(cell),
-            None => {
-                self.captured_incoming_view_cell(references, &access.descriptor, index, point)?
+        let view = &access.descriptor;
+        let concerns = Construct::Machine;
+        let view_type = match self.shape(view, concerns)? {
+            Shape::View => None,
+            Shape::Typed(row) => {
+                let shape = &self.declaration(row, concerns)?.shape;
+                if !shape.is_view_descriptor() {
+                    return Ok(None);
+                }
+                Some(shape)
             }
+            _ => return Ok(None),
+        };
+        let Some((at, origin)) = self.single_view_origin(references, view, point) else {
+            return Ok(None);
+        };
+        let cell = if let Some(shape) = view_type
+            && let Some(cell) = self.array_cell_from_origin(shape, &origin, index)?
+        {
+            Some(cell)
+        } else {
+            self.captured_incoming_view_cell(references, view, index, point, at, &origin)?
         };
         Ok(cell.map(|mut cell| {
             cell.segments.extend_from_slice(tail);
