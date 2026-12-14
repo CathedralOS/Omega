@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -26,24 +27,37 @@ def constructor_source(work, source_root=ROOT):
     return library + (source_root / "bootstrap/omega/construct_omega.epsilon").read_bytes()
 
 
-def deployment_constructor(work, packet, manifest, source_root=ROOT, *, plan_target=None, probe_target=None):
+def pack_space_runs(packet):
+    """Encode only the approved literal. The independent input remains byte-exact."""
+    def encode(match):
+        run = match[0]
+        return b'~~' if run == b'~' else bytes((126, len(run) + 31))
+
+    return re.sub(rb'~| {4,94}', encode, packet)
+
+
+def deployment_constructor(work, packet, manifest, source_root=ROOT, *,
+                           plan_target=None, probe_target=None, pack_spaces=False):
     from independent.process_domain import embedding, epsilon_literal
     if plan_target is not None and probe_target is not None:
         raise ValueError("choose one deployment purpose")
     roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
     library = pack(source_root / "bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
-    source = embedding(library, packet, roots, source_root=source_root)
-    if plan_target is None and probe_target is None:
+    approved = pack_space_runs(packet) if pack_spaces else packet
+    source = embedding(library, approved, roots, source_root=source_root)
+    if not pack_spaces and plan_target is None and probe_target is None:
         return source
-    # Change only the embedding call. The same captured roots and frame
-    # are compared with the independent guest input by the constructor.
+    # Only the embedding chooses the literal encoding and construction purpose.
     hook = b'self.construct_deployment("'
     if source.count(hook) != 1:
         raise ValueError("expected one embedded deployment call")
+    if plan_target is None and probe_target is None:
+        return source.replace(hook, b'self.construct_packed_deployment("', 1)
     if probe_target is not None:
-        call = b'self.probe_deployment(' + epsilon_literal(probe_target.encode("utf-8")) + b', "'
-        return source.replace(hook, call, 1)
-    call = b'self.verify_plan(' + epsilon_literal(plan_target.encode("utf-8")) + b', "'
+        start = b'self.probe_encoded(DeploymentEncoding::SpaceRuns, ' if pack_spaces else b'self.probe_deployment('
+        return source.replace(hook, start + epsilon_literal(probe_target.encode("utf-8")) + b', "', 1)
+    start = b'self.verify_encoded_plan(DeploymentEncoding::SpaceRuns, ' if pack_spaces else b'self.verify_plan('
+    call = start + epsilon_literal(plan_target.encode("utf-8")) + b', "'
     return source.replace(hook, call, 1) + Path(__file__).with_name("deployment_plan.epsilon").read_bytes()
 
 
@@ -68,12 +82,16 @@ def main():
                         help="capture source/application/build.omg and its packages instead of the construction application")
     parser.add_argument("--deployment-revision", metavar="COMMIT",
                         help="prepare a v2 process deployment from the exact Git commit and package roots")
+    parser.add_argument("--pack-spaces", action="store_true",
+                        help="encode repeated spaces in the embedded deployment, keeping product.bin unchanged")
     purpose = parser.add_mutually_exclusive_group()
     purpose.add_argument("--plan-target", metavar="TARGET",
                         help="replay the complete v2 Build graph for a concrete target without compiling a Product")
     purpose.add_argument("--probe-target", metavar="TARGET",
                          help="replay v2 Builds and run Product compilation without publishing a tape")
     args = parser.parse_args()
+    if args.pack_spaces and not args.deployment_revision:
+        parser.error("--pack-spaces requires --deployment-revision")
     if args.plan_target is not None and not args.deployment_revision:
         parser.error("--plan-target requires --deployment-revision")
     if args.probe_target is not None and not args.deployment_revision:
@@ -107,7 +125,7 @@ def main():
             manifest.update(target=args.probe_target, contract="Build and Product probe, no tape publication")
         product.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")
         guest = deployment_constructor(work, packet, manifest, plan_target=args.plan_target,
-                                       probe_target=args.probe_target)
+                                       probe_target=args.probe_target, pack_spaces=args.pack_spaces)
     else:
         command = [sys.executable, Path(construct.__file__), "--input", product]
         if args.product_cli:

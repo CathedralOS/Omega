@@ -780,6 +780,28 @@ a profile without an entry slot or a changed invocation refuses with exit 3.
 Planning stops before Product admission, provider execution, optimization
 or tape publication. Omit `--plan-target` for ordinary Alpha construction.
 
+#### Pack spaces in an approved deployment
+
+Use `--pack-spaces` with `--deployment-revision` when the embedded source files
+leave too little of the 64 MiB Delta source budget for the compiler. It works
+for an Alpha constructor, a Build plan or a Product probe.
+
+```sh
+python3 "$tools/whole_request.py" "$work/packed-plan" --product-cli \
+  --deployment-revision "$revision" --plan-target linux_x86_64 --pack-spaces
+```
+
+The embedding encodes runs of four to 94 ASCII spaces as a tilde followed
+by the run length plus 31. It doubles a literal tilde. Longer runs use
+multiple codes and up to three trailing literal spaces. Package roots,
+`product.bin` and the invocation format stay unchanged.
+
+The Epsilon constructor checks the literal against the independent input
+before reading the header. It compares each space in place and requires
+both streams to end together. A dangling escape, invalid count, changed
+byte or length mismatch exits 3 with no guest output. Only the embedding
+selects this encoding. The matched frame bounds the source arena.
+
 ### Find the first Product refusal after hosted Build replay
 
 Use the same deployment with `--probe-target` to continue through service
