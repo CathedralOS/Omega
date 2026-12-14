@@ -21,6 +21,7 @@ public machine optimize_target_operations(
     summary: |tp|::TargetOpSummary,
     disable_opt: bool
 ) -> |tp|::TargetOpSummary {
+    // Summary-only wrapper performs no IR transformation; never report `opt_applied = true`.
     transition !summary.ok || disable_opt {
         true -> summary,
         _ ->
@@ -36,7 +37,7 @@ public machine optimize_target_operations(
                 simd_ops: summary.simd_ops,
                 erased_ops: summary.erased_ops,
                 corresp_ok: summary.corresp_ok,
-                opt_applied: true
+                opt_applied: false
             }
     }
 }
