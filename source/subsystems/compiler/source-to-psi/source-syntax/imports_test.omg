@@ -423,7 +423,7 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; |page|::FILE_QUALIFIER_CAPACITY * 7 + 64];
+    mutable source: [u8; |page|::FILE_QUALIFIER_CAPACITY * 8 + 64];
     let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use t.omg; machine f() { ");
     let end: u64 = operands(@mutable source[..], first, |page|::FILE_QUALIFIER_CAPACITY);
     let full: u64 = |src|::append_bytes(@mutable source[..], end, "0 }");
@@ -435,7 +435,7 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     check(file.roots.qualifiers.used == |page|::FILE_QUALIFIER_CAPACITY);
     check(file.roots.imports[0].qualifiers.start.arena_index == 1 && (file.roots.imports[0].qualifiers.count as u64) == |page|::FILE_QUALIFIER_CAPACITY);
     let last: |page|::FileQualifier = file.roots.qualifiers.rows[|page|::FILE_QUALIFIER_CAPACITY - 1];
-    check(file.roots.qualifiers.rows[0].offset == first && last.offset + 7 == end && last.in_machine_body);
+    check(file.roots.qualifiers.rows[0].offset == first && last.offset + 8 == end && last.in_machine_body);
 
     machine operands(
         output: @mutable [u8],
@@ -449,7 +449,7 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
         transition remaining == 0 {
             true -> start,
             false -> {
-                let next: u64 = |src|::append_bytes(output, start, "|t|::X+");
+                let next: u64 = |src|::append_bytes(output, start, "|t|::X+ ");
                 operands(output, next, remaining - 1)
             }
         }
