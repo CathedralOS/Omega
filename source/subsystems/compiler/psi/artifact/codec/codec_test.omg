@@ -10,10 +10,16 @@ use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
+use {psi_artifact_wire}/block_wire/block_wire.omg as bwire;
+use {psi_artifact_wire}/storage_operations/storage_operations.omg as storage_ops;
 use {psi_artifact_wire}/structural_domain_catalog.omg as sdomain;
 use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
+use {psi_artifact_wire}/structural_operation_encode.omg as sop_enc;
+use {psi_artifact_wire}/structural_place_wire/structural_place_wire.omg as spwire;
 use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
+use {psi_artifact_wire}/terminator_wire/terminator_wire.omg as twire;
 use inspection_records.omg as records;
 use module_inspection.omg as mi;
 use module_psi_report.omg as mrep;
@@ -3814,7 +3820,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         may_suspend: true,
         may_block: true,
         first_ranked_component: 0u64,
-        ranked_component_count: 0u64
+        ranked_component_count: 0u64,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -4160,7 +4167,8 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
         may_suspend: false,
         may_block: false,
         first_ranked_component: 0u64,
-        ranked_component_count: 1u64
+        ranked_component_count: 1u64,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -4349,7 +4357,8 @@ public machine test_canonical_publish_external_completion(
         may_suspend: false,
         may_block: false,
         first_ranked_component: 0u64,
-        ranked_component_count: 0u64
+        ranked_component_count: 0u64,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -4396,6 +4405,775 @@ public machine test_canonical_publish_external_completion(
     bufs.input.external_exits[0].arg_val = 0u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.external_exits[0].arg_val = 1u64;
+
+    // Restored fixture publishes cleanly.
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+public machine test_canonical_publish_structural_machines_and_ops(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+
+    let u32_t: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
+    let unit_v: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() };
+    let u32_field: |sfield|::FieldType = |canon|::field_type_scalar(|canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 });
+
+    // Names for structural types, fields, cases, and machines.
+    let n_pair: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Pair");
+    let n_choice: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Choice");
+    let n_pair_ref: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::PairRef");
+    let n_fx: u64 = |canon|::push_name_bytes(@mutable bufs.input, "x");
+    let n_fy: u64 = |canon|::push_name_bytes(@mutable bufs.input, "y");
+    let n_fval: u64 = |canon|::push_name_bytes(@mutable bufs.input, "val");
+    let n_fpair: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pair");
+    let n_cleft: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Left");
+    let n_cright: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Right");
+    let n_m1: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::process");
+    let n_m2: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::helper");
+
+    // Structural fields: Pair.{x(1), y(2)}, Left.{val(3)}, Right.{pair(4)}.
+    bufs.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_fx,
+        name_len: 1u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: u32_field
+    };
+    bufs.input.structural_fields[1] = |canon|::PublishedStructuralField {
+        id: 2u64,
+        name_start: n_fy,
+        name_len: 1u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: u32_field
+    };
+    bufs.input.structural_fields[2] = |canon|::PublishedStructuralField {
+        id: 3u64,
+        name_start: n_fval,
+        name_len: 3u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: u32_field
+    };
+    bufs.input.structural_fields[3] = |canon|::PublishedStructuralField {
+        id: 4u64,
+        name_start: n_fpair,
+        name_len: 4u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Structural { type_id: 1u64 }
+    };
+    bufs.input.structural_field_count = 4u64;
+
+    // Structural cases for Choice: Left(id=1), Right(id=2).
+    bufs.input.structural_cases[0] = |canon|::PublishedStructuralCase {
+        id: 1u64,
+        name_start: n_cleft,
+        name_len: 4u64,
+        first_field: 2u64,
+        field_count: 1u64
+    };
+    bufs.input.structural_cases[1] = |canon|::PublishedStructuralCase {
+        id: 2u64,
+        name_start: n_cright,
+        name_len: 5u64,
+        first_field: 3u64,
+        field_count: 1u64
+    };
+    bufs.input.structural_case_count = 2u64;
+
+    // Structural types: Pair(1, Record), Choice(2, Sum), PairRef(3, Reference -> Pair).
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: n_pair,
+        name_len: 9u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 2u64,
+        ..
+    };
+    bufs.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        name_start: n_choice,
+        name_len: 11u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |stype|::TAG_SUM,
+        first_case: 0u64,
+        case_count: 2u64,
+        ..
+    };
+    bufs.input.structural_types[2] = |canon|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        name_start: n_pair_ref,
+        name_len: 12u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |stype|::TAG_REFERENCE,
+        target_type: 1u64,
+        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    bufs.input.structural_type_count = 3u64;
+
+    // Machine 1 & Machine 2 scalar parameters: [v1: u32] for m1, [v10: u32] for m2.
+    bufs.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u32_t },
+        is_mutable: false
+    };
+    bufs.input.params[1] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 10u64, scalar_type: u32_t },
+        is_mutable: false
+    };
+    bufs.input.param_count = 2u64;
+
+    // Parameter orders: m1 = [SCALAR, STRUCTURAL], m2 = [SCALAR, STRUCTURAL].
+    bufs.input.machine_param_order[0] = |contract|::PARAM_KIND_SCALAR;
+    bufs.input.machine_param_order[1] = |contract|::PARAM_KIND_STRUCTURAL;
+    bufs.input.machine_param_order[2] = |contract|::PARAM_KIND_SCALAR;
+    bufs.input.machine_param_order[3] = |contract|::PARAM_KIND_STRUCTURAL;
+    bufs.input.machine_param_order_count = 4u64;
+
+    // Structural parameters:
+    // [0] m1 param 0: place 10 (Choice, affine, owned)
+    // [1] m1 block 3 param 0: place 14 (Pair, affine, owned)
+    // [2] m2 param 0: place 20 (Pair, affine, owned)
+    bufs.input.structural_params[0] = |canon|::PublishedStructuralParam {
+        place_id: 10u64,
+        structural_type: 2u64,
+        position: 0u32,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        access: |decl_tags|::ACCESS_OWNED,
+        ..
+    };
+    bufs.input.structural_params[1] = |canon|::PublishedStructuralParam {
+        place_id: 14u64,
+        structural_type: 1u64,
+        position: 0u32,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        access: |decl_tags|::ACCESS_OWNED,
+        ..
+    };
+    bufs.input.structural_params[2] = |canon|::PublishedStructuralParam {
+        place_id: 20u64,
+        structural_type: 1u64,
+        position: 0u32,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        access: |decl_tags|::ACCESS_OWNED,
+        ..
+    };
+    bufs.input.structural_param_count = 3u64;
+
+    // Structural places for m1 (0..7) and m2 (7..9).
+    bufs.input.structural_places[0] = |canon|::PublishedStructuralPlace {
+        place_id: 10u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 0u32, .. }
+    };
+    bufs.input.structural_places[1] = |canon|::PublishedStructuralPlace {
+        place_id: 11u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_OPERATION_RESULT,
+            id_a: 1u64,
+            id_b: 10u64,
+            ..
+        }
+    };
+    bufs.input.structural_places[2] = |canon|::PublishedStructuralPlace {
+        place_id: 12u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_OPERATION_RESULT,
+            id_a: 1u64,
+            id_b: 11u64,
+            ..
+        }
+    };
+    bufs.input.structural_places[3] = |canon|::PublishedStructuralPlace {
+        place_id: 13u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_OPERATION_RESULT,
+            id_a: 1u64,
+            id_b: 12u64,
+            ..
+        }
+    };
+    bufs.input.structural_places[4] = |canon|::PublishedStructuralPlace {
+        place_id: 14u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_BLOCK_PARAMETER,
+            id_a: 3u64,
+            ordinal_or_pos: 0u32,
+            ..
+        }
+    };
+    bufs.input.structural_places[5] = |canon|::PublishedStructuralPlace {
+        place_id: 15u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_OPERATION_RESULT,
+            id_a: 3u64,
+            id_b: 30u64,
+            ..
+        }
+    };
+    bufs.input.structural_places[6] = |canon|::PublishedStructuralPlace {
+        place_id: 99u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_RESULT, .. }
+    };
+    bufs.input.structural_places[7] = |canon|::PublishedStructuralPlace {
+        place_id: 20u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 0u32, .. }
+    };
+    bufs.input.structural_places[8] = |canon|::PublishedStructuralPlace {
+        place_id: 21u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_RESULT, .. }
+    };
+    bufs.input.structural_place_count = 9u64;
+
+    // Record field initializers for EstablishRecord (Pair { x: v1, y: v1 }).
+    bufs.input.record_field_inits[0] = |canon|::PublishedRecordFieldInit {
+        field_id: 1u64,
+        value_tag: |sop_enc|::RECORD_FIELD_SCALAR,
+        has_range_obligation: false,
+        struct_arg_idx: 0u32,
+        scalar_value: 1u64,
+        range_obligation: 0u64
+    };
+    bufs.input.record_field_inits[1] = |canon|::PublishedRecordFieldInit {
+        field_id: 2u64,
+        value_tag: |sop_enc|::RECORD_FIELD_SCALAR,
+        has_range_obligation: false,
+        struct_arg_idx: 0u32,
+        scalar_value: 1u64,
+        range_obligation: 0u64
+    };
+    bufs.input.record_field_init_count = 2u64;
+
+    // Structural arguments:
+    // [0] place 12 shared borrow (for EstablishReference)
+    // [1] place 12 owned (for StructuralCase arm 1 -> block 3 param)
+    // [2] place 14 owned (for MoveStructuralValue)
+    // [3] place 15 owned (for CallStructuralWithScalars -> helper)
+    bufs.input.struct_args[0] = |canon|::PublishedStructArg {
+        place_id: 12u64,
+        access: |decl_tags|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    bufs.input.struct_args[1] = |canon|::PublishedStructArg {
+        place_id: 12u64,
+        access: |decl_tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    bufs.input.struct_args[2] = |canon|::PublishedStructArg {
+        place_id: 14u64,
+        access: |decl_tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    bufs.input.struct_args[3] = |canon|::PublishedStructArg {
+        place_id: 15u64,
+        access: |decl_tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    bufs.input.struct_arg_count = 4u64;
+
+    // Payload field IDs for Left arm: [3].
+    bufs.input.struct_ids[0] = 3u64;
+    bufs.input.struct_id_count = 1u64;
+
+    // Scalar call arg for CallStructuralWithScalars: [v1].
+    bufs.input.args[0] = 1u64;
+    bufs.input.arg_count = 1u64;
+
+    // Cleanup actions:
+    // [0] RetireHome(place 11) (Left arm)
+    // [1] DiscardRoot(place 11) (Right arm)
+    // [2] RetireHome(place 12) (Block 2 ReturnStructural)
+    // [3] RetireHome(place 15) (Block 3 ReturnStructural)
+    bufs.input.cleanup_actions[0] = |canon|::PublishedCleanupAction { tag: |spwire|::TAG_CLEANUP_RETIRE_HOME, place_id: 11u64, .. };
+    bufs.input.cleanup_actions[1] = |canon|::PublishedCleanupAction { tag: |spwire|::TAG_CLEANUP_DISCARD_ROOT, place_id: 11u64, .. };
+    bufs.input.cleanup_actions[2] = |canon|::PublishedCleanupAction { tag: |spwire|::TAG_CLEANUP_RETIRE_HOME, place_id: 12u64, .. };
+    bufs.input.cleanup_actions[3] = |canon|::PublishedCleanupAction { tag: |spwire|::TAG_CLEANUP_RETIRE_HOME, place_id: 15u64, .. };
+    bufs.input.cleanup_action_count = 4u64;
+
+    // Structural operation results:
+    // [0] place 11: Pair (affine)
+    // [1] place 12: Pair (affine)
+    // [2] place 13: PairRef (unrestricted)
+    // [3] place 15: Pair (affine)
+    // [4] place 99: Pair (affine)
+    bufs.input.struct_op_results[0] = |canon|::PublishedStructOpResult {
+        place_id: 11u64,
+        structural_type: 1u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    bufs.input.struct_op_results[1] = |canon|::PublishedStructOpResult {
+        place_id: 12u64,
+        structural_type: 1u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    bufs.input.struct_op_results[2] = |canon|::PublishedStructOpResult {
+        place_id: 13u64,
+        structural_type: 3u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    bufs.input.struct_op_results[3] = |canon|::PublishedStructOpResult {
+        place_id: 15u64,
+        structural_type: 1u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    bufs.input.struct_op_results[4] = |canon|::PublishedStructOpResult {
+        place_id: 99u64,
+        structural_type: 1u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    bufs.input.struct_op_result_count = 5u64;
+
+    // Structural operations (0..9):
+    // 0: EstablishStructuralLocal (103) -> result[0] (place 11)
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    // 1: EstablishRecord (68) { x: v1, y: v1 } -> result[1] (place 12)
+    bufs.input.struct_ops[1] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_ESTABLISH_RECORD,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        first_a: 0u32,
+        count_a: 2u32,
+        ..
+    };
+    // 2: EstablishReference (69) from struct_args[0] -> result[2] (place 13)
+    bufs.input.struct_ops[2] = |canon|::PublishedStructOp {
+        op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 2u32,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    // 3: ScalarStructuralField (47) place 12, field 1 -> scalar v2: u32
+    bufs.input.struct_ops[3] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_SCALAR_STRUCTURAL_FIELD,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 12u64,
+        id_b: 1u64,
+        ..
+    };
+    // 4: StructuralScalarFieldStore (46) place 11, field 2 <- v2 -> unit
+    bufs.input.struct_ops[4] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        id_a: 11u64,
+        id_b: 2u64,
+        id_c: 2u64,
+        ..
+    };
+    // 5: ReleaseReference (70) place 13 -> unit
+    bufs.input.struct_ops[5] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_RELEASE_REFERENCE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        id_a: 13u64,
+        ..
+    };
+    // 6: EstablishZeroedStructural (94) -> result[3] (place 15)
+    bufs.input.struct_ops[6] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 3u32,
+        ..
+    };
+    // 7: MoveStructuralValue (124) from struct_args[2] -> result[3] (place 15)
+    bufs.input.struct_ops[7] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_MOVE_STRUCTURAL_VALUE,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 3u32,
+        first_a: 2u32,
+        count_a: 1u32,
+        ..
+    };
+    // 8: CallStructuralWithScalars (50) callee=2, scalar [v1], struct [struct_args[3]] -> result[4] (place 99)
+    bufs.input.struct_ops[8] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 4u32,
+        id_a: 2u64,
+        first_a: 3u32,
+        count_a: 1u32,
+        ..
+    };
+    bufs.input.struct_op_count = 9u64;
+
+    // Operation rows dispatching to struct_ops[0..9].
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 10u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 0u64,
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 11u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 1u64,
+        ..
+    };
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 12u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 2u64,
+        ..
+    };
+    bufs.input.ops[3] = |scalar|::ScalarOperation {
+        id: 13u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u32_t },
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 3u64,
+        ..
+    };
+    bufs.input.ops[4] = |scalar|::ScalarOperation {
+        id: 14u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 4u64,
+        ..
+    };
+    bufs.input.ops[5] = |scalar|::ScalarOperation {
+        id: 15u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 5u64,
+        ..
+    };
+    bufs.input.ops[6] = |scalar|::ScalarOperation {
+        id: 20u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 6u64,
+        ..
+    };
+    bufs.input.ops[7] = |scalar|::ScalarOperation {
+        id: 30u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 7u64,
+        ..
+    };
+    bufs.input.ops[8] = |scalar|::ScalarOperation {
+        id: 31u64,
+        result: unit_v,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 8u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.input.op_count = 9u64;
+
+    // Block scalar param for Block 2: v3: u32.
+    bufs.input.blocks.params[0] = |scalar|::ScalarValue { id: 3u64, scalar_type: u32_t };
+    bufs.input.blocks.param_count = 1u64;
+
+    // Blocks: m1 has slots 0..3 (ids 1, 2, 3), m2 has slot 3 (id 1).
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 6u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_op: 6u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 }
+    };
+    bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 3u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 7u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 4u64 }
+    };
+    bufs.input.blocks.rows[3] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 5u64 }
+    };
+    bufs.input.blocks.count = 4u64;
+
+    // StructuralCase arms for block 1 (slot 0).
+    bufs.input.case_succs[0] = |canon|::PublishedCaseSucc {
+        edge_id: 1u64,
+        target_block: 2u64,
+        case_id: 1u64,
+        first_payload_field: 0u32,
+        payload_field_count: 1u32,
+        first_struct_arg: 0u32,
+        struct_arg_count: 0u32,
+        first_cleanup: 0u32,
+        cleanup_count: 1u32
+    };
+    bufs.input.case_succs[1] = |canon|::PublishedCaseSucc {
+        edge_id: 2u64,
+        target_block: 3u64,
+        case_id: 2u64,
+        first_payload_field: 0u32,
+        payload_field_count: 0u32,
+        first_struct_arg: 1u32,
+        struct_arg_count: 1u32,
+        first_cleanup: 1u32,
+        cleanup_count: 1u32
+    };
+    bufs.input.case_succ_count = 2u64;
+
+    // Block extensions:
+    // [0] slot 0 (m1 block 1): StructuralCase on place 10 with arms 0..2
+    // [1] slot 1 (m1 block 2): ReturnStructural edge 3 place 15 with cleanup[2]
+    // [2] slot 2 (m1 block 3): struct param[1] + ReturnStructural edge 4 place 99 with cleanup[3]
+    // [3] slot 3 (m2 block 1): ReturnStructural edge 5 place 20
+    bufs.input.block_exts[0] = |canon|::PublishedBlockExt {
+        block_slot: 0u32,
+        term_kind: |twire|::TAG_STRUCTURAL_CASE,
+        term_source_place: 10u64,
+        first_case_succ: 0u32,
+        case_succ_count: 2u32,
+        ..
+    };
+    bufs.input.block_exts[1] = |canon|::PublishedBlockExt {
+        block_slot: 1u32,
+        term_kind: |twire|::TAG_RETURN_STRUCTURAL,
+        term_edge_id: 3u64,
+        term_source_place: 15u64,
+        first_cleanup: 2u32,
+        cleanup_count: 1u32,
+        ..
+    };
+    bufs.input.block_exts[2] = |canon|::PublishedBlockExt {
+        block_slot: 2u32,
+        term_kind: |twire|::TAG_RETURN_STRUCTURAL,
+        first_struct_param: 1u32,
+        struct_param_count: 1u32,
+        term_edge_id: 4u64,
+        term_source_place: 99u64,
+        first_cleanup: 3u32,
+        cleanup_count: 1u32,
+        ..
+    };
+    bufs.input.block_exts[3] = |canon|::PublishedBlockExt {
+        block_slot: 3u32,
+        term_kind: |twire|::TAG_RETURN_STRUCTURAL,
+        term_edge_id: 5u64,
+        term_source_place: 20u64,
+        ..
+    };
+    bufs.input.block_ext_count = 4u64;
+
+    // Machines 1 and 2.
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(43u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: n_m1,
+        name_len: 13u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 0u64,
+        block_count: 3u64,
+        entry_block: 1u64,
+        result: unit_v,
+        has_attachment: true,
+        attachment_type: 1u64,
+        result_kind: |contract|::MACHINE_RESULT_STRUCTURAL,
+        result_multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        result_place_id: 99u64,
+        result_structural_type: 1u64,
+        first_param_order: 0u32,
+        param_order_count: 2u32,
+        first_structural_place: 0u32,
+        structural_place_count: 7u32,
+        first_structural_param: 0u32,
+        structural_param_count: 1u32,
+        first_block_ext: 0u32,
+        block_ext_count: 3u32,
+        ..
+    };
+    bufs.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(43u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 2u64,
+        name_start: n_m2,
+        name_len: 12u64,
+        first_param: 1u64,
+        param_count: 1u64,
+        first_block: 3u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: unit_v,
+        result_kind: |contract|::MACHINE_RESULT_STRUCTURAL,
+        result_multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        result_place_id: 21u64,
+        result_structural_type: 1u64,
+        first_param_order: 2u32,
+        param_order_count: 2u32,
+        first_structural_place: 7u32,
+        structural_place_count: 2u32,
+        first_structural_param: 2u32,
+        structural_param_count: 1u32,
+        first_block_ext: 3u32,
+        block_ext_count: 1u32,
+        ..
+    };
+    bufs.input.machine_count = 2u64;
+
+    // Positive roundtrip: publish -> envelope -> decode_semantic_module -> module_inspection::read -> format_module_summary.
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+    let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(tables.machines[0].body.structural_place_count == 7u64 && tables.machines[0].body.block_count == 3u64 && tables.machines[0].body.operation_count == 9u64
+        && tables.machines[0].body.call_formation_count == 1u64);
+    require_ok(tables.machines[0].contract.scalar_parameter_count == 1u64 && tables.machines[0].contract.parameter_order_count == 2u64 && tables.machines[0].contract.structural_parameter_count == 1u64
+        && tables.machines[0].contract.result_tag == |contract|::MACHINE_RESULT_STRUCTURAL && tables.machines[0].contract.result_structural_place_id == 99u64
+        && tables.machines[0].contract.result_structural_type_id == 1u64);
+    require_ok(tables.machines[1].body.structural_place_count == 2u64 && tables.machines[1].contract.result_tag == |contract|::MACHINE_RESULT_STRUCTURAL);
+
+    mutable report_buf: [u8; 32768];
+    let inspected_and_reported: bool = match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.scratch.identity_slots[..],
+            @mutable bufs.scratch.pub_bytes[..],
+            @mutable bufs.scratch.metadata,
+            @mutable tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
+                sem_bytes,
+                @bufs.scratch.identity_slots[..],
+                @summary,
+                @tables,
+                @mutable report_buf[..]
+            );
+            let rep_len: u64 = rep.written;
+            match rep.ok && rep_len <= 32768u64 {
+                true -> {
+                    let text: @[u8] = @report_buf[0u64..rep_len];
+                    contains_slice(text, "machine id=machine:1") && contains_slice(text, "StructuralCase { source: PlaceId(10)") && contains_slice(
+                        text,
+                        "ReturnStructural { edge: EdgeId(3)"
+                    ) && contains_slice(text, "RetireHome(PlaceId(11))")
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    };
+    require_ok(inspected_and_reported);
+
+    // Negative twin 1: unknown attachment structural type ID fails closed.
+    bufs.input.machines[0].attachment_type = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[0].attachment_type = 1u64;
+
+    // Negative twin 2: malformed attachment (!has_attachment with nonzero attachment_type) fails closed.
+    bufs.input.machines[0].has_attachment = false;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[0].has_attachment = true;
+
+    // Negative twin 3: unknown structural result type ID fails closed.
+    bufs.input.machines[0].result_structural_type = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[0].result_structural_type = 1u64;
+
+    // Negative twin 4: unknown structural parameter type ID fails closed.
+    bufs.input.structural_params[0].structural_type = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_params[0].structural_type = 2u64;
+
+    // Negative twin 5: out-of-range struct_op index fails closed.
+    bufs.input.ops[0].constant = 191u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.ops[0].constant = 0u64;
+
+    // Negative twin 6: unknown structural op result type ID fails closed.
+    bufs.input.struct_op_results[0].structural_type = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_op_results[0].structural_type = 1u64;
+
+    // Negative twin 7: out-of-range structural_places slice fails closed.
+    bufs.input.machines[0].first_structural_place = 190u32;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[0].first_structural_place = 0u32;
+
+    // Negative twin 8: StructuralCase bad target block fails closed.
+    bufs.input.case_succs[0].target_block = 999u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.case_succs[0].target_block = 2u64;
+
+    // Negative twin 9: StructuralCase unknown case ID fails closed.
+    bufs.input.case_succs[0].case_id = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.case_succs[0].case_id = 1u64;
+
+    // Negative twin 10: ReturnStructural on non-structural-result machine fails closed.
+    bufs.input.machines[1].result_kind = 0u8;
+    bufs.input.machines[1].result_place_id = 0u64;
+    bufs.input.machines[1].result_structural_type = 0u64;
+    bufs.input.machines[1].result_multiplicity = 0u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[1].result_kind = |contract|::MACHINE_RESULT_STRUCTURAL;
+    bufs.input.machines[1].result_place_id = 21u64;
+    bufs.input.machines[1].result_structural_type = 1u64;
+    bufs.input.machines[1].result_multiplicity = |decl_tags|::MULTIPLICITY_AFFINE;
+
+    // Negative twin 11: structural block parameter on entry block fails closed.
+    bufs.input.block_exts[0].first_struct_param = 1u32;
+    bufs.input.block_exts[0].struct_param_count = 1u32;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.block_exts[0].first_struct_param = 0u32;
+    bufs.input.block_exts[0].struct_param_count = 0u32;
+
+    // Negative twin 12: retired cleanup action tag (3) fails closed.
+    bufs.input.cleanup_actions[0].tag = 3u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.cleanup_actions[0].tag = |spwire|::TAG_CLEANUP_RETIRE_HOME;
 
     // Restored fixture publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
