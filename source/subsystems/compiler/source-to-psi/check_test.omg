@@ -2574,10 +2574,10 @@ machine test_check_track_a_layouts_access_recasts_floats(
     let ok_wo_p: bool = |index|::scan_file(@wo_p[..], ts, prog) && lower_plain(@wo_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs);
 
     // 3. `|float|::to_bits` + `|proof|::Identity` exact bit contract in `ensures`.
-    let fb_p: [u8; 100] = "machine ok_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),|float|::to_bits(x)){x}";
+    let fb_p: [u8; 207] = "use {omega}/language/core/proof/foundation.omg as proof;use {omega}/language/core/float/float.omg as float;machine ok_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),|float|::to_bits(x)){x}";
     let ok_fb_p: bool = |index|::scan_file(@fb_p[..], ts, prog) && lower_plain(@fb_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs);
 
-    let fb_n: [u8; 86] = "machine bad_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),0u32){x}";
+    let fb_n: [u8; 193] = "use {omega}/language/core/proof/foundation.omg as proof;use {omega}/language/core/float/float.omg as float;machine bad_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),0u32){x}";
     let ok_fb_n: bool = |index|::scan_file(@fb_n[..], ts, prog) && lower_plain(@fb_n[..], prog, mono, 1, ts, ir) && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_POSTCOND;
 
