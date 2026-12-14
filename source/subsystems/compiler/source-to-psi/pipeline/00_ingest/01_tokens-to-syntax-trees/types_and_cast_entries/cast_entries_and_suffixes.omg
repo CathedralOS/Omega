@@ -1,70 +1,71 @@
 // Stage 01 cast suffix entry classification and domain cast validation.
 // Mirrors source-rust/.../01_tokens-to-syntax-trees/src/expressions/postfix.rs.
 
-public const CAST_PUNCTUATION_OTHER: u32 = 0u32;
-public const CAST_PUNCTUATION_PLUS: u32 = 1u32;
-public const CAST_PUNCTUATION_MINUS: u32 = 2u32;
-public const CAST_PUNCTUATION_EQUAL: u32 = 3u32;
-public const CAST_PUNCTUATION_LEFT_BRACKET: u32 = 4u32;
-public const CAST_PUNCTUATION_AT: u32 = 5u32;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
 
-public const CAST_ENTRY_NONE: u32 = 0u32;
-public const CAST_ENTRY_ADD: u32 = 1u32;
-public const CAST_ENTRY_REMOVE: u32 = 2u32;
-public const CAST_ENTRY_KEEP: u32 = 3u32;
+public data CastEntryMatch [copy] {
+    found: bool;
+    kind: u8;
+}
+
+public data CastSuffixHead [copy] {
+    case ValueType;
+    case Recast;
+    case Entry(kind: u8, slice_element: bool);
+}
 
 public const CAST_ENTRY_CHECK_OK: u32 = 0u32;
 public const CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD: u32 = 1u32;
 public const CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH: u32 = 2u32;
 
-public const CAST_SUFFIX_VALUE_TYPE: u32 = 0u32;
-public const CAST_SUFFIX_DOMAIN_ENTRIES: u32 = 1u32;
-public const CAST_SUFFIX_BRACKETED_DOMAIN_ENTRIES: u32 = 2u32;
-public const CAST_SUFFIX_RECAST: u32 = 3u32;
-
 public const CAST_TRAILING_OK: u32 = 0u32;
 public const CAST_TRAILING_RETIRED_IN_ON_VALUE_CAST: u32 = 1u32;
 public const CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST: u32 = 2u32;
 
-// Single-lookup classification of cast domain entry operators (`+`, `-`, `=`).
-public machine classify_cast_entry_punctuation(
-    punctuation_kind: u32
-) -> u32 {
-    match punctuation_kind {
-        1u32 -> CAST_ENTRY_ADD,
-        2u32 -> CAST_ENTRY_REMOVE,
-        3u32 -> CAST_ENTRY_KEEP,
-        _ -> CAST_ENTRY_NONE
+// Keep is zero in language-core, so presence is independent of the entry kind.
+public machine cast_entry_kind(
+    code: u8
+) -> CastEntryMatch {
+    match {
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS -> CastEntryMatch { found: true, kind: |semantics|::CAST_ENTRY_ADD },
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS -> CastEntryMatch { found: true, kind: |semantics|::CAST_ENTRY_REMOVE },
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL -> CastEntryMatch { found: true, kind: |semantics|::CAST_ENTRY_KEEP },
+        _ -> CastEntryMatch { .. }
     }
 }
 
-// Classify the form of a cast suffix immediately following `as`.
+// Inspect the remaining compact kinds after `as`, bounded by the input cursor.
 public machine classify_cast_suffix_head(
-    punctuation_kind: u32,
-    bracket_followed_by_entry: bool
-) -> u32 {
-    match punctuation_kind {
-        1u32 -> CAST_SUFFIX_DOMAIN_ENTRIES,
-        2u32 -> CAST_SUFFIX_DOMAIN_ENTRIES,
-        3u32 -> CAST_SUFFIX_DOMAIN_ENTRIES,
-        4u32 -> {
-            match bracket_followed_by_entry {
-                true -> CAST_SUFFIX_BRACKETED_DOMAIN_ENTRIES,
-                false -> CAST_SUFFIX_VALUE_TYPE
+    kinds: @[u8]
+) -> CastSuffixHead {
+    let start: u64 = |tokens|::next_semantic(kinds, 0u64);
+    let head: u8 = |tokens|::code_at(kinds, start);
+    match head == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT {
+        true -> CastSuffixHead::Recast,
+        false -> {
+            let bracketed: bool = head == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
+            let sign: u8 = match bracketed {
+                true -> |tokens|::code_at(kinds, |tokens|::following(kinds, start)),
+                false -> head
+            };
+            let entry: CastEntryMatch = cast_entry_kind(sign);
+            match entry.found {
+                true -> CastSuffixHead::Entry { kind: entry.kind, slice_element: bracketed },
+                false -> CastSuffixHead::ValueType
             }
-        },
-        5u32 -> CAST_SUFFIX_RECAST,
-        _ -> CAST_SUFFIX_VALUE_TYPE
+        }
     }
 }
 
 // Validate a cast domain entry (`+D`, `-D`, `=D`) after a carrier type or standalone.
 public machine validate_cast_entry(
-    entry_kind: u32,
+    entry_kind: u8,
     after_carrier: bool,
     followed_by_path_head: bool
 ) -> u32 {
-    transition after_carrier && entry_kind != CAST_ENTRY_ADD {
+    transition after_carrier && entry_kind != |semantics|::CAST_ENTRY_ADD {
         true -> CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD,
         false -> {
             transition !followed_by_path_head {

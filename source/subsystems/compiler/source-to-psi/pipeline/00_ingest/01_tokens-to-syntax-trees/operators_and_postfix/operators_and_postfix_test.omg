@@ -1,3 +1,4 @@
+use {psi_tokens}/punctuation.omg;
 use operators_and_postfix.omg as op;
 
 public data Trap {}
@@ -29,25 +30,25 @@ public machine test_operator_spelling_zero_alloc_scanning()
     let policy_tokens: [|op|::SourcePunctuationToken; 4] = [
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_GREATER,
+            punctuation_kind: |punctuation|::PUNCT_GREATER,
             byte_start: 0u64,
             byte_end: 1u64
         },
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_GREATER,
+            punctuation_kind: |punctuation|::PUNCT_GREATER,
             byte_start: 1u64,
             byte_end: 2u64
         },
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_PIPE,
+            punctuation_kind: |punctuation|::PUNCT_PIPE,
             byte_start: 2u64,
             byte_end: 3u64
         },
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_LPAREN,
+            punctuation_kind: |punctuation|::PUNCT_LEFT_PAREN,
             byte_start: 4u64,
             byte_end: 5u64
         }
@@ -62,19 +63,19 @@ public machine test_operator_spelling_zero_alloc_scanning()
     let shift_tokens: [|op|::SourcePunctuationToken; 3] = [
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_GREATER,
+            punctuation_kind: |punctuation|::PUNCT_GREATER,
             byte_start: 0u64,
             byte_end: 1u64
         },
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_GREATER,
+            punctuation_kind: |punctuation|::PUNCT_GREATER,
             byte_start: 1u64,
             byte_end: 2u64
         },
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_LPAREN,
+            punctuation_kind: |punctuation|::PUNCT_LEFT_PAREN,
             byte_start: 2u64,
             byte_end: 3u64
         }
@@ -89,13 +90,13 @@ public machine test_operator_spelling_zero_alloc_scanning()
     let eq_pipe_tokens: [|op|::SourcePunctuationToken; 2] = [
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_OTHER,
+            punctuation_kind: |punctuation|::PUNCT_EQUAL_EQUAL,
             byte_start: 0u64,
             byte_end: 2u64
         },
         |op|::SourcePunctuationToken {
             is_punctuation: true,
-            punctuation_kind: |op|::PUNCT_PIPE,
+            punctuation_kind: |punctuation|::PUNCT_PIPE,
             byte_start: 2u64,
             byte_end: 3u64
         }
@@ -105,25 +106,13 @@ public machine test_operator_spelling_zero_alloc_scanning()
     assert_true(eq_pipe_result.tokens_consumed == 1u64);
 }
 
-public machine test_cast_entries_ranges_and_test_group_facet()
+public machine test_ranges_and_test_group_facet()
     satisfies Stage01OperatorsAndPostfixTests::run
     crashes? Trap
 {
-    assert_true(|op|::classify_cast_entry_punctuation(|op|::PUNCT_PLUS) == |op|::CAST_ENTRY_ADD);
-    assert_true(|op|::classify_cast_entry_punctuation(|op|::PUNCT_MINUS) == |op|::CAST_ENTRY_REMOVE);
-    assert_true(|op|::classify_cast_entry_punctuation(|op|::PUNCT_EQUAL) == |op|::CAST_ENTRY_KEEP);
-    assert_true(|op|::classify_cast_entry_punctuation(|op|::PUNCT_LPAREN) == |op|::CAST_ENTRY_NONE);
-
-    let bracketed_add: [u8; 2] = [|op|::PUNCT_LBRACKET, |op|::PUNCT_PLUS];
-    let plain_type: [u8; 2] = [|op|::PUNCT_OTHER, |op|::PUNCT_PLUS];
-    let array_type: [u8; 2] = [|op|::PUNCT_LBRACKET, |op|::PUNCT_OTHER];
-    assert_true(|op|::at_bracketed_cast_entry(@bracketed_add[..], 0u64));
-    assert_true(!|op|::at_bracketed_cast_entry(@plain_type[..], 0u64));
-    assert_true(!|op|::at_bracketed_cast_entry(@array_type[..], 0u64));
-
-    assert_true(|op|::classify_range_separator(|op|::PUNCT_DOT_DOT) == |op|::RANGE_SEP_EXCLUSIVE);
-    assert_true(|op|::classify_range_separator(|op|::PUNCT_DOT_DOT_EQUAL) == |op|::RANGE_SEP_INCLUSIVE);
-    assert_true(|op|::classify_range_separator(|op|::PUNCT_PLUS) == |op|::RANGE_SEP_NONE);
+    assert_true(|op|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT) == |op|::RANGE_SEP_EXCLUSIVE);
+    assert_true(|op|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT_EQUAL) == |op|::RANGE_SEP_INCLUSIVE);
+    assert_true(|op|::classify_range_separator(|punctuation|::PUNCT_PLUS) == |op|::RANGE_SEP_NONE);
 
     let facet_hit: |op|::TestGroupFacetCheck = |op|::TestGroupFacetCheck {
         target_is_group: true,

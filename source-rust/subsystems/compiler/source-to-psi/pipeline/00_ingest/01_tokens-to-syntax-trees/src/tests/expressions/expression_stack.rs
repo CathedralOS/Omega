@@ -649,6 +649,64 @@ fn nested_types_parse_and_diagnose_depth_on_a_small_thread_stack() {
 }
 
 #[test]
+fn cast_entries_preserve_each_sign_and_the_bracketed_run() {
+    use language_core::cast_form::{CastEntryKind, CastForm};
+
+    for (source, bracketed) in [
+        ("samples as =Km -Positive +Distance", false),
+        ("samples as [ /* units */ =Km -Positive +Distance ]", true),
+    ] {
+        let (parsed, mut expression) = parse_expression(source);
+        for kind in [
+            CastEntryKind::Add,
+            CastEntryKind::Remove,
+            CastEntryKind::Keep,
+        ] {
+            let ExpressionNode::Cast(cast) = parsed.expressions.expression(expression) else {
+                panic!("expected cast for {}", kind.sign());
+            };
+            let entry = cast.form.entry().expect("domain entry");
+            assert_eq!(entry.kind, kind);
+            assert_eq!(entry.first, kind == CastEntryKind::Keep);
+            assert_eq!(entry.slice_element, bracketed);
+            assert!(!entry.after_carrier);
+            let span = parsed.expressions.source_span(expression).span;
+            assert_eq!(&source[span.start..span.end], kind.sign());
+            expression = cast.value;
+        }
+    }
+
+    let (parsed, expression) = parse_expression("samples as [ /* type */ u8; 4] +Bytes");
+    let ExpressionNode::Cast(outer) = parsed.expressions.expression(expression) else {
+        panic!("expected a domain on the carrier");
+    };
+    let entry = outer.form.entry().expect("carrier entry");
+    assert_eq!(entry.kind, CastEntryKind::Add);
+    assert!(entry.first && entry.after_carrier && !entry.slice_element);
+    let ExpressionNode::Cast(carrier) = parsed.expressions.expression(outer.value) else {
+        panic!("expected the array type cast");
+    };
+    assert_eq!(carrier.form, CastForm::Value);
+}
+
+#[test]
+fn cast_entry_diagnostics_distinguish_carriers_recasts_and_missing_paths() {
+    for (expression, diagnostic) in [
+        ("value as u8 +A =B", "can only add domains"),
+        ("value as @u8 +A", "takes no domain entries"),
+        ("value as [ /* sign */ - ]", "expects a domain path"),
+    ] {
+        let error = crate::tests::parse_error(&format!(
+            "machine convert(value: u8) -> u8 {{ {expression} }}"
+        ));
+        assert!(
+            error.message.contains(diagnostic),
+            "{expression}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn a_numeric_prefix_finishes_before_a_following_cast() {
     let (outside, expression) = parse_expression("-1u8 as i32");
     let ExpressionNode::Cast(cast) = outside.expressions.expression(expression) else {

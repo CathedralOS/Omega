@@ -1,5 +1,8 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
 use type_reference_dispatch.omg;
-use cast_entries_and_suffixes.omg;
+use cast_entries_and_suffixes.omg as casts;
 
 public trait Stage01TypesAndCastEntriesTests {
     machine run()
@@ -124,26 +127,97 @@ public machine test_generic_completion_and_operand_terminators()
     assert_true(!|type_reference_dispatch|::accepts_generic_type_operand_terminator(false, |type_reference_dispatch|::OPERAND_PUNCTUATION_OTHER, false, true));
 }
 
+machine punctuation_code(
+    spelling: @[u8]
+) -> u8
+    crashes? Trap
+{
+    let token: |punctuation|::PunctuationMatch = |punctuation|::punctuation_matching_prefix(spelling);
+    assert_true(token.found && token.len == spelling.length);
+    |tokens|::compact_encode_punctuation(token.kind)
+}
+
+machine check_entry(
+    sign: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    let kinds: [u8; 6] = [
+        |tokens|::KIND_WHITESPACE,
+        punctuation_code("["),
+        |tokens|::KIND_COMMENT_BLOCK,
+        |tokens|::KIND_COMMENT_LINE,
+        |tokens|::KIND_WHITESPACE,
+        sign
+    ];
+    match |casts|::classify_cast_suffix_head(@kinds[..]) {
+        |casts|::CastSuffixHead::Entry { kind, slice_element } -> assert_true(kind == expected && slice_element),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |casts|::classify_cast_suffix_head(@kinds[2u64..]) {
+        |casts|::CastSuffixHead::Entry { kind, slice_element } -> assert_true(kind == expected && !slice_element),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |casts|::classify_cast_suffix_head(@kinds[..5u64]) {
+        |casts|::CastSuffixHead::ValueType -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_cast_suffix_heads_use_compact_signs_and_language_core_kinds()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    check_entry(punctuation_code("+"), |semantics|::CAST_ENTRY_ADD);
+    check_entry(punctuation_code("-"), |semantics|::CAST_ENTRY_REMOVE);
+    check_entry(punctuation_code("="), |semantics|::CAST_ENTRY_KEEP);
+    assert_true(!|casts|::cast_entry_kind(punctuation_code("==")).found);
+    assert_true(!|casts|::cast_entry_kind(punctuation_code("+=")).found);
+    assert_true(!|casts|::cast_entry_kind(|tokens|::KIND_STRING_LITERAL).found);
+
+    let array: [u8; 3] = [
+        punctuation_code("["),
+        |tokens|::KIND_IDENTIFIER,
+        punctuation_code("+")
+    ];
+    match |casts|::classify_cast_suffix_head(@array[..]) {
+        |casts|::CastSuffixHead::ValueType -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |casts|::classify_cast_suffix_head(@array[..0u64]) {
+        |casts|::CastSuffixHead::ValueType -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let recast: [u8; 1] = [punctuation_code("@")];
+    match |casts|::classify_cast_suffix_head(@recast[..]) {
+        |casts|::CastSuffixHead::Recast -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_cast_suffix_and_entry_validation()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap
 {
-    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_PLUS) == |cast_entries_and_suffixes|::CAST_ENTRY_ADD);
-    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_MINUS) == |cast_entries_and_suffixes|::CAST_ENTRY_REMOVE);
-    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_EQUAL) == |cast_entries_and_suffixes|::CAST_ENTRY_KEEP);
-    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_OTHER) == |cast_entries_and_suffixes|::CAST_ENTRY_NONE);
-
-    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_PLUS, false) == |cast_entries_and_suffixes|::CAST_SUFFIX_DOMAIN_ENTRIES);
-    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_LEFT_BRACKET, true) == |cast_entries_and_suffixes|::CAST_SUFFIX_BRACKETED_DOMAIN_ENTRIES);
-    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_LEFT_BRACKET, false) == |cast_entries_and_suffixes|::CAST_SUFFIX_VALUE_TYPE);
-    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_AT, false) == |cast_entries_and_suffixes|::CAST_SUFFIX_RECAST);
-
-    assert_true(|cast_entries_and_suffixes|::validate_cast_entry(|cast_entries_and_suffixes|::CAST_ENTRY_REMOVE, true, true) == |cast_entries_and_suffixes|::CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD);
-    assert_true(|cast_entries_and_suffixes|::validate_cast_entry(|cast_entries_and_suffixes|::CAST_ENTRY_ADD, true, false) == |cast_entries_and_suffixes|::CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH);
-    assert_true(|cast_entries_and_suffixes|::validate_cast_entry(|cast_entries_and_suffixes|::CAST_ENTRY_ADD, true, true) == |cast_entries_and_suffixes|::CAST_ENTRY_CHECK_OK);
-    assert_true(|cast_entries_and_suffixes|::validate_cast_trailing_modifiers(false, true, false) == |cast_entries_and_suffixes|::CAST_TRAILING_RETIRED_IN_ON_VALUE_CAST);
-    assert_true(|cast_entries_and_suffixes|::validate_cast_trailing_modifiers(true, false, true) == |cast_entries_and_suffixes|::CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST);
-    assert_true(|cast_entries_and_suffixes|::validate_cast_trailing_modifiers(true, true, false) == |cast_entries_and_suffixes|::CAST_TRAILING_OK);
+    assert_true(|casts|::validate_cast_entry(|semantics|::CAST_ENTRY_REMOVE, true, true) == |casts|::CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD);
+    assert_true(|casts|::validate_cast_entry(|semantics|::CAST_ENTRY_ADD, true, false) == |casts|::CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH);
+    assert_true(|casts|::validate_cast_entry(|semantics|::CAST_ENTRY_ADD, true, true) == |casts|::CAST_ENTRY_CHECK_OK);
+    assert_true(|casts|::validate_cast_trailing_modifiers(false, true, false) == |casts|::CAST_TRAILING_RETIRED_IN_ON_VALUE_CAST);
+    assert_true(|casts|::validate_cast_trailing_modifiers(true, false, true) == |casts|::CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST);
+    assert_true(|casts|::validate_cast_trailing_modifiers(true, true, false) == |casts|::CAST_TRAILING_OK);
 }
 
 public machine test_static_argument_path_fast_paths_and_arena_rules()
