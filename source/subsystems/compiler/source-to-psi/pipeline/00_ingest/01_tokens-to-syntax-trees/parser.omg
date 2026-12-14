@@ -14,9 +14,12 @@ use {stage01_domain_propositions_and_namespaces}/namespaces.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/traits_and_capabilities.omg as tc;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
+    case Trait(declaration: |tc|::TraitDeclaration);
+    case Capability(declaration: |tc|::CapabilityDeclaration);
     case Package(declaration: |declarations|::PackageDeclaration);
     case Machine(declaration: |machine_declarations|::Machine);
     case Use(index: u64);
@@ -279,7 +282,65 @@ machine parse_input_items(
                         _ -> ParseResult::Incomplete
                     }
                 },
-                word == |items|::ITEM_WORD_BOUNDARY -> refuse_retired_boundary(source, stream, after),
+                word == |items|::ITEM_WORD_TRAIT -> {
+                    transition |tc|::parse_trait(source, stream, after, visible, false, generation) {
+                        |tc|::TraitResult::Parsed { declaration, rest } -> {
+                            transition rest.pos > cursor.pos {
+                                true -> {
+                                    roots.items[slot] = Root::Trait { declaration: declaration };
+                                    roots.count = slot + 1;
+                                    parse_input_items(source, stream, rest, generation, roots)
+                                },
+                                false -> ParseResult::Incomplete
+                            }
+                        },
+                        |tc|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
+                        |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
+                    }
+                },
+                word == |items|::ITEM_WORD_CAPABILITY -> {
+                    transition |tc|::parse_capability(source, stream, after, generation) {
+                        |tc|::CapabilityResult::Parsed { declaration, rest } -> {
+                            transition {
+                                visible -> refuse_visibility(stream, rest),
+                                rest.pos > cursor.pos -> {
+                                    roots.items[slot] = Root::Capability { declaration: declaration };
+                                    roots.count = slot + 1;
+                                    parse_input_items(source, stream, rest, generation, roots)
+                                },
+                                _ -> ParseResult::Incomplete
+                            }
+                        },
+                        |tc|::CapabilityResult::Refused { error } -> ParseResult::Refused { error: error },
+                        |tc|::CapabilityResult::Incomplete -> ParseResult::Incomplete
+                    }
+                },
+                word == |items|::ITEM_WORD_BOUNDARY -> {
+                    let bword_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
+                    let bword_text: @[u8] = |text|::spelling(source, bword_span);
+                    transition after.pos < after.end && |input|::cursor_code(stream, after) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
+                            bword_text,
+                            "trait"
+                        ) {
+                        true -> {
+                            transition |tc|::parse_trait(source, stream, |input|::cursor_advance(stream, after), visible, true, generation) {
+                                |tc|::TraitResult::Parsed { declaration, rest } -> {
+                                    transition rest.pos > cursor.pos {
+                                        true -> {
+                                            roots.items[slot] = Root::Trait { declaration: declaration };
+                                            roots.count = slot + 1;
+                                            parse_input_items(source, stream, rest, generation, roots)
+                                        },
+                                        false -> ParseResult::Incomplete
+                                    }
+                                },
+                                |tc|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
+                                |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
+                            }
+                        },
+                        false -> refuse_retired_boundary(source, stream, after)
+                    }
+                },
                 word == |items|::ITEM_WORD_RETIRED_ABI -> ParseResult::Refused { error: |expected|::retired_abi(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_TARGET -> ParseResult::Refused { error: |expected|::retired_target(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_INVARIANT -> ParseResult::Refused { error: |expected|::retired_invariant(start, end) },

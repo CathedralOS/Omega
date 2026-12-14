@@ -50,6 +50,7 @@ data Reason [copy] {
     case RetiredModule;
     case RetiredBoundaryRequirement;
     case RetiredBoundaryOperator;
+    case RetiredCapabilityEntry;
     case PublicUnsupported;
 }
 
@@ -106,6 +107,18 @@ public machine packed(
     end: u64
 ) -> ParseError {
     ParseError { start: start, end: end, reason: Reason::Packed, .. }
+}
+
+public machine retired_capability_entry(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError {
+        start: start,
+        end: end,
+        reason: Reason::RetiredCapabilityEntry,
+        ..
+    }
 }
 
 public machine retired_abi(
@@ -506,6 +519,12 @@ public machine error_message(
                 false -> 0
             }
         },
+        Reason::RetiredCapabilityEntry ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`"
+            ),
         Reason::MachineClause { issue } -> clause_message(source, issue, out),
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::Duplicate { original } -> {

@@ -1,0 +1,145 @@
+// declarations/traits.rs and declarations/capabilities.rs on the live token cursor.
+// The caller consumes visibility and the leading `trait`, `boundary trait`, or
+// `capability` keyword. Generics, refinements, parent lists, requires clauses,
+// and nonempty bodies remain Incomplete (never skipped).
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+
+const PUNCT_LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+const PUNCT_EQUAL: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
+const PUNCT_COLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
+
+public data TraitDeclaration [copy] {
+    name: |ids|::Identifier;
+    is_public: bool;
+    is_boundary: bool;
+    span: |spans|::SyntaxSourceSpan;
+}
+
+public data CapabilityDeclaration [copy] {
+    name: |ids|::Identifier;
+    span: |spans|::SyntaxSourceSpan;
+}
+
+public data TraitResult [copy] {
+    case Parsed(declaration: TraitDeclaration, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+public data CapabilityResult [copy] {
+    case Parsed(declaration: CapabilityDeclaration, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+public machine parse_trait(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    is_public: bool,
+    is_boundary: bool,
+    generation: u32
+) -> TraitResult
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+            let spelling: @[u8] = match rest.pos < rest.end {
+                true -> |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
+                false -> ""
+            };
+            transition {
+                code == PUNCT_LESS || code == PUNCT_EQUAL || code == PUNCT_COLON -> TraitResult::Incomplete,
+                code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(spelling, "requires") -> TraitResult::Incomplete,
+                code == |input|::PUNCT_LEFT_BRACE && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_BRACE -> {
+                    let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, next);
+                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, after_close);
+                    TraitResult::Parsed {
+                        declaration: TraitDeclaration {
+                            name: member,
+                            is_public: is_public,
+                            is_boundary: is_boundary,
+                            span: |spans|::SyntaxSourceSpan {
+                                source_id: span.source_id as u64,
+                                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                            }
+                        },
+                        rest: after_close
+                    }
+                },
+                code == |input|::PUNCT_LEFT_BRACE -> TraitResult::Incomplete,
+                _ -> TraitResult::Refused {
+                        error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
+                    }
+            }
+        }
+    }
+}
+
+public machine parse_capability(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> CapabilityResult
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> CapabilityResult::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            transition code == |input|::PUNCT_LEFT_BRACE {
+                false -> CapabilityResult::Refused {
+                        error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
+                    },
+                true -> {
+                    let body: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    let body_code: u8 = |input|::cursor_code(stream, body);
+                    transition body_code == |input|::PUNCT_RIGHT_BRACE {
+                        true -> {
+                            let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, body);
+                            let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, after_close);
+                            CapabilityResult::Parsed {
+                                declaration: CapabilityDeclaration {
+                                    name: member,
+                                    span: |spans|::SyntaxSourceSpan {
+                                        source_id: span.source_id as u64,
+                                        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                                    }
+                                },
+                                rest: after_close
+                            }
+                        },
+                        false -> {
+                            transition body.pos < body.end && body_code == |tokens|::KIND_IDENTIFIER {
+                                false -> CapabilityResult::Incomplete,
+                                true -> {
+                                    let entry_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, body.pos);
+                                    let entry_word: @[u8] = |text|::spelling(source, entry_span);
+                                    let after_entry: |input|::ParserCursor = |input|::cursor_advance(stream, body);
+                                    transition |keywords|::lexeme_equals(entry_word, "entry") && |input|::cursor_code(stream, after_entry) != PUNCT_COLON {
+                                        true ->
+                                            CapabilityResult::Refused {
+                                                error: |expected|::retired_capability_entry(entry_span.start as u64, entry_span.end as u64)
+                                            },
+                                        false -> CapabilityResult::Incomplete
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

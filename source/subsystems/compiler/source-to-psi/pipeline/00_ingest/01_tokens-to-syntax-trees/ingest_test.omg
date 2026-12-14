@@ -269,3 +269,38 @@ public machine test_parse_text_refuses_retired_and_public_roots()
     );
     check(text.roots.count == 0 && text.roots.import_count == 0);
 }
+
+public machine test_parse_text_trait_and_capability_roots()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(|syntax|::parse_text("trait Empty {} public trait Pub {} boundary trait Sys {} public boundary trait PubSys {} capability Cap {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 5);
+
+    let pub_cap: |syntax|::ParseResult = |syntax|::parse_text("public capability Cap {}", @mutable text);
+    check(
+        match pub_cap {
+            |syntax|::ParseResult::Parse { error } -> error.start == 24 && error.end == 24,
+            _ -> false
+        }
+    );
+    check(text.roots.count == 0);
+
+    let cap_entry: |syntax|::ParseResult = |syntax|::parse_text("capability Cap { entry foo }", @mutable text);
+    check(
+        match cap_entry {
+            |syntax|::ParseResult::Parse { error } -> error.start == 17 && error.end == 22,
+            _ -> false
+        }
+    );
+    check(text.roots.count == 0);
+
+    let bad_trait: |syntax|::ParseResult = |syntax|::parse_text("trait Bad ;", @mutable text);
+    check(
+        match bad_trait {
+            |syntax|::ParseResult::Parse { error } -> error.start == 10 && error.end == 11,
+            _ -> false
+        }
+    );
+}
