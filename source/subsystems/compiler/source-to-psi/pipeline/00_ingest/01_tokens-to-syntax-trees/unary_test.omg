@@ -101,4 +101,6 @@ public machine test_negation_borrow_and_nested_operators()
     };
     check(|syntax|::parse_text("machine f() { ~!x }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Unary);
+    check(|syntax|::parse_text("machine f() requires !x crashes? Trap !|cpu|::ok() {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 2);
 }

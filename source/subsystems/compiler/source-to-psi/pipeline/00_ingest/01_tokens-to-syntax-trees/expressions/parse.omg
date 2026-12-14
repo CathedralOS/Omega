@@ -270,7 +270,8 @@ machine outer_chain(
 {
     transition {
         depth == 0 -> true,
-        depth <= stack.frames.length && (stack.frames[depth - 1] in Frame::Binary) -> outer_chain(stack, depth - 1),
+        depth <= stack.frames.length && ((stack.frames[depth - 1] in Frame::Binary) || (stack.frames[depth - 1] in Frame::Prefix)) ->
+            outer_chain(stack, depth - 1),
         _ -> false
     }
 }

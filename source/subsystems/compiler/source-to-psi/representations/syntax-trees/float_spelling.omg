@@ -247,14 +247,19 @@ public machine negated_in_file(
 ) -> FloatSpelling {
     let start: u64 = spelling.span_start as u64;
     let end: u64 = spelling.span_end as u64;
-    let id: u32 = location.source_id as u32;
-    let left: u32 = location.span.start as u32;
-    let right: u32 = location.span.end as u32;
-    transition {
-        spelling.kind == FLOAT_KIND_SOURCE_BACKED && start < end && end <= source.length -> negate_text(@source[start..end], id, left, right),
-        spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length ->
-            negate_text(@spelling.owned_bytes[..spelling.owned_len], id, left, right),
-        _ -> FloatSpelling { .. }
+    transition location.source_id <= 4294967295 && location.span.start <= 4294967295 && location.span.end <= 4294967295 {
+        false -> FloatSpelling { .. },
+        true -> {
+            let id: u32 = location.source_id as u32;
+            let left: u32 = location.span.start as u32;
+            let right: u32 = location.span.end as u32;
+            transition {
+                spelling.kind == FLOAT_KIND_SOURCE_BACKED && start < end && end <= source.length -> negate_text(@source[start..end], id, left, right),
+                spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length ->
+                    negate_text(@spelling.owned_bytes[..spelling.owned_len], id, left, right),
+                _ -> FloatSpelling { .. }
+            }
+        }
     }
 }
 
