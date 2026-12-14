@@ -1626,8 +1626,11 @@ machine index_binding_properties(
     require_true(!|index|::scan_file("data Row { a: u8 b [unknown]: Nat }", ts, prog));
     require_true(!|index|::scan_file("data Row { case Get(x [erased, erased]: u64); }", ts, prog));
     require_true(!|index|::scan_file("machine f(x [erased, erased]: Nat) {}", ts, prog));
+    require_true(!|index|::scan_file("machine f(x [erased,,]: Nat) {}", ts, prog));
+    require_true(!|index|::scan_file("machine f(x [erased: Nat) {}", ts, prog));
     require_true(!|index|::scan_file("machine f(x [public]: Nat) {}", ts, prog));
     require_true(!|index|::scan_file("machine f() { let x [erased, erased]: Nat = 1; }", ts, prog));
+    require_true(!|index|::scan_file("machine f() { let x [erased,,]: Nat = 1; }", ts, prog));
     require_true(!|index|::scan_file("machine f() { mutable x [unknown]: u8; }", ts, prog));
     require_true(!|index|::scan_file("machine f() { let x [][]: u8 = 1; }", ts, prog));
 }

@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
+use representations/binding_relevance.omg as relevance;
 
 use pipeline/00_ingest/01_tokens-to-syntax-trees/integer_constants.omg as integers;
 
@@ -16,7 +17,7 @@ public machine scan_one_paren_field(
 ) -> u64
     requires f_idx < 4092
 {
-    let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, f_idx + 1, 0);
+    let props: |relevance|::ParsedBindingRelevance = |relevance|::parse_binding_relevance_brackets(src, ts, f_idx + 1, 0);
     let col_i: u64 = props.next;
     let mfl: u8 = match props.erased {
         true -> |arena|::MEMBER_ERASED,
@@ -2042,7 +2043,7 @@ public machine scan_one_param(
 ) -> u64
     requires name_index < |lex|::TOK_LAST
 {
-    let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, name_index + 1, 0);
+    let props: |relevance|::ParsedBindingRelevance = |relevance|::parse_binding_relevance_brackets(src, ts, name_index + 1, 0);
     let colon: u64 = props.next;
     let flags: u8 = match props.erased {
         true -> |arena|::PARAM_ERASED,

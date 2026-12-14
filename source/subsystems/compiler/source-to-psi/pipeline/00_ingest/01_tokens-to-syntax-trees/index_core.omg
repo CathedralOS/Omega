@@ -1,4 +1,5 @@
 // Stage 01 token/span helpers, trivia scanning, and base AST/contract records.
+use representations/binding_relevance.omg as relevance;
 use representations/infix.omg;
 use {omega_source}/lexer.omg as lex;
 use {omega_source}/keywords.omg as kw;
@@ -163,67 +164,6 @@ public machine is_name_tok(
     k: u16
 ) -> bool {
     k == |lex|::TOK_IDENT || (k >= 10 && k <= 39) || (k >= 103 && k <= 106)
-}
-
-// Use the same transitions for a complete header and for a local split
-// across body windows. The only property is erased, with an optional comma.
-const AFTER_ERASED: u8 = 8;
-const AFTER_ERASED_COMMA: u8 = 9;
-
-machine property_step(
-    src: @[u8],
-    base: u64,
-    token: |lex|::Token,
-    state: u8
-) -> u8 {
-    transition {
-        token.kind == |lex|::TOK_RBRACKET -> LOCAL_TYPE_ONLY,
-        state == LOCAL_RELEVANCE && token.kind == |lex|::TOK_IDENT && base <= src.length && token.start <= src.length - base && span_eq_lit(src, base + token.start, token.len, "erased") ->
-            AFTER_ERASED,
-        state == AFTER_ERASED && token.kind == |lex|::TOK_COMMA -> AFTER_ERASED_COMMA,
-        _ -> 0
-    }
-}
-
-public data BindingProperties [copy] {
-    next: u64;
-    erased: bool;
-}
-
-// On malformed brackets leave a non-token index so the caller's colon
-// check fails. Lowering re-lexes body slices relative to base.
-public machine binding_properties(
-    src: @[u8],
-    ts: @|lex|::TokenStream,
-    start: u64,
-    base: u64
-) -> BindingProperties {
-    transition start < |lex|::TOK_LAST && tok_kind(ts, start) == |lex|::TOK_LBRACKET {
-        true -> read(src, ts, start + 1, base, LOCAL_RELEVANCE),
-        _ -> BindingProperties { next: start, erased: false }
-    }
-    machine read(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        base: u64,
-        state: u8
-    ) -> BindingProperties
-        requires cur <= |lex|::TOK_CAP
-        terminates by |lex|::TOK_CAP - cur
-    {
-        transition cur <= ts.count && cur < |lex|::TOK_CAP {
-            true -> {
-                let step: u8 = property_step(src, base, ts.tokens[cur], state);
-                transition {
-                    step == LOCAL_TYPE_ONLY -> BindingProperties { next: cur + 1, erased: state != LOCAL_RELEVANCE },
-                    step != 0 -> read(src, ts, cur + 1, base, step),
-                    _ -> BindingProperties { next: |lex|::TOK_CAP, erased: false }
-                }
-            },
-            _ -> BindingProperties { next: |lex|::TOK_CAP, erased: false }
-        }
-    }
 }
 
 // The token inside the last opening delimiter is where Rust deepens
@@ -786,7 +726,7 @@ machine bracket_role(
     previous: u16
 ) -> u8 {
     transition {
-        delimiters.binding == LOCAL_RELEVANCE || delimiters.nested_header -> 0,
+        delimiters.binding == |relevance|::OPEN || delimiters.nested_header -> 0,
         starts_array(previous) -> BRACKET_ARRAY,
         previous == |lex|::TOK_AS || delimiters.cast == CAST_RECAST -> BRACKET_TYPE,
         delimiters.borrow_mode || previous == |lex|::TOK_IN -> 0,
@@ -993,13 +933,13 @@ machine missing_operand(
 // boundary, so a reference type like @mutable Place cannot introduce one.
 // Stop at a typed binding or a decomposition pattern. The only bracketed
 // suffix before the colon is the binding's relevance list.
-const LOCAL_LET: u8 = 1;
-const LOCAL_MUTABLE: u8 = 2;
-const LOCAL_NAMED: u8 = 3;
-const LOCAL_RELEVANCE: u8 = 4;
-const LOCAL_AMBIGUOUS_MUTABLE: u8 = 5;
-const LOCAL_PATH: u8 = 6;
-const LOCAL_TYPE_ONLY: u8 = 7;
+// The same byte holds the shared relevance state while reading brackets.
+const LOCAL_LET: u8 = |relevance|::CLOSED + 1;
+const LOCAL_MUTABLE: u8 = |relevance|::CLOSED + 2;
+const LOCAL_NAMED: u8 = |relevance|::CLOSED + 3;
+const LOCAL_AMBIGUOUS_MUTABLE: u8 = |relevance|::CLOSED + 4;
+const LOCAL_PATH: u8 = |relevance|::CLOSED + 5;
+const LOCAL_TYPE_ONLY: u8 = |relevance|::CLOSED + 6;
 
 public machine start_body(
     delimiters: @mutable BodyDelimiters
@@ -1145,9 +1085,9 @@ public machine check_body_syntax(
     let binding: u8 = delimiters.binding;
     let starts_statement: bool = previous == |lex|::TOK_LBRACE || previous == |lex|::TOK_SEMI;
     let pattern_name: bool = binding == LOCAL_NAMED || binding == LOCAL_AMBIGUOUS_MUTABLE;
-    let named: bool = pattern_name || binding == LOCAL_TYPE_ONLY;
+    let named: bool = pattern_name || binding == LOCAL_TYPE_ONLY || binding == |relevance|::CLOSED;
     let pattern_start: bool = kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_LT;
-    let in_properties: bool = binding == LOCAL_RELEVANCE || binding == AFTER_ERASED || binding == AFTER_ERASED_COMMA;
+    let in_properties: bool = binding >= |relevance|::OPEN && binding < |relevance|::CLOSED;
     let path: bool = binding == LOCAL_PATH;
     match (named && kind == |lex|::TOK_COLON) || kind == |lex|::TOK_LT && (pattern_name || path || (delimiters.angles == 0 && !delimiters.type_head
             && |lex|::is_word_token(previous) && applied_type_operand(ts, at, delimiters))) {
@@ -1205,7 +1145,7 @@ public machine check_body_syntax(
         delimiters.count >= MAX_SYNTAX_DEPTH -> |pops|::fail_program_span(program, |ptab|::CHK_SYNTAX_DEPTH, token.start, token.len),
         requires_call && kind != |lex|::TOK_LPAREN -> fail_application(program, application),
         in_properties -> {
-            let next: u8 = property_step(src, 0, token, binding);
+            let next: u8 = |relevance|::property_step(src, 0, token, binding);
             delimiters.binding = next;
             next != 0 || |arena|::fail_program(program, token.start)
         },
@@ -1263,7 +1203,7 @@ public machine check_body_syntax(
                 path && !pattern_start -> LOCAL_PATH,
                 binding == LOCAL_LET && |lex|::is_word_token(kind) -> LOCAL_NAMED,
                 binding == LOCAL_MUTABLE && |lex|::is_word_token(kind) -> LOCAL_TYPE_ONLY,
-                named && kind == |lex|::TOK_LBRACKET -> LOCAL_RELEVANCE,
+                named && kind == |lex|::TOK_LBRACKET -> |relevance|::OPEN,
                 starts_statement && kind == |lex|::TOK_LET -> LOCAL_LET,
                 starts_statement && kind == |lex|::TOK_MUTABLE -> LOCAL_MUTABLE,
                 _ -> 0
