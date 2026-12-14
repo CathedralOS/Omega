@@ -721,10 +721,14 @@ byte made each publisher exit 254 with zero output.
 The compiled Epsilon compiler normally admits 8 MiB of source. A frozen
 constructor contains the package's approved input as a quoted literal in that
 source. Independently, the resulting application must be able to receive the
-complete guest request at invocation. The optional deployment profile uses
-the same 64 MiB input allowance as the Epsilon interpreter at either boundary.
-Its generated Gamma retains the checked Delta program and the 128 MiB output
-allowance. The ordinary 8 MiB executable remains available for comparison.
+complete guest request at invocation. Packing the source literal leaves that
+request unchanged. At `c57613b13e6` it occupies 73,526,662 bytes.
+
+The optional compiled route keeps the Epsilon compiler source input at
+64 MiB. Only `--application` raises the generated application's input limit to
+128 MiB. The constructor still compares the complete packet before reading
+the header. The checked Delta program, 128 MiB output allowance, interpreter
+profile and ordinary 8 MiB executable are unchanged.
 
 ```sh
 python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
