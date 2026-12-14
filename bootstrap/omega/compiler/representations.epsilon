@@ -267,6 +267,9 @@ data OmegaSourceUnit {
 data OmegaSourceSet {
     packages: [OmegaSourcePackage; 128];
     dependencies: [OmegaSourceDependency; 256];
+    // Validated edge ordinals grouped by requester, in packet order.
+    first_dependency: [i32; 128];
+    next_dependency: [i32; 256];
     units: [OmegaSourceUnit; 2048];
     package_count: i32;
     dependency_count: i32;

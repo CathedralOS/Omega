@@ -80,7 +80,7 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     machine package(index: i32) {
         transition index < self.package_count {
             true -> package_name(index, self.packages[index].name)
-            _ -> edge(0)
+            _ -> edge(self.dependency_count)
         }
     }
     machine package_name(index: i32, name: OmegaRelativeSpan) {
@@ -92,29 +92,33 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
         }
     }
     machine package_role(index: i32) {
-        transition (self.packages[index].role >= 0) && (self.packages[index].role <= 2) {
-            true -> prior_package(index, 0)
+        self.first_dependency[index] = self.dependency_count;
+        // Package ordinals retain identity. Only the two trusted roles
+        // must be unique, so ordinary packages need no prefix scan.
+        transition self.packages[index].role {
+            0 -> package(index + 1)
+            1 -> prior_role(index, 0)
+            2 -> prior_role(index, 0)
             _ -> return 0
         }
     }
-    machine prior_package(index: i32, prior: i32) {
+    machine prior_role(index: i32, prior: i32) {
         transition prior < index {
-            true -> distinct_package(index, prior)
+            true -> distinct_role(index, prior)
             _ -> package(index + 1)
         }
     }
-    machine distinct_package(index: i32, prior: i32) {
-        // Package ordinals retain identity; unrelated packages may share a name.
-        // Only the invocation's trusted role must select a unique package.
-        transition (self.packages[index].role == 0) ||
-            (self.packages[index].role != self.packages[prior].role) {
-            true -> prior_package(index, prior + 1)
+    machine distinct_role(index: i32, prior: i32) {
+        transition self.packages[index].role != self.packages[prior].role {
+            true -> prior_role(index, prior + 1)
             _ -> return 0
         }
     }
-    machine edge(index: i32) {
-        transition index < self.dependency_count {
-            true -> edge_shape(index, self.dependencies[index])
+    // Prepend in reverse order. Every link points to a larger ordinal
+    // already checked for this requester, or the edge-count sentinel.
+    machine edge(remaining: i32) {
+        transition remaining > 0 {
+            true -> edge_shape(remaining - 1, self.dependencies[remaining - 1])
             _ -> unit(0, 0)
         }
     }
@@ -128,23 +132,26 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     }
     machine own_name(index: i32, row: OmegaSourceDependency) {
         transition self.equal_name(source, row.alias, self.packages[row.requester].name) {
-            0 -> prior_edge(index, row, 0)
+            0 -> sibling(index, row, self.first_dependency[row.requester])
             _ -> return 0
         }
     }
-    machine prior_edge(index: i32, row: OmegaSourceDependency, prior: i32) {
-        transition prior < index {
-            true -> compare_edge(index, row, prior, self.dependencies[prior])
-            _ -> edge(index + 1)
+    machine sibling(index: i32, row: OmegaSourceDependency, other: i32) {
+        transition other < self.dependency_count {
+            true -> distinct_alias(index, row, other)
+            _ -> link(index, row.requester)
         }
     }
-    machine compare_edge(index: i32, row: OmegaSourceDependency, prior: i32,
-        other: OmegaSourceDependency) {
-        transition (row.requester == other.requester) &&
-            (self.equal_name(source, row.alias, other.alias) == 1) {
-            true -> return 0
-            _ -> prior_edge(index, row, prior + 1)
+    machine distinct_alias(index: i32, row: OmegaSourceDependency, other: i32) {
+        transition self.equal_name(source, row.alias, self.dependencies[other].alias) {
+            1 -> return 0
+            _ -> sibling(index, row, self.next_dependency[other])
         }
+    }
+    machine link(index: i32, requester: i32) {
+        self.next_dependency[index] = self.first_dependency[requester];
+        self.first_dependency[requester] = index;
+        transition true { true -> edge(index) }
     }
     machine unit(index: i32, previous_end: i32) {
         transition index < self.unit_count {

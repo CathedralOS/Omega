@@ -61,6 +61,7 @@ data Main {
     package_state: [i32; 128];
     activation_stack: [i32; 128];
     activation_edge: [i32; 128];
+    outgoing_count: [i32; 128];
 }
 
 machine Main::word(@mutable self) -> i32 {
@@ -754,36 +755,15 @@ machine Main::source_matches_supplier(@mutable self, source: @[u8], supplier: i3
 // Build registrations, append each edge's service ceiling into the deployment
 // table, and merge its provider selections.
 machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], package: i32, application: i32) -> i32 {
-    transition true { true -> count_edges(0, 0) }
-    machine count_edges(index: i32, expected: i32) {
-        transition index < self.compiler.parser.sources.dependency_count {
-            true -> count_edge(index, expected, self.compiler.parser.sources.dependencies[index].requester)
-            _ -> run(expected)
-        }
-    }
-    machine count_edge(index: i32, expected: i32, requester: i32) {
-        transition requester == package {
-            true -> count_edges(index + 1, expected + 1)
-            _ -> count_edges(index + 1, expected)
-        }
-    }
-    machine run(expected: i32) {
-        transition (self.run_build_sequence(source, roots, package, application, self.build_rows_per_package[package]) == 1) &&
-            (self.compiler.build.registration_count == expected) {
-            true -> match_edges(0)
-            _ -> return 0
-        }
+    transition (self.run_build_sequence(source, roots, package, application, self.build_rows_per_package[package]) == 1) &&
+        (self.compiler.build.registration_count == self.outgoing_count[package]) {
+        true -> match_edges(self.compiler.parser.sources.first_dependency[package])
+        _ -> return 0
     }
     machine match_edges(edge: i32) {
         transition edge < self.compiler.parser.sources.dependency_count {
-            true -> check_edge(edge, self.compiler.parser.sources.dependencies[edge])
+            true -> locate(edge, self.compiler.parser.sources.dependencies[edge].target)
             _ -> save_entry()
-        }
-    }
-    machine check_edge(edge: i32, row: OmegaSourceDependency) {
-        transition row.requester == package {
-            true -> locate(edge, row.target)
-            _ -> match_edges(edge + 1)
         }
     }
     machine locate(edge: i32, supplier: i32) {
@@ -824,7 +804,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
         self.compiler.dependency_reach.ceilings[edge].first = dst;
         self.compiler.dependency_reach.ceilings[edge].count = count;
         self.compiler.dependency_reach.service_count = dst + count;
-        transition true { true -> match_edges(edge + 1) }
+        transition true { true -> match_edges(self.compiler.parser.sources.next_dependency[edge]) }
     }
     machine save_entry() {
         transition application {
@@ -865,6 +845,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     }
     machine zero_count(package: i32) {
         self.build_rows_per_package[package] = 0;
+        self.outgoing_count[package] = 0;
         transition true { true -> clear_count(package + 1) }
     }
     machine sources(index: i32) {
@@ -886,9 +867,13 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
             (self.compiler.parser.sources.packages[row.requester].role != 1) &&
             (self.compiler.parser.sources.packages[row.target].role != 1) &&
             (self.compiler.parser.sources.equal_name(source, row.alias, self.compiler.parser.sources.packages[row.target].name) == 1) {
-            true -> edges(index + 1)
+            true -> count_edge(index, row.requester)
             _ -> return 0
         }
+    }
+    machine count_edge(index: i32, requester: i32) {
+        self.outgoing_count[requester] = self.outgoing_count[requester] + 1;
+        transition true { true -> edges(index + 1) }
     }
     machine files(index: i32) {
         transition index < self.compiler.parser.sources.package_count {
@@ -936,7 +921,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     }
     machine push_root() {
         self.activation_stack[0] = owner;
-        self.activation_edge[0] = 0;
+        self.activation_edge[0] = self.compiler.parser.sources.first_dependency[owner];
         transition true { true -> walk(1) }
     }
     machine walk(depth: i32) {
@@ -947,16 +932,13 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     }
     machine frame(depth: i32, package: i32, edge: i32) {
         transition edge < self.compiler.parser.sources.dependency_count {
-            true -> step_edge(depth, package, edge, self.compiler.parser.sources.dependencies[edge])
+            true -> step_edge(depth, edge)
             _ -> complete(depth, package)
         }
     }
-    machine step_edge(depth: i32, package: i32, edge: i32, row: OmegaSourceDependency) {
-        self.activation_edge[depth - 1] = edge + 1;
-        transition row.requester == package {
-            true -> visit_supplier(depth, row.target)
-            _ -> walk(depth)
-        }
+    machine step_edge(depth: i32, edge: i32) {
+        self.activation_edge[depth - 1] = self.compiler.parser.sources.next_dependency[edge];
+        transition true { true -> visit_supplier(depth, self.compiler.parser.sources.dependencies[edge].target) }
     }
     machine visit_supplier(depth: i32, supplier: i32) {
         transition self.package_state[supplier] {
@@ -980,7 +962,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     }
     machine push_supplier(depth: i32, supplier: i32) {
         self.activation_stack[depth] = supplier;
-        self.activation_edge[depth] = 0;
+        self.activation_edge[depth] = self.compiler.parser.sources.first_dependency[supplier];
         transition true { true -> walk(depth + 1) }
     }
     machine complete(depth: i32, package: i32) {
