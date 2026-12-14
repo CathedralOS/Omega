@@ -1,0 +1,136 @@
+// Exercise declarations/imports.rs through the real Stage 00 token stream.
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+
+public trait ImportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine parse(
+    source: @[u8],
+    stream: @mutable |tokens|::CompactTokenStream,
+    members: @mutable [|ids|::Identifier]
+) -> |imports|::ImportResult
+    crashes? Trap
+{
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
+    check(scan.status == |lexer|::OK);
+    let first: |input|::ParserCursor = |input|::cursor_new(stream, 12u32);
+    let after_use: |input|::ParserCursor = |input|::cursor_advance(stream, first);
+    |imports|::parse_use_item(source, stream, after_use, members, 0u32, 42u32)
+}
+
+public machine test_rooted_file_and_following_import()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|ids|::Identifier; 3];
+    let source: @[u8] = "use {pkg}/a-b/f.omg as name; use bar.omg;";
+    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..]);
+    check(result.status in |imports|::ImportStatus::Parsed);
+    check(result.item.root.source_span.span.start == 5 && result.item.root.source_span.span.end == 8);
+    check(result.item.components.count == 2 && result.item.components.start.arena_index == 1);
+    check(result.item.components.start.generation == 42 && result.item.span.source_id == 12);
+    check(result.item.span.span.start == 4 && result.item.span.span.end == 27);
+    check(members[0].source_span.span.start == 10 && members[0].source_span.span.end == 13);
+    check(members[1].source_span.span.start == 14 && members[1].source_span.span.end == 15);
+    check(result.item.alias.source_span.span.start == 23 && result.item.alias.source_span.span.end == 27);
+    let after_use: |input|::ParserCursor = |input|::cursor_advance(@stream, result.rest);
+    let second: |imports|::ImportResult = |imports|::parse_use_item(source, @stream, after_use, @mutable members[..], 2u32, 42u32);
+    check(second.status in |imports|::ImportStatus::Parsed && second.rest.pos == second.rest.end);
+    check(second.item.root.kind == |ids|::IDENT_KIND_MISSING && second.item.components.start.arena_index == 3);
+    check(second.item.alias.source_span.span.start == 33 && second.item.alias.source_span.span.end == 36);
+    check(members[2].source_span.span.start == 33 && members[0].source_span.span.start == 10);
+}
+
+machine accepted(
+    source: @[u8],
+    start: u64,
+    end: u64
+)
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|ids|::Identifier; 3];
+    let parsed: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..]);
+    check(parsed.status in |imports|::ImportStatus::Parsed && parsed.rest.pos == parsed.rest.end);
+    check(parsed.item.alias.source_span.span.start == start && parsed.item.alias.source_span.span.end == end);
+    check(parsed.item.alias.kind == |ids|::IDENT_KIND_SOURCE_BACKED && parsed.item.alias.source_gen == 42);
+}
+
+public machine test_explicit_and_inferred_aliases()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    accepted("use foo.omg;", 4, 7);
+    accepted("use foo-bar.omg as other;", 19, 24);
+    accepted("use a . omg ;", 4, 5);
+    accepted("use {machine}/x.omg;", 14, 15);
+    accepted("use 9a.omg as n;", 14, 15);
+    accepted("use abc/01_test-file.omg as x;", 28, 29);
+    accepted("use {pkg}/lib/other.omg /*c*/ ;", 14, 19);
+}
+
+machine refused(
+    source: @[u8],
+    start: u32,
+    end: u32
+) -> |imports|::ImportStatus
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|ids|::Identifier; 3];
+    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..]);
+    check(result.error_span.source_id == 12 && result.error_span.start == start && result.error_span.end == end);
+    check(result.item.components.count == 0);
+    result.status
+}
+
+// Each range is the byte diagnostic from Rust omega source parse.
+public machine test_import_refusal_sites()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    check(refused("use foo-bar.omg;", 15, 16) in |imports|::ImportStatus::ExplicitAliasRequired);
+    check(refused("use machine.omg;", 15, 16) in |imports|::ImportStatus::ExplicitAliasRequired);
+    check(refused("use dir / f.omg as machine;", 19, 26) in |imports|::ImportStatus::ExpectedAlias);
+    check(refused("use {self}/a.omg;", 5, 9) in |imports|::ImportStatus::ExpectedRoot);
+    check(refused("use {pkg}foo.omg;", 9, 12) in |imports|::ImportStatus::ExpectedRootSlash);
+    check(refused("use a b.omg;", 6, 7) in |imports|::ImportStatus::ExpectedSeparator);
+    check(refused("use abc/;", 8, 9) in |imports|::ImportStatus::ExpectedComponent);
+    check(refused("use x.om;", 6, 8) in |imports|::ImportStatus::ExpectedExtension);
+    check(refused("use x.omg as ;", 13, 14) in |imports|::ImportStatus::ExpectedAlias);
+    check(refused("use x.omg", 9, 9) in |imports|::ImportStatus::ExpectedSemicolon);
+    check(refused("use /*a*/ my/*b*/-file.omg as name;", 17, 18) in |imports|::ImportStatus::ExpectedSeparator);
+    check(refused("use /a.omg;", 4, 5) in |imports|::ImportStatus::ExpectedComponent);
+    check(refused("use f.omg as self;", 13, 17) in |imports|::ImportStatus::ExpectedAlias);
+}
+
+public machine test_full_identifier_page()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|ids|::Identifier; 1];
+    let result: |imports|::ImportResult = parse("use a/b.omg;", @mutable stream, @mutable members[..]);
+    check(result.status in |imports|::ImportStatus::PageFull && result.item.components.count == 0);
+    check(result.error_span.start == 6 && result.error_span.end == 7);
+}

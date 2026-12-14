@@ -3,6 +3,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as fsa;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/virtual_memory.omg as vmem;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer_test.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/imports_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
 
 machine build(
@@ -29,6 +30,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/const_eval_and_canonical" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly_and_signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations" }));
@@ -53,5 +59,6 @@ machine build(
     ];
     _ = |dependency|::add(builder, system_dep, @system_reach[..]);
     _ = builder.tests.group::<|lexer_test|::LexerTests::run>();
+    _ = builder.tests.group::<|imports_test|::ImportTests::run>();
     _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();
 }

@@ -1,3 +1,11 @@
+use {compiler_foundation}/language-core/source_semantics.omg as names;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as page;
+
 use {compiler_foundation}/language-core/inline_assembly.omg;
 
 const PATH_SEPARATOR: u8 = 47u8;
@@ -162,6 +170,256 @@ public machine check_file_aliases(
                     length: current.length
                 },
             _ -> find_first(source, starts, lengths, current, index + 1u64, end)
+        }
+    }
+}
+
+// declarations/imports.rs::parse_use_item takes the cursor after "use".
+// Components live in the caller's identifier page. Only a complete item
+// publishes a handle range, so a refusal leaves the old page length valid.
+public data UseItem [copy] {
+    root: |ids|::Identifier;
+    components: |page|::PageHandleSpan;
+    alias: |ids|::Identifier;
+    qualifiers: |page|::PageHandleSpan;
+    span: |page|::SyntaxSourceSpan;
+}
+
+public data ImportStatus [copy] {
+    case InvalidInput;
+    case Parsed;
+    case ExpectedRoot;
+    case ExpectedRightBrace;
+    case ExpectedRootSlash;
+    case ExpectedComponent;
+    case ExpectedSeparator;
+    case ExpectedExtension;
+    case ExplicitAliasRequired;
+    case ExpectedAlias;
+    case ExpectedSemicolon;
+    case PageFull;
+}
+
+public data ImportResult [copy] {
+    status: ImportStatus;
+    item: UseItem;
+    rest: |input|::ParserCursor;
+    error_span: |input|::SourceSpan;
+}
+
+machine refuse(
+    stream: @|tokens|::CompactTokenStream,
+    at: |input|::ParserCursor,
+    status: ImportStatus
+) -> ImportResult {
+    let error: |input|::ParseRefusal = |input|::expected_one_of_here(stream, at, 1u8);
+    ImportResult { status: status, rest: at, error_span: error.source_span, .. }
+}
+
+machine kind(
+    stream: @|tokens|::CompactTokenStream,
+    at: |input|::ParserCursor
+) -> u8 {
+    match at.pos < at.end && at.pos < |tokens|::COMPACT_MAX_TOKENS {
+        true -> stream.kinds[at.pos],
+        false -> |tokens|::TAG_INVALID
+    }
+}
+
+machine syntax_span(
+    span: |input|::SourceSpan
+) -> |page|::SyntaxSourceSpan {
+    |page|::SyntaxSourceSpan {
+        source_id: span.source_id as u64,
+        span: |page|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+    }
+}
+
+machine name(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    first: |input|::ParserCursor,
+    rest: |input|::ParserCursor
+) -> |ids|::Identifier
+    crashes? Trap
+{
+    |ids|::ident_source_backed(generation, syntax_span(|input|::cursor_source_span_until(stream, first, rest)))
+}
+
+// Join tokens only while their bytes touch. The parser cursor skips
+// trivia, so two consecutive semantic tokens may still have a gap.
+machine component_end(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    at: |input|::ParserCursor,
+    expected: u32
+) -> |input|::ParserCursor
+    requires at.pos <= at.end
+    terminates by at.end - at.pos
+{
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, at.pos);
+    let start: u64 = span.start as u64;
+    let end: u64 = span.end as u64;
+    transition {
+        at.pos == at.end || span.start != expected || start >= end || end > source.length -> at,
+        !|names|::logical_filename_is_component(@source[start..end]) -> at,
+        _ -> {
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, at);
+            transition next.pos <= next.end && next.end - next.pos < at.end - at.pos {
+                true -> component_end(source, stream, next, span.end),
+                false -> at
+            }
+        }
+    }
+}
+
+machine contextual(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    at: |input|::ParserCursor,
+    word: @[u8]
+) -> bool {
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, at.pos);
+    let start: u64 = span.start as u64;
+    let end: u64 = span.end as u64;
+    at.pos < at.end && start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
+}
+
+machine finish_import(
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    at: |input|::ParserCursor,
+    item: UseItem,
+    alias: |ids|::Identifier
+) -> ImportResult
+    crashes? Trap
+{
+    transition kind(stream, at) == |input|::PUNCT_SEMICOLON {
+        false -> refuse(stream, at, ImportStatus::ExpectedSemicolon),
+        true -> {
+            mutable completed: UseItem = item;
+            completed.alias = alias;
+            completed.span = syntax_span(|input|::cursor_source_span_until(stream, first, at));
+            ImportResult {
+                status: ImportStatus::Parsed,
+                item: completed,
+                rest: |input|::cursor_advance(stream, at),
+                ..
+            }
+        }
+    }
+}
+
+machine parse_extension(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    at: |input|::ParserCursor,
+    item: UseItem,
+    stem: |ids|::Identifier
+) -> ImportResult
+    crashes? Trap
+{
+    transition contextual(source, stream, at, "omg") {
+        false -> refuse(stream, at, ImportStatus::ExpectedExtension),
+        true -> {
+            let rest: |input|::ParserCursor = |input|::cursor_advance(stream, at);
+            transition {
+                contextual(source, stream, rest, "as") -> {
+                    let alias: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition kind(stream, alias) == |tokens|::KIND_IDENTIFIER {
+                        false -> refuse(stream, alias, ImportStatus::ExpectedAlias),
+                        true -> {
+                            let after: |input|::ParserCursor = |input|::cursor_advance(stream, alias);
+                            finish_import(stream, first, after, item, name(stream, item.components.start.generation, alias, after))
+                        }
+                    }
+                },
+                stem.kind == |ids|::IDENT_KIND_MISSING -> refuse(stream, rest, ImportStatus::ExplicitAliasRequired),
+                _ -> finish_import(stream, first, rest, item, stem)
+            }
+        }
+    }
+}
+
+machine parse_components(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    at: |input|::ParserCursor,
+    item: UseItem,
+    members: @mutable [|ids|::Identifier],
+    used: u32
+) -> ImportResult
+    requires at.pos <= at.end
+    terminates by at.end - at.pos
+    crashes? Trap
+{
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, at.pos);
+    let rest: |input|::ParserCursor = component_end(source, stream, at, span.start);
+    let index: u64 = used as u64;
+    transition {
+        rest.pos <= at.pos -> refuse(stream, at, ImportStatus::ExpectedComponent),
+        index >= members.length || used == 4294967295u32 || item.components.count == 4294967295u32 -> refuse(stream, at, ImportStatus::PageFull),
+        _ -> {
+            let member: |ids|::Identifier = name(stream, item.components.start.generation, at, rest);
+            members[index] = member;
+            mutable updated: UseItem = item;
+            updated.components.count = item.components.count + 1u32;
+            let separator: u8 = kind(stream, rest);
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+            transition {
+                separator == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT -> {
+                    let stem: |ids|::Identifier = match kind(stream, at) == |tokens|::KIND_IDENTIFIER && member.source_span.span.end == (span.end as u64) {
+                        true -> member,
+                        false -> |ids|::ident_missing()
+                    };
+                    parse_extension(source, stream, first, next, updated, stem)
+                },
+                separator == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH && next.pos <= next.end && next.end - next.pos < at.end - at.pos ->
+                    parse_components(source, stream, first, next, updated, members, used + 1u32),
+                _ -> refuse(stream, rest, ImportStatus::ExpectedSeparator)
+            }
+        }
+    }
+}
+
+public machine parse_use_item(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    first: |input|::ParserCursor,
+    members: @mutable [|ids|::Identifier],
+    used: u32,
+    generation: u32
+) -> ImportResult
+    crashes? Trap
+{
+    transition {
+        !stream.finished || (stream.source_len as u64) != source.length || first.pos > first.end || first.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS ->
+            refuse(stream, first, ImportStatus::InvalidInput),
+        used == 4294967295u32 -> refuse(stream, first, ImportStatus::PageFull),
+        _ -> {
+            mutable item: UseItem = UseItem { .. };
+            item.components.start = |page|::PageHandle { arena_index: used + 1u32, generation: generation };
+            transition kind(stream, first) == |input|::PUNCT_LEFT_BRACE {
+                false -> parse_components(source, stream, first, first, item, members, used),
+                true -> {
+                    let root: |input|::ParserCursor = |input|::cursor_advance(stream, first);
+                    let close: |input|::ParserCursor = |input|::cursor_advance(stream, root);
+                    let slash: |input|::ParserCursor = |input|::cursor_advance(stream, close);
+                    let rest: |input|::ParserCursor = |input|::cursor_advance(stream, slash);
+                    transition {
+                        !|tokens|::compact_is_identifier_for_parser(kind(stream, root)) -> refuse(stream, root, ImportStatus::ExpectedRoot),
+                        kind(stream, close) != |input|::PUNCT_RIGHT_BRACE -> refuse(stream, close, ImportStatus::ExpectedRightBrace),
+                        kind(stream, slash) != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH -> refuse(stream, slash, ImportStatus::ExpectedRootSlash),
+                        rest.pos <= rest.end -> {
+                            item.root = name(stream, generation, root, close);
+                            parse_components(source, stream, first, rest, item, members, used)
+                        },
+                        _ -> refuse(stream, rest, ImportStatus::InvalidInput)
+                    }
+                }
+            }
         }
     }
 }
