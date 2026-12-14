@@ -125,6 +125,52 @@ public machine test_unary_prefixes()
     assert_true(|upc|::classify_unary_prefix(@move_colon[..], 0u64, false).prefix_kind == |upc|::PREFIX_NONE);
 }
 
+machine starts_named_target(
+    arm: @[|upc|::PrefixToken]
+) -> bool
+    crashes? Trap
+{
+    let prefix: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(arm, 0u64, false);
+    match prefix.status == |upc|::PREFIX_OK && prefix.next_index <= arm.length {
+        true -> |upc|::starts_named_transition_target(arm, prefix),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_transition_acknowledgements()
+    satisfies Stage01UnaryPrefixesAndConstantsTests::run
+    crashes? Trap
+{
+    let next: |upc|::PrefixToken = tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_OTHER, true);
+    let blocks: |upc|::PrefixToken = tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_BLOCKS, true);
+    let question: |upc|::PrefixToken = tok(|upc|::TOKEN_QUESTION, |upc|::WORD_OTHER, false);
+    let acknowledged: [|upc|::PrefixToken; 5] = [
+        tok(|upc|::TOKEN_IDENTIFIER, |upc|::WORD_SUSPENDS, true),
+        question,
+        blocks,
+        question,
+        next
+    ];
+    let prefix: |upc|::UnaryPrefixResult = |upc|::classify_unary_prefix(@acknowledged[..], 0u64, false);
+    assert_true(prefix.next_index == 4u64 && prefix.suspend_modality == |upc|::MODALITY_MAY && prefix.block_modality == |upc|::MODALITY_MAY);
+    assert_true(starts_named_target(@acknowledged[..]));
+    assert_true(starts_named_target(@acknowledged[2u64..]));
+    assert_true(starts_named_target(@acknowledged[4u64..]));
+    assert_true(!starts_named_target(@acknowledged[5u64..]));
+
+    // blocks(next) calls a machine named blocks. blocks (next)(...) acknowledges a runtime call.
+    let left: |upc|::PrefixToken = tok(|upc|::TOKEN_LEFT_PAREN, |upc|::WORD_OTHER, false);
+    let right: |upc|::PrefixToken = tok(|upc|::TOKEN_RIGHT_PAREN, |upc|::WORD_OTHER, false);
+    let call: [|upc|::PrefixToken; 6] = [blocks, left, next, right, left, right];
+    assert_true(starts_named_target(@call[0u64..4u64]));
+    assert_true(!starts_named_target(@call[..]));
+    assert_true(!starts_named_target(@call[1u64..]));
+    let boolean: [|upc|::PrefixToken; 1] = [tok(|upc|::TOKEN_KEYWORD, |upc|::WORD_TRUE, true)];
+    assert_true(!starts_named_target(@boolean[..]));
+}
+
 public machine test_capabilities_and_imports()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap

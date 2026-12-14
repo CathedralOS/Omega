@@ -19,7 +19,6 @@ public const TOKEN_PIPE: u8 = 19u8;
 public const TOKEN_COLON: u8 = 20u8;
 public const TOKEN_RIGHT_BRACE: u8 = 21u8;
 public const TOKEN_OTHER_PUNCT: u8 = 22u8;
-public const TOKEN_LEFT_BRACE: u8 = 23u8;
 
 public const WORD_OTHER: u8 = 0u8;
 public const WORD_SUSPEND: u8 = 1u8;
@@ -256,6 +255,27 @@ public machine classify_unary_prefix(
                 token.kind == TOKEN_MINUS -> prefix_simple(PREFIX_NEGATE, next_index),
                 is_word_token(token) -> classify_word_unary_prefix(tokens, token_index, token.word),
                 _ -> prefix_none(token_index)
+            }
+        }
+    }
+}
+
+// Only an ordinary name or a name under a call acknowledgement can start
+// a named transition. The parsed call still determines the final arm kind.
+public machine starts_named_transition_target(
+    tokens: @[PrefixToken],
+    prefix: UnaryPrefixResult
+) -> bool
+    requires prefix.status == PREFIX_OK, prefix.next_index <= tokens.length
+{
+    transition prefix.next_index < tokens.length {
+        false -> false,
+        true -> {
+            let head: PrefixToken = tokens[prefix.next_index];
+            match {
+                prefix.prefix_kind == PREFIX_ACKNOWLEDGE -> head.name_like,
+                prefix.prefix_kind == PREFIX_NONE -> head.name_like && head.word != WORD_TRUE && head.word != WORD_FALSE,
+                _ -> false
             }
         }
     }

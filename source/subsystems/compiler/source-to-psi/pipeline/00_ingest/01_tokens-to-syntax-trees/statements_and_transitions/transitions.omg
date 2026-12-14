@@ -1,7 +1,8 @@
 // Stage 01 transition block arm target and acknowledgement classification.
 // Mirrors source-rust/.../01_tokens-to-syntax-trees/src/transitions/{blocks.rs,targets.rs}.
 
-use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as unary;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
 
 public const ARM_TARGET_EMPTY_TERMINAL: u8 = 0u8;
 public const ARM_TARGET_BLOCK_VALUE: u8 = 1u8;
@@ -12,36 +13,26 @@ public const GUARD_PLACEMENT_NONE: u32 = 0u32;
 public const GUARD_PLACEMENT_ON_DESTRUCTURE: u32 = 1u32;
 public const GUARD_PLACEMENT_ON_ROW: u32 = 2u32;
 
-// The unary parser owns marker order, optional questions and refusals.
-// The prefix and its next_index refer to the same arm-local token slice.
+// Pass the unary parser's starts_named_transition_target result alongside
+// the final call shape. The compact slice ends at the arm's cursor limit.
 public machine classify_transition_arm_target(
-    tokens: @[|unary|::PrefixToken],
-    prefix: |unary|::UnaryPrefixResult,
+    kinds: @[u8],
+    starts_named_target: bool,
     is_static_call_without_machine_arguments: bool,
     has_empty_receiver_path: bool
-) -> u8
-    requires prefix.status == |unary|::PREFIX_OK, prefix.next_index <= tokens.length
-{
+) -> u8 {
+    let first: u64 = |tokens|::next_semantic(kinds, 0u64);
     transition {
-        tokens.length > 0u64 && tokens[0u64].kind == |unary|::TOKEN_LEFT_BRACE ->
-            match tokens.length > 1u64 && tokens[1u64].kind == |unary|::TOKEN_RIGHT_BRACE {
+        first == kinds.length -> ARM_TARGET_VALUE_EXPRESSION,
+        kinds[first] == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE -> {
+            let next: u64 = |tokens|::next_semantic(kinds, first + 1u64);
+            match next < kinds.length && kinds[next] == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE {
                 true -> ARM_TARGET_EMPTY_TERMINAL,
                 false -> ARM_TARGET_BLOCK_VALUE
-            },
-        !is_static_call_without_machine_arguments || !has_empty_receiver_path -> ARM_TARGET_VALUE_EXPRESSION,
-        prefix.next_index == tokens.length -> ARM_TARGET_VALUE_EXPRESSION,
-        _ -> {
-            let head: |unary|::PrefixToken = tokens[prefix.next_index];
-            let named: bool = match {
-                prefix.prefix_kind == |unary|::PREFIX_ACKNOWLEDGE -> head.name_like,
-                prefix.prefix_kind == |unary|::PREFIX_NONE -> head.name_like && head.word != |unary|::WORD_TRUE && head.word != |unary|::WORD_FALSE,
-                _ -> false
-            };
-            match named {
-                true -> ARM_TARGET_NAMED_MACHINE,
-                false -> ARM_TARGET_VALUE_EXPRESSION
             }
-        }
+        },
+        starts_named_target && is_static_call_without_machine_arguments && has_empty_receiver_path -> ARM_TARGET_NAMED_MACHINE,
+        _ -> ARM_TARGET_VALUE_EXPRESSION
     }
 }
 

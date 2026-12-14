@@ -1,6 +1,5 @@
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
-use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as unary;
 use statements.omg;
 use transitions.omg;
 
@@ -89,70 +88,30 @@ public machine test_statement_tail_and_block_value_admission()
     assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_ROOT_OR_PROOF_BINDING, false) == |statements|::BLOCK_STATEMENT_REFUSED);
 }
 
-machine identifier(
-    word: u8
-) -> |unary|::PrefixToken {
-    |unary|::PrefixToken { kind: |unary|::TOKEN_IDENTIFIER, word: word, name_like: true }
-}
-
-machine punctuation_token(
-    kind: u8
-) -> |unary|::PrefixToken {
-    |unary|::PrefixToken { kind: kind, word: |unary|::WORD_OTHER, name_like: false }
-}
-
-machine target_kind(
-    arm: @[|unary|::PrefixToken],
-    static_call: bool,
-    empty_receiver: bool
-) -> u8
-    crashes? Trap
-{
-    let prefix: |unary|::UnaryPrefixResult = |unary|::classify_unary_prefix(arm, 0u64, false);
-    match prefix.status == |unary|::PREFIX_OK && prefix.next_index <= arm.length {
-        true -> |transitions|::classify_transition_arm_target(arm, prefix, static_call, empty_receiver),
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-public machine test_transition_acknowledgements_and_targets()
+public machine test_transition_arm_targets()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap
 {
-    let next: |unary|::PrefixToken = identifier(|unary|::WORD_OTHER);
-    let blocks: |unary|::PrefixToken = identifier(|unary|::WORD_BLOCKS);
-    let question: |unary|::PrefixToken = punctuation_token(|unary|::TOKEN_QUESTION);
-    let acknowledged: [|unary|::PrefixToken; 5] = [
-        identifier(|unary|::WORD_SUSPENDS),
-        question,
-        blocks,
-        question,
-        next
+    let empty: [u8; 4] = [
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_COMMENT_BLOCK,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE
     ];
-    let prefix: |unary|::UnaryPrefixResult = |unary|::classify_unary_prefix(@acknowledged[..], 0u64, false);
-    assert_true(prefix.next_index == 4u64 && prefix.suspend_modality == |unary|::MODALITY_MAY && prefix.block_modality == |unary|::MODALITY_MAY);
-    assert_true(target_kind(@acknowledged[..], true, true) == |transitions|::ARM_TARGET_NAMED_MACHINE);
-    assert_true(target_kind(@acknowledged[2u64..], true, false) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
-    assert_true(target_kind(@acknowledged[4u64..], true, true) == |transitions|::ARM_TARGET_NAMED_MACHINE);
-    assert_true(target_kind(@acknowledged[..], false, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+    let body: [u8; 3] = [empty[1u64], |tokens|::KIND_IDENTIFIER, empty[3u64]];
+    assert_true(|transitions|::classify_transition_arm_target(@empty[..], false, false, false) == |transitions|::ARM_TARGET_EMPTY_TERMINAL);
+    assert_true(|transitions|::classify_transition_arm_target(@empty[0u64..3u64], false, false, false) == |transitions|::ARM_TARGET_BLOCK_VALUE);
+    assert_true(|transitions|::classify_transition_arm_target(@body[..], false, false, false) == |transitions|::ARM_TARGET_BLOCK_VALUE);
 
-    // blocks(next) calls a machine named blocks. blocks (next)(...) acknowledges a runtime call.
-    let left: |unary|::PrefixToken = punctuation_token(|unary|::TOKEN_LEFT_PAREN);
-    let right: |unary|::PrefixToken = punctuation_token(|unary|::TOKEN_RIGHT_PAREN);
-    let call: [|unary|::PrefixToken; 6] = [blocks, left, next, right, left, right];
-    assert_true(target_kind(@call[0u64..4u64], true, true) == |transitions|::ARM_TARGET_NAMED_MACHINE);
-    assert_true(target_kind(@call[..], true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
-    assert_true(target_kind(@call[1u64..], true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
-
-    let empty: [|unary|::PrefixToken; 2] = [
-        punctuation_token(|unary|::TOKEN_LEFT_BRACE),
-        punctuation_token(|unary|::TOKEN_RIGHT_BRACE)
+    let call: [u8; 3] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN
     ];
-    let body: [|unary|::PrefixToken; 3] = [empty[0u64], next, empty[1u64]];
-    assert_true(target_kind(@empty[..], false, false) == |transitions|::ARM_TARGET_EMPTY_TERMINAL);
-    assert_true(target_kind(@body[..], false, false) == |transitions|::ARM_TARGET_BLOCK_VALUE);
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], true, true, true) == |transitions|::ARM_TARGET_NAMED_MACHINE);
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], true, true, false) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], true, false, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+    assert_true(|transitions|::classify_transition_arm_target(@call[..], false, true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
 }
 
 public machine test_transition_guard_placement()
