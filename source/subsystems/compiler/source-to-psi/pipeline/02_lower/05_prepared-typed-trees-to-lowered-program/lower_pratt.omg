@@ -6,6 +6,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/zero_initialization.omg as zero;
 use representations/layout.omg as lay;
 use representations/mono.omg;
 use representations/prepared-source/finite_family.omg as family;
@@ -16,7 +17,9 @@ use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_alias.omg
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_casts_borrow.omg as lcst;
+use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_data_init.omg as ldin;
+use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/record_omission.omg as ro;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_calls_acyclic.omg as lcac;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_path_calls.omg as lpth;
@@ -3826,10 +3829,12 @@ public machine lower_turbofish_atom(
     let k_al: [u8; 8] = "align_of";
     let k_ao: [u8; 10] = "address_of";
     let k_cl: [u8; 11] = "code_layout";
+    let k_zv: [u8; 10] = "zero_value";
     let is_sz: bool = |lcor|::span_eq(src, pos, len, @k_sz[..]);
     let is_al: bool = |lcor|::span_eq(src, pos, len, @k_al[..]);
     let is_ao: bool = |lcor|::span_eq(src, pos, len, @k_ao[..]);
     let is_cl: bool = |lcor|::span_eq(src, pos, len, @k_cl[..]);
+    let is_zv: bool = |lcor|::span_eq(src, pos, len, @k_zv[..]);
     let ac: |lcor|::AngleCloseRes = |llfp|::scan_angle_close(ts, i + 2, base);
     let lt_b: u64 = |lcor|::tok_abs_start(ts, i + 2, base);
     let args_s: u64 = match lt_b < 1000000000 {
@@ -3846,6 +3851,7 @@ public machine lower_turbofish_atom(
     transition {
         is_sz || is_al -> lower_layout_query_m(src, prog, mono, prov, ts, i, ac, args_s, is_sz, pos, base, expected_ty, ir),
         is_ao || is_cl -> lower_machine_meta_query(src, prog, mono, ts, i, ac, args_s, is_ao, pos, ir),
+        is_zv -> lower_zero_value(src, prog, mono, ts, i, ac, args_s, pos, expected_ty, ir),
         sum_tpl > 0 && sum_tpl < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, sum_tpl) ->
             lower_tf_sum_case(src, prog, mono, prov, ts, sum_tpl, ac.next_tok + 1, args_s, ac.end_byte, pos, base, expected_ty, ir),
         ac.next_tok > i + 2 && ac.next_tok < 4091 && |lcor|::tok_kind(ts, ac.next_tok) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, ac.next_tok + 1)) && |lcor|::tok_kind(ts, ac.next_tok + 2) == |lex|::TOK_LPAREN && args_s > 0 && args_s <= ac.end_byte && ac.end_byte <= src.length ->
@@ -4174,6 +4180,957 @@ public machine lower_turbofish_atom(
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_U64, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 167, pos)
+        }
+    }
+
+    machine lower_zero_value(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        tok_idx: u64,
+        angle_close: |lcor|::AngleCloseRes,
+        args_start: u64,
+        pos: u64,
+        expected_ty: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires tok_idx < 4088
+        terminates?
+    {
+        let syntax_ok: bool = angle_close.next_tok > tok_idx + 2 && angle_close.next_tok < 4093 && |lcor|::tok_kind(ts, angle_close.next_tok) == |lex|::TOK_LPAREN
+            && |lcor|::tok_kind(ts, angle_close.next_tok + 1) == |lex|::TOK_RPAREN && args_start > 0 && args_start <= angle_close.end_byte && angle_close.end_byte <= src.length;
+        transition syntax_ok {
+            true -> {
+                let cur_subst: |mcor|::TypeSubst = mono.cur_subst;
+                let cur_depth: u64 = mono.cur_depth;
+                let resolved: |mcor|::ResolvedType = |mono|::resolve_type_mono(
+                    src,
+                    prog,
+                    mono,
+                    args_start,
+                    angle_close.end_byte - args_start,
+                    @cur_subst,
+                    cur_depth
+                );
+                let expected_ok: bool = expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_DATA_BASE || |lcor|::domain_expectation_matches(
+                    prog,
+                    resolved.type_id,
+                    expected_ty
+                );
+                let val_id: u64 = match resolved.ok && expected_ok && resolved.type_id != |psi|::TY_NONE && validate_zero_tree(
+                        src,
+                        prog,
+                        mono,
+                        resolved.type_id,
+                        resolved.elem_type,
+                        resolved.array_len,
+                        pos,
+                        ir
+                    ) {
+                    true -> emit_zero_val(src, prog, mono, resolved.type_id, resolved.elem_type, resolved.array_len, resolved.copy_kind, pos, ir),
+                    _ -> 0
+                };
+                transition val_id > 0 {
+                    true -> |lcor|::ExprResult {
+                            val_id: val_id,
+                            type_id: resolved.type_id,
+                            next_tok: angle_close.next_tok + 2
+                        },
+                    _ -> |lcor|::err_expr_d(ir, 167, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 167, pos)
+        }
+
+        machine is_zeroable_plain_scalar(
+            plain_ty: u16
+        ) -> bool
+            terminates?
+        {
+            plain_ty == |psi|::TY_BOOL || |psi|::int_bit_width(plain_ty) > 0 || |psi|::is_float_type(plain_ty) || plain_ty == |psi|::TY_ADDRESS
+        }
+
+        machine range_has_erased_member(
+            prog: @|pops|::ProgramArena,
+            first: u64,
+            count: u64,
+            index: u64
+        ) -> bool
+            requires index <= count
+            terminates by count - index
+        {
+            transition {
+                index >= count -> false,
+                first < |arena|::MAX_MEMBERS && index < |arena|::MAX_MEMBERS - first ->
+                    match (prog.member_flags[first + index] & |arena|::MEMBER_ERASED) != 0 {
+                        true -> true,
+                        _ -> range_has_erased_member(prog, first, count, index + 1)
+                    },
+                _ -> true
+            }
+        }
+
+        machine resolve_member_carrier(
+            prog: @|pops|::ProgramArena,
+            member_ty: u16
+        ) -> |mcor|::ResolvedType
+            terminates?
+        {
+            let type_index: u64 = member_ty as u64;
+            transition type_index >(|psi|::TY_BUILTIN_MAX as u64) && type_index < |arena|::MAX_TYPES {
+                true -> {
+                    let info: |ptab|::TypeEntry = prog.types[type_index];
+                    transition {
+                        info.kind == |arena|::TYK_ARRAY ->
+                            |mcor|::ResolvedType {
+                                type_id: |psi|::TY_ARRAY,
+                                elem_type: info.elem_ty,
+                                array_len: info.array_len,
+                                copy_kind: info.copy_kind,
+                                ok: true
+                            },
+                        info.kind == |arena|::TYK_QUAL && (info.elem_ty as u64) < |arena|::MAX_TYPES && prog.types[info.elem_ty as u64].kind == |arena|::TYK_ARRAY -> {
+                            let arr_info: |ptab|::TypeEntry = prog.types[info.elem_ty as u64];
+                            |mcor|::ResolvedType {
+                                type_id: member_ty,
+                                elem_type: arr_info.elem_ty,
+                                array_len: arr_info.array_len,
+                                copy_kind: info.copy_kind,
+                                ok: true
+                            }
+                        },
+                        _ -> |mcor|::ResolvedType {
+                                type_id: member_ty,
+                                elem_type: |psi|::TY_NONE,
+                                array_len: 0,
+                                copy_kind: info.copy_kind,
+                                ok: true
+                            }
+                    }
+                },
+                _ ->
+                    |mcor|::ResolvedType {
+                        type_id: member_ty,
+                        elem_type: |psi|::TY_NONE,
+                        array_len: 0,
+                        copy_kind: |lcor|::type_copy_kind(prog, member_ty),
+                        ok: member_ty != |psi|::TY_NONE
+                    }
+            }
+        }
+
+        machine resolve_zero_member(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            owner_file: u64,
+            member: |ptab|::Member
+        ) -> |mcor|::ResolvedType
+            terminates?
+        {
+            transition member.type_id != |psi|::TY_NONE && |psi|::type_domain_mask(prog, member.type_id) != 0 {
+                true -> resolve_member_carrier(prog, member.type_id),
+                _ -> {
+                    let has_span: bool = member.type_len > 0 && member.type_start <= src.length && member.type_len <= src.length - member.type_start;
+                    let saved_fid: u64 = prog.mods.active_fid;
+                    let saved_err: u8 = mono.err_code;
+                    let saved_err_pos: u64 = mono.err_pos;
+                    let saved_prog_ok: bool = prog.ok;
+                    let empty_sub: |mcor|::TypeSubst = |mono|::empty_subst();
+                    match has_span && owner_file > 0 {
+                        true -> {
+                            prog.mods.active_fid = owner_file;
+                        },
+                        _ -> {}
+                    };
+                    let span_res: |mcor|::ResolvedType = match has_span {
+                        true -> |mono|::resolve_type_mono(src, prog, mono, member.type_start, member.type_len, @empty_sub, 0),
+                        _ -> |mcor|::ResolvedType { .. }
+                    };
+                    prog.mods.active_fid = saved_fid;
+                    let carrier_matches: bool = member.type_id == |psi|::TY_NONE || member.type_id == |psi|::TY_ARRAY || |psi|::strip_domains(
+                        prog,
+                        span_res.type_id
+                    ) == |psi|::strip_domains(prog, member.type_id);
+                    transition span_res.ok && span_res.type_id != |psi|::TY_NONE && mono.err_code == 0 && carrier_matches {
+                        true -> span_res,
+                        _ -> {
+                            mono.err_code = saved_err;
+                            mono.err_pos = saved_err_pos;
+                            prog.ok = saved_prog_ok;
+                            let base_res: |mcor|::ResolvedType = resolve_member_carrier(prog, member.type_id);
+                            let need_extra_dom: bool = base_res.ok && base_res.type_id != |psi|::TY_NONE && |psi|::type_domain_mask(prog, base_res.type_id) == 0
+                                && has_span && owner_file > 0;
+                            let extra_mask: u64 = match need_extra_dom {
+                                true -> |lcor|::field_domain_mask(src, prog, member, owner_file, |psi|::strip_domains(prog, base_res.type_id)),
+                                _ -> 0
+                            };
+                            transition extra_mask != 0 {
+                                true -> {
+                                    let cleanup: u64 = |psi|::resolve_mask_cleanup(prog, base_res.type_id, extra_mask);
+                                    let qual_tid: u16 = match cleanup != |psi|::CLEANUP_CONFLICT {
+                                        true -> |psi|::intern_qual_type(prog, base_res.type_id, extra_mask, cleanup),
+                                        _ -> |psi|::TY_NONE
+                                    };
+                                    |mcor|::ResolvedType {
+                                        type_id: qual_tid,
+                                        elem_type: base_res.elem_type,
+                                        array_len: base_res.array_len,
+                                        copy_kind: base_res.copy_kind,
+                                        ok: qual_tid != |psi|::TY_NONE
+                                    }
+                                },
+                                _ -> base_res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine is_zero_invalid_kind(
+            prog: @|pops|::ProgramArena,
+            ty: u16,
+            plain_ty: u16
+        ) -> bool
+            terminates?
+        {
+            ty == |psi|::TY_NONE || ty == |psi|::TY_UNIT || |psi|::is_erased_type(prog, ty) || !|zero|::supplies_descriptors(prog, ty) || |psi|::is_borrow_type(plain_ty)
+                || |psi|::is_callable_type(plain_ty) || plain_ty == |psi|::TY_SLICE || |psi|::is_ptr_type(plain_ty) || |psi|::is_opaque_type(plain_ty)
+                || |psi|::is_atomic_type(plain_ty) || |psi|::is_witness_type(plain_ty) || |psi|::is_math_type(plain_ty)
+        }
+
+        machine validate_zero_tree(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            root_ty: u16,
+            root_elem: u16,
+            root_len: u64,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> bool
+            terminates?
+        {
+            mutable stack_ty: [u16; 128];
+            mutable stack_el: [u16; 128];
+            mutable stack_len: [u64; 128];
+            stack_ty[0] = root_ty;
+            stack_el[0] = root_elem;
+            stack_len[0] = root_len;
+            walk_stack(src, prog, mono, @mutable stack_ty, @mutable stack_el, @mutable stack_len, 1, 0, pos, ir)
+
+            machine push_members(
+                src: @[u8],
+                prog: @mutable |pops|::ProgramArena,
+                mono: @mutable |mcor|::MonoTable,
+                owner_file: u64,
+                first_member: u64,
+                member_count: u64,
+                index: u64,
+                stack_ty: @mutable [u16; 128],
+                stack_el: @mutable [u16; 128],
+                stack_len: @mutable [u64; 128],
+                top: u64
+            ) -> u64
+                requires index <= member_count
+                terminates?
+            {
+                transition {
+                    index >= member_count -> top,
+                    top < 128 && first_member < |arena|::MAX_MEMBERS && index < |arena|::MAX_MEMBERS - first_member -> {
+                        let member: |ptab|::Member = prog.members[first_member + index];
+                        let resolved: |mcor|::ResolvedType = resolve_zero_member(src, prog, mono, owner_file, member);
+                        match resolved.ok {
+                            true -> {
+                                stack_ty[top] = resolved.type_id;
+                                stack_el[top] = resolved.elem_type;
+                                stack_len[top] = resolved.array_len;
+                                push_members(src, prog, mono, owner_file, first_member, member_count, index + 1, stack_ty, stack_el, stack_len, top + 1)
+                            },
+                            _ -> 999
+                        }
+                    },
+                    _ -> 999
+                }
+            }
+
+            machine check_nested_erased_aggregate(
+                src: @[u8],
+                prog: @|pops|::ProgramArena,
+                mono: @|mcor|::MonoTable,
+                decl_id: u64,
+                qualified_ty: u16,
+                plain_ty: u16,
+                elem_ty: u16,
+                domain_mask: u64,
+                check_reqs: bool,
+                check_domain: bool,
+                pos: u64,
+                ir: @mutable |psi|::TerminalMachine
+            ) -> bool
+                terminates?
+            {
+                let saved_mode: u8 = ir.erased_mode;
+                ir.erased_mode = |psi|::INST_ERASED;
+                let place_id: u64 = |psi|::push_place_erased(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        mutable_flag: 1,
+                        copy_kind: |arena|::COPY_COPY,
+                        type_id: plain_ty,
+                        field_count: 1,
+                        ..
+                    },
+                    pos
+                );
+                let init_ok: bool = place_id > 0 && |ro|::emit_record_zero_init(plain_ty, place_id, pos, ir);
+                let req_ok: bool = init_ok && (!check_reqs || |ldin|::emit_data_construction_reqs(src, prog, mono, decl_id, place_id, pos, ir));
+                let probe_value: u64 = match req_ok && check_domain {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, plain_ty, place_id, 0, 0, pos, ir),
+                    _ -> 0
+                };
+                match plain_ty == |psi|::TY_ARRAY && probe_value > 0 && probe_value < |psi|::MAX_VALS {
+                    true -> {
+                        ir.val_elem_types[probe_value] = elem_ty;
+                    },
+                    _ -> {}
+                };
+                let has_domain_preds: bool = check_domain && |lcon|::domain_mask_has_predicates(prog, domain_mask, 4);
+                let preds_ok: bool = req_ok && (!has_domain_preds || (probe_value > 0 && |lcon|::emit_mask_domain_preds(
+                    src,
+                    prog,
+                    domain_mask,
+                    |psi|::OP_DOMAIN_ASSERT,
+                    probe_value,
+                    pos,
+                    ir
+                )));
+                let admitted_value: u64 = match preds_ok && check_domain {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_ADMIT_DOMAIN, qualified_ty, probe_value, 0, domain_mask, pos, ir),
+                    _ -> 0
+                };
+                match plain_ty == |psi|::TY_ARRAY && admitted_value > 0 && admitted_value < |psi|::MAX_VALS {
+                    true -> {
+                        ir.val_elem_types[admitted_value] = elem_ty;
+                    },
+                    _ -> {}
+                };
+                ir.erased_mode = saved_mode;
+                preds_ok && (!check_domain || admitted_value > 0)
+            }
+
+            machine walk_stack(
+                src: @[u8],
+                prog: @mutable |pops|::ProgramArena,
+                mono: @mutable |mcor|::MonoTable,
+                stack_ty: @mutable [u16; 128],
+                stack_el: @mutable [u16; 128],
+                stack_len: @mutable [u64; 128],
+                top: u64,
+                steps: u64,
+                pos: u64,
+                ir: @mutable |psi|::TerminalMachine
+            ) -> bool
+                requires steps <= 256
+                terminates?
+            {
+                transition {
+                    top == 0 -> true,
+                    top > 128 || steps >= 256 -> false,
+                    true -> {
+                        let next_top: u64 = top - 1;
+                        let current_ty: u16 = stack_ty[next_top];
+                        let current_elem: u16 = stack_el[next_top];
+                        let current_len: u64 = stack_len[next_top];
+                        let plain_ty: u16 = |psi|::strip_domains(prog, current_ty);
+                        let domain_mask: u64 = |psi|::type_domain_mask(prog, current_ty);
+                        let invalid: bool = is_zero_invalid_kind(prog, current_ty, plain_ty);
+                        let need_domain_check: bool = steps > 0 && domain_mask != 0;
+                        let has_domain_preds: bool = need_domain_check && |lcon|::domain_mask_has_predicates(prog, domain_mask, 4);
+                        transition {
+                            invalid -> false,
+                            is_zeroable_plain_scalar(plain_ty) -> {
+                                let scalar_ok: bool = match need_domain_check {
+                                    true -> {
+                                        let saved_mode: u8 = ir.erased_mode;
+                                        ir.erased_mode = |psi|::INST_ERASED;
+                                        let zero_probe: u64 = match |psi|::is_float_type(plain_ty) {
+                                            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_FLOAT, plain_ty, 0, 0, 0, pos, ir),
+                                            _ -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, plain_ty, 0, 0, 0, pos, ir)
+                                        };
+                                        let preds_ok: bool = zero_probe > 0 && (!has_domain_preds || |lcon|::emit_mask_domain_preds(
+                                            src,
+                                            prog,
+                                            domain_mask,
+                                            |psi|::OP_DOMAIN_ASSERT,
+                                            zero_probe,
+                                            pos,
+                                            ir
+                                        ));
+                                        let admitted_value: u64 = match preds_ok {
+                                            true -> |lcor|::emit_val_inst_local(|psi|::OP_ADMIT_DOMAIN, current_ty, zero_probe, 0, domain_mask, pos, ir),
+                                            _ -> 0
+                                        };
+                                        ir.erased_mode = saved_mode;
+                                        admitted_value > 0
+                                    },
+                                    _ -> true
+                                };
+                                match scalar_ok {
+                                    true -> walk_stack(src, prog, mono, stack_ty, stack_el, stack_len, next_top, steps + 1, pos, ir),
+                                    _ -> false
+                                }
+                            },
+                            plain_ty == |psi|::TY_ARRAY -> {
+                                let array_domain_ok: bool = current_elem != |psi|::TY_NONE && !|psi|::is_erased_type(prog, current_elem) && (!need_domain_check
+                                    || check_nested_erased_aggregate(src, prog, mono, 0, current_ty, plain_ty, current_elem, domain_mask, false, true, pos, ir));
+                                let pushed_top: u64 = match array_domain_ok && current_len > 0 {
+                                    true -> {
+                                        let resolved_elem: |mcor|::ResolvedType = resolve_member_carrier(prog, current_elem);
+                                        match resolved_elem.ok {
+                                            true -> {
+                                                stack_ty[next_top] = resolved_elem.type_id;
+                                                stack_el[next_top] = resolved_elem.elem_type;
+                                                stack_len[next_top] = resolved_elem.array_len;
+                                                next_top + 1
+                                            },
+                                            _ -> 999
+                                        }
+                                    },
+                                    _ -> next_top
+                                };
+                                match array_domain_ok && pushed_top <= 128 {
+                                    true -> walk_stack(src, prog, mono, stack_ty, stack_el, stack_len, pushed_top, steps + 1, pos, ir),
+                                    _ -> false
+                                }
+                            },
+                            |psi|::is_data_type(plain_ty) || |psi|::is_layout_storage_type(plain_ty) -> {
+                                let decl_id: u64 = |lcor|::data_or_ls_decl_id(prog, plain_ty);
+                                transition decl_id > 0 && decl_id < |arena|::MAX_DECLS && prog.decls[decl_id].kind == |arena|::DECL_DATA {
+                                    true -> {
+                                        let decl: |ptab|::Decl = prog.decls[decl_id];
+                                        let is_sum: bool = (decl.flags & |arena|::FLAG_IS_SUM) != 0;
+                                        transition is_sum {
+                                            true -> {
+                                                let variant_slot: u64 = decl.first_member;
+                                                let variant_ok: bool = decl.member_count > 0 && variant_slot > 0 && variant_slot < |arena|::MAX_VARIANTS;
+                                                transition variant_ok {
+                                                    true -> {
+                                                        let variant: |ptab|::Variant = prog.variants[variant_slot];
+                                                        let variant_info: |lcor|::VariantInfo = |lcor|::VariantInfo {
+                                                            found: true,
+                                                            slot: variant_slot,
+                                                            tag: variant.tag,
+                                                            first_field: variant.first_field,
+                                                            field_count: variant.field_count,
+                                                            ..
+                                                        };
+                                                        let sum_ok: bool = |ldin|::check_sum_variant_inhabited(prog, variant_info, pos, ir) && !range_has_erased_member(
+                                                            prog,
+                                                            variant.first_field,
+                                                            variant.field_count,
+                                                            0
+                                                        ) && variant.field_count <= 16 && ((!need_domain_check && (steps == 0 || decl.contract_count == 0))
+                                                            || check_nested_erased_aggregate(
+                                                            src,
+                                                            prog,
+                                                            mono,
+                                                            decl_id,
+                                                            current_ty,
+                                                            plain_ty,
+                                                            |psi|::TY_NONE,
+                                                            domain_mask,
+                                                            steps > 0 && decl.contract_count > 0,
+                                                            need_domain_check,
+                                                            pos,
+                                                            ir
+                                                        ));
+                                                        let pushed_top: u64 = match sum_ok {
+                                                            true ->
+                                                                push_members(
+                                                                    src,
+                                                                    prog,
+                                                                    mono,
+                                                                    decl.file_id,
+                                                                    variant.first_field,
+                                                                    variant.field_count,
+                                                                    0,
+                                                                    stack_ty,
+                                                                    stack_el,
+                                                                    stack_len,
+                                                                    next_top
+                                                                ),
+                                                            _ -> 999
+                                                        };
+                                                        match pushed_top <= 128 {
+                                                            true -> walk_stack(src, prog, mono, stack_ty, stack_el, stack_len, pushed_top, steps + 1, pos, ir),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> {
+                                                let record_ok: bool = !range_has_erased_member(prog, decl.first_member, decl.member_count, 0)
+                                                    && ((!need_domain_check && (steps == 0 || decl.contract_count == 0)) || check_nested_erased_aggregate(
+                                                    src,
+                                                    prog,
+                                                    mono,
+                                                    decl_id,
+                                                    current_ty,
+                                                    plain_ty,
+                                                    |psi|::TY_NONE,
+                                                    domain_mask,
+                                                    steps > 0 && decl.contract_count > 0,
+                                                    need_domain_check,
+                                                    pos,
+                                                    ir
+                                                ));
+                                                let pushed_top: u64 = match record_ok {
+                                                    true ->
+                                                        push_members(
+                                                            src,
+                                                            prog,
+                                                            mono,
+                                                            decl.file_id,
+                                                            decl.first_member,
+                                                            decl.member_count,
+                                                            0,
+                                                            stack_ty,
+                                                            stack_el,
+                                                            stack_len,
+                                                            next_top
+                                                        ),
+                                                    _ -> 999
+                                                };
+                                                match pushed_top <= 128 {
+                                                    true -> walk_stack(src, prog, mono, stack_ty, stack_el, stack_len, pushed_top, steps + 1, pos, ir),
+                                                    _ -> false
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+
+        machine wrap_zero_domain(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ty: u16,
+            plain_ty: u16,
+            elem_ty: u16,
+            raw_val: u64,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            terminates?
+        {
+            let dom_mask: u64 = |psi|::type_domain_mask(prog, ty);
+            transition {
+                raw_val == 0 -> 0,
+                dom_mask == 0 -> raw_val,
+                true -> {
+                    let pred_ok: bool = !|lcon|::domain_mask_has_predicates(prog, dom_mask, 4) || |lcon|::emit_mask_domain_preds(
+                        src,
+                        prog,
+                        dom_mask,
+                        |psi|::OP_DOMAIN_ASSERT,
+                        raw_val,
+                        pos,
+                        ir
+                    );
+                    let wrapped: u64 = match pred_ok {
+                        true -> |lcor|::emit_val_inst_local(|psi|::OP_ADMIT_DOMAIN, ty, raw_val, 0, dom_mask, pos, ir),
+                        _ -> 0
+                    };
+                    match plain_ty == |psi|::TY_ARRAY && wrapped > 0 && wrapped < |psi|::MAX_VALS {
+                        true -> {
+                            ir.val_elem_types[wrapped] = elem_ty;
+                        },
+                        _ -> {}
+                    };
+                    wrapped
+                }
+            }
+        }
+
+        machine emit_zero_array(
+            prog: @|pops|::ProgramArena,
+            elem_ty: u16,
+            array_len: u64,
+            copy_kind: u8,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            terminates?
+        {
+            let stride: u64 = |mcor|::type_byte_size_mono(prog, elem_ty, |psi|::TY_NONE, 0);
+            let elem_align: u64 = |mcor|::type_align_mono(prog, elem_ty, |psi|::TY_NONE);
+            let size_ok: bool = elem_ty != |psi|::TY_NONE && array_len <= 16777216 && stride <= 16777216 && (array_len == 0 || stride <= 16777216 / array_len);
+            let arr_pid: u64 = match size_ok {
+                true ->
+                    |psi|::push_place_sized_anon(
+                        ir,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
+                            mutable_flag: 1,
+                            copy_kind: copy_kind,
+                            type_id: |psi|::TY_ARRAY,
+                            elem_type: elem_ty,
+                            field_count: array_len,
+                            ..
+                        },
+                        array_len * stride,
+                        elem_align,
+                        pos
+                    ),
+                _ -> 0
+            };
+            let init_ok: bool = arr_pid > 0 && |ro|::emit_record_zero_init(|psi|::TY_ARRAY, arr_pid, pos, ir);
+            let rd_op: u8 = match copy_kind == |arena|::COPY_COPY {
+                true -> |psi|::OP_READ,
+                _ -> |psi|::OP_MOVE
+            };
+            let rd_a1: u64 = match rd_op == |psi|::OP_MOVE {
+                true -> |psi|::FIELD_WHOLE,
+                _ -> 0
+            };
+            let vid: u64 = match init_ok {
+                true -> |lcor|::emit_val_inst_local(rd_op, |psi|::TY_ARRAY, arr_pid, rd_a1, 0, pos, ir),
+                _ -> 0
+            };
+            match vid > 0 && vid < |psi|::MAX_VALS {
+                true -> {
+                    ir.val_elem_types[vid] = elem_ty;
+                },
+                _ -> {}
+            };
+            vid
+        }
+
+        machine emit_zero_record(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            mono: @|mcor|::MonoTable,
+            did: u64,
+            decl: |ptab|::Decl,
+            plain_ty: u16,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            requires did < |arena|::MAX_DECLS
+            terminates?
+        {
+            let ltid: u64 = match |psi|::is_layout_storage_type(plain_ty) {
+                true -> |psi|::layout_storage_tid(plain_ty),
+                _ -> 0
+            };
+            let byte_sz: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES && prog.types[ltid].byte_size > 0 {
+                true -> prog.types[ltid].byte_size,
+                _ -> decl.byte_size
+            };
+            let byte_al: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES && prog.types[ltid].align > 0 {
+                true -> prog.types[ltid].align,
+                _ -> decl.align
+            };
+            let fc: u64 = |llfp|::count_data_leaves(src, prog, did);
+            let place_def: |psi|::Place = |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
+                mutable_flag: 1,
+                copy_kind: decl.copy_kind,
+                type_id: plain_ty,
+                field_count: fc,
+                ..
+            };
+            let pid: u64 = match fc > 4 {
+                true -> |psi|::push_place_sized_anon(ir, place_def, byte_sz, byte_al, pos),
+                _ -> |psi|::push_place_sized(ir, place_def, byte_sz, byte_al, pos)
+            };
+            let init_ok: bool = pid > 0 && |ro|::emit_record_zero_init(plain_ty, pid, pos, ir) && |ldin|::emit_data_construction_reqs(
+                src,
+                prog,
+                mono,
+                did,
+                pid,
+                pos,
+                ir
+            );
+            let rd_op: u8 = match decl.copy_kind == |arena|::COPY_COPY {
+                true -> |psi|::OP_READ,
+                _ -> |psi|::OP_MOVE
+            };
+            let rd_a1: u64 = match rd_op == |psi|::OP_MOVE {
+                true -> |psi|::FIELD_WHOLE,
+                _ -> 0
+            };
+            match init_ok {
+                true -> |lcor|::emit_val_inst_local(rd_op, plain_ty, pid, rd_a1, 0, pos, ir),
+                _ -> 0
+            }
+        }
+
+        machine emit_zero_leaf(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            mono: @|mcor|::MonoTable,
+            ty: u16,
+            elem_ty: u16,
+            array_len: u64,
+            copy_kind: u8,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            terminates?
+        {
+            let plain_ty: u16 = |psi|::strip_domains(prog, ty);
+            let raw_val: u64 = match {
+                |psi|::is_float_type(plain_ty) -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_FLOAT, plain_ty, 0, 0, 0, pos, ir),
+                is_zeroable_plain_scalar(plain_ty) -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, plain_ty, 0, 0, 0, pos, ir),
+                plain_ty == |psi|::TY_ARRAY -> emit_zero_array(prog, elem_ty, array_len, copy_kind, pos, ir),
+                |psi|::is_data_type(plain_ty) || |psi|::is_layout_storage_type(plain_ty) -> {
+                    let did: u64 = |lcor|::data_or_ls_decl_id(prog, plain_ty);
+                    transition did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DATA {
+                        true -> {
+                            let decl: |ptab|::Decl = prog.decls[did];
+                            let is_sum: bool = (decl.flags & |arena|::FLAG_IS_SUM) != 0;
+                            transition is_sum {
+                                true -> {
+                                    let v_slot: u64 = decl.first_member;
+                                    transition decl.member_count > 0 && v_slot > 0 && v_slot < |arena|::MAX_VARIANTS && prog.variants[v_slot].field_count == 0 {
+                                        true -> {
+                                            let pid: u64 = |psi|::push_place_sized_anon(
+                                                ir,
+                                                |psi|::Place {
+                                                    kind: |psi|::PLACE_LOCAL,
+                                                    mutable_flag: 1,
+                                                    copy_kind: decl.copy_kind,
+                                                    type_id: plain_ty,
+                                                    field_count: 1,
+                                                    ..
+                                                },
+                                                decl.byte_size,
+                                                decl.align,
+                                                pos
+                                            );
+                                            let mk_ok: bool = pid > 0 && |psi|::push_inst(
+                                                ir,
+                                                |psi|::Inst {
+                                                    op: |psi|::OP_MAKE_CASE,
+                                                    type_id: |psi|::TY_U8,
+                                                    dst: pid,
+                                                    arg0: 0,
+                                                    arg1: 0,
+                                                    imm: prog.variants[v_slot].tag as u64,
+                                                    src_tok: pos
+                                                },
+                                                pos
+                                            ) > 0 && |ldin|::emit_data_construction_reqs(src, prog, mono, did, pid, pos, ir);
+                                            let rd_op: u8 = match decl.copy_kind == |arena|::COPY_COPY {
+                                                true -> |psi|::OP_READ,
+                                                _ -> |psi|::OP_MOVE
+                                            };
+                                            let rd_a1: u64 = match rd_op == |psi|::OP_MOVE {
+                                                true -> |psi|::FIELD_WHOLE,
+                                                _ -> 0
+                                            };
+                                            match mk_ok {
+                                                true -> |lcor|::emit_val_inst_local(rd_op, plain_ty, pid, rd_a1, 0, pos, ir),
+                                                _ -> 0
+                                            }
+                                        },
+                                        _ -> 0
+                                    }
+                                },
+                                _ -> emit_zero_record(src, prog, mono, did, decl, plain_ty, pos, ir)
+                            }
+                        },
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            };
+            wrap_zero_domain(src, prog, ty, plain_ty, elem_ty, raw_val, pos, ir)
+        }
+
+        machine emit_zero_val(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            ty: u16,
+            elem_ty: u16,
+            array_len: u64,
+            copy_kind: u8,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            terminates?
+        {
+            let plain_ty: u16 = |psi|::strip_domains(prog, ty);
+            let raw_val: u64 = match {
+                |psi|::is_float_type(plain_ty) -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_FLOAT, plain_ty, 0, 0, 0, pos, ir),
+                is_zeroable_plain_scalar(plain_ty) -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, plain_ty, 0, 0, 0, pos, ir),
+                plain_ty == |psi|::TY_ARRAY -> emit_zero_array(prog, elem_ty, array_len, copy_kind, pos, ir),
+                |psi|::is_data_type(plain_ty) || |psi|::is_layout_storage_type(plain_ty) -> emit_zero_data(src, prog, mono, plain_ty, pos, ir),
+                _ -> 0
+            };
+            wrap_zero_domain(src, prog, ty, plain_ty, elem_ty, raw_val, pos, ir)
+        }
+
+        machine emit_zero_data(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            plain_ty: u16,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            terminates?
+        {
+            let did: u64 = |lcor|::data_or_ls_decl_id(prog, plain_ty);
+            transition did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DATA {
+                true -> {
+                    let decl: |ptab|::Decl = prog.decls[did];
+                    let is_sum: bool = (decl.flags & |arena|::FLAG_IS_SUM) != 0;
+                    transition is_sum {
+                        true -> emit_zero_sum(src, prog, mono, did, decl, plain_ty, pos, ir),
+                        _ -> emit_zero_record(src, prog, mono, did, decl, plain_ty, pos, ir)
+                    }
+                },
+                _ -> 0
+            }
+
+            machine emit_zero_sum(
+                src: @[u8],
+                prog: @mutable |pops|::ProgramArena,
+                mono: @mutable |mcor|::MonoTable,
+                did: u64,
+                decl: |ptab|::Decl,
+                plain_ty: u16,
+                pos: u64,
+                ir: @mutable |psi|::TerminalMachine
+            ) -> u64
+                requires did < |arena|::MAX_DECLS
+                terminates?
+            {
+                let v_slot: u64 = decl.first_member;
+                transition decl.member_count > 0 && v_slot > 0 && v_slot < |arena|::MAX_VARIANTS {
+                    true -> {
+                        let variant: |ptab|::Variant = prog.variants[v_slot];
+                        let pid: u64 = match variant.field_count <= 16 {
+                            true ->
+                                |psi|::push_place_sized_anon(
+                                    ir,
+                                    |psi|::Place {
+                                        kind: |psi|::PLACE_LOCAL,
+                                        mutable_flag: 1,
+                                        copy_kind: decl.copy_kind,
+                                        type_id: plain_ty,
+                                        field_count: 1,
+                                        ..
+                                    },
+                                    decl.byte_size,
+                                    decl.align,
+                                    pos
+                                ),
+                            _ -> 0
+                        };
+                        mutable arg_vals: [u64; 16];
+                        mutable arg_offs: [u64; 16];
+                        let fields_ok: bool = pid > 0 && collect_sum_zero_fields(
+                            src,
+                            prog,
+                            mono,
+                            decl.file_id,
+                            variant.first_field,
+                            variant.field_count,
+                            0,
+                            @mutable arg_vals,
+                            @mutable arg_offs,
+                            pos,
+                            ir
+                        );
+                        let first_ca: u64 = match fields_ok && variant.field_count > 0 {
+                            true -> |lcor|::commit_call_args_with_offs(@arg_vals, @arg_offs, variant.field_count, pos, ir),
+                            _ -> 0
+                        };
+                        let mk_ok: bool = fields_ok && (variant.field_count == 0 || first_ca > 0) && |psi|::push_inst(
+                            ir,
+                            |psi|::Inst {
+                                op: |psi|::OP_MAKE_CASE,
+                                type_id: |psi|::TY_U8,
+                                dst: pid,
+                                arg0: first_ca,
+                                arg1: variant.field_count,
+                                imm: variant.tag as u64,
+                                src_tok: pos
+                            },
+                            pos
+                        ) > 0;
+                        let req_ok: bool = mk_ok && |ldin|::emit_data_construction_reqs(src, prog, mono, did, pid, pos, ir);
+                        let rd_op: u8 = match decl.copy_kind == |arena|::COPY_COPY {
+                            true -> |psi|::OP_READ,
+                            _ -> |psi|::OP_MOVE
+                        };
+                        let rd_a1: u64 = match rd_op == |psi|::OP_MOVE {
+                            true -> |psi|::FIELD_WHOLE,
+                            _ -> 0
+                        };
+                        match req_ok {
+                            true -> |lcor|::emit_val_inst_local(rd_op, plain_ty, pid, rd_a1, 0, pos, ir),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+
+            machine collect_sum_zero_fields(
+                src: @[u8],
+                prog: @mutable |pops|::ProgramArena,
+                mono: @mutable |mcor|::MonoTable,
+                owner_file: u64,
+                first_member: u64,
+                field_count: u64,
+                index: u64,
+                arg_vals: @mutable [u64; 16],
+                arg_offs: @mutable [u64; 16],
+                pos: u64,
+                ir: @mutable |psi|::TerminalMachine
+            ) -> bool
+                requires field_count <= 16, index <= field_count
+                terminates?
+            {
+                transition {
+                    index >= field_count -> true,
+                    first_member < |arena|::MAX_MEMBERS && index < |arena|::MAX_MEMBERS - first_member && index < 16 -> {
+                        let member: |ptab|::Member = prog.members[first_member + index];
+                        let resolved: |mcor|::ResolvedType = resolve_zero_member(src, prog, mono, owner_file, member);
+                        let field_val: u64 = match resolved.ok {
+                            true -> emit_zero_leaf(src, prog, mono, resolved.type_id, resolved.elem_type, resolved.array_len, resolved.copy_kind, pos, ir),
+                            _ -> 0
+                        };
+                        match field_val > 0 {
+                            true -> {
+                                arg_vals[index] = field_val;
+                                arg_offs[index] = member.byte_offset;
+                                collect_sum_zero_fields(src, prog, mono, owner_file, first_member, field_count, index + 1, arg_vals, arg_offs, pos, ir)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
         }
     }
 

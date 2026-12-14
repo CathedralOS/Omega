@@ -2792,7 +2792,7 @@ public machine push_place_sized_anon(
     push_place_sized_impl(body, place, byte_size, alignment, true, error_pos)
 }
 
-// Allocate an [erased] place with 0 frame bytes (byte_offset = 0) and 1 Pass 3 check_slot.
+// Allocate an [erased] place with 0 frame bytes (byte_offset = 0), collapsing Pass 3 slots above budget like push_place_sized.
 public machine push_place_erased(
     body: @mutable TerminalMachine,
     place: Place,
@@ -2802,12 +2802,21 @@ public machine push_place_erased(
         true -> 1,
         _ -> place.field_count
     };
-    let check_slot_count: u64 = match place.type_id == TY_ARRAY || place.type_id == TY_SLICE || effective_fields > 16 {
+    let raw_check_slots: u64 = match place.type_id == TY_ARRAY || place.type_id == TY_SLICE || effective_fields > 16 {
         true -> 1,
         _ -> effective_fields
     };
+    let collapse_slots: bool = raw_check_slots > 1 && (body.check_slots > 64 || raw_check_slots > 127 || body.check_slots > 127 - raw_check_slots);
+    let check_slot_count: u64 = match collapse_slots {
+        true -> 1,
+        _ -> raw_check_slots
+    };
+    let flags: u8 = match collapse_slots {
+        true -> PLACE_ERASED | PLACE_COLLAPSE_SLOTS,
+        _ -> PLACE_ERASED
+    };
     transition body.place_count < MAX_PLACES - 1 && body.check_slots < MAX_PLACES - 1 && check_slot_count <= MAX_PLACES - 1 && body.check_slots <= (MAX_PLACES - 1) - check_slot_count {
-        true -> commit_place_slot(body, place, effective_fields, 0, check_slot_count, PLACE_ERASED, false),
+        true -> commit_place_slot(body, place, effective_fields, 0, check_slot_count, flags, false),
         _ -> fail_capacity(body, 103, error_pos)
     }
 }
