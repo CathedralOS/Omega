@@ -1,3 +1,4 @@
+use {omega_source}/source.omg as src;
 use {syntax_trees_text}/import_qualifiers.omg as page;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -415,4 +416,42 @@ public machine test_constructor_and_field_qualifiers_are_recorded_once()
     check(field.in_machine_body && field.declaration.start == 21 && field.declaration.end == 29);
     check(|syntax|::parse_text("use lib.omg; machine f() { T { |lib|::Other::field: } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
+}
+
+public machine test_file_qualifiers_fill_the_import_page_and_rewind()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; |page|::FILE_QUALIFIER_CAPACITY * 8 + 64];
+    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use t.omg; machine f() { ");
+    let end: u64 = operands(@mutable source[..], first, |page|::FILE_QUALIFIER_CAPACITY);
+    let full: u64 = |src|::append_bytes(@mutable source[..], end, "0 }");
+    // One type use overflows the file collector without adding an expression.
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, " data D = |t|::T;");
+    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.qualifiers.used == 0 && file.roots.tables.expressions.qualifier_count == 0);
+    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == |page|::FILE_QUALIFIER_CAPACITY);
+    check(file.roots.imports[0].qualifiers.start.arena_index == 1 && (file.roots.imports[0].qualifiers.count as u64) == |page|::FILE_QUALIFIER_CAPACITY);
+    let last: |page|::FileQualifier = file.roots.qualifiers.rows[|page|::FILE_QUALIFIER_CAPACITY - 1];
+    check(file.roots.qualifiers.rows[0].offset == first && end >= 8 && last.offset == end - 8 && last.in_machine_body);
+
+    machine operands(
+        output: @mutable [u8],
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let next: u64 = |src|::append_bytes(output, start, "|t|::X+ ");
+                operands(output, next, remaining - 1)
+            }
+        }
+    }
 }

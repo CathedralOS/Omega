@@ -1,5 +1,6 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use identifiers.omg;
+use import_qualifiers.omg as imports;
 use types.omg;
 use float_spelling.omg;
 use relocation.omg as rel;
@@ -142,7 +143,7 @@ public data ExpressionTable {
     patterns: [MatchPattern; 128];
     match_fields: [TableMatchField; 128];
     arms: [TableMatchArm; 128];
-    qualifiers: [ExpressionQualifier; 128];
+    qualifiers: [ExpressionQualifier; |imports|::FILE_QUALIFIER_CAPACITY];
     qualifier_count: u64;
     nodes: [ExpressionNode; EXPRESSION_CAPACITY];
     spans: [|rel|::SyntaxSourceSpan; EXPRESSION_CAPACITY];
