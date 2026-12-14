@@ -3,6 +3,7 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg;
@@ -24,6 +25,8 @@ use cli/diagnostics.omg as diag;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/build_report.omg;
+use cli/live_runner_helpers.omg as runner;
+use cli/project_loader_pool.omg as pool;
 use app_test_fixtures.omg as fix;
 
 machine rd_u16_le(
@@ -649,6 +652,38 @@ machine diagnostic_stream_cursor()
             _ -> {}
         }
     }
+}
+
+machine m22_project_failure_stage(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |runner|::reset_err_state(ts, prog, ir, cs);
+    ts.ok = false;
+    ts.err_pos = 91;
+    let load: |runner|::CompilerFailure = |runner|::load_failure(ts, prog);
+    |fix|::require_true(load.stage == |pool|::STREAM_FAIL_LEX && load.code == 6 && load.position == 91);
+    let emitted: |runner|::CompilerFailure = |runner|::project_failure(prog, ir, cs);
+    |fix|::require_true(emitted.stage == |pool|::STREAM_FAIL_NONE && emitted.code == 0 && emitted.position == 0);
+    prog.err_kind = |ptab|::CHK_INVALID_UTF8;
+    prog.err_pos = 11;
+    let indexed: |runner|::CompilerFailure = |runner|::load_failure(ts, prog);
+    |fix|::require_true(indexed.stage == |pool|::STREAM_FAIL_INDEX && indexed.code == |ptab|::CHK_INVALID_UTF8 && indexed.position == 11);
+    ir.err_kind = |cst|::CHK_BAD_IR;
+    ir.err_pos = 23;
+    let lowered: |runner|::CompilerFailure = |runner|::project_failure(prog, ir, cs);
+    |fix|::require_true(lowered.stage == |pool|::STREAM_FAIL_LOWER && lowered.code == |cst|::CHK_BAD_IR && lowered.position == 23);
+    cs.err_kind = |cst|::CHK_INDEX_EXPANSION_INCOMPLETE;
+    cs.err_pos = 47;
+    let checked: |runner|::CompilerFailure = |runner|::project_failure(prog, ir, cs);
+    |fix|::require_true(checked.stage == |pool|::STREAM_FAIL_CHECK && checked.code == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE && checked.position == 47);
+    |runner|::reset_err_state(ts, prog, ir, cs);
 }
 
 machine m22_g6_diagnostics_renderer(
