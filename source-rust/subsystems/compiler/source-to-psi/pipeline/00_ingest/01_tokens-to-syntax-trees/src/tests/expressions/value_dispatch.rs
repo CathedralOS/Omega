@@ -249,6 +249,8 @@ fn dispatch_accepts_single_and_guarded_arms_with_optional_trailing_commas() {
 
     for source in [
         "machine f() { transition { ready(1, 2) -> {}, _ -> again(1, 2), } }",
+        "machine f() { transition { (ready(1, 2)) -> {}, _ -> {} } }",
+        "machine f() { transition { (ready(),) -> {}, _ -> {} } }",
         "machine f(a: Flag, b: i64) { transition (a, b) { (Flag { tag }, _) if tag -> again(), (_, _) -> {} } }",
     ] {
         crate::tests::parse_source(source);
@@ -434,7 +436,7 @@ fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
 
 #[test]
 fn single_subject_rows_keep_parenthesized_values_and_guarded_wildcards_distinct() {
-    let source = "match input { (1,) -> 10, (_) if ready() -> 20, _ -> 30 }";
+    let source = "match input { (1) -> 10, (_) if ready() -> 20, _ -> 30 }";
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
@@ -462,15 +464,28 @@ fn single_subject_rows_keep_parenthesized_values_and_guarded_wildcards_distinct(
 }
 
 #[test]
-fn a_single_subject_rejects_empty_and_extra_pattern_components() {
-    for (pattern, count) in [("()", 0), ("(_, 2, 3)", 3)] {
-        let source = format!("machine choose() {{ match input {{ {pattern} -> 1 }} }}");
-        let error = crate::tests::parse_error(&source);
-        crate::tests::expect_error(
-            &error,
-            &format!("pattern arity {count} does not match subject arity 1"),
-        );
+fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
+    let trees =
+        crate::tests::parse_source("machine choose() { match input { () -> 1, (item, _) -> 2 } }");
+    let table = &trees.expressions;
+    let dispatch = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(*dispatch),
+            _ => None,
+        })
+        .unwrap();
+    let [empty, pair] = table.match_arms(dispatch.arms) else {
+        panic!("expected two positional arms")
+    };
+    for (arm, count) in [(empty, 0), (pair, 2)] {
+        let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
+            panic!("expected a positional pattern")
+        };
+        assert_eq!(pattern.fields.len(), count);
     }
+    let error = crate::tests::parse_error("machine choose() { match input { (1,) -> 1 } }");
+    crate::tests::expect_error(&error, "positional patterns only allow bindings");
 }
 
 #[test]

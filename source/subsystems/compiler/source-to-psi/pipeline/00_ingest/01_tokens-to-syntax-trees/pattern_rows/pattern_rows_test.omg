@@ -46,7 +46,8 @@ public machine test_dispatch_row_routing()
     assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..5u64], false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
     assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], true) == |pr|::ROW_PATH_DECOMPOSITION);
     assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], false) == |pr|::ROW_PATH_SINGLE_VALUE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], false) == |pr|::ROW_PATH_MULTI_VALUE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[0u64..9u64], false) == |pr|::ROW_PATH_MULTI_VALUE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], true) == |pr|::ROW_PATH_DECOMPOSITION);
     assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[3u64..8u64], false) == |pr|::ROW_PATH_TUPLE_PATTERN);
     assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[2u64..3u64], false) == |pr|::ROW_PATH_SINGLE_VALUE);
 
