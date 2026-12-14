@@ -602,6 +602,35 @@ machine helper(builder: @mutable BuildPlan) {
     }
 
     #[test]
+    fn source_entry_composes_analysis_without_granting_sibling_access() {
+        let project = Project::new("source-composition");
+        project.package("source", "omega_source", &["analysis", "lexer-literals"]);
+        project.package("source/analysis", "source_analysis", &[]);
+        project.package("source/lexer-literals", "source_lexer_literals", &[]);
+        project.write("source/analysis/model.omg", "");
+        let import = "use {source_analysis}/model.omg;";
+        project.write("source/source.omg", import);
+        project.clean();
+
+        project.package(
+            "source/lexer-literals",
+            "source_lexer_literals",
+            &["../analysis"],
+        );
+        project.write("source/lexer-literals/use_analysis.omg", import);
+        let findings = project.findings();
+        for expected in [
+            "lexer-literals/build.omg:1: forbidden build.omg path dependency",
+            "use_analysis.omg:1: forbidden import",
+        ] {
+            assert!(
+                findings.iter().any(|finding| finding.contains(expected)),
+                "{findings:?}"
+            );
+        }
+    }
+
+    #[test]
     fn interpreter_reads_artifacts_only_at_its_execution_entry() {
         let project = Project::new("reader");
         project.package("compiler/psi/artifact/codec", "psi_artifact_codec", &[]);

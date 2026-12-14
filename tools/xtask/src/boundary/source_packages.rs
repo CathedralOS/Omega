@@ -264,7 +264,8 @@ impl Packages<'_> {
                 root @ ("source/subsystems/compiler/psi"
                 | "source/subsystems/compiler/psi/semantics"
                 | "source/subsystems/compiler/psi/semantics/proofs"
-                | "source/subsystems/package-manager"),
+                | "source/subsystems/package-manager"
+                | "source/subsystems/source"),
             ) => under(dependency, &[root]),
             Some(
                 "source/subsystems/compiler/psi/artifact/wire"
@@ -340,10 +341,6 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
     (
         "source/subsystems/interpreter/host/native-sponsor",
         "source/subsystems/interpreter/host/native-worker",
-    ),
-    (
-        "source/subsystems/source",
-        "source/subsystems/source/lexer-literals",
     ),
     (
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens",
