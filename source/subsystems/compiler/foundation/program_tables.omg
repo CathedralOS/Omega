@@ -1257,7 +1257,15 @@ public const PROV_NONE: u8 = 0;
 public const PROV_CHECKED: u8 = 1; // Bound to a concrete DECL_SATISFIES
 public const PROV_NATIVE: u8 = 2; // Bound to a target native leaf / OS syscall stub
 
+// Index slots survive a file reset. A DeclId is meaningful only in the
+// batch where the corresponding declaration has been materialized.
+public data StreamProvider [copy] {
+    slot: u16;
+    implementation: u16;
+}
+
 public data ProviderTable {
+    origin: [StreamProvider; 64];
     slot_decl: [u64; 64]; // DECL_BOUNDARY DeclId (1..=count; 0 = sentinel)
     slot_arg_hash: [u64; 64]; // FNV-1a hash of closed generic args (0 if non-generic)
     target_id: [u8; 64]; // ABI_WIN64 (1) / ABI_SYSV64 (2) / 0 (target-independent override)
@@ -2284,6 +2292,14 @@ public data StreamParameter [copy] {
 // One operation is one signature. A generic trait stores the canonical
 // return and parameter templates in trait_sig_bytes for substitution.
 // A boundary additionally records the parameter range and its effects.
+// An inline satisfaction member owns a linkable body in the declaring
+// file. Bind it only to the exact requirement named by that satisfaction.
+public data StreamProviderMember [copy] {
+    boundary_name: u64;
+    boundary_file: u64;
+    operation: u64;
+}
+
 public data StreamOperation [copy] {
     name_hash: u64;
     return_hash: u64;
@@ -2331,7 +2347,7 @@ public data StreamDeclSummary [copy] {
     ret_lo: u64; // Return lower bound or retained type span start for an array constant.
     ret_dom_hash: u64; // Return domain name hash or retained type span length for an array constant.
     file_path_hash: u32; // Low 32 bits of FNV-1a of canonical relative file path.
-    first_sub: u16; // Zero-based start in fields, parameters or operations according to kind.
+    first_sub: u16; // Zero-based start in fields, parameters, operations or provider members according to kind.
     first_contract: u16; // Zero-based start in the index's contracts[].
     contract_count: u16;
     sub_count: u16; // Number of entries in the selected table.

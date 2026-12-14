@@ -3398,6 +3398,44 @@ public machine stream_decl_record_batch(
             }
         }
     }
+    machine record_provider_members(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        owner: u64,
+        row: u64,
+        remaining: u64,
+        sidx: @mutable |pops|::StreamDeclIndex
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 && row > 0 && row <= prog.sat_row_count && row < |ptab|::MAX_SAT_ROWS && owner > 0 && owner < |ptab|::MAX_DECLS {
+            true -> {
+                let boundary: |ptab|::Decl = prog.decls[owner];
+                let member: |ptab|::SatisfiesRow = prog.sat_rows[row];
+                let impl: u64 = member.impl_decl;
+                let inline_body: bool = member.sat_decl == did && member.row_kind == |ptab|::SAT_ROW_INLINE && impl > 0 && impl <= prog.decl_count
+                    && impl < |ptab|::MAX_DECLS && prog.decls[impl].parent_decl == did && prog.decls[impl].body_len != 0;
+                let slot: u64 = sidx.provider_member_count;
+                match {
+                    !inline_body || boundary.kind != |ptab|::DECL_BOUNDARY || boundary.name_len == 0 -> {},
+                    slot < |ptab|::MAX_STREAM_OPERATIONS -> {
+                        sidx.provider_members[slot] = |ptab|::StreamProviderMember {
+                            boundary_name: |ptab|::fnv1a_span(src, boundary.name_start, boundary.name_len),
+                            boundary_file: |pops|::stream_record_target(src, prog, owner),
+                            operation: |ptab|::fnv1a_span(src, member.op_name_start, member.op_name_len)
+                        };
+                        sidx.provider_member_count = slot + 1;
+                    },
+                    _ -> {
+                        note_overflow(sidx);
+                    }
+                };
+                record_provider_members(src, prog, did, owner, row + 1, remaining - 1, sidx)
+            },
+            _ -> {}
+        }
+    }
     machine insert_one(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -3464,7 +3502,14 @@ public machine stream_decl_record_batch(
             _ -> 0
         };
         let is_gen_trait: bool = is_trait_decl && ((d.flags & |ptab|::FLAG_GENERIC_TEMPLATE) != 0 || t_gcnt > 0);
+        let first_provider: u64 = sidx.provider_member_count;
+        let satisfaction: bool = d.kind == |ptab|::DECL_SATISFIES && d.gparam_count == 0 && d.alias_type_len == 0;
+        match satisfaction {
+            true -> record_provider_members(src, prog, did, d.const_val, d.first_member, d.member_count, sidx),
+            _ -> {}
+        };
         let fsub: u16 = match {
+            satisfaction && first_provider < 65536 -> first_provider as u16,
             is_trait && sidx.operation_count < |ptab|::MAX_STREAM_OPERATIONS -> sidx.operation_count as u16,
             is_rec || is_sum ->
                 match sidx.field_count < 65536 {
@@ -3563,7 +3608,10 @@ public machine stream_decl_record_batch(
             },
             file_path_hash: fhash,
             first_sub: fsub,
-            sub_count: scnt,
+            sub_count: match satisfaction && first_provider <= sidx.provider_member_count && sidx.provider_member_count < 65536 {
+                true -> (sidx.provider_member_count - first_provider) as u16,
+                _ -> scnt
+            },
             first_contract: first_contract,
             contract_count: contract_count,
             pkg_id: pkg_id,

@@ -2491,8 +2491,9 @@ public machine materialize_stream_boundaries(
             let fl: u8 = prog.effects.decl_op_flags[did];
             let rs: u64 = prog.effects.reaches_start[did];
             let rl: u64 = prog.effects.reaches_len[did];
+            let fid: u64 = prog.decls[did].file_id;
             match (fl & |arena|::EFF_HAS_REACHES) != 0 && rl > 0 && rs <= src.length && rl <= src.length - rs {
-                true -> scan_list(src, prog, sidx, rs, rs + rl),
+                true -> scan_list(src, prog, sidx, fid, rs, rs + rl),
                 _ -> {}
             };
             transition {
@@ -2656,6 +2657,7 @@ public machine materialize_stream_boundaries(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
+        fid: u64,
         cur: u64,
         end: u64
     )
@@ -2664,13 +2666,14 @@ public machine materialize_stream_boundaries(
     {
         let p: u64 = skip_sep(src, cur, end);
         transition p < end {
-            true -> step_item(src, prog, sidx, p, end),
+            true -> step_item(src, prog, sidx, fid, p, end),
             _ -> {}
         }
         machine step_item(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
             sidx: @|pops|::StreamDeclIndex,
+            fid: u64,
             p: u64,
             end: u64
         )
@@ -2685,11 +2688,11 @@ public machine materialize_stream_boundaries(
                 _ -> 0
             };
             match nl > 0 && ns <= src.length && nl <= src.length - ns {
-                true -> ensure_boundary(src, prog, sidx, ns, nl),
+                true -> ensure_boundary(src, prog, sidx, fid, p, ns, nl),
                 _ -> {}
             };
             transition np > p {
-                true -> scan_list(src, prog, sidx, np, end),
+                true -> scan_list(src, prog, sidx, fid, np, end),
                 _ -> {}
             }
         }
@@ -2770,6 +2773,8 @@ public machine materialize_stream_boundaries(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
+        fid: u64,
+        start: u64,
         ns: u64,
         nl: u64
     )
@@ -2777,72 +2782,82 @@ public machine materialize_stream_boundaries(
         terminates?
     {
         let h: u64 = |arena|::fnv1a_span(src, ns, nl);
-        let ex: bool = has_boundary_decl(src, prog, h, 1);
-        transition !ex && prog.decl_count < |arena|::MAX_DECLS - 1 {
-            true -> try_add(src, prog, sidx, h, ns, nl),
+        transition {
+            has_boundary_decl(src, prog, h, 1) || prog.decl_count >= |arena|::MAX_DECLS - 1 -> {},
+            start < ns && ns - start > 4 && fid > 0 && fid < |arena|::MAX_FILES -> {
+                let imp: u64 = |arena|::find_file_import(src, prog, fid, start + 1, ns - start - 4);
+                match imp > 0 && imp < |arena|::MAX_IMPORTS {
+                    true -> import_boundary(src, prog, sidx, fid, imp, h, ns, nl),
+                    _ -> {}
+                };
+            },
+            start == ns && find_sidx_boundary(sidx, h) > 0 -> do_add(src, prog, fid, ns, nl),
             _ -> {}
         }
-        machine try_add(
+
+        machine import_boundary(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
             sidx: @|pops|::StreamDeclIndex,
+            fid: u64,
+            imp: u64,
             h: u64,
             ns: u64,
             nl: u64
         )
-            requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1
+            requires fid < |arena|::MAX_FILES, imp < |arena|::MAX_IMPORTS
             terminates?
         {
-            let slot: u64 = find_sidx_boundary(sidx, h);
+            let current: u16 = prog.mods.file_pkg_id[fid];
+            let target: u16 = |arena|::stream_import_package(src, prog, current, imp);
+            let path: u32 = |arena|::stream_import_file_hash(src, prog, fid, current, imp);
+            let slot: u64 = match target != |arena|::PKG_INVALID && path != 0 {
+                true -> |arena|::stream_decl_lookup(sidx, target, path, h, |arena|::DECL_BOUNDARY, target != current),
+                _ -> 0
+            };
             transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
-                true -> do_add(src, prog, ns, nl),
+                true -> {
+                    let relative: bool = prog.mods.imp_rel_len[imp] > 0;
+                    let offset: u64 = match relative {
+                        true -> prog.mods.imp_rel_start[imp],
+                        _ -> prog.imports[imp].path_start
+                    };
+                    let length: u64 = match relative {
+                        true -> prog.mods.imp_rel_len[imp],
+                        _ -> prog.imports[imp].path_len
+                    };
+                    let file: u64 = |arena|::ensure_stub_file(src, prog, target, offset, length);
+                    match file > 0 && file < |arena|::MAX_FILES {
+                        true -> do_add(src, prog, file, ns, nl),
+                        _ -> {
+                            _ = |arena|::fail_program_kind(prog, |arena|::CHK_SLAB_CAPACITY, ns);
+                        }
+                    };
+                },
                 _ -> {}
             }
         }
         machine do_add(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
+            file: u64,
             ns: u64,
             nl: u64
         )
-            requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1
             terminates?
         {
             let d: |ptab|::Decl = |ptab|::Decl {
                 kind: |arena|::DECL_BOUNDARY,
                 flags: |arena|::FLAG_PUBLIC,
-                copy_kind: 0,
-                ret_lifetime_origin: 0,
-                file_id: prog.file_count,
-                parent_decl: 0,
+                file_id: file,
                 name_start: ns,
                 name_len: nl,
-                body_start: 0,
-                body_len: 0,
-                first_param: 0,
-                param_count: 0,
-                first_member: 0,
-                member_count: 0,
-                ret_type_start: 0,
-                ret_type_len: 0,
-                first_req: 0,
-                req_count: 0,
-                first_contract: 0,
-                contract_count: 0,
-                lifetime_count: 0,
-                first_gparam: 0,
-                gparam_count: 0,
-                alias_type_start: 0,
-                alias_type_len: 0,
-                mono_origin_decl: 0,
-                mono_id: 0,
-                byte_size: 0,
                 align: 1,
-                const_val: 0
+                ..
             };
             let pushed: bool = |arena|::push_decl(prog, d, ns);
             let new_did: u64 = prog.decl_count;
-            match pushed && new_did > 0 && new_did < |arena|::MAX_DECLS {
+            match pushed && new_did > 0 && new_did < |arena|::MAX_DECLS && |arena|::index_decl(src, prog, new_did) {
                 true -> {
                     let raw_bit: u8 = prog.effects.next_boundary_bit;
                     let bit: u8 = match raw_bit < 2 {

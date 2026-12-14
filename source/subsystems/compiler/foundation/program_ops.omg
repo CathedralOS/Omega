@@ -3295,28 +3295,33 @@ public machine bind_provider(
     prov_kind: u8,
     prov_decl: u64
 ) -> bool {
-    transition prov.count < 63 && slot_decl > 0 && prov_decl > 0 {
-        true -> write_p(prov, slot_decl, slot_arg_hash, target_id, prov_kind, prov_decl),
+    bind_selection(prov, slot_decl, slot_arg_hash, target_id, prov_kind, prov_decl, |ptab|::StreamProvider { .. })
+}
+
+public machine bind_selection(
+    prov: @mutable |ptab|::ProviderTable,
+    slot_decl: u64,
+    slot_arg_hash: u64,
+    target_id: u8,
+    prov_kind: u8,
+    prov_decl: u64,
+    origin: |ptab|::StreamProvider
+) -> bool {
+    let resident: bool = slot_decl > 0 && prov_decl > 0;
+    let indexed: bool = origin.slot != 0 && origin.implementation != 0 && prov_kind == |ptab|::PROV_CHECKED;
+    transition prov.count < 63 && (resident || (indexed && slot_decl == 0 && prov_decl == 0)) {
+        true -> {
+            let next: u64 = prov.count + 1;
+            prov.origin[next] = origin;
+            prov.slot_decl[next] = slot_decl;
+            prov.slot_arg_hash[next] = slot_arg_hash;
+            prov.target_id[next] = target_id;
+            prov.prov_kind[next] = prov_kind;
+            prov.prov_decl[next] = prov_decl;
+            prov.count = next;
+            true
+        },
         _ -> fail_p(prov)
-    }
-    machine write_p(
-        prov: @mutable |ptab|::ProviderTable,
-        slot_decl: u64,
-        slot_arg_hash: u64,
-        target_id: u8,
-        prov_kind: u8,
-        prov_decl: u64
-    ) -> bool
-        requires prov.count < 63
-    {
-        let next: u64 = prov.count + 1;
-        prov.slot_decl[next] = slot_decl;
-        prov.slot_arg_hash[next] = slot_arg_hash;
-        prov.target_id[next] = target_id;
-        prov.prov_kind[next] = prov_kind;
-        prov.prov_decl[next] = prov_decl;
-        prov.count = next;
-        true
     }
     machine fail_p(
         prov: @mutable |ptab|::ProviderTable
@@ -3385,7 +3390,7 @@ public machine lookup_provider(
         requires i < 64
         terminates by 2 * (64 - i)
     {
-        let m_slot: bool = prov.slot_decl[i] == sdecl && prov.slot_arg_hash[i] == shash;
+        let m_slot: bool = sdecl != 0 && prov.slot_decl[i] == sdecl && prov.slot_arg_hash[i] == shash;
         let tid: u8 = prov.target_id[i];
         transition {
             m_slot && prov.active_target != 0 && tid == prov.active_target && spec_cnt < 64 ->
@@ -3507,6 +3512,7 @@ public data StreamDeclIndex {
     // The header describes the occupied ranges in the tables below.
     contract_count: u64;
     requirement_count: u64;
+    provider_member_count: u64;
     operation_count: u64;
     trait_sig_len: u64; // Always <= 65536.
     count: u64; // Number of occupied slots, excluding the sentinel.
@@ -3524,6 +3530,7 @@ public data StreamDeclIndex {
     parameters: [|ptab|::StreamParameter; |ptab|::MAX_STREAM_PARAMS];
     contracts: [|ptab|::ContractSpan; |ptab|::MAX_STREAM_CONTRACTS];
     requirements: [|ptab|::ReqClause; |ptab|::MAX_STREAM_REQUIREMENTS];
+    provider_members: [|ptab|::StreamProviderMember; |ptab|::MAX_STREAM_OPERATIONS];
     operations: [|ptab|::StreamOperation; |ptab|::MAX_STREAM_OPERATIONS];
     trait_sig_bytes: [u8; 65536]; // Canonicalized op type templates for generic traits.
 }
@@ -3667,6 +3674,7 @@ public machine reset_stream_decl_index(
     sidx.param_ty_count = 0;
     sidx.contract_count = 0;
     sidx.requirement_count = 0;
+    sidx.provider_member_count = 0;
     sidx.operation_count = 0;
     sidx.trait_sig_len = 0;
     sidx.overflow_count = 0;

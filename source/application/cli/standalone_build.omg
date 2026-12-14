@@ -2511,135 +2511,64 @@ public machine pol_any_sidx_file_matches_use(
     }
 }
 
-public machine pol_count_sidx_slot_matches(
+// Preserve the unique declaration, including its declaring file. Zero
+// means missing and MAX_STREAM_DECLS means more than one matching owner.
+public machine provider_declaration(
     bsrc: @[u8],
     cfg: @|sa_cor|::BuildConfig,
-    al0: u64,
+    alias_len: u64,
     use_idx: u64,
-    ns: u64,
-    nl: u64,
-    sidx: @|pops|::StreamDeclIndex
+    start: u64,
+    length: u64,
+    sidx: @|pops|::StreamDeclIndex,
+    implementation: bool
 ) -> u64
     terminates?
 {
-    let ok_s: bool = ns <= 1000000000 && nl <= 1000000000 && ns <= bsrc.length && nl <= bsrc.length - ns && nl > 0;
-    transition ok_s {
+    transition sidx.active != 0 && length > 0 && start <= bsrc.length && length <= bsrc.length - start {
         true -> {
-            let nh: u64 = |arena|::fnv1a_span(bsrc, ns, nl);
-            let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
-            walk(bsrc, cfg, al0, use_idx, nh, sidx, head, 0, 0)
+            let name: u64 = |arena|::fnv1a_span(bsrc, start, length);
+            let head: u64 = sidx.buckets[name & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
+            walk(bsrc, cfg, alias_len, use_idx, name, sidx, implementation, head, 0, 0)
         },
         _ -> 0
     }
-    machine walk(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
-        use_idx: u64,
-        nh: u64,
-        sidx: @|pops|::StreamDeclIndex,
-        cur: u64,
-        steps: u64,
-        cnt: u64
-    ) -> u64
-        terminates?
-    {
-        transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
-            true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
-            _ -> cnt
-        }
-    }
-    machine step_w(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
-        use_idx: u64,
-        nh: u64,
-        sidx: @|pops|::StreamDeclIndex,
-        cur: u64,
-        steps: u64,
-        cnt: u64
-    ) -> u64
-        requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
-        terminates?
-    {
-        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
-        let ok_k: bool = e.kind == |arena|::DECL_BOUNDARY || e.kind == |arena|::DECL_TRAIT;
-        let hit: bool = ok_k && e.name_hash == nh && pol_sidx_decl_in_ref_scope(bsrc, cfg, al0, use_idx, e.pkg_id, e.file_path_hash);
-        let nc: u64 = match hit && cnt < |arena|::MAX_DECLS {
-            true -> cnt + 1,
-            _ -> cnt
-        };
-        walk(bsrc, cfg, al0, use_idx, nh, sidx, sidx.next_chain[cur] as u64, steps + 1, nc)
-    }
-}
 
-public machine pol_count_sidx_sat_matches(
-    bsrc: @[u8],
-    cfg: @|sa_cor|::BuildConfig,
-    al0: u64,
-    use_idx: u64,
-    ns: u64,
-    nl: u64,
-    sidx: @|pops|::StreamDeclIndex
-) -> u64
-    terminates?
-{
-    let ok_s: bool = ns <= 1000000000 && nl <= 1000000000 && ns <= bsrc.length && nl <= bsrc.length - ns && nl > 0;
-    transition ok_s {
-        true -> {
-            let nh: u64 = |arena|::fnv1a_span(bsrc, ns, nl);
-            let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
-            walk(bsrc, cfg, al0, use_idx, nh, sidx, head, 0, 0)
-        },
-        _ -> 0
-    }
     machine walk(
         bsrc: @[u8],
         cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
+        alias_len: u64,
         use_idx: u64,
-        nh: u64,
+        name: u64,
         sidx: @|pops|::StreamDeclIndex,
+        implementation: bool,
         cur: u64,
         steps: u64,
-        cnt: u64
+        found: u64
     ) -> u64
+        requires steps <= |arena|::MAX_STREAM_DECLS
         terminates?
     {
-        transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
-            true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
-            _ -> cnt
+        transition {
+            cur == 0 -> found,
+            cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS -> {
+                let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
+                let kind: bool = match implementation {
+                    true -> e.kind == |arena|::DECL_SATISFIES,
+                    _ -> e.kind == |arena|::DECL_BOUNDARY || e.kind == |arena|::DECL_TRAIT
+                };
+                let hit: bool = kind && e.name_hash == name && pol_sidx_decl_in_ref_scope(bsrc, cfg, alias_len, use_idx, e.pkg_id, e.file_path_hash);
+                let next: u64 = match hit {
+                    true -> cur,
+                    _ -> found
+                };
+                transition {
+                    hit && found != 0 -> |arena|::MAX_STREAM_DECLS,
+                    _ -> walk(bsrc, cfg, alias_len, use_idx, name, sidx, implementation, sidx.next_chain[cur] as u64, steps + 1, next)
+                }
+            },
+            _ -> |arena|::MAX_STREAM_DECLS
         }
-    }
-    machine step_w(
-        bsrc: @[u8],
-        cfg: @|sa_cor|::BuildConfig,
-        al0: u64,
-        use_idx: u64,
-        nh: u64,
-        sidx: @|pops|::StreamDeclIndex,
-        cur: u64,
-        steps: u64,
-        cnt: u64
-    ) -> u64
-        requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
-        terminates?
-    {
-        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
-        let hit: bool = e.kind == |arena|::DECL_SATISFIES && e.name_hash == nh && pol_sidx_decl_in_ref_scope(
-            bsrc,
-            cfg,
-            al0,
-            use_idx,
-            e.pkg_id,
-            e.file_path_hash
-        );
-        let nc: u64 = match hit && cnt < |arena|::MAX_DECLS {
-            true -> cnt + 1,
-            _ -> cnt
-        };
-        walk(bsrc, cfg, al0, use_idx, nh, sidx, sidx.next_chain[cur] as u64, steps + 1, nc)
     }
 }
 

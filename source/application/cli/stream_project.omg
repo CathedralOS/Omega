@@ -1,3 +1,4 @@
+use cli/stream_providers.omg;
 use cli/project_inventory.omg as inv;
 // Compile a loaded project in dependency order. Each batch resolves
 // declarations against the project index, lowers and checks its machines,
@@ -1120,6 +1121,12 @@ machine compile_batch(
         true -> |loader|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash),
         _ -> 0
     };
+    mutable batch: |ptab|::ProviderTable;
+    |cli|::copy_providers(prov, @mutable batch);
+    match fin_ok && prog.ok {
+        true -> |stream_providers|::bind(@pool.buf[0..src_len], pool, prog, sidx, @mutable batch),
+        _ -> {}
+    };
     transition {
         !fin_ok || !prog.ok || !|index|::resolve_batch_termination(@pool.buf[0..src_len], ts, prog) ->
             |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
@@ -1130,7 +1137,7 @@ machine compile_batch(
                 pool,
                 @pool.buf[0..src_len],
                 sidx,
-                prov,
+                @batch,
                 excl_std_mask,
                 excl_targets,
                 excl_active,
