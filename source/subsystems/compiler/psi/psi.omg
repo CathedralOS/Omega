@@ -3521,6 +3521,43 @@ public machine domain_source_inst(
     }
 }
 
+// Fixed array identity comes from the producer. The receiving place
+// cannot supply missing shape information for a call.
+public machine array_value_shape(
+    program: @|program_ops|::ProgramArena,
+    body: @TerminalMachine,
+    value: u64
+) -> |program_tables|::FixedArrayShape {
+    let index: u64 = domain_source_inst(program, body, value, MAX_INSTS);
+    transition index > 0 && index <= body.inst_count && index < MAX_INSTS {
+        true -> {
+            let producer: Inst = body.insts[index];
+            let source: u64 = producer.arg0;
+            transition {
+                producer.op == OP_CALL && source > 0 && source <= program.decl_count && source < |program_arena|::MAX_DECLS ->
+                    program.callables.result_array[source],
+                (producer.op == OP_READ || producer.op == OP_MOVE) && source > 0 && source < MAX_PLACES -> {
+                    let place: Place = body.places[source];
+                    match strip_domains(program, place.type_id) == TY_ARRAY && place.field_count <= 4294967295u64 {
+                        true -> |program_tables|::FixedArrayShape { element: place.elem_type, count: place.field_count as u32 },
+                        _ -> |program_tables|::FixedArrayShape { .. }
+                    }
+                },
+                _ -> |program_tables|::FixedArrayShape { .. }
+            }
+        },
+        _ -> |program_tables|::FixedArrayShape { .. }
+    }
+}
+
+public machine array_shape_matches(
+    actual: |program_tables|::FixedArrayShape,
+    element: u16,
+    count: u64
+) -> bool {
+    actual.element == element && (actual.count as u64) == count
+}
+
 public machine view_producer(
     body: @TerminalMachine,
     value_id: u64,

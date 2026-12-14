@@ -3462,51 +3462,24 @@ machine direct_array_result_matches(
 ) -> bool
     terminates?
 {
-    transition value > 0 && value < |psi|::MAX_VALS {
-        true -> check_definition(src, prog, mono, ir, ir.vals[value].def_inst, elem, extent),
-        _ -> false
-    }
-    machine check_definition(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        ir: @|psi|::TerminalMachine,
-        inst: u64,
-        elem: u16,
-        extent: u64
-    ) -> bool
-        terminates?
-    {
-        transition inst > 0 && inst <= ir.inst_count && inst < |psi|::MAX_INSTS {
-            true -> {
-                let definition: |psi|::Inst = ir.insts[inst];
-                let source: u64 = definition.arg0;
-                transition {
-                    definition.op == |psi|::OP_CALL -> check_callee(src, prog, mono, source, elem, extent),
-                    definition.op == |psi|::OP_ADMIT_DOMAIN || definition.op == |psi|::OP_STRIP_DOMAIN ->
-                        check_definition(src, prog, mono, ir, |psi|::defining_inst(ir, source, inst), elem, extent),
-                    definition.op == |psi|::OP_READ ->
-                        (source > 0 && source < |psi|::MAX_PLACES && |psi|::strip_domains(prog, ir.places[source].type_id) == |psi|::TY_ARRAY
-                            && ir.places[source].elem_type == elem && ir.places[source].field_count == extent),
-                    _ -> true
-                }
-            },
-            _ -> false
-        }
-    }
-    machine check_callee(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        callee: u64,
-        elem: u16,
-        extent: u64
-    ) -> bool
-        terminates?
-    {
-        transition callee > 0 && callee <= prog.decl_count && callee < |arena|::MAX_DECLS {
-            true -> resolve_result(src, prog, mono, callee, elem, extent),
-            _ -> false
+    let shape: |ptab|::FixedArrayShape = |psi|::array_value_shape(prog, ir, value);
+    transition shape.element != |psi|::TY_NONE {
+        true -> |psi|::array_shape_matches(shape, elem, extent),
+        _ -> {
+            // A template result cannot be resolved until substitution.
+            let index: u64 = |psi|::domain_source_inst(prog, ir, value, |psi|::MAX_INSTS);
+            transition index > 0 && index <= ir.inst_count && index < |psi|::MAX_INSTS {
+                true -> {
+                    let definition: |psi|::Inst = ir.insts[index];
+                    let callee: u64 = definition.arg0;
+                    transition {
+                        definition.op == |psi|::OP_CALL && callee > 0 && callee <= prog.decl_count && callee < |arena|::MAX_DECLS ->
+                            resolve_result(src, prog, mono, callee, elem, extent),
+                        _ -> definition.op != |psi|::OP_CALL && definition.op != |psi|::OP_READ
+                    }
+                },
+                _ -> false
+            }
         }
     }
     machine resolve_result(

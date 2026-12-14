@@ -822,6 +822,7 @@ public machine push_decl(
     {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
+        prog.callables.result_array[next] = |ptab|::FixedArrayShape { .. };
         prog.proof_only[next] = false;
         prog.fixed_data_layout[next] = false;
         prog.decl_proof_flags[next] = 0;
@@ -2050,6 +2051,15 @@ public machine canonical_machine_signature(
     let count: u64 = |pops|::collect_nl_gparam_hashes(src, prog, d.first_gparam, d.gparam_count, @mutable parameters);
     match count <= 16 && d.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS {
         true -> {
+            // Only builtin element IDs survive an arena reset. A nominal
+            // element requires rebinding in its declaring file.
+            let array: |ptab|::FixedArrayShape = prog.callables.result_array[did];
+            match array.element > 0 && array.element < 32 {
+                true -> {
+                    signature.result_array = array;
+                },
+                _ -> {}
+            };
             signature.return_hash = canon_hash_type_span(src, prog, d.file_id, pkg, file_hash, d.ret_type_start, d.ret_type_len, @empty, 0, @parameters, count);
             signature.parameter_hash = canon_hash_decl_param_types(src, prog, d, d.file_id, pkg, file_hash, @empty, 0, @parameters, count);
             signature.generic_count = count as u8;
@@ -2082,10 +2092,17 @@ public machine restore_stream_machine(
     op.return_type = entry.ret_ty;
     op.flags = entry.signature.flags;
     op.crashes_mask = entry.signature.crashes_mask;
-    transition entry.kind == |ptab|::DECL_MACHINE && entry.signature.valid && file > 0 && file < |ptab|::MAX_FILES && name_len > 0 {
+    let restored: u64 = match entry.kind == |ptab|::DECL_MACHINE && entry.signature.valid && file > 0 && file < |ptab|::MAX_FILES && name_len > 0 {
         true -> restore_callable(src, prog, sidx, file, 0, op, name_start, name_len),
         _ -> 0
-    }
+    };
+    match restored > 0 && restored < |ptab|::MAX_DECLS {
+        true -> {
+            prog.callables.result_array[restored] = entry.signature.result_array;
+        },
+        _ -> {}
+    };
+    restored
 }
 
 // Reconstitute the same parent/member identity used by direct declarations.

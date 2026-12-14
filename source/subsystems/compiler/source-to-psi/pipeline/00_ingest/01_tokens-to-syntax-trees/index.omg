@@ -1193,7 +1193,7 @@ machine resolve_layouts_ex(
         // origin belongs to the signature and survives specialization.
         let is_arr_ret: bool = !is_template && d.ret_type_len >= 2 && d.ret_type_start < src.length && src[d.ret_type_start] == 91;
         match is_arr_ret {
-            true -> record_arr_ret_sz(src, prog, did, d.ret_type_start, d.ret_type_len),
+            true -> record_array_result(src, prog, did, d.ret_type_start, d.ret_type_len),
             _ -> {}
         };
         // Machine selection compares the same indexed signature used by
@@ -1205,7 +1205,7 @@ machine resolve_layouts_ex(
             _ -> true
         }
     }
-    machine record_arr_ret_sz(
+    machine record_array_result(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         did: u64,
@@ -1217,10 +1217,10 @@ machine resolve_layouts_ex(
     {
         let rtid: u16 = |ilay|::resolve_field_tid(src, prog, rs, rl, |arena|::MAX_DECLS - 1);
         transition rtid > 0 && (rtid as u64) < |arena|::MAX_TYPES {
-            true -> write_sz(prog, did, rtid as u64),
+            true -> record_shape(prog, did, rtid as u64),
             _ -> {}
         }
-        machine write_sz(
+        machine record_shape(
             prog: @mutable |pops|::ProgramArena,
             did: u64,
             tid: u64
@@ -1228,7 +1228,15 @@ machine resolve_layouts_ex(
             requires did < |arena|::MAX_DECLS, tid < |arena|::MAX_TYPES
             terminates?
         {
-            let bsz: u64 = prog.types[tid].byte_size;
+            let array: |ptab|::TypeEntry = prog.types[tid];
+            let bsz: u64 = array.byte_size;
+            let element: u16 = |ityp|::to_psi_base_type(prog, array.elem_ty);
+            match array.kind == |arena|::TYK_ARRAY && array.array_len <= 4294967295u64 && element > 0 {
+                true -> {
+                    prog.callables.result_array[did] = |ptab|::FixedArrayShape { element: element, count: array.array_len as u32 };
+                },
+                _ -> {}
+            };
             match bsz > 0 {
                 true -> {
                     prog.decls[did].align = bsz;

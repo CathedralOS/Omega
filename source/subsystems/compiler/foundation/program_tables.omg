@@ -653,11 +653,19 @@ public const CALLF_OPEN_CRASHES: u8 = 4; // Omitted `crashes` clause (open contr
 public const CALLF_TERMINATES: u8 = 8; // Explicit `terminates` clause
 public const CALLF_FINITE_FAM: u8 = 16; // Explicitly finite value-family roster
 
+// A fixed array result needs both components even when two arrays use
+// the same number of bytes. An absent element denotes an unresolved shape.
+public data FixedArrayShape [copy] {
+    count: u32;
+    element: u16;
+}
+
 public data CallableTable {
     alias_parameters: [u16; 4096]; // Prefix owned by the alias, before machine binders.
     dirty: u8; // 1 if any callable alias metadata was written (O(1) fast-path skip)
     flags: [u8; 4096]; // CALLF_* bitmask per DeclId
     ret_ty: [u16; 4096]; // Resolved return TypeId per DeclId
+    result_array: [FixedArrayShape; 4096];
     family_count: [u8; 4096]; // Finite value-family tuple count (0 if ordinary callable)
 }
 
@@ -2341,6 +2349,7 @@ public data StreamOperation [copy] {
 // identities from the declaring module together with the normalized bounds
 // and effects that participate in operation refinement.
 public data StreamMachineSignature [copy] {
+    result_array: FixedArrayShape;
     return_hash: u64;
     parameter_hash: u64;
     first_req: u16;

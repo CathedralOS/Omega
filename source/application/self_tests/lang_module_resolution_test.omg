@@ -2035,15 +2035,11 @@ machine stream_subslice_calls(
         crashes? Trap
         terminates?
     {
-        |fix|::require_true(index_signature_window(pool, caller, ts, prog, sidx, true));
-        let src: @[u8] = @pool.buf[0..|pl_pool|::STREAM_BASE + caller.length];
-        let caller_id: u64 = prog.decl_count;
-        |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, |pl_deps|::StreamDemand::Bodies);
-        |fix|::require_true(prog.ok && caller_id > 0 && caller_id <= 2 && prog.decl_count == caller_id + 1 && prog.decls[caller_id + 1].first_param == 3);
+        let accepted: bool = check_window_call(caller, pool, sidx, ts, prog, mono, ir, cs);
+        let count: u64 = prog.decl_count;
+        |fix|::require_true(count > 0 && count < |arena|::MAX_DECLS && prog.decls[count].first_param == 3);
         |fix|::require_true(prog.params[3].type_id == |psi|::TY_SLICE && prog.params[3].elem_type == |psi|::TY_U8 && prog.params[3].type_len == 0);
-        |mono|::reset_mono(mono);
-        let sub: |mcor|::TypeSubst = |mono|::empty_subst();
-        |lower|::lower_machine_mono(src, prog, mono, caller_id, @sub, 0, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        accepted
     }
 }
 
@@ -2284,6 +2280,64 @@ machine streamed_build_provider(
     |fix|::require_true(prog.sat_row_count == 1 && prog.sat_rows[1].trait_op_decl == 3 && prog.sat_rows[1].impl_decl == 5 && prog.decls[5].parent_decl == 4);
     providers.active_target = 1;
     |fix|::require_true(!|arena|::lookup_provider(@providers, 2, 0).found);
+}
+
+machine check_window_call(
+    caller: @[u8],
+    pool: @mutable |pl_pool|::ProjectPool,
+    sidx: @|pops|::StreamDeclIndex,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    requires caller.length > 0, caller.length <= |pl_pool|::STREAM_WIN_CAP
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(index_signature_window(pool, caller, ts, prog, sidx, true));
+    let src: @[u8] = @pool.buf[0..|pl_pool|::STREAM_BASE + caller.length];
+    let caller_id: u64 = prog.decl_count;
+    |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, |pl_deps|::StreamDemand::Bodies);
+    |fix|::require_true(prog.ok && caller_id > 0 && caller_id <= 2 && prog.decl_count == caller_id + 1);
+    |mono|::reset_mono(mono);
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
+    |lower|::lower_machine_mono(src, prog, mono, caller_id, @sub, 0, ts, ir) && |chk|::check_machine(prog, ir, cs)
+}
+
+machine stream_array_call_results(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    pool.meta_len = |pl_pool|::META_CAP;
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let declaration: @[u8] = "machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    let end: u64 = base + declaration.length;
+    |fix|::require_true(index_signature_window(@mutable pool, declaration, ts, prog, @sidx, false));
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1));
+    |arena|::stream_decl_record_batch(@pool.buf[0..end], prog, |arena|::PKG_ROOT, 1, true, @mutable sidx);
+    |fix|::require_true(sidx.count == 1);
+    let local: @[u8] = "machine caller(x:u8) -> u8 { let bytes:[u8; 2] = pair(x); bytes[1] }";
+    let wider: @[u8] = "machine caller(x:u8) -> u8 { let bytes:[u8; 3] = pair(x); bytes[2] }";
+    let forwarded: @[u8] = "machine caller(x:u8) -> [u8; 2] { pair(x) }";
+    let retyped: @[u8] = "machine caller(x:u8) -> [u16; 1] { pair(x) }";
+    |fix|::require_true(check_window_call(local, @mutable pool, @sidx, ts, prog, mono, ir, cs));
+    |fix|::require_true(!check_window_call(wider, @mutable pool, @sidx, ts, prog, mono, ir, cs) && ir.err_diag == 186);
+    |fix|::require_true(check_window_call(forwarded, @mutable pool, @sidx, ts, prog, mono, ir, cs));
+    |fix|::require_true(!check_window_call(retyped, @mutable pool, @sidx, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
 }
 
 machine stream_constants_survive_file_reset(

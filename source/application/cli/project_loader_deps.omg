@@ -2922,6 +2922,12 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             let pushed: bool = (e.contract_count == 0 || first_contract > 0) && (!is_mach || first_parameter > 0) && |arena|::push_decl(prog, d, ns);
             let new_did: u64 = prog.decl_count;
+            match pushed && new_did > 0 && new_did < |arena|::MAX_DECLS && e.kind == |arena|::DECL_MACHINE {
+                true -> {
+                    prog.callables.result_array[new_did] = e.signature.result_array;
+                },
+                _ -> {}
+            };
             match pushed && new_did > 0 && new_did < |arena|::MAX_DECLS && e.kind == |arena|::DECL_MACHINE && (e.flags & |arena|::FLAG_HAS_BODY) != 0 {
                 true -> {
                     prog.decl_proof_flags[new_did] = |ptab|::FLAG_STREAM_BODY;

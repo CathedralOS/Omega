@@ -4128,20 +4128,12 @@ public machine check_array_arg_len(
                 }
         };
         prog.mods.active_fid = saved_fid;
-        let exp_len: u64 = match rt.ok && |psi|::strip_domains(prog, rt.type_id) == |psi|::TY_ARRAY {
-            true -> rt.array_len,
-            _ -> 0
-        };
-        let di: u64 = ir.vals[arg_vid].def_inst;
-        let pid: u64 = match di > 0 && di < |psi|::MAX_INSTS && (ir.insts[di].op == |psi|::OP_READ || ir.insts[di].op == |psi|::OP_MOVE) {
-            true -> ir.insts[di].arg0,
-            _ -> 0
-        };
-        let got_len: u64 = match pid > 0 && pid < |psi|::MAX_PLACES && |psi|::strip_domains(prog, ir.places[pid].type_id) == |psi|::TY_ARRAY {
-            true -> ir.places[pid].field_count,
-            _ -> 0
-        };
-        exp_len == 0 || got_len == 0 || exp_len == got_len
+        let actual: |ptab|::FixedArrayShape = |psi|::array_value_shape(prog, ir, arg_vid);
+        match {
+            !rt.ok || |psi|::strip_domains(prog, rt.type_id) != |psi|::TY_ARRAY -> true,
+            actual.element == |psi|::TY_NONE -> actual.count == 0 || (actual.count as u64) == rt.array_len,
+            _ -> |psi|::array_shape_matches(actual, rt.elem_type, rt.array_len)
+        }
     }
 }
 
