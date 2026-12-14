@@ -1477,6 +1477,37 @@ fn unit_call(callee: MachineId) -> OperationKind {
 }
 
 #[test]
+fn machine_reachability_tracks_catalog_slots_across_sparse_word_boundaries() {
+    let mut program = program();
+    for raw in (512..576).chain([u64::MAX]) {
+        set_machine(
+            &mut program,
+            MachineId::new(raw).unwrap(),
+            machine(0, Vec::new()),
+        );
+    }
+    let mut visited = MachineReachability::new(&program.catalogs);
+    for raw in (512..576).rev().chain([u64::MAX, 1]) {
+        let id = MachineId::new(raw).unwrap();
+        assert!(!visited.contains(id));
+        let (body, first_visit) = visited.visit(id).unwrap();
+        assert!(first_visit);
+        assert_eq!(body.id, id);
+        assert!(visited.contains(id));
+        assert!(!visited.visit(id).unwrap().1);
+    }
+    let missing = MachineId::new(2).unwrap();
+    assert!(visited.visit(missing).is_none());
+    assert!(!visited.contains(missing));
+    assert!(
+        visited
+            .machines()
+            .map(|body| body.id.get())
+            .eq([1].into_iter().chain(512..576).chain([u64::MAX]))
+    );
+}
+
+#[test]
 fn capability_graph_collects_scalar_jobs_only_from_reached_execution() {
     use semantic_vocabulary::ScalarApplicationId;
     let read = |value| OperationKind::ReadScalarApplication {

@@ -850,14 +850,11 @@ pub(crate) fn require_access_backing_origins(
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Result<(), String> {
     let module = input.module();
-    let mut reachable = input
-        .plan()
-        .functions
-        .iter()
-        .map(|function| function.machine)
-        .collect::<Vec<_>>();
-    reachable.sort_unstable();
-    reachable.dedup();
+    let mut reachable = terminal_semantics::MachineReachability::new(module);
+    for function in &input.plan().functions {
+        // Only functions backed by a machine in this module can supply a caller.
+        let _ = reachable.visit(function.machine);
+    }
     let graph = access_origin_rows
         .get_or_init(|| {
             terminal_semantics::descriptor_results::terminal_access_origin_graph(
@@ -867,24 +864,16 @@ pub(crate) fn require_access_backing_origins(
         })
         .as_deref()
         .ok_or_else(|| "placed RAM origin graph is incomplete".to_owned())?;
-    let mut origins = terminal_semantics::AccessRamOriginAnalysis::new(
-        module,
-        graph,
-        &reachable,
-        input.plan().entry,
-    )
-    .with_private_entry_roots(
-        input
-            .private_entry_ram()
-            .iter()
-            .map(|recipe| recipe.input().clone()),
-    );
+    let mut origins =
+        terminal_semantics::AccessRamOriginAnalysis::new(&reachable, graph, input.plan().entry)
+            .with_private_entry_roots(
+                input
+                    .private_entry_ram()
+                    .iter()
+                    .map(|recipe| recipe.input().clone()),
+            );
     let mut occurrences = 0;
-    for machine in module
-        .machines
-        .iter()
-        .filter(|machine| reachable.binary_search(&machine.id).is_ok())
-    {
+    for machine in reachable.machines() {
         for block in &machine.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
                 let terminal_psi::OperationKind::BoundaryCall {

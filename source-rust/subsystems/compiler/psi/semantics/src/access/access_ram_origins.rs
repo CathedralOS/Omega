@@ -46,29 +46,76 @@ impl AccessRamOrigin {
     }
 }
 
+/// One bit per row of an admitted, identity-ordered machine catalog.
+/// Sparse machine IDs never determine the allocation size.
+pub struct MachineReachability<'a> {
+    module: &'a TerminalModule,
+    words: Box<[u64]>,
+}
+
+impl<'a> MachineReachability<'a> {
+    pub fn new(module: &'a TerminalModule) -> Self {
+        Self {
+            module,
+            words: vec![0; module.machines.len().div_ceil(64)].into_boxed_slice(),
+        }
+    }
+
+    fn position(&self, id: MachineId) -> Option<usize> {
+        let machines = &self.module.machines;
+        if let Ok(slot) = usize::try_from(id.get() - 1)
+            && machines.get(slot).is_some_and(|machine| machine.id == id)
+        {
+            return Some(slot);
+        }
+        machines
+            .binary_search_by_key(&id, |machine| machine.id)
+            .ok()
+    }
+
+    /// Return the resolved body and whether this was its first visit.
+    pub fn visit(&mut self, id: MachineId) -> Option<(&'a terminal_psi::TerminalMachine, bool)> {
+        let slot = self.position(id)?;
+        let word = &mut self.words[slot / 64];
+        let mask = 1u64 << (slot % 64);
+        let first_visit = *word & mask == 0;
+        *word |= mask;
+        Some((&self.module.machines[slot], first_visit))
+    }
+
+    fn reached(&self, slot: usize) -> bool {
+        self.words[slot / 64] & (1u64 << (slot % 64)) != 0
+    }
+
+    pub fn contains(&self, id: MachineId) -> bool {
+        self.position(id).is_some_and(|slot| self.reached(slot))
+    }
+
+    pub fn machines(&self) -> impl Iterator<Item = &'a terminal_psi::TerminalMachine> + '_ {
+        self.module
+            .machines
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, machine)| self.reached(slot).then_some(machine))
+    }
+}
+
 pub struct AccessRamOriginAnalysis<'a> {
     module: &'a TerminalModule,
     graph: &'a [DescriptorMachine],
     analysis: DescriptorAnalysis<'a>,
-    reachable: Vec<MachineId>,
+    reachable: &'a MachineReachability<'a>,
     entry: MachineId,
     private_entry_roots: Vec<terminal_psi::TerminalAccessViewInput>,
     callers_by_callee: Option<Vec<CalleeCallerEdge>>,
 }
 impl<'a> AccessRamOriginAnalysis<'a> {
     pub fn new(
-        module: &'a TerminalModule,
+        reachable: &'a MachineReachability<'a>,
         graph: &'a [DescriptorMachine],
-        reachable: impl IntoIterator<Item = &'a MachineId>,
         entry: MachineId,
     ) -> Self {
-        let mut reachable = reachable.into_iter().copied().collect::<Vec<_>>();
-        if reachable.len() > 1 {
-            if !reachable.is_sorted() {
-                reachable.sort_unstable();
-            }
-            reachable.dedup();
-        }
+        let module = reachable.module;
         Self {
             module,
             graph,
@@ -214,11 +261,11 @@ impl<'a> AccessRamOriginAnalysis<'a> {
     }
     fn ensure_callers_by_callee(&mut self) -> &[CalleeCallerEdge] {
         let graph = self.graph;
-        let reachable = &self.reachable;
+        let reachable = self.reachable;
         self.callers_by_callee.get_or_insert_with(|| {
             let mut edges = Vec::new();
             for caller in graph {
-                if !contains_machine_id(reachable, caller.id) {
+                if !reachable.contains(caller.id) {
                     continue;
                 }
                 for (position, call) in caller.known_invocations() {
@@ -471,40 +518,6 @@ fn canonicalize_origins(mut origins: Vec<AccessRamOrigin>) -> Option<Vec<AccessR
         origins.dedup();
     }
     Some(origins)
-}
-
-fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
-    let Some(&first) = sorted_ids.first() else {
-        return false;
-    };
-    if target <= first {
-        return target == first;
-    }
-    let last_index = sorted_ids.len() - 1;
-    let last = sorted_ids[last_index];
-    if target >= last {
-        return target == last;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    if let Some(slot) = target
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && sorted_ids.get(slot) == Some(&target)
-    {
-        return true;
-    }
-    if let Some(offset) = target
-        .get()
-        .checked_sub(first.get())
-        .and_then(|slot| usize::try_from(slot).ok())
-        && sorted_ids.get(offset) == Some(&target)
-    {
-        return true;
-    }
-    sorted_ids[1..last_index].binary_search(&target).is_ok()
 }
 
 fn callee_caller_range(edges: &[CalleeCallerEdge], callee: MachineId) -> (usize, usize) {

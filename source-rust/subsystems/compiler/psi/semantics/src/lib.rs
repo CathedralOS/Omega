@@ -345,7 +345,7 @@ pub use scalars::scalar_observations::{
 };
 
 pub use access::access_ram_origins::{
-    AccessRamFormation, AccessRamOrigin, AccessRamOriginAnalysis,
+    AccessRamFormation, AccessRamOrigin, AccessRamOriginAnalysis, MachineReachability,
 };
 
 pub use descriptors::primitive_store_memberships::{
