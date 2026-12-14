@@ -127,11 +127,10 @@ machine group_has_role(
     group: @ConsumerBindingGroup,
     role: u8
 ) -> bool {
-    let limit: u64 = match group.binding_count <= MAX_BINDINGS_PER_CONSUMER {
-        true -> group.binding_count,
-        _ -> MAX_BINDINGS_PER_CONSUMER
-    };
-    scan(group, role, limit, 0u64)
+    transition group.binding_count > MAX_BINDINGS_PER_CONSUMER {
+        true -> false,
+        false -> scan(group, role, group.binding_count, 0u64)
+    }
 
     machine scan(
         group: @ConsumerBindingGroup,
@@ -265,7 +264,25 @@ public machine semantic_bindings_by_consumer(
         false ->
             match inputs.length == 0u64 {
                 true -> SemanticBindingsResult { status: BIND_OK, consumer: 0u32, role: 0u8 },
-                _ -> process_loop(closure, target_profile_id, has_execution_profile, execution_profile_id, roster, inputs, out, 0u64)
+                _ -> {
+                    let res: SemanticBindingsResult = process_loop(
+                        closure,
+                        target_profile_id,
+                        has_execution_profile,
+                        execution_profile_id,
+                        roster,
+                        inputs,
+                        out,
+                        0u64
+                    );
+                    match res.status != BIND_OK {
+                        true -> {
+                            out.group_count = 0u64;
+                        },
+                        false -> {}
+                    };
+                    res
+                }
             }
     }
 
@@ -460,9 +477,11 @@ public machine candidate_semantic_binding_inputs(
             true -> {
                 let cand: |rs|::SemanticBindingReviewCandidate = rev.candidates[c_idx];
                 let role: u8 = cand.binding.role;
+                let valid_purpose: bool = rev.context.purpose == |rs|::PURPOSE_PRODUCT || rev.context.purpose == |rs|::PURPOSE_BUILD;
+                let valid_role: bool = role <= |rs|::ROLE_TIME_HOST_SERVICE;
                 let is_root_product: bool = rev.package_id == root_package_id && rev.context.purpose == |rs|::PURPOSE_PRODUCT;
                 let is_cohort_role: bool = role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE || role == |rs|::ROLE_TIME_HOST_SERVICE;
-                match is_root_product && is_cohort_role && !cand.has_settled_permissions {
+                match !valid_purpose || !valid_role || (is_root_product && is_cohort_role && !cand.has_settled_permissions) {
                     true -> CandidateInputsResult {
                             status: BIND_ERR_INVALID_CANDIDATE,
                             consumer: rev.package_id,

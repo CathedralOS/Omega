@@ -92,11 +92,10 @@ public machine review_set_count_for(
     set: @CompilerIssuedPackageReviewSet,
     package_id: u32
 ) -> u64 {
-    let limit: u64 = match set.count <= MAX_REVIEWS {
-        true -> set.count,
-        _ -> MAX_REVIEWS
-    };
-    scan(set, limit, package_id, 0u64, 0u64)
+    transition set.count > MAX_REVIEWS {
+        true -> 0u64,
+        false -> scan(set, set.count, package_id, 0u64, 0u64)
+    }
 
     machine scan(
         set: @CompilerIssuedPackageReviewSet,
