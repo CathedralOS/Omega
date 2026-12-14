@@ -17,6 +17,8 @@ public const TBP_ERR_COHORT_EXTRA_ROOTS_INVALID: u32 = 8u32;
 public const TBP_ERR_PREPARED_WORKER_INVALID: u32 = 9u32;
 public const TBP_ERR_COVERAGE_SCOPE_MISMATCH: u32 = 10u32;
 public const TBP_ERR_EVIDENCE_ARTIFACT_MISMATCH: u32 = 11u32;
+public const TBP_ERR_UNKNOWN_ROOT_KIND: u32 = 12u32;
+public const TBP_ERR_INVALID_ISSUER: u32 = 13u32;
 
 public const ROOT_KIND_PROGRAM: u8 = 0u8;
 public const ROOT_KIND_COMPONENT: u8 = 1u8;
@@ -155,24 +157,49 @@ public machine admit_native_scope_source(
                     }
                 },
                 false -> {
-                    transition (root.kind == ROOT_KIND_COMPONENT && root.component_provider_psi != artifact_view_psi) {
-                        true -> AdmitScopeSourceOutcome {
-                                status: TBP_ERR_COMPONENT_SUPPLIER_MISMATCH,
-                                source: empty_scope_source()
-                            },
-                        false ->
-                            AdmitScopeSourceOutcome {
-                                status: TBP_OK,
-                                source: NativeScopeSource {
-                                    artifact_manifest: authorization_manifest,
-                                    root: root,
-                                    has_entry_call: false,
-                                    entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
-                                    selection_digest: selection_digest,
-                                    adapters_header: adapters,
-                                    native_bindings_digest: native_bindings_digest
-                                }
+                    transition (root.kind == ROOT_KIND_COMPONENT) {
+                        true -> {
+                            transition (root.component_provider_psi != artifact_view_psi) {
+                                true -> AdmitScopeSourceOutcome {
+                                        status: TBP_ERR_COMPONENT_SUPPLIER_MISMATCH,
+                                        source: empty_scope_source()
+                                    },
+                                false ->
+                                    AdmitScopeSourceOutcome {
+                                        status: TBP_OK,
+                                        source: NativeScopeSource {
+                                            artifact_manifest: authorization_manifest,
+                                            root: root,
+                                            has_entry_call: false,
+                                            entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
+                                            selection_digest: selection_digest,
+                                            adapters_header: adapters,
+                                            native_bindings_digest: native_bindings_digest
+                                        }
+                                    }
                             }
+                        },
+                        false -> {
+                            transition (root.kind == ROOT_KIND_SHARED_LIBRARY) {
+                                true ->
+                                    AdmitScopeSourceOutcome {
+                                        status: TBP_OK,
+                                        source: NativeScopeSource {
+                                            artifact_manifest: authorization_manifest,
+                                            root: root,
+                                            has_entry_call: false,
+                                            entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
+                                            selection_digest: selection_digest,
+                                            adapters_header: adapters,
+                                            native_bindings_digest: native_bindings_digest
+                                        }
+                                    },
+                                false -> AdmitScopeSourceOutcome {
+                                        status: TBP_ERR_UNKNOWN_ROOT_KIND,
+                                        source: empty_scope_source()
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -281,6 +308,26 @@ public machine bind_target_bound_reach(
     }
 }
 
+machine has_prior_worker_boundary(
+    workers: @[|ep|::PreparedWorkerRecord],
+    limit: u64,
+    boundary_id: u32,
+    idx: u64
+) -> bool
+    requires limit <= workers.length && idx <= limit
+    terminates by limit - idx
+{
+    transition (idx >= limit) {
+        true -> false,
+        false -> {
+            transition (workers[idx].preparation_boundary_id == boundary_id) {
+                true -> true,
+                false -> has_prior_worker_boundary(workers, limit, boundary_id, idx + 1u64)
+            }
+        }
+    }
+}
+
 public machine validate_prepared_workers_in_scope(
     artifact_psi: u64,
     emitted_machines: @[u32],
@@ -295,7 +342,7 @@ public machine validate_prepared_workers_in_scope(
         true -> TBP_OK,
         false -> {
             let w: |ep|::PreparedWorkerRecord = workers[idx];
-            transition (w.artifact_psi != artifact_psi) {
+            transition (w.artifact_psi != artifact_psi || has_prior_worker_boundary(workers, idx, w.preparation_boundary_id, 0u64)) {
                 true -> TBP_ERR_PREPARED_WORKER_INVALID,
                 false -> {
                     let has_b: bool = contains_u32_iter(emitted_boundaries, w.preparation_boundary_id, 0u64);
@@ -321,34 +368,38 @@ public machine prepared_native_execution_from_binding(
     evidence_module_psi: u64,
     evidence_valid: bool
 ) -> PreparedExecutionOutcome {
-    let _t: u32 = issuer.token;
     let empty_exec: PreparedNativeExecution = PreparedNativeExecution {
         authorization_manifest: 0u64,
         scope: scope,
         selection_digest: 0u64,
         coverage_demands_digest: 0u64
     };
-    transition (coverage_demands_digest != scope.reach.demands_digest) {
-        true -> PreparedExecutionOutcome {
-                status: TBP_ERR_COVERAGE_SCOPE_MISMATCH,
-                execution: empty_exec
-            },
+    transition (issuer.token != STAGE_01_TARGET_BINDING_ISSUER.token) {
+        true -> PreparedExecutionOutcome { status: TBP_ERR_INVALID_ISSUER, execution: empty_exec },
         false -> {
-            transition (has_evidence && (evidence_module_psi != artifact_view_psi || !evidence_valid)) {
+            transition (coverage_demands_digest != scope.reach.demands_digest) {
                 true -> PreparedExecutionOutcome {
-                        status: TBP_ERR_EVIDENCE_ARTIFACT_MISMATCH,
+                        status: TBP_ERR_COVERAGE_SCOPE_MISMATCH,
                         execution: empty_exec
                     },
-                false ->
-                    PreparedExecutionOutcome {
-                        status: TBP_OK,
-                        execution: PreparedNativeExecution {
-                            authorization_manifest: authorization_manifest,
-                            scope: scope,
-                            selection_digest: selection_digest,
-                            coverage_demands_digest: coverage_demands_digest
-                        }
+                false -> {
+                    transition (has_evidence && (evidence_module_psi != artifact_view_psi || !evidence_valid)) {
+                        true -> PreparedExecutionOutcome {
+                                status: TBP_ERR_EVIDENCE_ARTIFACT_MISMATCH,
+                                execution: empty_exec
+                            },
+                        false ->
+                            PreparedExecutionOutcome {
+                                status: TBP_OK,
+                                execution: PreparedNativeExecution {
+                                    authorization_manifest: authorization_manifest,
+                                    scope: scope,
+                                    selection_digest: selection_digest,
+                                    coverage_demands_digest: coverage_demands_digest
+                                }
+                            }
                     }
+                }
             }
         }
     }

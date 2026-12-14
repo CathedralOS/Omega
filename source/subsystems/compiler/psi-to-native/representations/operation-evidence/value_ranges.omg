@@ -1851,6 +1851,8 @@ public const TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER: u8 = 2u8;
 public const TRANSPORT_INTEGRITY_INVALID_PARAMETER_RANGE: u8 = 3u8;
 public const TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE: u8 = 4u8;
 public const TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER: u8 = 5u8;
+public const TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED: u8 = 6u8;
+public const TRANSPORT_INTEGRITY_UNSORTED_ORDER: u8 = 7u8;
 
 public data TransportIntegrityCheck [copy] {
     status: u8;
@@ -2453,23 +2455,25 @@ public machine verify_proved_ranges_transport_integrity(
     sealed_orders: @[SealedIndexOrder],
     sealed_count: u64
 ) -> TransportIntegrityCheck {
-    let machine_count: u64 = match proved.count <= VR_MAX_MACHINES {
-        true -> proved.count,
-        _ -> VR_MAX_MACHINES
-    };
-    let dup_machine: TransportIntegrityCheck = check_duplicate_machines(proved, machine_count, 0u64);
-    match dup_machine.status != TRANSPORT_INTEGRITY_OK {
-        true -> dup_machine,
-        _ -> {
-            let machine_check: TransportIntegrityCheck = check_machines(proved, machine_count, 0u64);
-            match machine_check.status != TRANSPORT_INTEGRITY_OK {
-                true -> machine_check,
+    match proved.count > VR_MAX_MACHINES || sealed_count > sealed_orders.length {
+        true ->
+            TransportIntegrityCheck {
+                status: TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED,
+                machine_id: 0u64,
+                value_id: 0u64,
+                operation_id: 0u64,
+                obligation_id: 0u64
+            },
+        false -> {
+            let dup_machine: TransportIntegrityCheck = check_duplicate_machines(proved, proved.count, 0u64);
+            match dup_machine.status != TRANSPORT_INTEGRITY_OK {
+                true -> dup_machine,
                 _ -> {
-                    let sealed_limit: u64 = match sealed_count <= sealed_orders.length {
-                        true -> sealed_count,
-                        _ -> sealed_orders.length
-                    };
-                    check_sealed_orders(sealed_orders, sealed_limit, 0u64)
+                    let machine_check: TransportIntegrityCheck = check_machines(proved, proved.count, 0u64);
+                    match machine_check.status != TRANSPORT_INTEGRITY_OK {
+                        true -> machine_check,
+                        _ -> check_sealed_orders(sealed_orders, sealed_count, 0u64)
+                    }
                 }
             }
         }
@@ -2507,7 +2511,18 @@ public machine verify_proved_ranges_transport_integrity(
                             operation_id: 0u64,
                             obligation_id: 0u64
                         },
-                    _ -> check_duplicate_machines(proved, machine_count, row_index + 1u64)
+                    _ ->
+                        match first_id > second_id {
+                            true ->
+                                TransportIntegrityCheck {
+                                    status: TRANSPORT_INTEGRITY_UNSORTED_ORDER,
+                                    machine_id: second_id,
+                                    value_id: 0u64,
+                                    operation_id: 0u64,
+                                    obligation_id: 0u64
+                                },
+                            _ -> check_duplicate_machines(proved, machine_count, row_index + 1u64)
+                        }
                 }
             },
             _ -> ok_check()
@@ -2536,7 +2551,18 @@ public machine verify_proved_ranges_transport_integrity(
                             operation_id: 0u64,
                             obligation_id: 0u64
                         },
-                    _ -> check_duplicate_params(ranges, machine_id, param_count, param_index + 1u64)
+                    _ ->
+                        match first_val > second_val {
+                            true ->
+                                TransportIntegrityCheck {
+                                    status: TRANSPORT_INTEGRITY_UNSORTED_ORDER,
+                                    machine_id: machine_id,
+                                    value_id: second_val,
+                                    operation_id: 0u64,
+                                    obligation_id: 0u64
+                                },
+                            _ -> check_duplicate_params(ranges, machine_id, param_count, param_index + 1u64)
+                        }
                 }
             },
             _ -> ok_check()
@@ -2582,29 +2608,37 @@ public machine verify_proved_ranges_transport_integrity(
         transition row_index < machine_count {
             true -> {
                 let row: MachineRangesRow = proved.rows[row_index];
-                let param_count: u64 = match row.ranges.param_count <= VR_MAX_PARAMS {
-                    true -> row.ranges.param_count,
-                    _ -> VR_MAX_PARAMS
-                };
-                let dup_param: TransportIntegrityCheck = check_duplicate_params(@row.ranges, row.machine_id, param_count, 0u64);
-                match dup_param.status != TRANSPORT_INTEGRITY_OK {
-                    true -> dup_param,
-                    _ -> {
-                        let invalid_param: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, param_count, 0u64);
-                        match invalid_param.status != TRANSPORT_INTEGRITY_OK {
-                            true -> invalid_param,
-                            _ ->
-                                match row.ranges.has_return_range && i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) {
-                                    true ->
-                                        TransportIntegrityCheck {
-                                            status: TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE,
-                                            machine_id: row.machine_id,
-                                            value_id: 0u64,
-                                            operation_id: 0u64,
-                                            obligation_id: 0u64
-                                        },
-                                    _ -> check_machines(proved, machine_count, row_index + 1u64)
+                match row.ranges.param_count > VR_MAX_PARAMS {
+                    true ->
+                        TransportIntegrityCheck {
+                            status: TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED,
+                            machine_id: row.machine_id,
+                            value_id: 0u64,
+                            operation_id: 0u64,
+                            obligation_id: 0u64
+                        },
+                    false -> {
+                        let dup_param: TransportIntegrityCheck = check_duplicate_params(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
+                        match dup_param.status != TRANSPORT_INTEGRITY_OK {
+                            true -> dup_param,
+                            _ -> {
+                                let invalid_param: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
+                                match invalid_param.status != TRANSPORT_INTEGRITY_OK {
+                                    true -> invalid_param,
+                                    _ ->
+                                        match row.ranges.has_return_range && i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) {
+                                            true ->
+                                                TransportIntegrityCheck {
+                                                    status: TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE,
+                                                    machine_id: row.machine_id,
+                                                    value_id: 0u64,
+                                                    operation_id: 0u64,
+                                                    obligation_id: 0u64
+                                                },
+                                            _ -> check_machines(proved, machine_count, row_index + 1u64)
+                                        }
                                 }
+                            }
                         }
                     }
                 }

@@ -443,7 +443,7 @@ machine scan_entry_occurrences_iter(
                                 call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
                             },
                         false -> {
-                            transition (has_sel && sel_idx < occurrences.length && occurrences[sel_idx].boundary_id != occ.boundary_id) {
+                            transition (has_sel && sel_idx < occurrences.length && (occurrences[sel_idx].boundary_id != occ.boundary_id || sel_plan_digest != m.plan_digest)) {
                                 true ->
                                     BindEntryCallOutcome {
                                         status: SETTLE_ERR_COMPETING_ENTRY_BINDINGS,

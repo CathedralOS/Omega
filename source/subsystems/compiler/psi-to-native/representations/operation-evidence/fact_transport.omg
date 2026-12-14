@@ -46,6 +46,8 @@ public const INTEGRITY_ERR_MISSING_MULTI_ORIGIN_PROOF_IDENTITY: u8 = 12u8;
 public const INTEGRITY_ERR_INVALID_CARRIER_SUBJECT: u8 = 13u8;
 public const INTEGRITY_ERR_INVALID_CARRIER_PROOF: u8 = 14u8;
 public const INTEGRITY_ERR_INVALID_BOUNDARY_LEDGER: u8 = 15u8;
+public const INTEGRITY_ERR_CAPACITY_EXCEEDED: u8 = 16u8;
+public const INTEGRITY_ERR_UNSORTED_ORDER: u8 = 17u8;
 
 public data EntryContractClauseOrigin [copy] {
     kind: u8;
@@ -3133,34 +3135,36 @@ public machine verify_proved_ranges_transport_integrity(
     carrier_subjects: @[|ft|::FactSubjectIdentity],
     carrier_proofs: @[RetainedProofIdentity]
 ) -> FactTransportIntegrityError {
-    let machine_count: u64 = match proved_ranges.count <= |vr|::VR_MAX_MACHINES {
-        true -> proved_ranges.count,
-        _ -> |vr|::VR_MAX_MACHINES
-    };
-    let dup_m_err: FactTransportIntegrityError = match machine_count > 1u64 {
-        true -> check_dup_machines(proved_ranges, machine_count, 1u64),
-        _ -> integrity_ok()
-    };
-    match dup_m_err.kind != INTEGRITY_OK {
-        true -> dup_m_err,
-        _ -> {
-            let m_err: FactTransportIntegrityError = check_machines(proved_ranges, machine_count, 0u64);
-            match m_err.kind != INTEGRITY_OK {
-                true -> m_err,
+    match proved_ranges.count > |vr|::VR_MAX_MACHINES {
+        true -> integrity_err(INTEGRITY_ERR_CAPACITY_EXCEEDED, 0u64, 0u64, 0u64, physical_carrier_virtual_register(0u32), |ft|::subject_ssa_value(0u64)),
+        false -> {
+            let machine_count: u64 = proved_ranges.count;
+            let dup_m_err: FactTransportIntegrityError = match machine_count > 1u64 {
+                true -> check_dup_machines(proved_ranges, machine_count, 1u64),
+                _ -> integrity_ok()
+            };
+            match dup_m_err.kind != INTEGRITY_OK {
+                true -> dup_m_err,
                 _ -> {
-                    let sio_err: FactTransportIntegrityError = check_sealed_index_orders(sealed_index_orders, 0u64);
-                    match sio_err.kind != INTEGRITY_OK {
-                        true -> sio_err,
-                        _ ->
-                            verify_table_canonical_identities(
-                                encoder,
-                                entry_ranges,
-                                entry_orders,
-                                sealed_sites,
-                                carrier_entries,
-                                carrier_subjects,
-                                carrier_proofs
-                            )
+                    let m_err: FactTransportIntegrityError = check_machines(proved_ranges, machine_count, 0u64);
+                    match m_err.kind != INTEGRITY_OK {
+                        true -> m_err,
+                        _ -> {
+                            let sio_err: FactTransportIntegrityError = check_sealed_index_orders(sealed_index_orders, 0u64);
+                            match sio_err.kind != INTEGRITY_OK {
+                                true -> sio_err,
+                                _ ->
+                                    verify_table_canonical_identities(
+                                        encoder,
+                                        entry_ranges,
+                                        entry_orders,
+                                        sealed_sites,
+                                        carrier_entries,
+                                        carrier_subjects,
+                                        carrier_proofs
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -3187,7 +3191,19 @@ public machine verify_proved_ranges_transport_integrity(
                             physical_carrier_virtual_register(0u32),
                             |ft|::subject_ssa_value(0u64)
                         ),
-                    _ -> check_dup_machines(ranges, limit, machine_index + 1u64)
+                    _ ->
+                        match ranges.rows[machine_index - 1u64].machine_id > ranges.rows[machine_index].machine_id {
+                            true ->
+                                integrity_err(
+                                    INTEGRITY_ERR_UNSORTED_ORDER,
+                                    ranges.rows[machine_index].machine_id,
+                                    0u64,
+                                    0u64,
+                                    physical_carrier_virtual_register(0u32),
+                                    |ft|::subject_ssa_value(0u64)
+                                ),
+                            _ -> check_dup_machines(ranges, limit, machine_index + 1u64)
+                        }
                 },
             _ -> integrity_ok()
         }
@@ -3209,6 +3225,10 @@ public machine verify_proved_ranges_transport_integrity(
                     true -> m_ranges.params[param_index - 1u64].value_id == entry.value_id,
                     _ -> false
                 };
+                let is_unsorted: bool = match param_index > 0u64 {
+                    true -> m_ranges.params[param_index - 1u64].value_id > entry.value_id,
+                    _ -> false
+                };
                 match is_dup {
                     true ->
                         integrity_err(
@@ -3220,17 +3240,29 @@ public machine verify_proved_ranges_transport_integrity(
                             |ft|::subject_ssa_value(0u64)
                         ),
                     _ ->
-                        match entry.has_range && |vr|::i128_gt(entry.range.min, entry.range.max) {
+                        match is_unsorted {
                             true ->
                                 integrity_err(
-                                    INTEGRITY_ERR_INVALID_PARAMETER_RANGE,
+                                    INTEGRITY_ERR_UNSORTED_ORDER,
                                     machine_id,
                                     entry.value_id,
                                     0u64,
                                     physical_carrier_virtual_register(0u32),
                                     |ft|::subject_ssa_value(0u64)
                                 ),
-                            _ -> check_machine_params(machine_id, m_ranges, param_limit, param_index + 1u64)
+                            _ ->
+                                match entry.has_range && |vr|::i128_gt(entry.range.min, entry.range.max) {
+                                    true ->
+                                        integrity_err(
+                                            INTEGRITY_ERR_INVALID_PARAMETER_RANGE,
+                                            machine_id,
+                                            entry.value_id,
+                                            0u64,
+                                            physical_carrier_virtual_register(0u32),
+                                            |ft|::subject_ssa_value(0u64)
+                                        ),
+                                    _ -> check_machine_params(machine_id, m_ranges, param_limit, param_index + 1u64)
+                                }
                         }
                 }
             },
@@ -3249,26 +3281,35 @@ public machine verify_proved_ranges_transport_integrity(
         transition machine_index < limit {
             true -> {
                 let row: |vr|::MachineRangesRow = ranges.rows[machine_index];
-                let param_limit: u64 = match row.ranges.param_count <= |vr|::VR_MAX_PARAMS {
-                    true -> row.ranges.param_count,
-                    _ -> |vr|::VR_MAX_PARAMS
-                };
-                let p_err: FactTransportIntegrityError = check_machine_params(row.machine_id, row.ranges, param_limit, 0u64);
-                match p_err.kind != INTEGRITY_OK {
-                    true -> p_err,
-                    _ ->
-                        match row.ranges.has_return_range && |vr|::i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) {
-                            true ->
-                                integrity_err(
-                                    INTEGRITY_ERR_INVALID_RETURN_RANGE,
-                                    row.machine_id,
-                                    0u64,
-                                    0u64,
-                                    physical_carrier_virtual_register(0u32),
-                                    |ft|::subject_ssa_value(0u64)
-                                ),
-                            _ -> check_machines(ranges, limit, machine_index + 1u64)
+                match row.ranges.param_count > |vr|::VR_MAX_PARAMS {
+                    true ->
+                        integrity_err(
+                            INTEGRITY_ERR_CAPACITY_EXCEEDED,
+                            row.machine_id,
+                            0u64,
+                            0u64,
+                            physical_carrier_virtual_register(0u32),
+                            |ft|::subject_ssa_value(0u64)
+                        ),
+                    false -> {
+                        let p_err: FactTransportIntegrityError = check_machine_params(row.machine_id, row.ranges, row.ranges.param_count, 0u64);
+                        match p_err.kind != INTEGRITY_OK {
+                            true -> p_err,
+                            _ ->
+                                match row.ranges.has_return_range && |vr|::i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) {
+                                    true ->
+                                        integrity_err(
+                                            INTEGRITY_ERR_INVALID_RETURN_RANGE,
+                                            row.machine_id,
+                                            0u64,
+                                            0u64,
+                                            physical_carrier_virtual_register(0u32),
+                                            |ft|::subject_ssa_value(0u64)
+                                        ),
+                                    _ -> check_machines(ranges, limit, machine_index + 1u64)
+                                }
                         }
+                    }
                 }
             },
             _ -> integrity_ok()
