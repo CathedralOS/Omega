@@ -41,8 +41,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -111,29 +110,47 @@ machine test_critical_authority_and_native_checks(
     bufs.exposures[4] = |prs|::CallableServiceExposure { callable_id: 15, service_id: 100 };
     bufs.exposures[5] = |prs|::CallableServiceExposure { callable_id: 15, service_id: 100 };
 
-    let zero_pairs: u64 = |prs|::collect_dangerous_service_exposures(
+    let zero_pairs: |prs|::DangerousExposureCollectResult = |prs|::collect_dangerous_service_exposures(
         @bufs.danger_services[0..0],
         @bufs.exposures[..],
         @mutable bufs.scratch_services[..],
         @mutable bufs.out_pairs[..]
     );
-    require_true(zero_pairs == 0);
+    require_true(zero_pairs.ok && zero_pairs.count == 0);
 
     bufs.danger_services[0] = 200;
     bufs.danger_services[1] = 100;
     bufs.danger_services[2] = 200;
     bufs.danger_services[3] = 300;
 
-    let pair_count: u64 = |prs|::collect_dangerous_service_exposures(
+    let pair_res: |prs|::DangerousExposureCollectResult = |prs|::collect_dangerous_service_exposures(
         @bufs.danger_services[..],
         @bufs.exposures[..],
         @mutable bufs.scratch_services[..],
         @mutable bufs.out_pairs[..]
     );
-    require_true(pair_count == 3);
+    require_true(pair_res.ok && pair_res.count == 3);
     require_true(bufs.out_pairs[0].service_id == 100 && bufs.out_pairs[0].callable_id == 15);
     require_true(bufs.out_pairs[1].service_id == 200 && bufs.out_pairs[1].callable_id == 10);
     require_true(bufs.out_pairs[2].service_id == 200 && bufs.out_pairs[2].callable_id == 20);
+
+    // Negative twin: undersized scratch_services fails closed instead of dropping dangerous services.
+    let scratch_ov: |prs|::DangerousExposureCollectResult = |prs|::collect_dangerous_service_exposures(
+        @bufs.danger_services[..],
+        @bufs.exposures[..],
+        @mutable bufs.scratch_services[0..2],
+        @mutable bufs.out_pairs[..]
+    );
+    require_true(!scratch_ov.ok);
+
+    // Negative twin: undersized out_pairs fails closed instead of truncating exposure pairs.
+    let pairs_ov: |prs|::DangerousExposureCollectResult = |prs|::collect_dangerous_service_exposures(
+        @bufs.danger_services[..],
+        @bufs.exposures[..],
+        @mutable bufs.scratch_services[..],
+        @mutable bufs.out_pairs[0..2]
+    );
+    require_true(!pairs_ov.ok);
 
     require_true(|prs|::classify_native_execution(true, true) == |prs|::NATIVE_EXEC_BOTH);
     require_true(|prs|::classify_native_execution(true, false) == |prs|::NATIVE_EXEC_IMAGE_LOAD);
@@ -144,6 +161,8 @@ machine test_critical_authority_and_native_checks(
     require_true(|prs|::validate_native_binding(|prs|::NATIVE_APP_UNUSED_GENERIC, 0, |prs|::NATIVE_BIND_IMPORT_MACHO, false) == |prs|::NATIVE_ERR_MISSING_PRODUCER);
     require_true(|prs|::validate_native_binding(|prs|::NATIVE_APP_CONCRETE_NO_ARGS, 0, |prs|::NATIVE_BIND_UNRECOGNIZED, true) == |prs|::NATIVE_ERR_UNRECOGNIZED_BINDING);
     require_true(|prs|::validate_native_binding(|prs|::NATIVE_APP_CONCRETE_WITH_ARGS, 1, |prs|::NATIVE_BIND_IMPORT_ELF, true) == |prs|::NATIVE_VALID_OK);
+    // Negative twin: unknown app_kind fails closed.
+    require_true(|prs|::validate_native_binding(3, 0, |prs|::NATIVE_BIND_IMPORT_ELF, true) == |prs|::NATIVE_ERR_INVALID_APP_KIND);
 
     bufs.provider_reqs[0] = 42;
     bufs.provider_reqs[1] = 7;

@@ -91,8 +91,13 @@ machine test_eligibility_targets_and_filename(
     bufs.targets_in[2] = 30u32;
     bufs.targets_in[3] = 20u32;
     require_true(!|bs|::targets_already_canonical(@bufs.targets_in[..], 4u64));
-    let clen: u64 = |bs|::canonicalize_targets(@bufs.targets_in[..], 4u64, @mutable bufs.targets_out);
-    require_true(clen == 3u64 && bufs.targets_out[0] == 10u32 && bufs.targets_out[1] == 20u32 && bufs.targets_out[2] == 30u32);
+    let cres: |bs|::StoreCountResult = |bs|::canonicalize_targets(@bufs.targets_in[..], 4u64, @mutable bufs.targets_out);
+    require_true(cres.ok && cres.len == 3u64 && bufs.targets_out[0] == 10u32 && bufs.targets_out[1] == 20u32 && bufs.targets_out[2] == 30u32);
+
+    // Negative twin: 9 distinct targets exceed MAX_STORE_TARGETS (8) and fail closed.
+    let nine_distinct: [u32; 9] = [9u32, 8u32, 7u32, 6u32, 5u32, 4u32, 3u32, 2u32, 1u32];
+    let c_ov: |bs|::StoreCountResult = |bs|::canonicalize_targets(@nine_distinct[..], 9u64, @mutable bufs.targets_out);
+    require_true(!c_ov.ok && c_ov.len == 8u64);
 
     // Format entry filename `<64 lowercase hex>.bin`.
     bufs.key[0] = 0xab_u8;
@@ -146,41 +151,67 @@ machine test_domain_sha256_envelope_and_retention(
     // Flat sorted retention upsert maintains sorted order, updates in place, and serves fast-path loads.
     let miss_empty: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, 0u64, 100u64);
     require_true(!miss_empty.found);
-    let l1: u64 = |bs|::retain_in_memory(@mutable bufs.retained, 0u64, 200u64, 2u64);
-    require_true(l1 == 1u64);
-    let hit_single: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l1, 200u64);
+    let r1: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained, 0u64, 200u64, 2u64);
+    require_true(r1.ok && r1.len == 1u64);
+    let hit_single: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r1.len, 200u64);
     require_true(hit_single.found && hit_single.revision == 2u64);
-    let miss_single_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l1, 50u64);
+    let miss_single_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r1.len, 50u64);
     require_true(!miss_single_lo.found);
-    let miss_single_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l1, 250u64);
+    let miss_single_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r1.len, 250u64);
     require_true(!miss_single_hi.found);
-    let l2: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l1, 100u64, 1u64);
-    require_true(l2 == 2u64);
-    let miss_two_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l2, 150u64);
+    let r2: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained, r1.len, 100u64, 1u64);
+    require_true(r2.ok && r2.len == 2u64);
+    let miss_two_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r2.len, 150u64);
     require_true(!miss_two_mid.found);
-    let l3: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l2, 150u64, 5u64);
-    require_true(l3 == 3u64);
-    let l3b: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l3, 300u64, 7u64);
-    require_true(l3b == 4u64);
-    let l3c: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l3b, 250u64, 8u64);
-    require_true(l3c == 5u64);
-    let l4: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l3c, 100u64, 9u64);
-    let l5: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l4, 300u64, 11u64);
-    require_true(l5 == 5u64 && bufs.retained[0].key_tag == 100u64 && bufs.retained[0].revision == 9u64 && bufs.retained[1].key_tag == 150u64 && bufs.retained[1].revision == 5u64
-        && bufs.retained[2].key_tag == 200u64 && bufs.retained[2].revision == 2u64 && bufs.retained[3].key_tag == 250u64 && bufs.retained[3].revision == 8u64
-        && bufs.retained[4].key_tag == 300u64 && bufs.retained[4].revision == 11u64);
-    let hit_head: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 100u64);
+    let r3: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained, r2.len, 150u64, 5u64);
+    require_true(r3.ok && r3.len == 3u64);
+    let r3b: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained, r3.len, 300u64, 7u64);
+    require_true(r3b.ok && r3b.len == 4u64);
+    let r3c: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained, r3b.len, 250u64, 8u64);
+    require_true(r3c.ok && r3c.len == 5u64);
+    let r4: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained, r3c.len, 100u64, 9u64);
+    let r5: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained, r4.len, 300u64, 11u64);
+    require_true(r4.ok && r5.ok && r5.len == 5u64 && bufs.retained[0].key_tag == 100u64 && bufs.retained[0].revision == 9u64 && bufs.retained[1].key_tag == 150u64
+        && bufs.retained[1].revision == 5u64 && bufs.retained[2].key_tag == 200u64 && bufs.retained[2].revision == 2u64 && bufs.retained[3].key_tag == 250u64
+        && bufs.retained[3].revision == 8u64 && bufs.retained[4].key_tag == 300u64 && bufs.retained[4].revision == 11u64);
+    let hit_head: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r5.len, 100u64);
     require_true(hit_head.found && hit_head.revision == 9u64);
-    let hit_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 250u64);
+    let hit_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r5.len, 250u64);
     require_true(hit_mid.found && hit_mid.revision == 8u64);
-    let hit_tail: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 300u64);
+    let hit_tail: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r5.len, 300u64);
     require_true(hit_tail.found && hit_tail.revision == 11u64);
-    let miss_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 50u64);
+    let miss_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r5.len, 50u64);
     require_true(!miss_lo.found);
-    let miss_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 350u64);
+    let miss_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r5.len, 350u64);
     require_true(!miss_hi.found);
-    let miss_gap: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 125u64);
+    let miss_gap: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, r5.len, 125u64);
     require_true(!miss_gap.found);
+
+    // Negative twin: inserting a new key into a full 16-slot retention table fails closed (both middle and tail),
+    // while updating an existing key at full capacity still succeeds.
+    mutable full_retained: [|bs|::RetainedEntry; 16];
+    full_retained[0] = |bs|::RetainedEntry { key_tag: 10u64, revision: 1u64 };
+    full_retained[1] = |bs|::RetainedEntry { key_tag: 20u64, revision: 1u64 };
+    full_retained[2] = |bs|::RetainedEntry { key_tag: 30u64, revision: 1u64 };
+    full_retained[3] = |bs|::RetainedEntry { key_tag: 40u64, revision: 1u64 };
+    full_retained[4] = |bs|::RetainedEntry { key_tag: 50u64, revision: 1u64 };
+    full_retained[5] = |bs|::RetainedEntry { key_tag: 60u64, revision: 1u64 };
+    full_retained[6] = |bs|::RetainedEntry { key_tag: 70u64, revision: 1u64 };
+    full_retained[7] = |bs|::RetainedEntry { key_tag: 80u64, revision: 1u64 };
+    full_retained[8] = |bs|::RetainedEntry { key_tag: 90u64, revision: 1u64 };
+    full_retained[9] = |bs|::RetainedEntry { key_tag: 100u64, revision: 1u64 };
+    full_retained[10] = |bs|::RetainedEntry { key_tag: 110u64, revision: 1u64 };
+    full_retained[11] = |bs|::RetainedEntry { key_tag: 120u64, revision: 1u64 };
+    full_retained[12] = |bs|::RetainedEntry { key_tag: 130u64, revision: 1u64 };
+    full_retained[13] = |bs|::RetainedEntry { key_tag: 140u64, revision: 1u64 };
+    full_retained[14] = |bs|::RetainedEntry { key_tag: 150u64, revision: 1u64 };
+    full_retained[15] = |bs|::RetainedEntry { key_tag: 160u64, revision: 1u64 };
+    let full_mid_ov: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable full_retained, 16u64, 55u64, 2u64);
+    require_true(!full_mid_ov.ok && full_mid_ov.len == 16u64);
+    let full_tail_ov: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable full_retained, 16u64, 999u64, 2u64);
+    require_true(!full_tail_ov.ok && full_tail_ov.len == 16u64);
+    let full_update: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable full_retained, 16u64, 80u64, 42u64);
+    require_true(full_update.ok && full_update.len == 16u64 && full_retained[7].revision == 42u64);
 }
 
 // Test 3: Local project preparation single-vs-multi-target error retention, policy_targets, and completion drift checks.
@@ -244,8 +275,14 @@ machine test_prepare_project_policy(
     require_true(|bs|::check_source_acquisitions_policy(true, true, @bufs.prep_rows[..], 2u64) == |bs|::ERR_ALL_TARGETS_REJECTED);
 
     // policy_targets: [1, 2] + extra lock target [3] -> [1, 2, 3].
-    let pt_len: u64 = |bs|::collect_policy_targets(@bufs.targets_in[..], 2u64, @bufs.lock_targets[..], 3u64, @mutable bufs.targets_out);
-    require_true(pt_len == 3u64 && bufs.targets_out[0] == 1u32 && bufs.targets_out[1] == 2u32 && bufs.targets_out[2] == 3u32);
+    let pt_res: |bs|::StoreCountResult = |bs|::collect_policy_targets(@bufs.targets_in[..], 2u64, @bufs.lock_targets[..], 3u64, @mutable bufs.targets_out);
+    require_true(pt_res.ok && pt_res.len == 3u64 && bufs.targets_out[0] == 1u32 && bufs.targets_out[1] == 2u32 && bufs.targets_out[2] == 3u32);
+
+    // Negative twin: exceeding MAX_STORE_TARGETS (8) in collect_policy_targets fails closed.
+    let req6: [u32; 6] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    let lock3: [u32; 3] = [7u32, 8u32, 9u32];
+    let pt_ov: |bs|::StoreCountResult = |bs|::collect_policy_targets(@req6[..], 6u64, @lock3[..], 3u64, @mutable bufs.targets_out);
+    require_true(!pt_ov.ok && pt_ov.len == 8u64);
 
     // Completion concurrent-edit & custody checks.
     require_true(|bs|::check_complete_preparation(true, true, true, true) == |bs|::PREP_OK);

@@ -46,6 +46,7 @@ public const NATIVE_VALID_OK: u8 = 0;
 public const NATIVE_ERR_MISSING_CALLING_PLAN: u8 = 1;
 public const NATIVE_ERR_UNRECOGNIZED_BINDING: u8 = 2;
 public const NATIVE_ERR_MISSING_PRODUCER: u8 = 3;
+public const NATIVE_ERR_INVALID_APP_KIND: u8 = 4;
 
 // Inspection target selection status (`inspect_packages.rs::select_targets`)
 public const TARGET_SEL_OK: u8 = 0;
@@ -83,6 +84,11 @@ public data CallableServiceExposure [copy] {
 public data DangerousExposurePair [copy] {
     service_id: u64;
     callable_id: u64;
+}
+
+public data DangerousExposureCollectResult [copy] {
+    ok: bool;
+    count: u64;
 }
 
 public data TargetSelectionResult [copy] {
@@ -332,9 +338,9 @@ machine collect_unique_sorted_services_loop(
     idx: u64,
     out: @mutable [u64],
     out_len: u64
-) -> u64
+) -> DangerousExposureCollectResult
     requires idx <= raw_services.length, out_len <= out.length
-    ensures result <= out.length
+    ensures result.count <= out.length
     terminates by raw_services.length - idx
 {
     transition idx < raw_services.length {
@@ -347,7 +353,7 @@ machine collect_unique_sorted_services_loop(
                             out[0] = svc;
                             collect_unique_sorted_services_loop(raw_services, idx + 1, out, 1)
                         },
-                        false -> out_len
+                        false -> DangerousExposureCollectResult { ok: false, count: out_len }
                     }
                 },
                 false -> {
@@ -359,7 +365,7 @@ machine collect_unique_sorted_services_loop(
                                     out[out_len] = svc;
                                     collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len + 1)
                                 },
-                                false -> out_len
+                                false -> DangerousExposureCollectResult { ok: false, count: out_len }
                             }
                         },
                         false ->
@@ -375,7 +381,7 @@ machine collect_unique_sorted_services_loop(
                                                     let _pos: u64 = insert_sorted_unique_u64_shift(out, svc, out_len);
                                                     collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len + 1)
                                                 },
-                                                false -> out_len
+                                                false -> DangerousExposureCollectResult { ok: false, count: out_len }
                                             }
                                         }
                                     }
@@ -385,7 +391,7 @@ machine collect_unique_sorted_services_loop(
                 }
             }
         },
-        false -> out_len
+        false -> DangerousExposureCollectResult { ok: true, count: out_len }
     }
 }
 
@@ -515,8 +521,9 @@ machine map_dangerous_exposures_loop(
     idx: u64,
     out_pairs: @mutable [DangerousExposurePair],
     out_len: u64
-) -> u64
+) -> DangerousExposureCollectResult
     requires danger_count <= sorted_danger_services.length, idx <= exposures.length, out_len <= out_pairs.length
+    ensures result.count <= out_pairs.length
     terminates by exposures.length - idx
 {
     transition idx < exposures.length {
@@ -533,7 +540,7 @@ machine map_dangerous_exposures_loop(
                                     out_pairs[0] = pair;
                                     map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, 1)
                                 },
-                                false -> out_len
+                                false -> DangerousExposureCollectResult { ok: false, count: out_len }
                             }
                         },
                         false -> {
@@ -545,7 +552,7 @@ machine map_dangerous_exposures_loop(
                                             out_pairs[out_len] = pair;
                                             map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len + 1)
                                         },
-                                        false -> out_len
+                                        false -> DangerousExposureCollectResult { ok: false, count: out_len }
                                     }
                                 },
                                 false ->
@@ -569,7 +576,7 @@ machine map_dangerous_exposures_loop(
                                                                 out_len + 1
                                                             )
                                                         },
-                                                        false -> out_len
+                                                        false -> DangerousExposureCollectResult { ok: false, count: out_len }
                                                     }
                                                 }
                                             }
@@ -582,7 +589,7 @@ machine map_dangerous_exposures_loop(
                 false -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len)
             }
         },
-        false -> out_len
+        false -> DangerousExposureCollectResult { ok: true, count: out_len }
     }
 }
 
@@ -591,12 +598,17 @@ public machine collect_dangerous_service_exposures(
     exposures: @[CallableServiceExposure],
     scratch_services: @mutable [u64],
     out_pairs: @mutable [DangerousExposurePair]
-) -> u64 {
+) -> DangerousExposureCollectResult
+    ensures result.count <= out_pairs.length
+{
     transition dangerous_services.length == 0 {
-        true -> 0,
+        true -> DangerousExposureCollectResult { ok: true, count: 0 },
         false -> {
-            let unique_dangers: u64 = collect_unique_sorted_services_loop(dangerous_services, 0, scratch_services, 0);
-            map_dangerous_exposures_loop(scratch_services, unique_dangers, exposures, 0, out_pairs, 0)
+            let unique_dangers: DangerousExposureCollectResult = collect_unique_sorted_services_loop(dangerous_services, 0, scratch_services, 0);
+            match unique_dangers.ok {
+                false -> DangerousExposureCollectResult { ok: false, count: 0 },
+                true -> map_dangerous_exposures_loop(scratch_services, unique_dangers.count, exposures, 0, out_pairs, 0)
+            }
         }
     }
 }
@@ -629,15 +641,19 @@ public machine validate_native_binding(
     binding_kind: u8,
     has_producer: bool
 ) -> u8 {
-    match app_kind == NATIVE_APP_CONCRETE_WITH_ARGS && calling_plan_count != 1 {
-        true -> NATIVE_ERR_MISSING_CALLING_PLAN,
+    match app_kind > NATIVE_APP_UNUSED_GENERIC {
+        true -> NATIVE_ERR_INVALID_APP_KIND,
         false ->
-            match binding_kind >= NATIVE_BIND_UNRECOGNIZED {
-                true -> NATIVE_ERR_UNRECOGNIZED_BINDING,
+            match app_kind == NATIVE_APP_CONCRETE_WITH_ARGS && calling_plan_count != 1 {
+                true -> NATIVE_ERR_MISSING_CALLING_PLAN,
                 false ->
-                    match has_producer {
-                        true -> NATIVE_VALID_OK,
-                        false -> NATIVE_ERR_MISSING_PRODUCER
+                    match binding_kind >= NATIVE_BIND_UNRECOGNIZED {
+                        true -> NATIVE_ERR_UNRECOGNIZED_BINDING,
+                        false ->
+                            match has_producer {
+                                true -> NATIVE_VALID_OK,
+                                false -> NATIVE_ERR_MISSING_PRODUCER
+                            }
                     }
             }
     }
