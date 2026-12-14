@@ -1,3 +1,5 @@
+use {pm_bundled_build_store}/bundled_store_and_prep.omg as app_bbs;
+use {omega_package_manager}/package_manager_envelope.omg as app_pm;
 use {compiler_build}/compiler_build_envelope.omg as app_sub_00;
 use {compiler_facade}/compiler.omg as app_sub_01;
 use {omega_arena}/handle_set.omg as app_sub_02;
@@ -63,7 +65,9 @@ public machine validate_application_envelope(
             _ = touch_i32(|app_sub_11|::RUN_OK_EXIT);
             _ = touch_u64(|app_sub_12|::DEFAULT_PSI_WORK_ALLOWANCE);
             _ = touch_u64(|app_ptn|::PTN_SUB_ENVELOPE_OK);
-            ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_OK, checked_subpackages: 14u64 }
+            _ = touch_u64(|app_pm|::PM_SUB_ENVELOPE_OK);
+            _ = touch_u8(|app_bbs|::PURPOSE_PRODUCT);
+            ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_OK, checked_subpackages: 16u64 }
         }
     }
 }
