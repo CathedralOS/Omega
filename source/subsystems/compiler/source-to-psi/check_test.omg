@@ -1030,7 +1030,12 @@ machine compile_and_check_mono_prov(
         _ -> orig_dc
     };
     transition ok_scan {
-        true -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, start_i, lim_i, ir, cs),
+        true -> {
+            // Each fixture owns a new declaration table. A sum and a record
+            // can reuse the same ID with different field counts.
+            |chk|::reset_return_summaries(prog, cs);
+            walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, start_i, lim_i, ir, cs)
+        },
         _ -> false
     }
 
