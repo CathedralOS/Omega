@@ -1,7 +1,10 @@
 use crate::errors::expected as diagnostics;
 use crate::errors::parse_error::ParseError;
 use crate::literals::numbers::{parse_integer_literal, validate_float_literal};
-use crate::token_input::delimiters::find_top_level_punctuation;
+use crate::token_input::delimiters::{
+    LEFT_BRACE, LEFT_BRACKET, LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN,
+    find_top_level_punctuation,
+};
 use arena::{Handle, HandleSpan};
 use language_core::ReferenceAccess;
 use numeric_literals::IntegerLiteral;
@@ -108,6 +111,11 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
+    pub(super) fn compact_kinds(&self) -> &[u8] {
+        &self.stream.kinds_raw()[self.start as usize..self.end as usize]
+    }
+
+    #[inline(always)]
     pub(crate) fn first_token(&self) -> Option<TokenView> {
         if self.start < self.end {
             Some(self.token_at(self.start))
@@ -166,6 +174,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     #[inline(always)]
     pub(crate) fn slice_before(self, rest: Self) -> Self {
+        debug_assert_eq!(self.source_id, rest.source_id);
         debug_assert!(rest.start >= self.start && rest.start <= self.end);
         Self {
             end: rest.start,
@@ -388,19 +397,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn leading_paren_group_has_top_level_comma(&self) -> bool {
-        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
-        const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
-        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
-        const RIGHT_BRACKET: u8 =
-            CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
-        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
-        const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
         const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
 
         let mut paren_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        for &code in &self.stream.kinds_raw()[self.start as usize..self.end as usize] {
+        for &code in self.compact_kinds() {
             match code {
                 LEFT_PAREN => paren_depth += 1,
                 RIGHT_PAREN => {
@@ -689,23 +691,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if !self.at_punctuation(PunctuationKind::Less) {
             return None;
         }
-        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
-        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
-        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
-        const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
-        const RIGHT_BRACKET: u8 =
-            CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
-        const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
         const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
         const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
         const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
 
         let mut angles = 0usize;
         let mut groups = 0usize;
-        for (offset, &code) in self.stream.kinds_raw()[self.start as usize..self.end as usize]
-            .iter()
-            .enumerate()
-        {
+        for (offset, &code) in self.compact_kinds().iter().enumerate() {
             match code {
                 LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE => groups += 1,
                 RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE => groups = groups.checked_sub(1)?,
@@ -967,42 +959,6 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             self.advanced_range(self.start, split_pos),
             self.advanced_range(split_pos, self.end),
         ))
-    }
-
-    pub(crate) fn find_top_level_punctuation_raw(
-        &self,
-        delimiter: PunctuationKind,
-    ) -> Option<usize> {
-        let target = CompactTokenKind::encode_punctuation(delimiter);
-        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
-        const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
-        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
-        const RIGHT_BRACKET: u8 =
-            CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
-        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
-        const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
-
-        let mut paren_depth = 0usize;
-        let mut bracket_depth = 0usize;
-        let mut brace_depth = 0usize;
-        for (index, &code) in self.stream.kinds_raw()[self.start as usize..self.end as usize]
-            .iter()
-            .enumerate()
-        {
-            if code == target && (paren_depth | bracket_depth | brace_depth) == 0 {
-                return Some(index);
-            }
-            match code {
-                LEFT_PAREN => paren_depth += 1,
-                RIGHT_PAREN => paren_depth = paren_depth.saturating_sub(1),
-                LEFT_BRACKET => bracket_depth += 1,
-                RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
-                LEFT_BRACE => brace_depth += 1,
-                RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
-                _ => {}
-            }
-        }
-        None
     }
 
     pub(crate) fn first_punctuation(&self) -> Option<PunctuationKind> {

@@ -3,17 +3,18 @@
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/{token_input/delimiters.rs,token_input/cursor.rs,errors/expected.rs}`.
 
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/punctuation.omg;
 
 public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
 
-public const PUNCT_COMMA: u8 = 85u8;
-public const PUNCT_LEFT_BRACE: u8 = 87u8;
-public const PUNCT_LEFT_BRACKET: u8 = 88u8;
-public const PUNCT_LEFT_PAREN: u8 = 89u8;
-public const PUNCT_RIGHT_BRACE: u8 = 90u8;
-public const PUNCT_RIGHT_BRACKET: u8 = 91u8;
-public const PUNCT_RIGHT_PAREN: u8 = 92u8;
-public const PUNCT_SEMICOLON: u8 = 93u8;
+public const PUNCT_COMMA: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
+public const PUNCT_LEFT_BRACE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
+public const PUNCT_LEFT_BRACKET: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
+public const PUNCT_LEFT_PAREN: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+public const PUNCT_RIGHT_BRACE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
+public const PUNCT_RIGHT_BRACKET: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
+public const PUNCT_RIGHT_PAREN: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
+public const PUNCT_SEMICOLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
 
 public const REFUSAL_UNEXPECTED_TOKEN: u8 = 0u8;
 public const REFUSAL_UNEXPECTED_END: u8 = 1u8;
@@ -21,14 +22,15 @@ public const REFUSAL_INVALID_SYNTAX: u8 = 2u8;
 
 public data ParserCursor [copy] {
     source_id: u32;
-    pos: u64;
     depth: u16;
     constant_position: bool;
+    pos: u64;
+    end: u64;
 }
 
-public data OptionalPos [copy] {
+public data OptionalTokenOffset [copy] {
     found: bool;
-    pos: u64;
+    offset: u64;
 }
 
 public data SourceSpan [copy] {
@@ -78,32 +80,66 @@ public machine skip_trivia_within(
     }
 }
 
+machine token_limit(
+    stream: @|cm|::CompactTokenStream,
+    end: u64
+) -> u64
+    ensures result <= |cm|::COMPACT_MAX_TOKENS
+{
+    let length: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> stream.token_len,
+        _ -> |cm|::COMPACT_MAX_TOKENS
+    };
+    match end < length {
+        true -> end,
+        _ -> length
+    }
+}
+
 public machine skip_trivia_from(
     stream: @|cm|::CompactTokenStream,
     pos: u64
 ) -> u64
     ensures result <= |cm|::COMPACT_MAX_TOKENS
 {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
-    let start: u64 = match pos <= limit {
-        true -> pos,
+    let limit: u64 = token_limit(stream, stream.token_len);
+    match pos < limit {
+        true -> skip_trivia_within(stream, pos, limit),
         _ -> limit
-    };
-    skip_trivia_within(stream, start, limit)
+    }
 }
 
 public machine cursor_new(
     stream: @|cm|::CompactTokenStream,
     source_id: u32
 ) -> ParserCursor {
+    let end: u64 = token_limit(stream, stream.token_len);
     ParserCursor {
         source_id: source_id,
-        pos: skip_trivia_from(stream, 0u64),
+        pos: skip_trivia_within(stream, 0u64, end),
+        end: end,
         depth: 0u16,
         constant_position: false
+    }
+}
+
+public machine cursor_slice_before(
+    cursor: ParserCursor,
+    rest: ParserCursor
+) -> ParserCursor
+    crashes? Trap
+{
+    transition cursor.source_id == rest.source_id && cursor.pos <= rest.pos && rest.pos <= cursor.end {
+        true -> ParserCursor {
+                source_id: cursor.source_id,
+                pos: cursor.pos,
+                end: rest.pos,
+                depth: cursor.depth,
+                constant_position: cursor.constant_position
+            },
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -111,13 +147,15 @@ public machine cursor_advance(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> ParserCursor {
-    let next_raw: u64 = match cursor.pos < |cm|::COMPACT_MAX_TOKENS {
-        true -> cursor.pos + 1u64,
-        _ -> |cm|::COMPACT_MAX_TOKENS
+    let end: u64 = token_limit(stream, cursor.end);
+    let next_pos: u64 = match cursor.pos < end {
+        true -> skip_trivia_within(stream, cursor.pos + 1u64, end),
+        _ -> end
     };
     ParserCursor {
         source_id: cursor.source_id,
-        pos: skip_trivia_from(stream, next_raw),
+        pos: next_pos,
+        end: end,
         depth: cursor.depth,
         constant_position: cursor.constant_position
     }
@@ -138,6 +176,7 @@ public machine cursor_deepen(
                 cursor: ParserCursor {
                     source_id: cursor.source_id,
                     pos: cursor.pos,
+                    end: cursor.end,
                     depth: cursor.depth + 1u16,
                     constant_position: cursor.constant_position
                 }
@@ -157,8 +196,8 @@ public machine cursor_source_span_until(
 ) -> SourceSpan
     crashes? Trap
 {
-    transition stream.finished && start_cursor.source_id == rest_cursor.source_id && start_cursor.pos <= rest_cursor.pos && rest_cursor.pos <= stream.token_len
-            && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    transition stream.finished && start_cursor.source_id == rest_cursor.source_id && start_cursor.pos <= rest_cursor.pos && rest_cursor.pos <= start_cursor.end
+            && start_cursor.end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         false -> {
             crash Trap;
         },
@@ -197,88 +236,72 @@ public machine cursor_source_span_until(
     }
 }
 
-// Scans from `cursor.pos` for the first occurrence of `delimiter_code` at zero
-// `()`, `[]`, and `{}` nesting depth. Matches `delimiters.rs::find_top_level_punctuation`:
-// checks at depth 0 before updating depths, skipping non-punctuation in one branch.
+// Return the raw token offset from the cursor, including intervening trivia.
+// Check for a match before consuming a delimiter at the current depth.
 public machine find_top_level_punctuation(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor,
     delimiter_code: u8
-) -> OptionalPos {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
-    let start: u64 = match cursor.pos <= limit {
-        true -> cursor.pos,
-        _ -> limit
-    };
-    scan(stream, start, limit, delimiter_code, 0u64, 0u64, 0u64)
+) -> OptionalTokenOffset {
+    let limit: u64 = token_limit(stream, cursor.end);
+    match cursor.pos < limit && |cm|::compact_is_punctuation(delimiter_code) {
+        true -> scan(stream, cursor.pos, cursor.pos, limit, delimiter_code, 0u64, 0u64, 0u64),
+        false -> OptionalTokenOffset { found: false, offset: 0u64 }
+    }
 
     machine scan(
         stream: @|cm|::CompactTokenStream,
+        start: u64,
         token_index: u64,
         limit: u64,
         delimiter_code: u8,
         paren_depth: u64,
         bracket_depth: u64,
         brace_depth: u64
-    ) -> OptionalPos
-        requires token_index <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ) -> OptionalTokenOffset
+        requires start <= token_index && token_index <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
         terminates by limit - token_index
     {
         transition token_index < limit {
+            false -> OptionalTokenOffset { found: false, offset: 0u64 },
             true -> {
                 let code: u8 = stream.kinds[token_index];
-                transition !|cm|::compact_is_punctuation(code) {
-                    true -> scan(stream, token_index + 1u64, limit, delimiter_code, paren_depth, bracket_depth, brace_depth),
-                    _ -> {
+                transition |cm|::compact_is_punctuation(code) {
+                    false -> scan(stream, start, token_index + 1u64, limit, delimiter_code, paren_depth, bracket_depth, brace_depth),
+                    true -> {
                         transition code == delimiter_code && (paren_depth | bracket_depth | brace_depth) == 0u64 {
-                            true -> OptionalPos { found: true, pos: token_index },
-                            _ -> {
-                                let next_paren: u64 = match code == PUNCT_LEFT_PAREN {
-                                    true ->
-                                        match paren_depth < |cm|::COMPACT_MAX_TOKENS {
-                                            true -> paren_depth + 1u64,
-                                            _ -> paren_depth
-                                        },
-                                    _ ->
-                                        match code == PUNCT_RIGHT_PAREN && paren_depth > 0u64 {
-                                            true -> paren_depth - 1u64,
-                                            _ -> paren_depth
-                                        }
-                                };
-                                let next_bracket: u64 = match code == PUNCT_LEFT_BRACKET {
-                                    true ->
-                                        match bracket_depth < |cm|::COMPACT_MAX_TOKENS {
-                                            true -> bracket_depth + 1u64,
-                                            _ -> bracket_depth
-                                        },
-                                    _ ->
-                                        match code == PUNCT_RIGHT_BRACKET && bracket_depth > 0u64 {
-                                            true -> bracket_depth - 1u64,
-                                            _ -> bracket_depth
-                                        }
-                                };
-                                let next_brace: u64 = match code == PUNCT_LEFT_BRACE {
-                                    true ->
-                                        match brace_depth < |cm|::COMPACT_MAX_TOKENS {
-                                            true -> brace_depth + 1u64,
-                                            _ -> brace_depth
-                                        },
-                                    _ ->
-                                        match code == PUNCT_RIGHT_BRACE && brace_depth > 0u64 {
-                                            true -> brace_depth - 1u64,
-                                            _ -> brace_depth
-                                        }
-                                };
-                                scan(stream, token_index + 1u64, limit, delimiter_code, next_paren, next_bracket, next_brace)
-                            }
+                            true -> OptionalTokenOffset { found: true, offset: token_index - start },
+                            false ->
+                                scan(
+                                    stream,
+                                    start,
+                                    token_index + 1u64,
+                                    limit,
+                                    delimiter_code,
+                                    next_depth(paren_depth, code, PUNCT_LEFT_PAREN, PUNCT_RIGHT_PAREN),
+                                    next_depth(bracket_depth, code, PUNCT_LEFT_BRACKET, PUNCT_RIGHT_BRACKET),
+                                    next_depth(brace_depth, code, PUNCT_LEFT_BRACE, PUNCT_RIGHT_BRACE)
+                                )
                         }
                     }
                 }
-            },
-            _ -> OptionalPos { found: false, pos: 0u64 }
+            }
+        }
+    }
+
+    machine next_depth(
+        depth: u64,
+        code: u8,
+        opening: u8,
+        closing: u8
+    ) -> u64 {
+        match code == opening {
+            true -> depth +| 1u64,
+            false ->
+                match code == closing {
+                    true -> depth -| 1u64,
+                    false -> depth
+                }
         }
     }
 }
@@ -297,10 +320,7 @@ machine refusal_here(
     token_refusal_kind: u8,
     expected_count: u8
 ) -> ParseRefusal {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
+    let limit: u64 = token_limit(stream, cursor.end);
     match cursor.pos < limit {
         true -> {
             let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
