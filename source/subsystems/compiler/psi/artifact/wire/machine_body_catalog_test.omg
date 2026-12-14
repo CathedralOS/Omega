@@ -196,7 +196,9 @@ public machine test_rust_scalar_machine_stops_at_contract_boundary()
 
 machine build_rich_structural_machine(
     buffer: @mutable [u8],
-    window_obligation: u64
+    window_obligation: u64,
+    field_id: u64,
+    atomic_id: u64
 ) -> u64
     crashes? Trap
 {
@@ -379,7 +381,7 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
 
     // Op 2: Scalar result, ScalarStructuralField (tag 47) with canonical field path
-    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, field_id));
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
     require_ok(|wire|::write_u8(@mutable writer, buffer, 1u8)); // Scalar
@@ -596,7 +598,7 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
     require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
     require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // 1 op: AtomicAccess (tag 93, CompareExchangeOnce)
-    require_ok(|wire|::write_id(@mutable writer, buffer, 10u64));
+    require_ok(|wire|::write_id(@mutable writer, buffer, atomic_id));
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
     require_ok(|wire|::write_u8(@mutable writer, buffer, 0u8)); // Unit
@@ -679,7 +681,7 @@ public machine test_operation_obligation_candidates()
     crashes? Trap
 {
     mutable buffer: [u8; 2048];
-    let length: u64 = build_rich_structural_machine(@mutable buffer[..], 104);
+    let length: u64 = build_rich_structural_machine(@mutable buffer[..], 104, 2, 10);
     match length <= buffer.length {
         true -> {
             check_candidates(@buffer[0u64..length]);
@@ -690,10 +692,23 @@ public machine test_operation_obligation_candidates()
     };
     // The window and the exact sum now both claim obligation 101. The
     // reused operand matters only when a seal names that particular key.
-    let reused: u64 = build_rich_structural_machine(@mutable buffer[..], 101);
+    let reused: u64 = build_rich_structural_machine(@mutable buffer[..], 101, 2, 10);
     require_true(reused == length && reused <= buffer.length);
     check_candidate_match(@buffer[..reused], 7, 101, 1, true);
     check_candidate(@buffer[..reused], 7, 4294967397, 1);
+
+    // The second operation now shares the window operation ID. The
+    // atomic in the next block shares the earlier addition ID.
+    let duplicate: u64 = build_rich_structural_machine(@mutable buffer[..], 104, 6, 1);
+    require_true(duplicate == length && duplicate <= buffer.length);
+    check_candidate_match(@buffer[..duplicate], 7, 104, 1, true);
+    check_candidate_match(@buffer[..duplicate], 7, 101, 1, true);
+    check_candidate(@buffer[..duplicate], 7, 4294967397, 1);
+
+    let wide: u64 = build_rich_structural_machine(@mutable buffer[..], 104, 4294967302, 4294967297);
+    require_true(wide == length && wide <= buffer.length);
+    check_candidate(@buffer[..wide], 7, 104, 1);
+    check_candidate(@buffer[..wide], 7, 101, 1);
 }
 
 machine check_candidates(
@@ -769,7 +784,7 @@ public machine test_rich_structural_machine_and_all_truncations()
     crashes? Trap
 {
     mutable buffer: [u8; 2048];
-    let body_length: u64 = build_rich_structural_machine(@mutable buffer[..], 104);
+    let body_length: u64 = build_rich_structural_machine(@mutable buffer[..], 104, 2, 10);
     match body_length > 400u64 && body_length < 2040u64 {
         false -> {
             crash Trap;
