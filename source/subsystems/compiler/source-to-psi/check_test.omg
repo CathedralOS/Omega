@@ -5511,6 +5511,31 @@ machine check_fieldless_sum_equalities(
     }
 }
 
+machine check_wide_array_field_loans(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Four 64-leaf records force both array fields into the last
+    // representable leaf slot. The second loan must respect the first.
+    let mixed: @[u8] = "data A { f0:u8; f1:u8; f2:u8; f3:u8; f4:u8; f5:u8; f6:u8; f7:u8; } data B { f0:A; f1:A; f2:A; f3:A; f4:A; f5:A; f6:A; f7:A; } data R { f0:B; f1:B; f2:B; f3:B; child:L; } data L { a:[u8;4]; b:[u64;4]; } machine use_pair(x:@mutable [u8],y:@mutable [u64]){} machine f(r:@mutable R){use_pair(@mutable r.child.a[..], @mutable r.child.b[..]);}";
+    require_true(compile_and_check_mono(mixed, tokens, program, mono, ir, state) && state.ok);
+    let local: @[u8] = "data A { f0:u8; f1:u8; f2:u8; f3:u8; f4:u8; f5:u8; f6:u8; f7:u8; } data B { f0:A; f1:A; f2:A; f3:A; f4:A; f5:A; f6:A; f7:A; } data R { f0:B; f1:B; f2:B; f3:B; child:L; } data L { a:[u8;4]; b:[u8;4]; } machine use_pair(x:@mutable [u8],y:@mutable [u8]){} machine f(){mutable r:R;use_pair(@mutable r.child.a[..], @mutable r.child.b[..]);}";
+    require_true(compile_and_check_mono(local, tokens, program, mono, ir, state) && state.ok);
+    let same: @[u8] = "data A { f0:u8; f1:u8; f2:u8; f3:u8; f4:u8; f5:u8; f6:u8; f7:u8; } data B { f0:A; f1:A; f2:A; f3:A; f4:A; f5:A; f6:A; f7:A; } data R { f0:B; f1:B; f2:B; f3:B; child:L; } data L { a:[u8;4]; b:[u8;4]; } machine use_pair(x:@mutable [u8],y:@mutable [u8]){} machine f(r:@mutable R){use_pair(@mutable r.child.a[..], @mutable r.child.a[..]);}";
+    require_true(!compile_and_check_mono(same, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let ranges: @[u8] = "data A { f0:u8; f1:u8; f2:u8; f3:u8; f4:u8; f5:u8; f6:u8; f7:u8; } data B { f0:A; f1:A; f2:A; f3:A; f4:A; f5:A; f6:A; f7:A; } data R { f0:B; f1:B; f2:B; f3:B; child:L; } data L { a:[u8;4]; b:[u8;4]; } machine use_pair(x:@mutable [u8],y:@mutable [u8]){} machine f(r:@mutable R){use_pair(@mutable r.child.a[0..3], @mutable r.child.b[1..4]);}";
+    require_true(compile_and_check_mono(ranges, tokens, program, mono, ir, state) && state.ok);
+    let overlap: @[u8] = "data A { f0:u8; f1:u8; f2:u8; f3:u8; f4:u8; f5:u8; f6:u8; f7:u8; } data B { f0:A; f1:A; f2:A; f3:A; f4:A; f5:A; f6:A; f7:A; } data R { f0:B; f1:B; f2:B; f3:B; child:L; } data L { a:[u8;4]; b:[u8;4]; } machine use_pair(x:@mutable [u8],y:@mutable [u8]){} machine f(r:@mutable R){use_pair(@mutable r.child.a[0..3], @mutable r.child.a[1..4]);}";
+    require_true(!compile_and_check_mono(overlap, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_BORROW_CONFLICT);
+}
+
 machine check_slice_parameter_identity(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
