@@ -115,7 +115,15 @@ public machine intern_type(
     {
         transition |pops|::type_entry_eq(prog.types[i], entry) {
             true -> {
-                match prog.types[i].byte_size == 0 && entry.byte_size > 0 {
+                // Layout can change under a stable type ID. A forward
+                // field can give a record a nonzero but incomplete size.
+                // Only accept a replacement from its own declaration or
+                // the array stride computed from its element.
+                let declaration: u64 = entry.decl_id;
+                let aggregate: bool = entry.kind == |ptab|::TYK_RECORD || entry.kind == |ptab|::TYK_SUM;
+                let current: bool = aggregate && declaration > 0 && declaration < |ptab|::MAX_DECLS && prog.decls[declaration].byte_size == entry.byte_size
+                    && prog.decls[declaration].align == entry.align;
+                match current || entry.kind == |ptab|::TYK_ARRAY || (prog.types[i].byte_size == 0 && entry.byte_size > 0) {
                     true -> {
                         prog.types[i] = entry;
                     },

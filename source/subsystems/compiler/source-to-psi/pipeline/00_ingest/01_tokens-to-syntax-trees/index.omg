@@ -1108,45 +1108,66 @@ machine resolve_layouts_ex(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, prog, did, continue_on_err),
-            _ -> relayout_data_pass(src, prog, 1, continue_on_err)
+            _ -> relayout_data_pass(src, prog, 1, continue_on_err, prog.decl_count, 0)
         }
     }
+    // The first walk binds names and signatures. A field may refer to a
+    // declaration later in the file, so one more walk need not be enough.
+    // Each round settles at least one level of an acyclic dependency chain.
     machine relayout_data_pass(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         did: u64,
-        continue_on_err: bool
+        continue_on_err: bool,
+        remaining: u64,
+        changed: u64
     ) -> bool
         terminates?
     {
-        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step_re(src, prog, did, continue_on_err),
-            _ -> finish_rl(prog)
+        transition {
+            did <= prog.decl_count && did < |arena|::MAX_DECLS -> step_re(src, prog, did, continue_on_err, remaining, changed),
+            changed == 0 -> finish_rl(prog),
+            remaining > 1 -> relayout_data_pass(src, prog, 1, continue_on_err, remaining - 1, 0),
+            changed < |arena|::MAX_DECLS -> {
+                let position: u64 = prog.decls[changed].name_start;
+                prog.mods.active_fid = 0;
+                |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, position)
+            },
+            _ -> fail_rl(prog)
         }
     }
     machine step_re(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         did: u64,
-        continue_on_err: bool
+        continue_on_err: bool,
+        remaining: u64,
+        changed: u64
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let d: |ptab|::Decl = prog.decls[did];
-        prog.mods.active_fid = d.file_id;
-        let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
-        let ok: bool = match !is_tpl && d.kind == |arena|::DECL_DATA {
-            true -> |idcl|::layout_one_data(src, prog, did),
-            _ -> true
-        };
+        let before: |ptab|::Decl = prog.decls[did];
+        let was_fixed: bool = prog.fixed_data_layout[did];
+        prog.mods.active_fid = before.file_id;
+        let concrete: bool = before.kind == |arena|::DECL_DATA && (before.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0;
         transition {
-            ok -> relayout_data_pass(src, prog, did + 1, continue_on_err),
+            !concrete -> relayout_data_pass(src, prog, did + 1, continue_on_err, remaining, changed),
+            |idcl|::layout_one_data(src, prog, did) -> {
+                let after: |ptab|::Decl = prog.decls[did];
+                let updated: bool = before.byte_size != after.byte_size || before.align != after.align || before.copy_kind != after.copy_kind
+                    || was_fixed != prog.fixed_data_layout[did];
+                let next: u64 = match updated {
+                    true -> did,
+                    _ -> changed
+                };
+                relayout_data_pass(src, prog, did + 1, continue_on_err, remaining, next)
+            },
             continue_on_err -> {
                 prog.ok = true;
                 prog.err_kind = 0;
                 prog.err_pos = 0;
-                relayout_data_pass(src, prog, did + 1, continue_on_err)
+                relayout_data_pass(src, prog, did + 1, continue_on_err, remaining, changed)
             },
             _ -> fail_rl(prog)
         }
