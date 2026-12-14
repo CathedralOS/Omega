@@ -264,3 +264,31 @@ public machine test_join_rejects_partial_names(
     require_true(accepted.owned_len == 1024u64 && bufs.arena.owned_len == 1024u64);
     require_true(bufs.arena.owned_bytes[1020] == 58u8 && bufs.arena.owned_bytes[1023] == 122u8);
 }
+
+public machine test_expression_page_keeps_last_node_and_span_together(
+    bufs: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+{
+    mutable table: |values|::ExpressionTable;
+    require_true(table.nodes.length == table.spans.length && table.nodes.length >= 256);
+    table.count = table.nodes.length - 1;
+    let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
+    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 7, span: |rel|::SyntaxSpan { start: 11, end: 15 } };
+    let node: |values|::ExpressionNode = |values|::ExpressionNode::Boolean { value: true };
+    let last: |rel|::PageHandle = |values|::insert(@mutable table, 3, location, node);
+    require_true(last.generation == 3 && (last.arena_index as u64) == table.nodes.length);
+    let extra: |rel|::PageHandle = |values|::insert(
+        @mutable table,
+        3,
+        |rel|::SyntaxSourceSpan { .. },
+        |values|::ExpressionNode::ArrayLiteral { elements: |rel|::PageHandleSpan { .. } }
+    );
+    require_true(extra.arena_index == 0 && table.count == table.nodes.length);
+    require_true(table.nodes[table.nodes.length - 1] in |values|::ExpressionNode::Boolean);
+    require_true(table.spans[table.spans.length - 1].span.start == 11);
+    |values|::rewind(@mutable table, before);
+    let again: |rel|::PageHandle = |values|::insert(@mutable table, 3, |rel|::SyntaxSourceSpan { .. }, node);
+    require_true(again.arena_index == last.arena_index && table.spans[table.spans.length - 1].span.start == 0);
+}
