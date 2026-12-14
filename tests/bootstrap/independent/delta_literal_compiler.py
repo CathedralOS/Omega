@@ -223,6 +223,23 @@ def controls(directory, gamma, original, packed, stock_support, selected_support
             "word_spellings": word_spelling_controls(directory, gamma, packed, selected_support)}
 
 
+def build_packed_delta(directory, gamma, original, support, *, compact_ropes):
+    source = pack_delta_compiler(directory)
+    reproduced = build(directory, gamma, source, "original-delta")
+    if original.read_bytes() != reproduced.read_bytes():
+        raise ValueError("seed-built Gamma and the checked source did not reproduce the supplied Delta compiler")
+    selected, trailer = select_source(source, support, compact_ropes=compact_ropes)
+    (directory / "packed-support.bin").write_bytes(trailer)
+    compiler = build(directory, gamma, selected, "packed-delta")
+    report = {"gamma_sha256": digest(gamma.read_bytes()), "stock_delta_sha256": digest(original.read_bytes()),
+              "stock_source_sha256": digest(source), "packed_source_sha256": digest(selected),
+              "packed_delta_sha256": digest(compiler.read_bytes()), "stock_support_sha256": digest(support),
+              "packed_support_sha256": digest(trailer)}
+    if compact_ropes:
+        report["compact_ropes"] = True
+    return compiler, trailer, report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stages", type=Path, help="offline Linux stages with program (Delta) and gamma-compiler")
@@ -235,20 +252,8 @@ def main():
     directory.mkdir(parents=True)
     gamma = (args.stages / "gamma-compiler").resolve(strict=True)
     original = (args.stages / "program").resolve(strict=True)
-    source = pack_delta_compiler(directory)
     support = pack("bootstrap/delta/compiler/support/support.gamma.sources", directory / "support.bin")
-    reproduced = build(directory, gamma, source, "original-delta")
-    if original.read_bytes() != reproduced.read_bytes():
-        raise ValueError("seed-built Gamma and the checked source did not reproduce the supplied Delta compiler")
-    selected, trailer = select_source(source, support, compact_ropes=args.compact_ropes)
-    (directory / "packed-support.bin").write_bytes(trailer)
-    compiler = build(directory, gamma, selected, "packed-delta")
-    report = {"gamma_sha256": digest(gamma.read_bytes()), "stock_delta_sha256": digest(original.read_bytes()),
-              "stock_source_sha256": digest(source), "packed_source_sha256": digest(selected),
-              "packed_delta_sha256": digest(compiler.read_bytes()), "stock_support_sha256": digest(support),
-              "packed_support_sha256": digest(trailer)}
-    if args.compact_ropes:
-        report["compact_ropes"] = True
+    compiler, trailer, report = build_packed_delta(directory, gamma, original, support, compact_ropes=args.compact_ropes)
     if args.controls:
         report["controls"] = controls(directory, gamma, original, compiler, support, trailer)
     if args.request:
