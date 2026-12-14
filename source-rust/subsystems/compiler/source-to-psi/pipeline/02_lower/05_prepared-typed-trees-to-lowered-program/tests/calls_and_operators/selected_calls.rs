@@ -1161,3 +1161,84 @@ machine run(counter: Counter, flag: bool) -> u64 {
         "expected a clean source refusal, got: {refusal:?}"
     );
 }
+
+/// Calling a nonexistent method on a boundary or ordinary trait — whether as an
+/// ordinary statement, in a `match` arm block, or in a `transition` arm block —
+/// must fail with a semantic undeclared-call diagnostic rather than reaching
+/// stage 05's unbound-target ICE or an unserved-construct refusal.
+#[test]
+fn nonexistent_boundary_trait_method_in_blocks_and_statements_rejects_cleanly() {
+    let process_exit = r#"
+public boundary trait ProcessExit {
+    machine exit_process(return_code: i32) reaches ProcessExit;
+}
+"#;
+    let valid_transition = r#"
+use host/process_exit.omg as process_exit;
+
+machine run(flag: bool) reaches |process_exit|::ProcessExit {
+    transition flag {
+        true -> {
+            |process_exit|::ProcessExit::exit_process(0i32);
+        },
+        false -> {}
+    }
+}
+"#;
+    Program::try_of(&[
+        ("product/host/process_exit.omg", process_exit),
+        ("product/main.omg", valid_transition),
+    ])
+    .expect("calling a declared boundary trait method in a transition arm block lowers cleanly");
+
+    for (label, invalid_source) in [
+        (
+            "transition arm block",
+            valid_transition.replace(
+                "|process_exit|::ProcessExit::exit_process(0i32);",
+                "|process_exit|::ProcessExit::exit(0u8);",
+            ),
+        ),
+        (
+            "match arm block",
+            r#"
+use host/process_exit.omg as process_exit;
+
+machine run(flag: bool) -> u8 {
+    match flag {
+        true -> {
+            |process_exit|::ProcessExit::exit(0u8);
+            1u8
+        },
+        false -> 0u8
+    }
+}
+"#
+            .to_owned(),
+        ),
+        (
+            "ordinary statement",
+            r#"
+use host/process_exit.omg as process_exit;
+
+machine run() {
+    |process_exit|::ProcessExit::exit(0u8);
+}
+"#
+            .to_owned(),
+        ),
+    ] {
+        let Err(refusal) = Program::try_of(&[
+            ("product/host/process_exit.omg", process_exit),
+            ("product/main.omg", &invalid_source),
+        ]) else {
+            panic!("{label}: nonexistent boundary trait method must be rejected");
+        };
+        assert!(
+            refusal.message.contains("no visible declaration")
+                && !refusal.message.contains("call without a bound target")
+                && !refusal.message.contains("not supported yet"),
+            "{label}: expected semantic undeclared-call diagnostic, got: {refusal:?}"
+        );
+    }
+}

@@ -192,6 +192,7 @@ pub(in crate::names) fn assign_statement_symbols(
                     machine,
                     parameters,
                     statement_path_members.span_or_empty(call.receiver),
+                    call.receiver_symbol,
                     &call.target,
                 )
             };

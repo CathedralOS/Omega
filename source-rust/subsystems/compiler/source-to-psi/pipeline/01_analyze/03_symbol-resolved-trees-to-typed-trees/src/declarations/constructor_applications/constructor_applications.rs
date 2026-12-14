@@ -258,7 +258,7 @@ pub(crate) fn prepare_in_cohort(
             continue;
         }
         for state in program.machine_states(machine) {
-            for handle in state.statement_nodes.handles() {
+            for handle in program.body_statement_handles(state.statement_nodes) {
                 match program.statement_table.statement(handle) {
                     crate::source_state::statement::StatementNode::Call(call) => {
                         statements.push((

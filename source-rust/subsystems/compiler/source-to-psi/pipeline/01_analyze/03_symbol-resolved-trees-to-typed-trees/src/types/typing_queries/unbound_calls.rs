@@ -429,125 +429,128 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                 continue;
             }
             for state in program.machine_states(machine) {
-                for statement in program.statement_table.statements(state.statement_nodes) {
-                    if let Some(call) = statement.as_call() {
-                        if let Some(binding) = call.runtime_call {
-                            program
-                                .declared_callable_contract(binding.contract)
-                                .map_err(|reason| {
-                                    Diagnostic::error(reason).with_refusal_kind(
-                                        diagnostics::TypingRefusalKind::TypingStateDefect,
-                                    )
-                                })?;
-                            let is_finite_family = program
-                                .finite_callable_family(binding.contract)
-                                .is_ok_and(|family| family.is_some());
-                            if !program.expression_table.expression_is_valid(binding.callee)
-                                || call.target_symbol.is_valid()
-                                || call.receiver_symbol.is_valid()
-                                || call.receiver_root_symbol.is_valid()
-                                || !program
-                                    .statement_table
-                                    .name_path_members(call.receiver)
-                                    .is_empty()
-                                || call.static_machine_parameter.is_valid()
-                                || call.static_requirement_dispatch.is_some()
-                                || (!is_finite_family
-                                    && call.authored_machine_application.is_valid())
-                                || (!is_finite_family && !call.machine_arguments.is_empty())
+                for span in program.body_statement_spans(state.statement_nodes) {
+                    for statement in program.statement_table.statements(span) {
+                        if let Some(call) = statement.as_call() {
+                            if let Some(binding) = call.runtime_call {
+                                program
+                                    .declared_callable_contract(binding.contract)
+                                    .map_err(|reason| {
+                                        Diagnostic::error(reason).with_refusal_kind(
+                                            diagnostics::TypingRefusalKind::TypingStateDefect,
+                                        )
+                                    })?;
+                                let is_finite_family = program
+                                    .finite_callable_family(binding.contract)
+                                    .is_ok_and(|family| family.is_some());
+                                if !program.expression_table.expression_is_valid(binding.callee)
+                                    || call.target_symbol.is_valid()
+                                    || call.receiver_symbol.is_valid()
+                                    || call.receiver_root_symbol.is_valid()
+                                    || !program
+                                        .statement_table
+                                        .name_path_members(call.receiver)
+                                        .is_empty()
+                                    || call.static_machine_parameter.is_valid()
+                                    || call.static_requirement_dispatch.is_some()
+                                    || (!is_finite_family
+                                        && call.authored_machine_application.is_valid())
+                                    || (!is_finite_family && !call.machine_arguments.is_empty())
+                                {
+                                    return Err(crate::unavailable_judgment(
+                                        "conflicting runtime statement-call metadata",
+                                    ));
+                                }
+                                continue;
+                            }
+                            let receiver = if program
+                                .statement_table
+                                .name_path_members(call.receiver)
+                                .is_empty()
                             {
-                                return Err(crate::unavailable_judgment(
-                                    "conflicting runtime statement-call metadata",
+                                CallReceiver::Absent
+                            } else {
+                                CallReceiver::Named(call.receiver_symbol)
+                            };
+                            if let Some(request) = targets.unserved(call.target_symbol, receiver) {
+                                let authored = call.installed_interrupt_operation.is_none()
+                                    && !call.static_machine_parameter.is_valid()
+                                    && call.static_requirement_dispatch.is_none();
+                                let request = case_call(
+                                    program,
+                                    request,
+                                    receiver,
+                                    call.target.as_str(),
+                                    authored,
+                                );
+                                let bare = if authored {
+                                    call.unresolved_name
+                                } else {
+                                    Default::default()
+                                };
+                                let path = unbound_call_path(
+                                    bare,
+                                    call.receiver_root_symbol.is_valid()
+                                        || call.receiver_symbol.is_valid(),
+                                    program.statement_table.name_path_members(call.receiver),
+                                    Some(&call.target),
+                                );
+                                in_declarations.push((
+                                    machine.symbol,
+                                    request,
+                                    call.source_span,
+                                    bare,
+                                    path,
                                 ));
                             }
-                            continue;
+                            if targets.named_call(call.target_symbol, receiver)
+                                && let Some(occurrence) = call.authored_call_selection
+                            {
+                                closed_selections.push((occurrence, call.target_symbol));
+                            }
                         }
-                        let receiver = if program
-                            .statement_table
-                            .name_path_members(call.receiver)
-                            .is_empty()
-                        {
-                            CallReceiver::Absent
-                        } else {
-                            CallReceiver::Named(call.receiver_symbol)
+                        let Some(transition) = statement.as_transition() else {
+                            continue;
                         };
-                        if let Some(request) = targets.unserved(call.target_symbol, receiver) {
-                            let authored = call.installed_interrupt_operation.is_none()
-                                && !call.static_machine_parameter.is_valid();
-                            let request = case_call(
-                                program,
-                                request,
-                                receiver,
-                                call.target.as_str(),
-                                authored,
-                            );
-                            let bare = if authored {
-                                call.unresolved_name
-                            } else {
-                                Default::default()
-                            };
-                            let path = unbound_call_path(
-                                bare,
-                                call.receiver_root_symbol.is_valid()
-                                    || call.receiver_symbol.is_valid(),
-                                program.statement_table.name_path_members(call.receiver),
-                                Some(&call.target),
-                            );
-                            in_declarations.push((
-                                machine.symbol,
-                                request,
-                                call.source_span,
-                                bare,
+                        for target in transition.targets() {
+                            let TransitionTargetNode::Named {
                                 path,
-                            ));
-                        }
-                        if targets.named_call(call.target_symbol, receiver)
-                            && let Some(occurrence) = call.authored_call_selection
-                        {
-                            closed_selections.push((occurrence, call.target_symbol));
-                        }
-                    }
-                    let Some(transition) = statement.as_transition() else {
-                        continue;
-                    };
-                    for target in transition.targets() {
-                        let TransitionTargetNode::Named {
-                            path,
-                            source_span,
-                            static_machine_parameter,
-                            ..
-                        } = program.statement_table.transition_target(target)
-                        else {
-                            continue;
-                        };
-                        // Keep the exact named call for the lowered checker. It
-                        // binds the arguments/result and emits every callee
-                        // requirement at this terminal call. Unbound or value-based
-                        // dispatch still needs its real selected correspondence.
-                        let receiver = if path.receiver_symbol.is_valid() {
-                            CallReceiver::Named(path.receiver_symbol)
-                        } else {
-                            CallReceiver::Absent
-                        };
-                        if let Some(request) = targets.unserved(path.symbol, receiver) {
-                            let bare = if !static_machine_parameter.is_valid() {
-                                path.unresolved_name
-                            } else {
-                                Default::default()
+                                source_span,
+                                static_machine_parameter,
+                                ..
+                            } = program.statement_table.transition_target(target)
+                            else {
+                                continue;
                             };
-                            let qualified = unbound_call_path(
-                                bare,
-                                path.head_symbol.is_valid() || path.receiver_symbol.is_valid(),
-                                program.statement_table.name_path_members(path.members),
-                                None,
-                            );
-                            in_declarations.push((
-                                machine.symbol,
-                                request,
-                                *source_span,
-                                bare,
-                                qualified,
-                            ));
+                            // Keep the exact named call for the lowered checker. It
+                            // binds the arguments/result and emits every callee
+                            // requirement at this terminal call. Unbound or value-based
+                            // dispatch still needs its real selected correspondence.
+                            let receiver = if path.receiver_symbol.is_valid() {
+                                CallReceiver::Named(path.receiver_symbol)
+                            } else {
+                                CallReceiver::Absent
+                            };
+                            if let Some(request) = targets.unserved(path.symbol, receiver) {
+                                let bare = if !static_machine_parameter.is_valid() {
+                                    path.unresolved_name
+                                } else {
+                                    Default::default()
+                                };
+                                let qualified = unbound_call_path(
+                                    bare,
+                                    path.head_symbol.is_valid() || path.receiver_symbol.is_valid(),
+                                    program.statement_table.name_path_members(path.members),
+                                    None,
+                                );
+                                in_declarations.push((
+                                    machine.symbol,
+                                    request,
+                                    *source_span,
+                                    bare,
+                                    qualified,
+                                ));
+                            }
                         }
                     }
                 }
