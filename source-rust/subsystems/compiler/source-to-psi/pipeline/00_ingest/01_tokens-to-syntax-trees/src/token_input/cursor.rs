@@ -274,6 +274,24 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Identifier::source_backed(self.source_owner, self.source_span_until(rest))
     }
 
+    /// A parsed path needs a normalized spelling only when trivia separates
+    /// its tokens. The caller knows the byte count from consuming the members.
+    pub(crate) fn path_name_until(self, rest: Self, spelling_length: usize) -> Identifier {
+        let location = self.source_span_until(rest);
+        if location.span.len() == spelling_length {
+            return Identifier::source_backed(self.source_owner, location);
+        }
+
+        let mut spelling = String::with_capacity(spelling_length);
+        for token in self.slice_before(rest).iter_tokens() {
+            if !token.is_trivia() {
+                spelling.push_str(self.spelling(token));
+            }
+        }
+        debug_assert_eq!(spelling.len(), spelling_length);
+        Identifier::new(spelling, location)
+    }
+
     pub(crate) fn source_span_until(self, rest: Self) -> SourceSpan {
         debug_assert_eq!(self.source_id, rest.source_id);
         debug_assert!(

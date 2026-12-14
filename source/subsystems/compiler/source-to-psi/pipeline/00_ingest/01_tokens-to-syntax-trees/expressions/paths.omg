@@ -6,7 +6,6 @@ use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as rel;
-use postfix.omg;
 
 const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
 
@@ -143,7 +142,7 @@ machine append_members(
                 _ -> {
                     table.path_members[slot as u64] = part;
                     table.path_count = slot + 1u32;
-                    transition |postfix|::at_path_member(stream, rest) {
+                    transition |input|::at_path_member(stream, rest) {
                         true -> {
                             // A normalized file head already occupies the tail of
                             // path_text. Only its first separator and suffix remain.

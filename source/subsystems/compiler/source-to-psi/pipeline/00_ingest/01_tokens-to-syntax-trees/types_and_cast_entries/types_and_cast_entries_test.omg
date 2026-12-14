@@ -3,6 +3,9 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/delimiters.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/types.omg as syntax;
+use static_names.omg as names;
 use type_reference_dispatch.omg as types;
 use cast_entries_and_suffixes.omg as casts;
 
@@ -22,6 +25,50 @@ machine assert_true(
             crash Trap;
         }
     }
+}
+
+public machine test_static_names_commit_only_complete_paths()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    // In A::B:: < the second separator belongs to the argument list.
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 8);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 1));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 3));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 4));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 6));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("<"), 7));
+    |tokens|::stream_finish(@mutable stream);
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 17);
+    mutable table: |syntax|::TypeReferenceTable;
+    mutable truncated: |input|::ParserCursor = start;
+    truncated.end = 2;
+    match |names|::parse_static_name(@stream, truncated, 7, @mutable table) {
+        |names|::NameResult::Expected { site, code } -> assert_true(site.pos == 2 && code == |tokens|::KIND_IDENTIFIER),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(table.used == 0);
+
+    table.used = table.names.length - 1;
+    assert_true(|names|::parse_static_name(@stream, start, 7, @mutable table) in |names|::NameResult::Full);
+    assert_true(table.used == table.names.length - 1);
+
+    let base: u64 = table.names.length - 2;
+    table.used = base;
+    match |names|::parse_static_name(@stream, start, 7, @mutable table) {
+        |names|::NameResult::Parsed { name, rest } -> {
+            assert_true((name.path.start.arena_index as u64) == base + 1 && name.path.count == 2 && name.path.start.generation == 7);
+            assert_true(table.used == table.names.length && rest.pos == 3);
+            assert_true(table.names[base].source_span.span.start == 0 && table.names[base + 1].source_span.span.start == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
 }
 
 public machine test_enter_type_and_static_argument_dispatch()
