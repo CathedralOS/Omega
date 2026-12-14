@@ -1205,6 +1205,33 @@ fn requirement_lengths_can_compute_with_trait_and_method_inputs() {
 }
 
 #[test]
+fn a_direct_call_checks_computed_array_lengths() {
+    let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
+    let repeated = "machine take<const N: u64, const A: [u64; N + 1]>() {}
+    public machine published() {
+        take::<1, ([4, 5])>();
+        take::<2, ([3, 4, 5])>();
+    }";
+    let nested = "machine take<const N: u64, const A: [[u64; N + 1]; N + 2]>() {}
+    public machine published() { take::<1, ([[4, 5], [7, 9], [1, 0]])>(); }";
+    let sum = "machine take<const N: u64, const M: u64, const A: [u64; N + M]>() -> u64 { N }
+    public machine published() -> u64 { take::<1, 1, ([4, 5])>() }";
+    for source in [repeated, nested, sum] {
+        let (files, root) = captured(package, source);
+        compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    }
+    let oversized = repeated.replace("([4, 5])", "([4, 5, 6])");
+    let (files, root) = captured(package, &oversized);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("expects an array with 2 elements")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn a_direct_call_evaluates_closed_array_arguments() {
     let package = PackageKeyIdentity::from_digest([0x77; 32]).unwrap();
     let statement = "machine take<const N: u64, const A: [u64; N]>() {}

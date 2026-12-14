@@ -318,6 +318,21 @@ impl Operand {
                                 symbol: argument.symbol,
                                 name,
                             })
+                    } else if applied_literal.is_some_and(|expression| {
+                        // Evaluation already materialized this array in the caller.
+                        // Rebuilding it drops its source and requests evaluation again
+                        // when the applied extent settles.
+                        let actual = program
+                            .expression_table
+                            .constructed_value_type_reference(expression);
+                        program
+                            .expression_table
+                            .materialization_source(expression)
+                            .is_valid()
+                            && program.contains_type_reference(actual)
+                            && program.same_formed_member_type(resolved_type, actual, &[])
+                    }) {
+                        argument.type_reference
                     } else if let Ok(expression) = aggregate.insert_expression(program) {
                         if applied_array {
                             program

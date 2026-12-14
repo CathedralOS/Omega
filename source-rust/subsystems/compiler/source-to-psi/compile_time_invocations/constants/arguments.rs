@@ -129,6 +129,68 @@ fn carrier_requires_predicate_check(
     }
 }
 
+/// Check that the carrier will have a concrete length when resolve_job_carrier
+/// substitutes the caller's operands. The ordinary extent evaluator still
+/// checks the copied expression and records its result.
+fn applied_array_length(
+    program: &TypedTrees,
+    length: &FixedArrayLength,
+    substitutions: &[(SymbolHandle, CarrierBinding)],
+) -> Option<usize> {
+    use crate::source_state::const_integer::{ExactInteger, Operators, exact_value};
+
+    let binding = |symbol| {
+        substitutions
+            .iter()
+            .find(|(param, _)| *param == symbol)
+            .map(|(_, value)| value)
+    };
+    let value = match *length {
+        FixedArrayLength::ConstParameter { symbol, .. } => match binding(symbol)? {
+            CarrierBinding::Integer(value) => value.value_u64()?,
+            CarrierBinding::TypeRef(argument) => program
+                .declared_constant_extent(*argument)?
+                .closed(program)?,
+            CarrierBinding::NamedSymbol(_) => return None,
+        },
+        FixedArrayLength::Expression(argument) => {
+            let TypeReferenceNode::ConstExpression(expression) =
+                *program.type_reference_table.type_reference(argument)
+            else {
+                return None;
+            };
+            let operand = |path: &crate::source_state::expression::TableNamePath| {
+                if !path.symbol.is_valid()
+                    || path.static_application.is_valid()
+                    || path.members.count() != 1
+                {
+                    return None;
+                }
+                match binding(path.symbol)? {
+                    CarrierBinding::Integer(value) => Some(value.as_ref().clone()),
+                    CarrierBinding::TypeRef(reference) => {
+                        program.static_const_literal_from_type_reference(*reference)
+                    }
+                    CarrierBinding::NamedSymbol(_) => None,
+                }
+            };
+            let ExactInteger::Value { value, .. } = exact_value(
+                &program.expression_table,
+                expression,
+                Operators::WithQuotients,
+                &operand,
+            ) else {
+                return None;
+            };
+            // Match ExpressionTable::constant_integer_value, which reads the
+            // copied expression as an i64 before converting it to an extent.
+            return usize::try_from(value.to_i64()?).ok();
+        }
+        _ => return None,
+    };
+    usize::try_from(value).ok()
+}
+
 /// Checks whether `carrier` (after unwrapping domains and applying
 /// `substitutions`) is a supported closed const type: builtin integer, `bool`
 /// (when `allow_aggregate`), closed fixed array of eligible elements, or closed
@@ -234,24 +296,8 @@ fn resolved_const_carrier(
             element_type,
             length,
         } if allow_aggregate => {
-            // A binder can be closed by an earlier scalar of this application.
-            // The evaluator substitutes the same checked literal into the carrier.
             if program.closed_fixed_array_length(base).is_none() {
-                let FixedArrayLength::ConstParameter { symbol, .. } = length else {
-                    return None;
-                };
-                let (_, binding) = substitutions.iter().find(|(param, _)| param == symbol)?;
-                match *binding {
-                    CarrierBinding::Integer(ref value) => {
-                        value.value_u64()?;
-                    }
-                    CarrierBinding::TypeRef(argument) => {
-                        program
-                            .declared_constant_extent(argument)?
-                            .closed(program)?;
-                    }
-                    CarrierBinding::NamedSymbol(_) => return None,
-                }
+                applied_array_length(program, length, substitutions)?;
             }
             let element_requires =
                 resolved_const_carrier(program, *element_type, substitutions, true)?;
