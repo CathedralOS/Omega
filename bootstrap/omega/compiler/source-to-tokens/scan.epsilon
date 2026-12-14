@@ -1,16 +1,7 @@
 
 machine OmegaLexScan::reset(@mutable self, cursor: i32) {
-    self.accepted = 1;
+    self.reset_payload();
     self.has_token = 0;
-    self.internal_failure = 0;
-    self.numeric_suffix_start = 0;
-    self.numeric_empty_digits = 0;
-    self.numeric_has_suffix = 0;
-    self.numeric_has_exponent = 0;
-    self.numeric_empty_exponent = 0;
-    self.decoded_length = 0;
-    self.diagnostic_start = 0;
-    self.diagnostic_end = 0;
     transition cursor >= 0 {
         true -> valid()
         _ -> invalid()
@@ -28,6 +19,19 @@ machine OmegaLexScan::reset(@mutable self, cursor: i32) {
         self.next_cursor = 0;
         self.fail_stage();
     }
+}
+
+machine OmegaLexScan::reset_payload(@mutable self) {
+    self.accepted = 1;
+    self.internal_failure = 0;
+    self.numeric_suffix_start = 0;
+    self.numeric_empty_digits = 0;
+    self.numeric_has_suffix = 0;
+    self.numeric_has_exponent = 0;
+    self.numeric_empty_exponent = 0;
+    self.decoded_length = 0;
+    self.diagnostic_start = 0;
+    self.diagnostic_end = 0;
 }
 
 // Epsilon D17 has no private machine visibility. Every factored scanner stage is
@@ -1373,27 +1377,40 @@ machine OmegaLexScan::scan_preflighted_stage(
     source: @[u8],
     cursor: i32
 ) {
-    self.reset(cursor);
-    transition cursor >= 0 {
-        true -> check_high()
-        _ -> internal()
+    // Every token supplies its own end and advance. Avoid clearing
+    // those positions and the presence flag only to overwrite them.
+    self.scan_candidate(source, cursor);
+    transition self.accepted {
+        1 -> return
+        _ -> rejected()
+    }
+    machine rejected() {
+        self.token_end = self.token_start;
+        self.next_cursor = self.token_start;
+    }
+}
+
+machine OmegaLexScan::scan_candidate(
+    @mutable self,
+    source: @[u8],
+    cursor: i32
+) {
+    transition (cursor >= 0) && (cursor < source.len) {
+        true -> first()
+        _ -> outside_view()
     }
 
-    machine check_high() {
-        transition cursor <= source.len {
-            true -> check_end()
-            _ -> internal()
-        }
-    }
-
-    machine check_end() {
-        transition cursor < source.len {
-            true -> first()
+    machine outside_view() {
+        self.reset(cursor);
+        transition cursor > source.len {
+            true -> internal()
             _ -> return
         }
     }
 
     machine first() {
+        self.reset_payload();
+        self.token_start = cursor;
         let byte: i32 = source[cursor];
         transition byte >= 128 {
             true -> outside_non_ascii(byte)

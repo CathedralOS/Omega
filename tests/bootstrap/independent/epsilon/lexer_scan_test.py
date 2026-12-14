@@ -62,6 +62,11 @@ def lexical_cases():
     refused('bad-first-hex', b'"\\xg0"', 0, rejection(8, 0, 3, 4))
     refused('bad-second-hex', b'"\\x0g"', 0, rejection(8, 0, 4, 5))
     refused('later-lexical-error', b'if "\\q"', 0, token(5, 0, 2), rejection(6, 3, 4, 6))
+    # Reuse the scanner across different token shapes. A refusal keeps
+    # both positions at the failed token even after a comment consumed LF.
+    refused('after-comment', b'//x\n/*', 0, token(8, 0, 3, cursor=4), rejection(3, 4, 4, 6))
+    refused('offset-escape', b'42 "x\\q"', 3, rejection(6, 3, 5, 7, decoded=1))
+    accepted('offset-end', b'1e2 //x\n', 8, complete(8))
     accepted('cursor-outside-view', b'x', 2, bytes((0, 0, 1, 2, 2, 2, 0, 0, 0, 0)))
     return cases
 
