@@ -23,13 +23,14 @@ impl<'a> Storage<'a> {
         operation: &Operation,
     ) -> Checked<Option<ViewAccess>> {
         let concerns = Construct::Operation(operation.id);
-        let (mut source, index, bound, element_path, stored_value) = match &operation.kind {
+        let field_source;
+        let (source, index, obligation, element_path, stored_value) = match &operation.kind {
             OperationKind::ByteSequenceRead {
                 source,
                 index,
                 obligation,
                 ..
-            } => (source.clone(), *index, *obligation, &[][..], None),
+            } => (source, *index, *obligation, &[][..], None),
             OperationKind::StructuralByteSequenceFieldRead {
                 source,
                 path,
@@ -37,33 +38,24 @@ impl<'a> Storage<'a> {
                 index,
                 obligation,
                 ..
-            } => (
-                self.byte_field_argument(*source, path, *field, concerns)?,
-                *index,
-                *obligation,
-                &[][..],
-                None,
-            ),
+            } => {
+                field_source = self.byte_field_argument(*source, path, *field, concerns)?;
+                (&field_source, *index, *obligation, &[][..], None)
+            }
             OperationKind::ElementViewRead {
                 source,
                 index,
                 obligation,
                 path,
                 ..
-            } => (source.clone(), *index, *obligation, path.as_slice(), None),
+            } => (source, *index, *obligation, path.as_slice(), None),
             OperationKind::ByteSequenceWrite {
                 destination,
                 index,
                 value,
                 obligation,
                 ..
-            } => (
-                destination.clone(),
-                *index,
-                *obligation,
-                &[][..],
-                Some(*value),
-            ),
+            } => (destination, *index, *obligation, &[][..], Some(*value)),
             OperationKind::ElementViewWrite {
                 destination,
                 index,
@@ -72,7 +64,7 @@ impl<'a> Storage<'a> {
                 path,
                 ..
             } => (
-                destination.clone(),
+                destination,
                 *index,
                 *obligation,
                 path.as_slice(),
@@ -80,12 +72,24 @@ impl<'a> Storage<'a> {
             ),
             _ => return Ok(None),
         };
-        let descriptor = self.argument(&source, concerns)?;
-        source.path.push(StructuralPathSegment::RuntimeIndex {
-            index,
-            obligation: bound,
-        });
-        source.path.extend_from_slice(element_path);
+        let descriptor = self.argument(source, concerns)?;
+        // A selector needs no further field resolution. A trailing fixed range
+        // still needs the full path check for its required presentation.
+        let selected = if element_path.is_empty()
+            && !matches!(
+                source.path.last(),
+                Some(StructuralPathSegment::FixedRange { .. })
+            ) {
+            let cell = descriptor.beneath(&[Segment::RuntimeIndex { selector: index }]);
+            self.shape(&cell, concerns)?;
+            cell
+        } else {
+            let mut path = Vec::with_capacity(source.path.len() + 1 + element_path.len());
+            path.extend_from_slice(&source.path);
+            path.push(StructuralPathSegment::RuntimeIndex { index, obligation });
+            path.extend_from_slice(element_path);
+            self.stored_at(source.place, &path, concerns)?
+        };
         let wide_byte_access = match &operation.kind {
             OperationKind::ByteSequenceRead { .. } => {
                 operation.result.scalar_ref().is_some_and(|result| {
@@ -100,7 +104,7 @@ impl<'a> Storage<'a> {
         };
         Ok(Some(ViewAccess {
             descriptor,
-            selected: self.argument(&source, concerns)?,
+            selected,
             stored_value,
             wide_byte_access,
         }))

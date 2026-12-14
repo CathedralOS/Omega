@@ -49,60 +49,54 @@ public machine is_plain_byte_element(
     elem.requires_empty && !elem.has_scalar_restriction && elem.is_primitive_integer && !elem.is_address && elem.is_unsigned && elem.bits == 8u64
 }
 
-public data IndexedViewOpInput [copy] {
-    op_kind: u64;
+public data IndexedViewOperation [copy] {
+    kind: u64;
     source_place: u64;
     index_value: u64;
     bound_obligation: u64;
-    has_stored_value: bool;
     stored_value: u64;
     result_has_scalar: bool;
     result_is_integer: bool;
     result_bits: u64;
 }
 
-public data IndexedViewAccess [copy] {
-    matched: bool;
+// PlaceId, ValueId and ObligationId are nonzero in Terminal Psi.
+// A zero source denotes no access. Only writes carry a stored value.
+public data ViewAccess [copy] {
     source_place: u64;
     index_value: u64;
     bound_obligation: u64;
-    has_stored_value: bool;
     stored_value: u64;
     wide_byte_access: bool;
 }
 
-// 1:1 port of `view_cells.rs::indexed_view_access`.
-public machine classify_indexed_view_access(
-    op: IndexedViewOpInput
-) -> IndexedViewAccess {
-    let is_read: bool = op.op_kind == OP_BYTE_SEQ_READ || op.op_kind == OP_STRUCT_BYTE_FIELD_READ || op.op_kind == OP_ELEM_VIEW_READ;
-    let is_write: bool = op.op_kind == OP_BYTE_SEQ_WRITE || op.op_kind == OP_ELEM_VIEW_WRITE;
-    match !is_read && !is_write {
-        true ->
-            IndexedViewAccess {
-                matched: false,
-                source_place: 0u64,
-                index_value: 0u64,
-                bound_obligation: 0u64,
-                has_stored_value: false,
-                stored_value: 0u64,
+// Mirrors the operation dispatch in `view_cells.rs::indexed_view_access`.
+public machine indexed_view_access(
+    operation: IndexedViewOperation
+) -> ViewAccess {
+    let kind: u64 = operation.kind;
+    let is_read: bool = kind == OP_BYTE_SEQ_READ || kind == OP_STRUCT_BYTE_FIELD_READ || kind == OP_ELEM_VIEW_READ;
+    let is_write: bool = kind == OP_BYTE_SEQ_WRITE || kind == OP_ELEM_VIEW_WRITE;
+    let valid_handles: bool = operation.source_place != 0 && operation.index_value != 0 && operation.bound_obligation != 0;
+    match !valid_handles || (!is_read && !is_write) || (is_write && operation.stored_value == 0) {
+        true -> ViewAccess {
+                source_place: 0,
+                index_value: 0,
+                bound_obligation: 0,
+                stored_value: 0,
                 wide_byte_access: false
             },
-        false -> {
-            let wide: bool = op.op_kind == OP_BYTE_SEQ_READ && op.result_has_scalar && !(op.result_is_integer && op.result_bits == 8u64);
-            IndexedViewAccess {
-                matched: true,
-                source_place: op.source_place,
-                index_value: op.index_value,
-                bound_obligation: op.bound_obligation,
-                has_stored_value: is_write && op.has_stored_value,
-                stored_value: match is_write && op.has_stored_value {
-                    true -> op.stored_value,
-                    false -> 0u64
+        false ->
+            ViewAccess {
+                source_place: operation.source_place,
+                index_value: operation.index_value,
+                bound_obligation: operation.bound_obligation,
+                stored_value: match is_write {
+                    true -> operation.stored_value,
+                    false -> 0
                 },
-                wide_byte_access: wide
+                wide_byte_access: kind == OP_BYTE_SEQ_READ && operation.result_has_scalar && !(operation.result_is_integer && operation.result_bits == 8)
             }
-        }
     }
 }
 

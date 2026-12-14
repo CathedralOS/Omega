@@ -1147,29 +1147,43 @@ public machine test_view_payload_backing_resolution_and_refusals()
     assert_true(!|backing_and_writes|::fixed_array_cell_admitted(false, true, true, true, true, 4u64, 4u64));
 }
 
+machine write_route(
+    kind: u64,
+    value: u64,
+    operation_safety: bool,
+    captured: bool,
+    is_call: bool
+) -> u64 {
+    |backing_and_writes|::classify_view_write_operation(|backing_and_writes|::ViewWriteOperationInput {
+        operation: |view_cells|::IndexedViewOperation {
+            kind: kind,
+            source_place: 1,
+            index_value: 2,
+            bound_obligation: 3,
+            stored_value: value,
+            result_has_scalar: false,
+            result_is_integer: false,
+            result_bits: 0
+        },
+        obligation_is_operation_safety: operation_safety,
+        has_captured_access_cell: captured,
+        is_call_operation: is_call
+    })
+}
+
 // 5. Positive and negative tests for `view_writes.rs` write routing, shared-reference
 //    filtering, carried writable referents, and escaping-backing graph propagation.
 public machine test_view_writes_validation_shared_ref_filtering_and_escaping_propagation()
     satisfies BackingAndWritesTests::run
     crashes? Trap
 {
-    // Narrow ByteSequenceWrite with captured cell routes directly; wide OperationSafety write falls back to payload invalidation.
-    assert_true(|backing_and_writes|::classify_view_write_operation(|backing_and_writes|::ViewWriteOperationInput {
-        is_indexed_view_access: true,
-        has_stored_value: true,
-        operation_kind: |view_cells|::OP_BYTE_SEQ_WRITE,
-        obligation_is_operation_safety: false,
-        has_captured_access_cell: true,
-        is_call_operation: false
-    }) == |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT);
-    assert_true(|backing_and_writes|::classify_view_write_operation(|backing_and_writes|::ViewWriteOperationInput {
-        is_indexed_view_access: true,
-        has_stored_value: true,
-        operation_kind: |view_cells|::OP_BYTE_SEQ_WRITE,
-        obligation_is_operation_safety: true,
-        has_captured_access_cell: true,
-        is_call_operation: false
-    }) == |backing_and_writes|::WRITE_ROUTE_PAYLOAD_INVALIDATION);
+    assert_true(write_route(|view_cells|::OP_BYTE_SEQ_WRITE, 4, false, true, false) == |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT);
+    assert_true(write_route(|view_cells|::OP_BYTE_SEQ_WRITE, 4, true, true, false) == |backing_and_writes|::WRITE_ROUTE_PAYLOAD_INVALIDATION);
+    assert_true(write_route(|view_cells|::OP_ELEM_VIEW_WRITE, 4, true, true, false) == |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT);
+    assert_true(write_route(|view_cells|::OP_ELEM_VIEW_WRITE, 4, false, false, false) == |backing_and_writes|::WRITE_ROUTE_PAYLOAD_INVALIDATION);
+    assert_true(write_route(|view_cells|::OP_BYTE_SEQ_WRITE, 0, false, true, false) == |backing_and_writes|::WRITE_ROUTE_NONE);
+    assert_true(write_route(|view_cells|::OP_ELEM_VIEW_READ, 4, false, true, false) == |backing_and_writes|::WRITE_ROUTE_NONE);
+    assert_true(write_route(|view_cells|::OP_OTHER, 0, false, false, true) == |backing_and_writes|::WRITE_ROUTE_CALL_ARGUMENTS);
 
     // Call argument filter: WriteOnly never mutates held view descriptors; Shared requires may_upgrade.
     assert_true(!|backing_and_writes|::call_argument_may_mutate_view_payload(|view_cells|::ACCESS_SHARED_BORROW, false));

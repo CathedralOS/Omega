@@ -24,51 +24,81 @@ machine assert_true(
     }
 }
 
+public machine test_invalid_indexed_view_handles()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+{
+    check_absent(|vc|::OP_OTHER, 1, 2, 3, 4);
+    check_absent(|vc|::OP_BYTE_SEQ_READ, 0, 2, 3, 0);
+    check_absent(|vc|::OP_ELEM_VIEW_READ, 1, 0, 3, 0);
+    check_absent(|vc|::OP_STRUCT_BYTE_FIELD_READ, 1, 2, 0, 0);
+    check_absent(|vc|::OP_BYTE_SEQ_WRITE, 1, 2, 3, 0);
+    check_absent(|vc|::OP_ELEM_VIEW_WRITE, 1, 2, 3, 0);
+
+    machine check_absent(
+        kind: u64,
+        source: u64,
+        index: u64,
+        obligation: u64,
+        value: u64
+    )
+        crashes? Trap
+    {
+        let access: |vc|::ViewAccess = |vc|::indexed_view_access(|vc|::IndexedViewOperation {
+            kind: kind,
+            source_place: source,
+            index_value: index,
+            bound_obligation: obligation,
+            stored_value: value,
+            result_has_scalar: true,
+            result_is_integer: true,
+            result_bits: 64
+        });
+        assert_true(access.source_place == 0 && access.index_value == 0 && access.bound_obligation == 0);
+        assert_true(access.stored_value == 0 && !access.wide_byte_access);
+    }
+}
+
 public machine test_indexed_view_access_and_captured_array_and_incoming_view_cells()
     satisfies StorageViewsAndStructureTests::run
     crashes? Trap
 {
-    // Wide ByteSequenceRead (returning u64 instead of u8) flags wide_byte_access = true.
-    let wide_read: |vc|::IndexedViewAccess = |vc|::classify_indexed_view_access(|vc|::IndexedViewOpInput {
-        op_kind: |vc|::OP_BYTE_SEQ_READ,
-        source_place: 10u64,
-        index_value: 20u64,
-        bound_obligation: 30u64,
-        has_stored_value: false,
-        stored_value: 0u64,
+    let wide_read: |vc|::ViewAccess = |vc|::indexed_view_access(|vc|::IndexedViewOperation {
+        kind: |vc|::OP_BYTE_SEQ_READ,
+        source_place: 10,
+        index_value: 20,
+        bound_obligation: 30,
+        stored_value: 99,
         result_has_scalar: true,
         result_is_integer: true,
-        result_bits: 64u64
+        result_bits: 64
     });
-    assert_true(wide_read.matched && wide_read.wide_byte_access && !wide_read.has_stored_value);
+    assert_true(wide_read.source_place == 10 && wide_read.index_value == 20 && wide_read.bound_obligation == 30);
+    assert_true(wide_read.wide_byte_access && wide_read.stored_value == 0);
 
-    // Narrow u8 ByteSequenceRead sets wide_byte_access = false.
-    let narrow_read: |vc|::IndexedViewAccess = |vc|::classify_indexed_view_access(|vc|::IndexedViewOpInput {
-        op_kind: |vc|::OP_BYTE_SEQ_READ,
-        source_place: 10u64,
-        index_value: 20u64,
-        bound_obligation: 30u64,
-        has_stored_value: false,
-        stored_value: 0u64,
+    let narrow_read: |vc|::ViewAccess = |vc|::indexed_view_access(|vc|::IndexedViewOperation {
+        kind: |vc|::OP_BYTE_SEQ_READ,
+        source_place: 10,
+        index_value: 20,
+        bound_obligation: 30,
+        stored_value: 0,
         result_has_scalar: true,
         result_is_integer: true,
-        result_bits: 8u64
+        result_bits: 8
     });
-    assert_true(narrow_read.matched && !narrow_read.wide_byte_access);
+    assert_true(narrow_read.source_place == 10 && !narrow_read.wide_byte_access);
 
-    // ElementViewWrite carries stored_value.
-    let ev_write: |vc|::IndexedViewAccess = |vc|::classify_indexed_view_access(|vc|::IndexedViewOpInput {
-        op_kind: |vc|::OP_ELEM_VIEW_WRITE,
-        source_place: 11u64,
-        index_value: 21u64,
-        bound_obligation: 31u64,
-        has_stored_value: true,
-        stored_value: 99u64,
+    let element_write: |vc|::ViewAccess = |vc|::indexed_view_access(|vc|::IndexedViewOperation {
+        kind: |vc|::OP_ELEM_VIEW_WRITE,
+        source_place: 11,
+        index_value: 21,
+        bound_obligation: 31,
+        stored_value: 99,
         result_has_scalar: false,
         result_is_integer: false,
-        result_bits: 0u64
+        result_bits: 0
     });
-    assert_true(ev_write.matched && ev_write.has_stored_value && ev_write.stored_value == 99u64);
+    assert_true(element_write.source_place == 11 && element_write.stored_value == 99 && !element_write.wide_byte_access);
 
     let plain_u8: |vc|::ElementTypeSpec = |vc|::ElementTypeSpec {
         requires_empty: true,
