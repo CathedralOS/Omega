@@ -9,9 +9,9 @@ public const OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
 public const OWNER_CLEANUP: u8 = 2u8;
 
 public const INV_SITE_OPERATION: u8 = 0u8;
-public const INV_SITE_INVOKE_NO_NORMAL: u8 = 1u8;
-public const INV_SITE_CLEANUP: u8 = 2u8;
-public const INV_SITE_EXTERNAL_COMPLETION: u8 = 3u8;
+public const INV_SITE_EXTERNAL_COMPLETION: u8 = 1u8;
+public const INV_SITE_INVOKE_NO_NORMAL: u8 = 2u8;
+public const INV_SITE_CLEANUP: u8 = 3u8;
 
 public const ORIGIN_AUTHORED: u8 = 0u8;
 public const ORIGIN_COMPILER_GENERATED: u8 = 1u8;
@@ -22,19 +22,19 @@ public const MODALITY_MUST: u8 = 2u8;
 
 public data CallSite [copy] {
     kind: u8;
-    id: u32;
+    id: u64;
 }
 
 public data InvocationOwner [copy] {
-    kind: u8;
-    id: u32;
+    id: u64;
     action_ordinal: u32;
+    kind: u8;
 }
 
 public data InvocationSite [copy] {
-    kind: u8;
-    id: u32;
+    id: u64;
     action_ordinal: u32;
+    kind: u8;
 }
 
 public data CallAcknowledgement [copy] {
@@ -47,29 +47,23 @@ public data CallAcknowledgement [copy] {
 public data CallFormation [copy] {
     site: CallSite;
     acknowledgement: CallAcknowledgement;
-    has_tail_callee: bool;
-    tail_callee: u32;
+    // Zero when the original call still names its callee.
+    tail_callee: u64;
 }
 
 public machine invocation_owner_to_site(
     owner: InvocationOwner
 ) -> InvocationSite {
-    transition owner.kind == OWNER_OPERATION {
-        true -> InvocationSite { kind: INV_SITE_OPERATION, id: owner.id, action_ordinal: 0u32 },
-        false -> {
-            transition owner.kind == OWNER_INVOKE_NO_NORMAL {
-                true -> InvocationSite {
-                        kind: INV_SITE_INVOKE_NO_NORMAL,
-                        id: owner.id,
-                        action_ordinal: 0u32
-                    },
-                false -> InvocationSite {
-                        kind: INV_SITE_CLEANUP,
-                        id: owner.id,
-                        action_ordinal: owner.action_ordinal
-                    }
-            }
-        }
+    transition {
+        owner.id == 0 -> InvocationSite { .. },
+        owner.kind == OWNER_OPERATION -> InvocationSite { kind: INV_SITE_OPERATION, id: owner.id, .. },
+        owner.kind == OWNER_INVOKE_NO_NORMAL -> InvocationSite { kind: INV_SITE_INVOKE_NO_NORMAL, id: owner.id, .. },
+        owner.kind == OWNER_CLEANUP -> InvocationSite {
+                kind: INV_SITE_CLEANUP,
+                id: owner.id,
+                action_ordinal: owner.action_ordinal
+            },
+        _ -> InvocationSite { .. }
     }
 }
 
