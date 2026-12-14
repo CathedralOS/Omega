@@ -983,6 +983,10 @@ pub(super) fn bind<'host>(
                     declaration,
                     binding
                 ));
+                bind_admitted!(process::HostedProcessIdentityImport::admit(
+                    declaration,
+                    binding
+                ));
                 bind_admitted!(macos_gui::MacosGuiImport::admit(
                     program,
                     declaration,
