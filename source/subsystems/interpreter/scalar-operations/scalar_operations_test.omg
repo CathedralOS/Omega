@@ -230,6 +230,28 @@ machine test_integer_comparisons_across_carriers()
     }
 }
 
+machine test_integer_casts_preserve_value_and_host_provenance()
+    satisfies InterpreterScalarOperationsTests::run
+    crashes? Trap
+{
+    let signed: |types|::IntegerType = |types|::int_type_unbounded(|carrier|::SIGN_SIGNED);
+    let byte: |types|::IntegerType = |types|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16).value;
+    let host: |int_ops|::TerminalScalarCell = |int_ops|::make_host_address_cell(|types|::int_type_supported_address(), 28672u64);
+    let boolean: |int_ops|::TerminalScalarCell = |int_ops|::make_boolean_cell(false);
+    assert_true(|int_ops|::execute_integer_widen(signed, host).status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED);
+    let host_cast: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_exact_cast(byte, host, 7u64);
+    assert_true(host_cast.status == |int_ops|::SCALAR_ERR_HOST_ADDRESS_MIXED && host_cast.obligation_id == 0u64);
+    assert_true(|int_ops|::execute_integer_widen(signed, boolean).status == |int_ops|::SCALAR_ERR_MALFORMED);
+    assert_true(|int_ops|::execute_integer_exact_cast(byte, boolean, 7u64).status == |int_ops|::SCALAR_ERR_MALFORMED);
+
+    let source: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(byte, |types|::int_val_u(255u64));
+    let widened: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_widen(signed, source);
+    assert_true(widened.status == |int_ops|::SCALAR_FLOW_ADVANCE && widened.result_cell.integer_value.signed_val == 255i64);
+    let restored: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_exact_cast(byte, widened.result_cell, 7u64);
+    assert_true(restored.status == |int_ops|::SCALAR_FLOW_ADVANCE && restored.result_cell.integer_value.unsigned_val == 255u64);
+    assert_true(|int_ops|::execute_integer_widen(byte, widened.result_cell).status == |int_ops|::SCALAR_ERR_MALFORMED);
+}
+
 machine test_integer_bit_operation_widths()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap

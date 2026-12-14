@@ -318,25 +318,7 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IntegerWiden { operand });
-        let target_type = integer_scalar_type(operation)?;
-        if let Some(TerminalScalarValue::Integer {
-            scalar_type: source_type,
-            value: source_val,
-        }) = self.values.get(&operand)
-            && target_type.bits().is_some_and(|bits| bits <= 128)
-        {
-            let value = source_type
-                .widen_value_to(target_type, *source_val)
-                .ok_or_else(|| Self::unrepresentable_result(operation))?;
-            return self.store_scalar(
-                operation,
-                TerminalScalarValue::Integer {
-                    scalar_type: target_type,
-                    value,
-                },
-            );
-        }
-        self.execute_integer_unary_cast(operation, operand, IntegerType::widen_big_to)
+        self.execute_integer_unary_cast(operation, operand)
     }
 
     pub(crate) fn execute_integer_exact_cast(
@@ -344,42 +326,17 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IntegerExactCast { operand, .. });
-        let target_type = integer_scalar_type(operation)?;
-        if let Some(TerminalScalarValue::Integer {
-            scalar_type: source_type,
-            value: source_val,
-        }) = self.values.get(&operand)
-            && target_type.bits().is_some_and(|bits| bits <= 128)
-        {
-            let value = source_type
-                .exact_cast_value_to(target_type, *source_val)
-                .ok_or_else(|| Self::unrepresentable_result(operation))?;
-            return self.store_scalar(
-                operation,
-                TerminalScalarValue::Integer {
-                    scalar_type: target_type,
-                    value,
-                },
-            );
-        }
-        self.execute_integer_unary_cast(operation, operand, IntegerType::exact_cast_big_to)
+        self.execute_integer_unary_cast(operation, operand)
     }
 
     fn execute_integer_unary_cast(
         &mut self,
-        operation: &terminal_psi::Operation,
+        operation: &Operation,
         operand: semantic_vocabulary::ValueId,
-        cast: fn(IntegerType, IntegerType, &bignum::BigInt) -> Option<bignum::BigInt>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let target_type = integer_scalar_type(operation)?;
-        let (source_type, value) = self
-            .scalar_value(operand)?
-            .integer_big()
-            .ok_or(malformed())?;
-        let value = cast(source_type, target_type, &value)
-            .ok_or_else(|| Self::unrepresentable_result(operation))?;
-        let stored = TerminalScalarValue::from_integer_big(target_type, value).ok_or(malformed())?;
-        self.store_scalar(operation, stored)
+        let result = cast_integer_value(operation, target_type, self.scalar_value_ref(operand)?)?;
+        self.store_scalar(operation, result)
     }
 
     pub(crate) fn execute_integer_bitwise_and(
@@ -718,6 +675,51 @@ impl TerminalExecution<'_> {
     }
 }
 
+fn cast_integer_value(
+    operation: &Operation,
+    target_type: IntegerType,
+    operand: &TerminalScalarValue,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    let widen = matches!(operation.kind, OperationKind::IntegerWiden { .. });
+    let unrepresentable = || TerminalExecution::unrepresentable_result(operation);
+    let promoted;
+    let (source_type, wide) = match operand {
+        // A compact unsigned input can require a wide signed result.
+        TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(bits),
+        } if *bits > i128::MAX as u128
+            && target_type.sign() == IntegerSign::Signed
+            && target_type.bits().is_none_or(|width| width > 128) =>
+        {
+            promoted = bignum::BigInt::from_u128(*bits);
+            (*scalar_type, &promoted)
+        }
+        TerminalScalarValue::Integer { scalar_type, value } => {
+            let value = if widen {
+                scalar_type.widen_value_to(target_type, *value)
+            } else {
+                scalar_type.exact_cast_value_to(target_type, *value)
+            }
+            .ok_or_else(unrepresentable)?;
+            return Ok(TerminalScalarValue::Integer {
+                scalar_type: target_type,
+                value,
+            });
+        }
+        TerminalScalarValue::WideInteger { scalar_type, value } => (*scalar_type, value.as_ref()),
+        TerminalScalarValue::HostAddress { .. } => return Err(host_address_mixed()),
+        _ => return Err(malformed()),
+    };
+    let converted = if widen {
+        source_type.widen_big_to(target_type, wide)
+    } else {
+        source_type.exact_cast_big_to(target_type, wide)
+    }
+    .ok_or_else(unrepresentable)?;
+    TerminalScalarValue::from_integer_big(target_type, converted).ok_or_else(malformed)
+}
+
 fn integer_bit_op(
     operation: ScalarBitOperation,
     scalar_type: IntegerType,
@@ -767,7 +769,9 @@ fn integer_bit_op(
 
 #[cfg(test)]
 mod tests {
-    use super::{compare_integer_values, host_address_ordering, integer_bit_op};
+    use super::{
+        cast_integer_value, compare_integer_values, host_address_ordering, integer_bit_op,
+    };
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::boundary::values::TerminalScalarValue;
     use crate::engine::execution::TerminalExecution;
@@ -841,6 +845,71 @@ mod tests {
         assert!(matches!(
             error,
             TerminalInterpretError::VerifiedOperationMalformed { .. }
+        ));
+    }
+
+    #[test]
+    fn integer_casts_preserve_value_and_host_provenance() {
+        use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
+        let operand = ValueId::new(1).unwrap();
+        let obligation = ObligationId::new(7).unwrap();
+        let exact = operation(OperationKind::IntegerExactCast {
+            operand,
+            obligation,
+        });
+        let widen = operation(OperationKind::IntegerWiden { operand });
+        let unsigned = IntegerType::new(Unsigned, 128).unwrap();
+        let signed = IntegerType::new(Signed, 256).unwrap();
+        let host = TerminalScalarValue::HostAddress {
+            scalar_type: IntegerType::address(64).unwrap(),
+            address: 0x7000,
+        };
+        let compact = |bits| TerminalScalarValue::Integer {
+            scalar_type: unsigned,
+            value: IntegerValue::Unsigned(bits),
+        };
+        let wide =
+            TerminalScalarValue::from_integer_big(signed, bignum::BigInt::from_u128(u128::MAX))
+                .unwrap();
+        for op in [&exact, &widen] {
+            assert_eq!(
+                cast_integer_value(op, signed, &host),
+                Err(TerminalInterpretError::HostAddressMixed)
+            );
+            assert!(matches!(
+                cast_integer_value(op, signed, &TerminalScalarValue::Boolean(false)),
+                Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+            ));
+            assert_eq!(
+                cast_integer_value(op, signed, &compact(17)),
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: signed,
+                    value: IntegerValue::Signed(17),
+                })
+            );
+            assert_eq!(
+                cast_integer_value(op, signed, &compact(u128::MAX)),
+                Ok(wide.clone())
+            );
+            let unbounded = IntegerType::unbounded(Signed);
+            let result = cast_integer_value(op, unbounded, &wide).unwrap();
+            assert_eq!(
+                result.integer_big(),
+                Some((unbounded, bignum::BigInt::from_u128(u128::MAX)))
+            );
+        }
+        assert_eq!(
+            cast_integer_value(&exact, unsigned, &wide),
+            Ok(compact(u128::MAX))
+        );
+        assert_eq!(
+            cast_integer_value(&exact, IntegerType::new(Signed, 128).unwrap(), &wide),
+            Err(TerminalInterpretError::ScalarObligationViolated { obligation })
+        );
+        assert!(matches!(
+            cast_integer_value(&widen, unsigned, &wide),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
     }
 
