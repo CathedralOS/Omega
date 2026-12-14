@@ -43,6 +43,12 @@ public data BinaryOperator [copy] {
     case Subtract;
 }
 
+public data TableMembershipExpression [copy] {
+    value: |rel|::PageHandle;
+    domain: |rel|::PageHandleSpan;
+    domain_arguments: |rel|::PageHandleSpan;
+}
+
 public data TableBinaryExpression [copy] {
     left: |rel|::PageHandle;
     operator: BinaryOperator;
@@ -110,6 +116,7 @@ public data ExpressionNode [copy] {
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
     case Indexed(expression: TableIndexedExpression);
     case Range(expression: TableRangeExpression);
+    case Membership(expression: TableMembershipExpression);
     case Cast(expression: TableCastExpression);
     case Borrow(expression: TableBorrowExpression);
     case Unary(expression: TableUnaryExpression);
