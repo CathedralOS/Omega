@@ -444,6 +444,38 @@ machine test_assemble_environment_validation_and_identity_sealing(
         @keys_a[..]
     );
     require_true(err_mid.error == |re|::ENV_ERR_CONSTRAINT_MODEL_MISMATCH);
+
+    // Scratch buffer large enough for reservation validation but too small for environment identity sealing must fail closed with ENV_ERR_BUFFER_TOO_SMALL.
+    mutable medium_scratch: [u8; 160];
+    mutable keys_long: [u32; 20];
+    let err_small: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable bufs.enc,
+        @mutable medium_scratch[..],
+        @mutable bufs.reserved_out[..],
+        macos_arm64,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        @cat_id,
+        |cat|::conservative_baseline_profile_name(),
+        @bufs.selected_overlays[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.unit_pool[..],
+        @keys_long[..]
+    );
+    require_true(err_small.error == |re|::ENV_ERR_BUFFER_TOO_SMALL);
+    require_true(!|re|::compute_target_register_environment_identity_checked(
+        @mutable bufs.enc,
+        @mutable medium_scratch[..],
+        macos_arm64,
+        @phys_id,
+        @cat_id,
+        @ok_res.reservation_identity,
+        @keys_long[..]
+    ).ok);
 }
 
 machine test_target_exit_abi_model_binding_and_syscalls(

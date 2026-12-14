@@ -221,11 +221,16 @@ machine overlays_contain_aarch64_platform(
     }
 }
 
+public data EnvironmentIdentityResult [copy] {
+    ok: bool;
+    identity: [u8; 32];
+}
+
 // Seals a target register environment identity using domain-separated BLAKE3
 // over `omega.target-register-environment-identity.v32\0`, binding the target,
 // physical model identity, constraint catalog identity, reservation profile
 // identity, and canonical selected-key sequence.
-public machine compute_target_register_environment_identity(
+public machine compute_target_register_environment_identity_checked(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
     target: |tp|::NativeTarget,
@@ -233,22 +238,22 @@ public machine compute_target_register_environment_identity(
     constraints_identity: @[u8; 32],
     reservations_identity: @[u8; 32],
     selected_key_tags: @[u32]
-) -> [u8; 32] {
+) -> EnvironmentIdentityResult {
     let w0: |cb|::WriteResult = |rmi|::encode_native_target(scratch, 0u64, target);
     match w0.ok && w0.next_pos <= scratch.length {
-        false -> |af|::digest32_zero(),
+        false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
         _ -> {
             let w1: |cb|::WriteResult = |cb|::write_bytes(scratch, w0.next_pos, @physical_identity[..]);
             match w1.ok && w1.next_pos <= scratch.length {
-                false -> |af|::digest32_zero(),
+                false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
                 _ -> {
                     let w2: |cb|::WriteResult = |cb|::write_bytes(scratch, w1.next_pos, @constraints_identity[..]);
                     match w2.ok && w2.next_pos <= scratch.length {
-                        false -> |af|::digest32_zero(),
+                        false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
                         _ -> {
                             let w3: |cb|::WriteResult = |cb|::write_bytes(scratch, w2.next_pos, @reservations_identity[..]);
                             match w3.ok && w3.next_pos <= scratch.length {
-                                false -> |af|::digest32_zero(),
+                                false -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() },
                                 _ -> {
                                     let w4: |cb|::WriteResult = write_u32_list(scratch, w3.next_pos, selected_key_tags, 0u64);
                                     match w4.ok && w4.next_pos <= scratch.length {
@@ -257,9 +262,9 @@ public machine compute_target_register_environment_identity(
                                             |dde|::dde_byte(enc, 0u8);
                                             |dde|::dde_u64(enc, w4.next_pos);
                                             |dde|::dde_raw(enc, @scratch[0u64..w4.next_pos]);
-                                            |dde|::dde_finish(enc)
+                                            EnvironmentIdentityResult { ok: true, identity: |dde|::dde_finish(enc) }
                                         },
-                                        _ -> |af|::digest32_zero()
+                                        _ -> EnvironmentIdentityResult { ok: false, identity: |af|::digest32_zero() }
                                     }
                                 }
                             }
@@ -290,6 +295,26 @@ public machine compute_target_register_environment_identity(
             }
         }
     }
+}
+
+public machine compute_target_register_environment_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    target: |tp|::NativeTarget,
+    physical_identity: @[u8; 32],
+    constraints_identity: @[u8; 32],
+    reservations_identity: @[u8; 32],
+    selected_key_tags: @[u32]
+) -> [u8; 32] {
+    compute_target_register_environment_identity_checked(
+        enc,
+        scratch,
+        target,
+        physical_identity,
+        constraints_identity,
+        reservations_identity,
+        selected_key_tags
+    ).identity
 }
 
 machine fail_env(
@@ -357,7 +382,7 @@ public machine assemble_target_register_environment(
                                             match res.error != |rp|::RES_PROF_OK {
                                                 true -> fail_env(ENV_ERR_RESERVATIONS_INVALID, res.error),
                                                 _ -> {
-                                                    let env_id: [u8; 32] = compute_target_register_environment_identity(
+                                                    let env_id_res: EnvironmentIdentityResult = compute_target_register_environment_identity_checked(
                                                         enc,
                                                         scratch,
                                                         target,
@@ -366,12 +391,16 @@ public machine assemble_target_register_environment(
                                                         @res.identity,
                                                         selected_key_tags
                                                     );
-                                                    EnvironmentAssemblyResult {
-                                                        error: ENV_OK,
-                                                        reservation_error: |rp|::RES_PROF_OK,
-                                                        reserved_unit_count: res.reserved_count,
-                                                        reservation_identity: res.identity,
-                                                        environment_identity: env_id
+                                                    match !env_id_res.ok {
+                                                        true -> fail_env(ENV_ERR_BUFFER_TOO_SMALL, 0u8),
+                                                        _ ->
+                                                            EnvironmentAssemblyResult {
+                                                                error: ENV_OK,
+                                                                reservation_error: |rp|::RES_PROF_OK,
+                                                                reserved_unit_count: res.reserved_count,
+                                                                reservation_identity: res.identity,
+                                                                environment_identity: env_id_res.identity
+                                                            }
                                                     }
                                                 }
                                             }

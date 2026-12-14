@@ -42,6 +42,7 @@ public const POLICY_WASM32_CORE: u8 = 6u8;
 public const POLICY_WASM64_CORE: u8 = 7u8;
 public const POLICY_WASM_CANONICAL_ABI: u8 = 8u8;
 public const POLICY_NONE: u8 = 255u8;
+public const ARCH_INVALID: u8 = 255u8;
 
 // ProgramEntryCallingConvention tags (matching `target/entry_contract`).
 public const ENTRY_CONV_MICROSOFT_X64: u8 = 0u8;
@@ -187,9 +188,8 @@ public machine register_code(
 public machine gpr_code(
     reg: |na|::MachineRegister
 ) -> OptU8 {
-    let code: u16 = register_code(reg);
-    transition code <= 15u16 {
-        true -> OptU8 { some: true, value: code as u8 },
+    transition reg.wire_class == |na|::REG_CLASS_X86_GPR && reg.index <= 15u8 {
+        true -> OptU8 { some: true, value: reg.index },
         _ -> OptU8 { some: false, value: 0u8 }
     }
 }
@@ -814,8 +814,10 @@ public machine policy_architecture(
         2u8 -> |tp|::ARCH_AARCH64,
         4u8 -> |tp|::ARCH_AARCH64,
         5u8 -> |tp|::ARCH_AARCH64,
+        6u8 -> |tp|::ARCH_WASM32,
         7u8 -> |tp|::ARCH_WASM64,
-        _ -> |tp|::ARCH_WASM32
+        8u8 -> |tp|::ARCH_WASM32,
+        _ -> ARCH_INVALID
     }
 }
 
@@ -827,7 +829,8 @@ public machine policy_for_program_entry_convention(
         1u8 -> POLICY_AAPCS64,
         2u8 -> POLICY_SYSTEM_V_AMD64,
         3u8 -> POLICY_WASM32_CORE,
-        _ -> POLICY_WASM_CANONICAL_ABI
+        4u8 -> POLICY_WASM_CANONICAL_ABI,
+        _ -> POLICY_NONE
     }
 }
 
@@ -848,34 +851,28 @@ public machine policy_matches_program_entry_convention(
 public machine policy_native_for_target(
     target: |tp|::NativeTarget
 ) -> u8 {
-    transition target.architecture == |tp|::ARCH_X86_64 {
-        true -> {
-            transition target.object_format == |tp|::FMT_COFF {
+    transition {
+        target.architecture == |tp|::ARCH_X86_64 ->
+            match target.object_format == |tp|::FMT_COFF {
                 true -> POLICY_MICROSOFT_X64,
                 _ -> POLICY_SYSTEM_V_AMD64
-            }
-        },
-        _ -> {
-            transition target.architecture == |tp|::ARCH_AARCH64 {
-                true -> {
-                    transition target.object_format == |tp|::FMT_MACHO {
-                        true -> POLICY_DARWIN_AAPCS64,
-                        _ -> POLICY_AAPCS64
-                    }
-                },
-                _ -> {
-                    transition target.object_format == |tp|::FMT_WASM_COMPONENT {
-                        true -> POLICY_WASM_CANONICAL_ABI,
-                        _ -> {
-                            transition target.architecture == |tp|::ARCH_WASM64 {
-                                true -> POLICY_WASM64_CORE,
-                                _ -> POLICY_WASM32_CORE
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            },
+        target.architecture == |tp|::ARCH_AARCH64 ->
+            match target.object_format == |tp|::FMT_MACHO {
+                true -> POLICY_DARWIN_AAPCS64,
+                _ -> POLICY_AAPCS64
+            },
+        target.architecture == |tp|::ARCH_WASM32 ->
+            match target.object_format == |tp|::FMT_WASM_COMPONENT {
+                true -> POLICY_WASM_CANONICAL_ABI,
+                _ -> POLICY_WASM32_CORE
+            },
+        target.architecture == |tp|::ARCH_WASM64 ->
+            match target.object_format == |tp|::FMT_WASM_COMPONENT {
+                true -> POLICY_WASM_CANONICAL_ABI,
+                _ -> POLICY_WASM64_CORE
+            },
+        _ -> POLICY_NONE
     }
 }
 
@@ -1121,7 +1118,8 @@ public machine regime_architecture(
         0u8 -> |tp|::ARCH_X86_64,
         1u8 -> |tp|::ARCH_AARCH64,
         2u8 -> |tp|::ARCH_WASM32,
-        _ -> |tp|::ARCH_WASM64
+        3u8 -> |tp|::ARCH_WASM64,
+        _ -> ARCH_INVALID
     }
 }
 

@@ -433,6 +433,29 @@ machine test_selected_form_encoding_branches_plan_memory_and_calls(
     let ap: |io|::AppendBytesResult = |sfe|::assemble_plan_words(@ok_steps[..], @mutable bufs.buf_a[..]);
     assert_true(ap.ok && ap.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 4u64) == |sfe|::word_b_cond(|sfe|::COND_EQ, 2i64));
 
+    // Branch target > 255 must fail closed rather than wrapping modulo 256 to label 1.
+    let wrap_steps: [|sfe|::PlanStep; 2] = [
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_B,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 257u16
+        },
+        |sfe|::PlanStep {
+            has_label: true,
+            label: 1u8,
+            kind: |sfe|::STEP_ZERO,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 0u16
+        }
+    ];
+    assert_true(!|sfe|::assemble_plan_words(@wrap_steps[..], @mutable bufs.buf_a[..]).ok);
+
     // Direct-byte frame load/store emission across scaled, unscaled, page-stepped, and aligned paths.
     let fl_direct: |io|::AppendBytesResult = |sfe|::encode_frame_ldst_bytes(
         4181721088u32,
