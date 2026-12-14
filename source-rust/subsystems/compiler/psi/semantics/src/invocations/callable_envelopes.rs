@@ -7,7 +7,8 @@ use semantic_vocabulary::{InvocationPathSegment as NamedStep, ScalarType, Servic
 use terminal_psi::{
     BoundaryParameterKind, StructuralFieldType, StructuralParameterDeclaration,
     StructuralTypeShape, TerminalCallableEnvelope, TerminalCallableInvocation,
-    TerminalCallableTermination, TerminalModule, ValueDeclaration,
+    TerminalCallableTermination, TerminalCallableTerminationPremise, TerminalModule,
+    ValueDeclaration,
 };
 
 use crate::descriptor_lifetimes::DescriptorPathSegment;
@@ -345,7 +346,7 @@ fn validate_bounds(
                 lookup_structural_type(types, dense_types, Some(id))
             });
         for (ordinal, premise) in premises.iter().enumerate() {
-            if premises[..ordinal].contains(premise) {
+            if contains_premise(&premises[..ordinal], premise) {
                 return Err("callable termination ceiling repeats a premise");
             }
             let position = usize::try_from(premise.parameter)
@@ -625,6 +626,21 @@ pub fn validate_callable_bounds(
     )
 }
 
+// A domain mismatch rules out a premise before comparing its path.
+fn contains_premise(
+    premises: &[TerminalCallableTerminationPremise],
+    target: &TerminalCallableTerminationPremise,
+) -> bool {
+    let TerminalCallableTerminationPremise {
+        parameter,
+        domain,
+        path,
+    } = target;
+    premises.iter().any(|candidate| {
+        candidate.parameter == *parameter && candidate.domain == *domain && candidate.path == *path
+    })
+}
+
 fn all_present_in<T: Ord>(needles: &[T], haystack: &[T]) -> bool {
     if needles.is_empty() {
         return true;
@@ -676,11 +692,11 @@ pub fn contract_progress_premises(
     parameter_order: &[BoundaryParameterKind],
     structural_parameters: &[StructuralParameterDeclaration],
     termination_premises: &[terminal_psi::RuntimeDomainMembership],
-) -> Result<Vec<terminal_psi::TerminalCallableTerminationPremise>, &'static str> {
+) -> Result<Vec<TerminalCallableTerminationPremise>, &'static str> {
     if termination_premises.is_empty() {
         return Ok(Vec::new());
     }
-    let mut premises: Vec<terminal_psi::TerminalCallableTerminationPremise> =
+    let mut premises: Vec<TerminalCallableTerminationPremise> =
         Vec::with_capacity(termination_premises.len());
     for row in termination_premises {
         let terminal_psi::RuntimeDomainMembership::Structural {
@@ -719,7 +735,7 @@ pub fn contract_progress_premises(
         for step in steps {
             published_path.push(step.ok_or("callable progress premise on a projected field")?);
         }
-        premises.push(terminal_psi::TerminalCallableTerminationPremise {
+        premises.push(TerminalCallableTerminationPremise {
             parameter,
             path: published_path,
             domain: *domain,
@@ -783,7 +799,7 @@ pub fn callable_operational_refines(
         };
         if selected_premises
             .iter()
-            .any(|premise| !required_premises.contains(premise))
+            .any(|premise| !contains_premise(required_premises, premise))
         {
             return Err("selected machine needs an unpublished callable progress premise");
         }
@@ -807,7 +823,7 @@ mod tests {
         use terminal_psi::{
             BoundaryParameterKind::{Scalar, Structural},
             RuntimeDomainMembership, StructuralAccess, StructuralMultiplicity,
-            StructuralPathSegment as Published, TerminalCallableTerminationPremise,
+            StructuralPathSegment as Published,
         };
 
         let place = |number| PlaceId::new(number).unwrap();
@@ -937,6 +953,50 @@ mod tests {
         assert_eq!(check(&services, &[high], 7), invocation_error);
         assert_eq!(check(&[7], &[7], high), invocation_error);
         assert_eq!(check(&[7, high], &[7, high], high), Ok(()));
+    }
+
+    #[test]
+    fn refinement_requires_exact_invocation_and_progress_paths() {
+        use semantic_vocabulary::{StructuralDomainId, SynchronousInvocation::ProjectedParameter};
+        use terminal_psi::StructuralPathSegment;
+
+        let high = (1_u64 << 32) + 7;
+        let envelope = |invocation_index, premise_index, domain| TerminalCallableEnvelope {
+            service_reach: Vec::new(),
+            invocations: vec![ProjectedParameter {
+                parameter: 0,
+                path: vec![NamedStep::Referent, NamedStep::FixedIndex(invocation_index)],
+            }],
+            suspends: false,
+            blocks: false,
+            termination: TerminalCallableTermination::Terminates {
+                premises: vec![TerminalCallableTerminationPremise {
+                    parameter: 0,
+                    path: vec![
+                        StructuralPathSegment::Referent,
+                        StructuralPathSegment::FixedIndex(premise_index),
+                    ],
+                    domain: StructuralDomainId::new(domain).unwrap(),
+                }],
+            },
+        };
+        let required = envelope(high, high, high);
+        let refine = |selected| callable_envelope_refines(&required, &selected);
+        assert_eq!(refine(envelope(high, high, high)), Ok(()));
+        assert_eq!(
+            refine(envelope(7, high, high)),
+            Err("selected machine exceeds the callable invocation ceiling")
+        );
+        let missing = Err("selected machine needs an unpublished callable progress premise");
+        assert_eq!(refine(envelope(high, 7, high)), missing);
+        assert_eq!(refine(envelope(high, high, 7)), missing);
+
+        let mut prefix = envelope(high, high, high);
+        let TerminalCallableTermination::Terminates { premises } = &mut prefix.termination else {
+            unreachable!()
+        };
+        premises[0].path.truncate(1);
+        assert_eq!(refine(prefix), missing);
     }
 
     #[test]

@@ -969,6 +969,123 @@ public machine test_validate_envelope_and_refinement()
     ) == |ce|::REFINE_ERR_TERMINATION);
 }
 
+machine refine_paths(
+    required: @[|ce|::PathStep],
+    selected: @[|ce|::PathStep],
+    required_invocations: @[|ce|::TerminalCallableInvocation],
+    selected_invocations: @[|ce|::TerminalCallableInvocation],
+    required_premises: @[|ce|::TerminalCallableTerminationPremise],
+    selected_premises: @[|ce|::TerminalCallableTerminationPremise]
+) -> u32 {
+    let services: [u64; 0] = [];
+    let flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { terminates: true, .. };
+    |ce|::callable_envelope_refines(
+        @services[..],
+        @services[..],
+        required_invocations,
+        required,
+        selected_invocations,
+        selected,
+        flags,
+        flags,
+        required_premises,
+        required,
+        selected_premises,
+        selected
+    )
+}
+
+public machine test_refinement_requires_exact_invocation_paths()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let referent: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_REFERENT, .. };
+    let indexed: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: 4294967303u64, .. };
+    let steps: [|ce|::PathStep; 4] = [
+        referent,
+        indexed,
+        referent,
+        |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: 7u64, .. }
+    ];
+    let projected: |ce|::TerminalCallableInvocation = |ce|::TerminalCallableInvocation::ProjectedParameter { parameter: 0u32, path_start: 0u64, path_len: 2u64 };
+    let required: [|ce|::TerminalCallableInvocation; 2] = [
+        projected,
+        |ce|::TerminalCallableInvocation::Parameter { position: 1u32 }
+    ];
+    let overflow: [|ce|::TerminalCallableInvocation; 1] = [|ce|::TerminalCallableInvocation::ProjectedParameter { parameter: 0u32, path_start: 18446744073709551615u64, path_len: 2u64 }];
+    let empty: [|ce|::TerminalCallableTerminationPremise; 0] = [];
+    let failure: u32 = |ce|::REFINE_ERR_INVOCATION_CEILING;
+    require_true(refine_paths(@steps[..], @steps[..2u64], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == |ce|::ENV_OK);
+    require_true(refine_paths(@steps[..], @steps[2u64..], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
+    require_true(refine_paths(@steps[..], @steps[..1u64], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
+    require_true(refine_paths(@steps[..1u64], @steps[..], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
+    let unknown: [|ce|::PathStep; 2] = [referent, |ce|::PathStep { kind: 99u32,.. }];
+    require_true(refine_paths(@unknown[..], @unknown[..], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
+
+    // Advance over the smaller index, then match the full-width index.
+    let sorted: [|ce|::TerminalCallableInvocation; 2] = [
+        |ce|::TerminalCallableInvocation::ProjectedParameter { parameter: 0u32, path_start: 2u64, path_len: 2u64 },
+        projected
+    ];
+    require_true(refine_paths(@steps[..], @steps[..], @sorted[..], @required[..1u64], @empty[..], @empty[..]) == |ce|::ENV_OK);
+    // An unsorted ceiling uses the linear membership search.
+    require_true(refine_paths(@steps[..], @steps[..], @required[..], @required[..1u64], @empty[..], @empty[..]) == |ce|::ENV_OK);
+    require_true(refine_paths(@steps[..], @steps[..], @required[..], @overflow[..], @empty[..], @empty[..]) == failure);
+}
+
+public machine test_refinement_requires_exact_progress_paths()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let high: u64 = 4294967303u64;
+    let referent: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_REFERENT, .. };
+    let indexed: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: high, .. };
+    let steps: [|ce|::PathStep; 4] = [
+        referent,
+        indexed,
+        referent,
+        |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: 7u64, .. }
+    ];
+    let empty: [|ce|::TerminalCallableInvocation; 0] = [];
+    let required: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 0u32, domain: high, path_start: 0u64, path_len: 2u64 }];
+    let selected: [|ce|::TerminalCallableTerminationPremise; 4] = [
+        |ce|::TerminalCallableTerminationPremise {
+            parameter: 0u32,
+            domain: high,
+            path_start: 1u64,
+            path_len: 2u64
+        },
+        |ce|::TerminalCallableTerminationPremise {
+            parameter: 0u32,
+            domain: 7u64,
+            path_start: 1u64,
+            path_len: 2u64
+        },
+        |ce|::TerminalCallableTerminationPremise {
+            parameter: 0u32,
+            domain: high,
+            path_start: 1u64,
+            path_len: 1u64
+        },
+        |ce|::TerminalCallableTerminationPremise {
+            parameter: 0u32,
+            domain: high,
+            path_start: 18446744073709551615u64,
+            path_len: 2u64
+        }
+    ];
+    let pool: [|ce|::PathStep; 3] = [referent, referent, indexed];
+    let failure: u32 = |ce|::REFINE_ERR_PREMISE;
+    let invalid: [|ce|::TerminalCallableTerminationPremise; 1] = zero_value::<[|ce|::TerminalCallableTerminationPremise; 1]>();
+    require_true(refine_paths(@steps[..], @pool[..], @empty[..], @empty[..], @invalid[..], @invalid[..]) == failure);
+    require_true(refine_paths(@steps[..], @pool[..], @empty[..], @empty[..], @required[..], @selected[..1u64]) == |ce|::ENV_OK);
+    require_true(refine_paths(@steps[2u64..], @pool[..], @empty[..], @empty[..], @required[..], @selected[..1u64]) == failure);
+    require_true(refine_paths(@steps[..], @pool[..], @empty[..], @empty[..], @required[..], @selected[1u64..2u64]) == failure);
+    require_true(refine_paths(@steps[..], @pool[..], @empty[..], @empty[..], @required[..], @selected[2u64..3u64]) == failure);
+    require_true(refine_paths(@steps[..], @pool[..], @empty[..], @empty[..], @required[..], @selected[3u64..]) == failure);
+    require_true(refine_paths(@steps[..1u64], @pool[..], @empty[..], @empty[..], @required[..], @selected[..1u64]) == failure);
+}
+
 public machine test_sorted_and_unsorted_subset_refinement()
     satisfies CallableEnvelopesTests::run
     crashes? Trap
