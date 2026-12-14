@@ -113,26 +113,58 @@ impl<'a> DefaultRequirements<'a> {
         domains: &'a [StructuralDomainDeclaration],
         machine: &'a TerminalMachine,
     ) -> Judged<Self> {
-        let mut computed = vec![None; types.len()];
-        let mut active = vec![false; types.len()];
-        for position in 0..types.len() {
-            type_has_defaults(types, position, &mut computed, &mut active).map_err(|detail| {
-                StructuralQualificationError {
-                    violation: None,
-                    machine: Some(machine.id),
-                    detail,
-                }
+        let computed =
+            compute_type_defaults(types).map_err(|detail| StructuralQualificationError {
+                violation: None,
+                machine: Some(machine.id),
+                detail,
             })?;
+        Ok(Self {
+            types,
+            domains,
+            machine,
+            declared: Declared::new(machine)?,
+            type_defaults: std::borrow::Cow::Owned(computed.into_vec()),
+        })
+    }
+
+    pub fn with_prepared_defaults(
+        types: &'a [StructuralTypeDeclaration],
+        domains: &'a [StructuralDomainDeclaration],
+        machine: &'a TerminalMachine,
+        prepared: &'a PreparedTypeDefaults,
+    ) -> Judged<Self> {
+        if prepared.as_slice().len() != types.len() {
+            return Self::new(types, domains, machine);
         }
         Ok(Self {
             types,
             domains,
             machine,
             declared: Declared::new(machine)?,
-            type_defaults: computed
-                .into_iter()
-                .map(|value| value.expect("prepared type"))
-                .collect(),
+            type_defaults: std::borrow::Cow::Borrowed(prepared.as_slice()),
+        })
+    }
+
+    pub fn with_type_index(
+        type_index: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        domains: &'a [StructuralDomainDeclaration],
+        machine: &'a TerminalMachine,
+    ) -> Judged<Self> {
+        let type_defaults =
+            type_index
+                .type_defaults()
+                .map_err(|detail| StructuralQualificationError {
+                    violation: None,
+                    machine: Some(machine.id),
+                    detail,
+                })?;
+        Ok(Self {
+            types: type_index.types(),
+            domains,
+            machine,
+            declared: Declared::new(machine)?,
+            type_defaults: std::borrow::Cow::Borrowed(type_defaults),
         })
     }
 

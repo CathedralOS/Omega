@@ -141,8 +141,18 @@ pub fn reference_result_contents(
     contents: &crate::descriptor_results::DescriptorResultContents,
 ) -> Result<Vec<terminal_psi::StructuralReferenceResultSource>, &'static str> {
     let type_index = StructuralTypeIndex::new(types);
+    reference_result_contents_indexed(&type_index, parameters, result, contents)
+}
+
+pub(crate) fn reference_result_contents_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    parameters: &[StructuralParameterDeclaration],
+    result: &StructuralResultDeclaration,
+    contents: &crate::descriptor_results::DescriptorResultContents,
+) -> Result<Vec<terminal_psi::StructuralReferenceResultSource>, &'static str> {
+    let types = type_index.types();
     let inventory = super::reference_inventory(
-        &type_index,
+        type_index,
         result.structural_type,
         contents
             .slots
@@ -200,7 +210,7 @@ pub fn reference_result_contents(
             .ok_or("unknown result contents lost their custody packet")?;
         if packet.origins.is_empty() {
             if contents.case_facts.excludes_payload(
-                &type_index,
+                type_index,
                 result.structural_type,
                 &packet.path,
             ) {
@@ -245,7 +255,7 @@ pub fn reference_result_contents(
                 steps,
             };
             let carrier = query
-                .selected_type_indexed(&type_index, parameter.structural_type)
+                .selected_type_indexed(type_index, parameter.structural_type)
                 .flatten()
                 .ok_or("unknown contents input has no exact carrier")?;
             if carrier != expected.structural_type {
@@ -260,28 +270,28 @@ pub fn reference_result_contents(
             if !query.is_exact_location()
                 && (!declaration.is_copyable()
                     || !query
-                        .inline_layout_indexed(&type_index, parameter.structural_type)
+                        .inline_layout_indexed(type_index, parameter.structural_type)
                         .is_some_and(|layout| layout.address_steps_inline(false)))
             {
                 return Err(
                     "indexed generic contents require a copyable element with a known backing",
                 );
             }
-            let path = contents_path(&type_index, parameter.structural_type, &query.steps)?;
+            let path = contents_path(type_index, parameter.structural_type, &query.steps)?;
             let requested = if declaration.is_copyable() {
                 StructuralAccess::SharedBorrow
             } else {
                 StructuralAccess::MutableBorrow
             };
             if !declaration.shape.carries_hidden_contents()
-                || !input_path_accessible(&type_index, parameter, &path, requested)
+                || !input_path_accessible(type_index, parameter, &path, requested)
             {
                 return Err("unknown contents were transferred without owned access");
             }
         }
     }
     reference_sources_for_leaves(
-        &type_index,
+        type_index,
         parameters,
         result,
         contents,

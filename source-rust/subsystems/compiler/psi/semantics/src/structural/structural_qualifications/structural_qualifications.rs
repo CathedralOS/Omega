@@ -476,6 +476,25 @@ fn writes_default_storage(effect: Option<access_vocabulary::AccessOperation>) ->
     })
 }
 
+/// Module-wide precomputed reachability of type defaults across every
+/// declared structural type. Computing this once per module lets per-machine
+/// `DefaultRequirements` share the slice instead of rescanning all types.
+pub struct PreparedTypeDefaults {
+    type_defaults: Box<[bool]>,
+}
+
+impl PreparedTypeDefaults {
+    pub fn new(types: &[StructuralTypeDeclaration]) -> Result<Self, &'static str> {
+        Ok(Self {
+            type_defaults: compute_type_defaults(types)?,
+        })
+    }
+
+    pub(crate) fn as_slice(&self) -> &[bool] {
+        &self.type_defaults
+    }
+}
+
 /// The default clauses of actual declared storage. Additional entry facts and
 /// the result placeholder are not storage declarations. Named memberships only
 /// select what must be proved; they never supply predicate truth.
@@ -484,7 +503,7 @@ pub struct DefaultRequirements<'a> {
     domains: &'a [StructuralDomainDeclaration],
     machine: &'a TerminalMachine,
     declared: Declared<'a>,
-    type_defaults: Vec<bool>,
+    type_defaults: std::borrow::Cow<'a, [bool]>,
 }
 
 type SnapshotIndices<'a> = dyn Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>> + 'a;
@@ -513,11 +532,11 @@ pub use access_policies::{
 };
 pub use caller_matching::caller_matches_machine;
 use caller_matching::{MachineCallerDescription, read_machine_caller_declaration};
-pub(crate) use default_bindings::default_domain_clause;
 use default_bindings::{
     Rerooted, displayed, domain, field_segments, judged_elsewhere, require_exact,
-    type_has_defaults, validate_declared, zero_active_path, zero_admits, zero_defaults_supported,
+    validate_declared, zero_active_path, zero_admits, zero_defaults_supported,
 };
+pub(crate) use default_bindings::{compute_type_defaults, default_domain_clause};
 use default_requirements::{call_restored_domains, call_restored_domains_at};
 pub(crate) use machine_validation::MachineChangesIndex;
 use machine_validation::{byte_change_judgment, validate_machine};
@@ -908,14 +927,30 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
     {
         return Ok(());
     }
+    let prepared_defaults = if module.machines.is_empty() {
+        None
+    } else {
+        Some(
+            PreparedTypeDefaults::new(&module.types.structural_types).map_err(|detail| {
+                StructuralQualificationError {
+                    violation: None,
+                    machine: Some(module.machines[0].id),
+                    detail,
+                }
+            })?,
+        )
+    };
     let defaults = module
         .machines
         .iter()
         .map(|machine| {
-            DefaultRequirements::new(
+            DefaultRequirements::with_prepared_defaults(
                 &module.types.structural_types,
                 &module.types.structural_domains,
                 machine,
+                prepared_defaults
+                    .as_ref()
+                    .expect("non-empty machines prepared type defaults"),
             )
         })
         .collect::<Judged<Vec<_>>>()?;

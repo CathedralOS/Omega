@@ -1235,8 +1235,10 @@ fn slot_inventory_template_indexed<'t>(
     let position = types.unique_position(structural_type)?;
     types
         .slot_inventory_cell(position, key)
-        .get_or_init(|| compute_slot_inventory_template(kind, scope, types, structural_type))
-        .as_ref()
+        .get_or_init(|| {
+            compute_slot_inventory_template(kind, scope, types, structural_type).map(Box::new)
+        })
+        .as_deref()
 }
 
 fn slot_inventory_indexed(

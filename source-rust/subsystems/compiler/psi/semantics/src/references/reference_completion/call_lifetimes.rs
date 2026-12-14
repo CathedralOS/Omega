@@ -910,8 +910,8 @@ fn reference_call_lifetimes_with_index(
                     };
                     if let Some(mut contents) = contents {
                         let mut actual = if has_reference_contents {
-                            super::super::reference_origins::reference_result_contents(
-                                &module.types.structural_types,
+                            super::super::reference_origins::reference_result_contents_indexed(
+                                analysis.type_index(),
                                 &callee.structural_parameters,
                                 signature,
                                 &contents,
@@ -947,13 +947,14 @@ fn reference_call_lifetimes_with_index(
                                 .ok_or_else(|| {
                                     refuse("returned reference lacks its call-specific origins")
                                 })?;
-                            actual = super::super::reference_origins::reference_result_contents(
-                                &module.types.structural_types,
-                                &callee.structural_parameters,
-                                signature,
-                                &contents,
-                            )
-                            .map_err(refuse)?;
+                            actual =
+                                super::super::reference_origins::reference_result_contents_indexed(
+                                    analysis.type_index(),
+                                    &callee.structural_parameters,
+                                    signature,
+                                    &contents,
+                                )
+                                .map_err(refuse)?;
                         }
                         (
                             callee.structural_parameters.as_slice(),

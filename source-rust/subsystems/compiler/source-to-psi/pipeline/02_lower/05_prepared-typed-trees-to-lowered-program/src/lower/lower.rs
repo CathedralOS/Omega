@@ -167,6 +167,7 @@ pub(crate) fn machine(
         outcomes,
         records,
         structural_types,
+        None,
         callables,
         boundaries,
         requirement,
@@ -191,6 +192,9 @@ pub(crate) fn machine_with_read_only_qualifications(
     outcomes: &IdTable<MachineId, Outcome>,
     records: &Records<'_>,
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    prepared_type_defaults: Option<
+        &terminal_semantics::structural_qualifications::PreparedTypeDefaults,
+    >,
     callables: &crate::callables::CallableNamespace,
     boundaries: &crate::declare::boundaries::BoundaryNamespace,
     requirement: bool,
@@ -244,7 +248,14 @@ pub(crate) fn machine_with_read_only_qualifications(
             forwarded_consts,
         )?;
     }
-    let mut lowered = lowering.finish(entry, formals, result, contract, structural_types)?;
+    let mut lowered = lowering.finish(
+        entry,
+        formals,
+        result,
+        contract,
+        structural_types,
+        prepared_type_defaults,
+    )?;
     terminal_check_tables::bindings::compact_projection_storage(&mut lowered.tables.places);
     Ok(lowered)
 }
@@ -1871,6 +1882,9 @@ impl<'a> Lowering<'a> {
         result: TerminalMachineResult,
         contract_id: ContractId,
         structural_types: &[terminal_psi::StructuralTypeDeclaration],
+        prepared_type_defaults: Option<
+            &terminal_semantics::structural_qualifications::PreparedTypeDefaults,
+        >,
     ) -> Checked<Lowered> {
         self.forwarded_result_inputs()?;
         self.arrivals()?;
@@ -1954,7 +1968,7 @@ impl<'a> Lowering<'a> {
         };
         self.publish_rankings(&mut machine)?;
         self.name_clause_structural_reads(&machine)?;
-        self.name_default_contents(&machine, structural_types)?;
+        self.name_default_contents(&machine, structural_types, prepared_type_defaults)?;
         self.name_storage_contents(&machine)?;
         // Purely scalar machines leave place tables and write logs empty.
         Ok(Lowered {

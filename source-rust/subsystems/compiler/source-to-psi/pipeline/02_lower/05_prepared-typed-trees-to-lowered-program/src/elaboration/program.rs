@@ -691,6 +691,11 @@ pub(super) fn lower_program_with_parallel<'source>(
     let mut forwarded_calls = IdTable::default();
     let mut installed_interrupt_sites = Vec::new();
     let decl_contracts_len = module.execution.declaration_contracts.len();
+    let prepared_type_defaults =
+        terminal_semantics::structural_qualifications::PreparedTypeDefaults::new(
+            &module.types.structural_types,
+        )
+        .ok();
     let lower_one = |position: usize| -> Checked<lower::Lowered> {
         let id = MachineId::new(position as u64)
             .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
@@ -750,6 +755,7 @@ pub(super) fn lower_program_with_parallel<'source>(
                 &outcomes,
                 &declared.records,
                 &module.types.structural_types,
+                prepared_type_defaults.as_ref(),
                 callables,
                 boundaries,
                 is_requirement,
