@@ -33,12 +33,10 @@ public machine test_request_alignment_and_service_audit_admission()
             shape_valid: true,
             operand_count: 1u64,
             primary_operand_has_application: false,
-            primary_resolved: true,
             primary_is_boundary: true,
             primary_generic_parameter_count: 0u64,
             primary_symbol_id: 502u64,
             adapter_has_application: false,
-            adapter_resolved: false,
             adapter_symbol_id: 0u64,
             authored_path_id: 1u64
         },
@@ -51,12 +49,10 @@ public machine test_request_alignment_and_service_audit_admission()
             shape_valid: true,
             operand_count: 1u64,
             primary_operand_has_application: false,
-            primary_resolved: true,
             primary_is_boundary: true,
             primary_generic_parameter_count: 0u64,
             primary_symbol_id: 501u64,
             adapter_has_application: false,
-            adapter_resolved: false,
             adapter_symbol_id: 0u64,
             authored_path_id: 2u64
         }
@@ -80,7 +76,6 @@ public machine test_request_alignment_and_service_audit_admission()
             has_target_or_composition: false,
             has_valid_author: true,
             author_symbol_id: 70u64,
-            has_closed_requirement: false,
             closed_requirement_valid: false,
             closed_requirement_template_id: 0u64,
             closed_requirement_symbol_id: 0u64,
@@ -93,7 +88,6 @@ public machine test_request_alignment_and_service_audit_admission()
             has_target_or_composition: false,
             has_valid_author: true,
             author_symbol_id: 70u64,
-            has_closed_requirement: false,
             closed_requirement_valid: false,
             closed_requirement_template_id: 0u64,
             closed_requirement_symbol_id: 0u64,
@@ -106,18 +100,28 @@ public machine test_request_alignment_and_service_audit_admission()
             has_target_or_composition: false,
             has_valid_author: true,
             author_symbol_id: 70u64,
-            has_closed_requirement: false,
             closed_requirement_valid: false,
             closed_requirement_template_id: 0u64,
             closed_requirement_symbol_id: 0u64,
             has_evaluated_configuration: false
         }
     ];
-    mutable audits: |decls|::AdmittedServiceAudits;
-    let status: u8 = |decls|::admit_service_audits(true, formations[0u64..2u64], executed[0u64..3u64], @mutable audits);
-    require_true(status == |decls|::DECL_OK);
-    require_true(audits.count == 2u64);
-    require_true(audits.service_symbol_ids[0u64] == 501u64 && audits.service_symbol_ids[1u64] == 502u64);
+    mutable services: [u64; 2];
+    let audits: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], executed[..], @mutable services[..]);
+    require_true(audits.status == |decls|::DECL_OK && audits.count == 2);
+    require_true(services[0] == 501 && services[1] == 502);
+
+    let short: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], executed[..], @mutable services[0..1]);
+    require_true(short.status == |decls|::DECL_CAPACITY_EXCEEDED && short.count == 0);
+    mutable wrong_operation: |decls|::ExecutedDeclarationEvent = executed[0];
+    wrong_operation.operation = |decls|::OP_TEST_GROUP_REGISTRATION;
+    let missing: |decls|::FormationMatchResult = |decls|::find_executed_formation_index(true, formations[..], wrong_operation);
+    require_true(missing.status == |decls|::DECL_OCCURRENCE_MISSING);
+
+    mutable invalid: [|decls|::AuthoredFormationRow; 2] = formations;
+    invalid[1].primary_symbol_id = 0;
+    let skipped: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, invalid[..], executed[0..1], @mutable services[..]);
+    require_true(skipped.status == |decls|::DECL_OPERAND_INVALID && skipped.count == 0);
 }
 
 public machine test_deferred_service_parent_graph_expansion()
@@ -325,12 +329,10 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
             shape_valid: true,
             operand_count: 2u64,
             primary_operand_has_application: true,
-            primary_resolved: true,
             primary_is_boundary: false,
             primary_generic_parameter_count: 1u64,
             primary_symbol_id: 900u64,
             adapter_has_application: false,
-            adapter_resolved: true,
             adapter_symbol_id: 950u64,
             authored_path_id: 10u64
         },
@@ -343,12 +345,10 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
             shape_valid: true,
             operand_count: 1u64,
             primary_operand_has_application: false,
-            primary_resolved: true,
             primary_is_boundary: false,
             primary_generic_parameter_count: 0u64,
             primary_symbol_id: 901u64,
             adapter_has_application: false,
-            adapter_resolved: false,
             adapter_symbol_id: 0u64,
             authored_path_id: 11u64
         }
@@ -361,7 +361,6 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
             has_target_or_composition: false,
             has_valid_author: true,
             author_symbol_id: 80u64,
-            has_closed_requirement: true,
             closed_requirement_valid: true,
             closed_requirement_template_id: 900u64,
             closed_requirement_symbol_id: 9001u64,
@@ -374,7 +373,6 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
             has_target_or_composition: false,
             has_valid_author: true,
             author_symbol_id: 80u64,
-            has_closed_requirement: false,
             closed_requirement_valid: false,
             closed_requirement_template_id: 0u64,
             closed_requirement_symbol_id: 0u64,
@@ -382,17 +380,106 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
         }
     ];
 
-    mutable table: |decls|::AdmittedTestGroupTable;
-    let ok_status: u8 = |decls|::admit_test_groups(true, formations[0u64..2u64], events_ok[0u64..2u64], @mutable table);
-    require_true(ok_status == |decls|::DECL_OK);
-    require_true(table.count == 2u64);
-    require_true(table.rows[0u64].has_adapter && table.rows[0u64].adapter_symbol_id == 950u64);
-    require_true(table.rows[0u64].closed_requirement_symbol_id == 9001u64);
-    require_true(!table.rows[1u64].has_adapter && table.rows[1u64].event_ordinal == 1u64);
+    mutable groups: [|decls|::AdmittedTestGroupRow; 2];
+    let admitted: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events_ok[..], @mutable groups[..]);
+    require_true(admitted.status == |decls|::DECL_OK && admitted.count == 2);
+    require_true(groups[0].adapter_symbol_id == 950 && groups[0].closed_requirement_symbol_id == 9001);
+    require_true(groups[1].adapter_symbol_id == 0 && groups[1].event_ordinal == 1);
 
-    // Negative twin: repeating same (requirement, closed_requirement) refuses
-    let events_dup: [|decls|::ExecutedDeclarationEvent; 2] = [events_ok[0u64], events_ok[0u64]];
-    mutable dup_table: |decls|::AdmittedTestGroupTable;
-    let dup_status: u8 = |decls|::admit_test_groups(true, formations[0u64..2u64], events_dup[0u64..2u64], @mutable dup_table);
-    require_true(dup_status == |decls|::DECL_DUPLICATE_TEST_GROUP);
+    // Check the exact application before configuration and available storage.
+    mutable repeated: [|decls|::ExecutedDeclarationEvent; 2] = [events_ok[0], events_ok[0]];
+    repeated[1].has_evaluated_configuration = false;
+    let duplicate: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[0..1]);
+    require_true(duplicate.status == |decls|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
+    repeated[1].closed_requirement_symbol_id = 9002;
+    let unconfigured: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[..]);
+    require_true(unconfigured.status == |decls|::DECL_OPERAND_INVALID && unconfigured.count == 0);
+    repeated[1].has_evaluated_configuration = true;
+    let distinct: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[..]);
+    require_true(distinct.status == |decls|::DECL_OK && distinct.count == 2 && groups[1].closed_requirement_symbol_id == 9002);
+    repeated[1].closed_requirement_symbol_id = 0;
+    let missing: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], repeated[..], @mutable groups[..]);
+    require_true(missing.status == |decls|::DECL_OPERAND_INVALID && missing.count == 0);
+}
+
+public machine test_interleaved_declarations_past_sixteen()
+    satisfies CompilerDriverProductDeclarationsTests::run
+    crashes? Trap
+{
+    mutable formations: [|decls|::AuthoredFormationRow; 40];
+    mutable events: [|decls|::ExecutedDeclarationEvent; 40];
+    mutable services: [u64; 20];
+    mutable groups: [|decls|::AdmittedTestGroupRow; 20];
+    fill(@mutable formations[..], @mutable events[..], 0);
+    let audits: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[..], @mutable services[..]);
+    let registered: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events[..], @mutable groups[..]);
+    require_true(audits.status == |decls|::DECL_OK && audits.count == 20);
+    require_true(registered.status == |decls|::DECL_OK && registered.count == 20);
+    verify(services[..], groups[..], 0);
+    let short: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events[..], @mutable groups[0..19]);
+    require_true(short.status == |decls|::DECL_CAPACITY_EXCEEDED && short.count == 0);
+    let empty: |decls|::DeclarationAdmission = |decls|::admit_test_groups(true, formations[..], events[0..0], @mutable groups[0..0]);
+    require_true(empty.status == |decls|::DECL_OK && empty.count == 0);
+
+    machine fill(
+        formations: @mutable [|decls|::AuthoredFormationRow],
+        events: @mutable [|decls|::ExecutedDeclarationEvent],
+        index: u64
+    )
+        requires index <= formations.length, formations.length == events.length
+        terminates by formations.length - index
+    {
+        transition index < formations.length {
+            false -> {},
+            true -> {
+                let audit: bool = index % 2 == 0;
+                let operation: u8 = match audit {
+                    true -> |decls|::OP_SERVICE_AUDIT,
+                    false -> |decls|::OP_TEST_GROUP_REGISTRATION
+                };
+                let occurrence: |decls|::DeclarationOccurrenceKey = |decls|::DeclarationOccurrenceKey { source_id: 1, span_start: index, span_end: index + 1 };
+                formations[index] = |decls|::AuthoredFormationRow {
+                    occurrence: occurrence,
+                    operation: operation,
+                    author_symbol_id: 7,
+                    author_in_build_scope: true,
+                    request_signature_id: index + 1,
+                    shape_valid: true,
+                    operand_count: 1,
+                    primary_symbol_id: formations.length - index,
+                    primary_is_boundary: audit,
+                    ..
+                };
+                events[index] = |decls|::ExecutedDeclarationEvent {
+                    occurrence: occurrence,
+                    operation: operation,
+                    author_symbol_id: 7,
+                    has_valid_author: true,
+                    request_signature_id: index + 1,
+                    has_evaluated_configuration: true,
+                    ..
+                };
+                fill(formations, events, index + 1)
+            }
+        }
+    }
+
+    machine verify(
+        services: @[u64],
+        groups: @[|decls|::AdmittedTestGroupRow],
+        index: u64
+    )
+        crashes? Trap
+        requires index <= services.length, services.length == groups.length, services.length == 20
+        terminates by services.length - index
+    {
+        transition index < services.length {
+            false -> {},
+            true -> {
+                require_true(services[index] == (index + 1) * 2);
+                require_true(groups[index].event_ordinal == index && groups[index].requirement_symbol_id == 39 - index * 2);
+                verify(services, groups, index + 1)
+            }
+        }
+    }
 }
