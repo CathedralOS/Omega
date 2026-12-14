@@ -1,0 +1,10 @@
+use step.omg as s;
+
+machine run(
+    n: u64
+) -> u64 satisfies |s|::Step::run
+    requires n <= 8
+{
+    let answer: u64 = n;
+    answer
+}

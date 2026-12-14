@@ -1,0 +1,24 @@
+use limits.omg as bound;
+machine main() {
+    let answer: u8 = head(7, 0);
+    machine head(
+        limit: u64,
+        i: u64
+    ) -> u8
+        requires i <= |bound|::MAX
+        terminates by |bound|::MAX - i
+    {
+        transition i < limit && i < |bound|::MAX {
+            true -> step(limit, i),
+            _ -> 42
+        }
+    }
+    machine step(
+        limit: u64,
+        i: u64
+    ) -> u8
+        requires i < |bound|::MAX
+    {
+        head(limit, i + 1)
+    }
+}
