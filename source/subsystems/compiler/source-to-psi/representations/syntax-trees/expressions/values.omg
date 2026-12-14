@@ -65,6 +65,7 @@ public data TableRangeExpression [copy] {
 // retain their magnitude in the source without a second text allocation.
 // spelling_end includes the suffix even if the operator site replaces the node span.
 public data ExpressionNode [copy] {
+    case Match(value: TableMatchExpression);
     case Float(spelling: |float_spelling|::FloatSpelling);
     case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan, spelling_end: u64);
     // Half-open range in this parsed file's decoded bytes. The source span
@@ -91,6 +92,9 @@ public data ExpressionQualifier [copy] {
 }
 
 public data ExpressionTable {
+    subjects: [MatchSubjectCapture; 128];
+    patterns: [MatchPattern; 128];
+    arms: [TableMatchArm; 128];
     qualifiers: [ExpressionQualifier; 128];
     qualifier_count: u64;
     nodes: [ExpressionNode; 128];
@@ -108,6 +112,9 @@ public data ExpressionTable {
     lifetimes: [|identifiers|::Identifier; 128];
     evidence_count: u32;
     static_count: u32;
+    subject_count: u32;
+    pattern_count: u32;
+    arm_count: u32;
     lifetime_count: u32;
 }
 
@@ -136,6 +143,9 @@ public data ExpressionCheckpoint [copy] {
     field_count: u32;
     evidence_count: u32;
     static_count: u32;
+    subject_count: u32;
+    pattern_count: u32;
+    arm_count: u32;
     lifetime_count: u32;
     owned_len: u64;
 }
@@ -151,6 +161,9 @@ public machine checkpoint(
         field_count: table.field_count,
         evidence_count: table.evidence_count,
         static_count: table.static_count,
+        subject_count: table.subject_count,
+        pattern_count: table.pattern_count,
+        arm_count: table.arm_count,
         lifetime_count: table.lifetime_count,
         owned_len: table.path_text.owned_len
     }
@@ -167,6 +180,9 @@ public machine rewind(
     table.field_count = saved.field_count;
     table.evidence_count = saved.evidence_count;
     table.static_count = saved.static_count;
+    table.subject_count = saved.subject_count;
+    table.pattern_count = saved.pattern_count;
+    table.arm_count = saved.arm_count;
     table.lifetime_count = saved.lifetime_count;
     table.path_text.owned_len = saved.owned_len;
 }
@@ -238,6 +254,11 @@ public data TableStructLiteralField [copy] {
 public data TableBlockExpression [copy] {
     statements: |rel|::PageHandleSpan;
     tail: |rel|::PageHandle;
+}
+
+public data TableMatchExpression [copy] {
+    subjects: |rel|::PageHandleSpan;
+    arms: |rel|::PageHandleSpan;
 }
 
 // The arm owns its guard. Subjectless arms and whole-row wildcards have
