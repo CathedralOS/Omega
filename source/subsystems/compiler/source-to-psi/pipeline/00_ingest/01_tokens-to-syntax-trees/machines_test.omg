@@ -299,7 +299,7 @@ public machine test_body_refusals_and_partial_transition_cleanup()
         }
     };
     check(text.roots.count == 0 && text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
-    check(|syntax|::parse_text("machine a() { crash Trap; work::<T>(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine a() { crash Trap; work::<T,>(); crash Missing }", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
     check(|syntax|::parse_text("machine f() { spawn /* gap */ { work(); } }", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { spawn(); }", @mutable text) in |syntax|::ParseResult::Complete);
@@ -663,7 +663,7 @@ public machine test_member_assignment_refusal_and_rewind()
     check(|syntax|::parse_text("machine f() { x.y = z = 1; }", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { _ = x.y; }", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { x.self }", @mutable text) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { x.y = v.f::<T>(); }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() { x.y = v.f::<T>(;); }", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.tables.expressions.count == 0 && text.roots.tables.statements.count == 0);
     check(|syntax|::parse_text("machine f() { x.y = 42; }", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.tables.expressions.count == 3 && text.roots.tables.statements.count == 1);
@@ -717,7 +717,7 @@ public machine test_expression_path_rewind_and_array_extent()
     check(|syntax|::parse_text("machine f() { a :: b; | lib |::T::self }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.path_text.owned_len == 0);
     check(|syntax|::parse_text("machine f() { |lib::T }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { T::x::<U>() }", @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() { T::x::<U,,>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.count == 0);
     check(|syntax|::parse_text("data Row = [u8; T::];", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.path_count == 0);
