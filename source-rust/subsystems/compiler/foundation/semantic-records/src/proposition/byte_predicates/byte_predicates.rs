@@ -68,8 +68,13 @@ impl ByteSequencePredicateSet {
         Self(bits)
     }
 
+    /// Required predicates that do not follow from the established set.
+    pub const fn missing(self, required: Self) -> Self {
+        Self(required.0 & !self.closed_bits())
+    }
+
     pub const fn implies(self, required: Self) -> bool {
-        (required.0 & !self.closed_bits()) == 0
+        self.missing(required).is_empty()
     }
 
     pub const fn subslice(self) -> Self {

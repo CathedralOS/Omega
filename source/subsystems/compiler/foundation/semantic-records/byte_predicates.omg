@@ -7,6 +7,13 @@ public const BP_ASCII_ONLY: u8 = 4u8;
 public const BP_NON_EMPTY: u8 = 8u8;
 public const BP_ALL_MASK: u8 = 15u8;
 
+// A domain names one primitive observation, not a set of observations.
+public machine bp_is_predicate_bit(
+    bit: u8
+) -> bool {
+    bit == BP_VALID_UTF8 || bit == BP_NO_NUL || bit == BP_ASCII_ONLY || bit == BP_NON_EMPTY
+}
+
 public data ByteSequencePredicateSet [copy] {
     bits: u8;
 }
@@ -44,11 +51,18 @@ public machine bp_set_closed_bits(
     set.bits | ((set.bits & BP_ASCII_ONLY) >> 2u8)
 }
 
+public machine bp_set_missing(
+    established: ByteSequencePredicateSet,
+    required: ByteSequencePredicateSet
+) -> ByteSequencePredicateSet {
+    ByteSequencePredicateSet { bits: required.bits & (~bp_set_closed_bits(established)) }
+}
+
 public machine bp_set_implies(
     set: ByteSequencePredicateSet,
     required: ByteSequencePredicateSet
 ) -> bool {
-    (required.bits & (~bp_set_closed_bits(set))) == 0u8
+    bp_set_missing(set, required).bits == 0u8
 }
 
 // Subslice preserves `NoNul` and `AsciiOnly`, dropping `ValidUtf8` and `NonEmpty`.
@@ -63,10 +77,10 @@ public machine bp_set_concatenation(
     left: ByteSequencePredicateSet,
     right: ByteSequencePredicateSet
 ) -> ByteSequencePredicateSet {
-    let l: u8 = bp_set_closed_bits(left);
-    let r: u8 = bp_set_closed_bits(right);
-    let both: u8 = (l & r) & (BP_VALID_UTF8 | BP_NO_NUL | BP_ASCII_ONLY);
-    let either: u8 = (l | r) & BP_NON_EMPTY;
+    let left_bits: u8 = bp_set_closed_bits(left);
+    let right_bits: u8 = bp_set_closed_bits(right);
+    let both: u8 = (left_bits & right_bits) & (BP_VALID_UTF8 | BP_NO_NUL | BP_ASCII_ONLY);
+    let either: u8 = (left_bits | right_bits) & BP_NON_EMPTY;
     ByteSequencePredicateSet { bits: both | either }
 }
 
