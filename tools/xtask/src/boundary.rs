@@ -1548,6 +1548,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_diagnostics",
             "compiler_foundation",
             "psi_default_integer_layouts",
+            "psi_semantics_module_analyses",
         ],
         "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
     ),
@@ -3744,13 +3745,15 @@ mod tests {
         fs::write(
             psi_dir.join("build.omg"),
             "let st = Source::Path { location: \"../../../foundation/source-text\" };\n\
-             let dil = Source::Path { location: \"semantics/default-integer-layouts\" };\n",
+             let dil = Source::Path { location: \"semantics/default-integer-layouts\" };\n\
+             let ma = Source::Path { location: \"semantics/module-analyses\" };\n",
         )
         .unwrap();
         fs::write(
             psi_dir.join("clean_psi.omg"),
             "use {omega_source_text}/source_text.omg as st;\n\
-             use {psi_default_integer_layouts}/default_integer_layouts.omg as dil;\n",
+             use {psi_default_integer_layouts}/default_integer_layouts.omg as dil;\n\
+             use {psi_semantics_module_analyses}/module_analyses.omg as ma;\n",
         )
         .unwrap();
         let clean = source_subsystem_violations(&dir);

@@ -1,5 +1,6 @@
 // A producer for the PSISYNC v1 execution profile. Only the independent
 // checker decides whether the resulting workers can run safely.
+use {wire}/codec_bytes.omg as wire_bytes;
 use psi.omg;
 
 // Header plus at most sixteen workers with 64 opcode/operand pairs each.
@@ -18,22 +19,15 @@ public machine begin_image(
     image: @mutable Image,
     workers: u64
 ) -> bool {
-    image.bytes[0] = 80;
-    image.bytes[1] = 83;
-    image.bytes[2] = 73;
-    image.bytes[3] = 83;
-    image.bytes[4] = 89;
-    image.bytes[5] = 78;
-    image.bytes[6] = 67;
-    image.bytes[7] = 1;
-    image.bytes[8] = 0;
+    let header: [u8; 9] = [80u8, 83u8, 73u8, 83u8, 89u8, 78u8, 67u8, 1u8, 0u8];
+    _ = |wire_bytes|::write_bytes(@mutable image.bytes[..], 0u64, @header[..]);
     image.length = 9;
     image.written = 0;
     image.expected = workers;
     workers > 0 && workers <= 16
 }
 
-machine invalidate(
+public machine invalidate(
     image: @mutable Image
 ) -> bool {
     image.bytes[8] = 0;

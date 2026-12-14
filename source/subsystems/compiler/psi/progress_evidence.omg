@@ -104,6 +104,24 @@ machine fits(
         && base < 2048 && ir.inst_count < 2048 - base && args < 1024 && ir.call_arg_count < 1024 - args
 }
 
+data PlaceTypePair [copy] {
+    type_id: u16;
+    elem_type: u16;
+}
+
+machine place_types(
+    ir: @|psi|::TerminalMachine,
+    place_id: u64
+) -> PlaceTypePair {
+    transition place_id > 0 && place_id <= ir.place_count && place_id < |psi|::MAX_PLACES {
+        true -> PlaceTypePair {
+                type_id: ir.places[place_id].type_id,
+                elem_type: ir.places[place_id].elem_type
+            },
+        _ -> PlaceTypePair { type_id: 0, elem_type: 0 }
+    }
+}
+
 machine step(
     ir: @|psi|::TerminalMachine,
     i: u64
@@ -111,36 +129,53 @@ machine step(
     requires i < |psi|::MAX_INSTS, ir.decl_id < 4096
 {
     let op: |psi|::Inst = ir.insts[i];
-    let src: u64 = op.arg0;
-    let dst: u64 = op.dst;
+    let src_types: PlaceTypePair = place_types(ir, op.arg0);
+    let dst_types: PlaceTypePair = place_types(ir, op.dst);
     |pops|::ProgressInst {
         owner: ir.decl_id as u16,
         op: op.op,
         flags: ir.inst_flags[i],
         ty: op.type_id,
         invoke: ir.inst_invoke_bit[i],
-        dst: dst,
-        a: src,
+        dst: op.dst,
+        a: op.arg0,
         b: op.arg1,
         imm: op.imm,
         contract: ir.inst_contract[i],
-        source_ty: match src > 0 && src <= ir.place_count && src < |psi|::MAX_PLACES {
-            true -> ir.places[src].type_id,
-            _ -> 0
-        },
-        source_elem: match src > 0 && src <= ir.place_count && src < |psi|::MAX_PLACES {
-            true -> ir.places[src].elem_type,
-            _ -> 0
-        },
-        dest_ty: match dst > 0 && dst <= ir.place_count && dst < |psi|::MAX_PLACES {
-            true -> ir.places[dst].type_id,
-            _ -> 0
-        },
-        dest_elem: match dst > 0 && dst <= ir.place_count && dst < |psi|::MAX_PLACES {
-            true -> ir.places[dst].elem_type,
-            _ -> 0
-        }
+        source_ty: src_types.type_id,
+        source_elem: src_types.elem_type,
+        dest_ty: dst_types.type_id,
+        dest_elem: dst_types.elem_type
     }
+}
+
+machine arg_row(
+    ir: @|psi|::TerminalMachine,
+    i: u64
+) -> |pops|::ProgressArg
+    requires i < 512
+{
+    |pops|::ProgressArg {
+        value: ir.call_args[i],
+        offset: ir.call_arg_offs[i],
+        ty: ir.call_arg_expected_ty[i],
+        elem: ir.call_arg_expected_elem[i]
+    }
+}
+
+machine same_arg(
+    x: |pops|::ProgressArg,
+    y: |pops|::ProgressArg
+) -> bool {
+    x.value == y.value && x.offset == y.offset && x.ty == y.ty && x.elem == y.elem
+}
+
+machine same_block(
+    row: |pops|::ProgressBlock,
+    block: |psi|::Block,
+    flags: u8
+) -> bool {
+    row.start as u64 == block.first_inst && row.len as u64 == block.inst_count && row.term as u64 == block.term_inst && row.flags == flags
 }
 
 machine same_step(
@@ -246,12 +281,7 @@ machine save_row(
     };
     match i <= ir.call_arg_count && i < 512 && args < 1024 && i < 1024 - args && args + i < arguments.length {
         true -> {
-            arguments[args + i] = |pops|::ProgressArg {
-                value: ir.call_args[i],
-                offset: ir.call_arg_offs[i],
-                ty: ir.call_arg_expected_ty[i],
-                elem: ir.call_arg_expected_elem[i]
-            };
+            arguments[args + i] = arg_row(ir, i);
         },
         _ -> {}
     };
@@ -293,23 +323,15 @@ machine compare(
         i >= 1024 -> false,
         _ -> {
             let ins_ok: bool = i > ir.inst_count || (base < 2048 && i < 2048 - base && base + i < insts.length && same_step(insts[base + i], step(ir, i)));
-            let block_ok: bool = match {
-                i > ir.block_count -> true,
-                i < 512 && base < 2048 && i < 2048 - base && base + i < blocks.length -> {
-                    let b: |psi|::Block = ir.blocks[i];
-                    let row: |pops|::ProgressBlock = blocks[base + i];
-                    row.start as u64 == b.first_inst && row.len as u64 == b.inst_count && row.term as u64 == b.term_inst && row.flags == ir.block_flags[i]
-                },
-                _ -> false
-            };
-            let arg_ok: bool = match {
-                i > ir.call_arg_count -> true,
-                i < 512 && args < 1024 && i < 1024 - args && args + i < arguments.length -> {
-                    let arg: |pops|::ProgressArg = arguments[args + i];
-                    arg.value == ir.call_args[i] && arg.offset == ir.call_arg_offs[i] && arg.ty == ir.call_arg_expected_ty[i] && arg.elem == ir.call_arg_expected_elem[i]
-                },
-                _ -> false
-            };
+            let block_ok: bool = i > ir.block_count || (i < 512 && base < 2048 && i < 2048 - base && base + i < blocks.length && same_block(
+                blocks[base + i],
+                ir.blocks[i],
+                ir.block_flags[i]
+            ));
+            let arg_ok: bool = i > ir.call_arg_count || (i < 512 && args < 1024 && i < 1024 - args && args + i < arguments.length && same_arg(
+                arguments[args + i],
+                arg_row(ir, i)
+            ));
             transition ins_ok && block_ok && arg_ok {
                 true -> compare(insts, blocks, arguments, ir, base, args, i + 1),
                 _ -> false

@@ -2,6 +2,7 @@
 // Cases arrive in semantic declaration order; wire tags need not follow it.
 // Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/tagged.rs` 1:1.
 
+use {psi_semantics_module_analyses}/module_analyses.omg as mod_analyses;
 use layouts/geometry/geometry.omg as geom;
 
 public const TAGGED_ERR_NONE: u8 = 0u8;
@@ -81,39 +82,13 @@ machine place_region(
     requires live_count <= live.length
 {
     let alignment: u64 = field.geometry.byte_alignment;
-    let alignment_valid: bool = alignment <= storage.byte_alignment && |geom|::is_aligned_pow2(field.offset, alignment);
-    transition alignment_valid {
-        true -> check_extent(storage, field, live, live_count),
-        _ -> PlaceResult { error: TAGGED_ERR_INVALID_ALIGNMENT, live_count: live_count }
-    }
-
-    machine check_extent(
-        storage: |geom|::StorageGeometry,
-        field: FieldRegion,
-        live: @mutable [ByteRange],
-        live_count: u64
-    ) -> PlaceResult
-        requires live_count <= live.length
-    {
-        let end_result: |geom|::CheckedU64 = |geom|::checked_add_u64(field.offset, field.geometry.byte_size);
-        transition end_result.ok && end_result.value <= storage.byte_size {
-            true -> check_nonempty(field.offset, end_result.value, live, live_count),
-            _ -> PlaceResult { error: TAGGED_ERR_OUT_OF_BOUNDS, live_count: live_count }
-        }
-    }
-
-    machine check_nonempty(
-        start_offset: u64,
-        end_offset: u64,
-        live: @mutable [ByteRange],
-        live_count: u64
-    ) -> PlaceResult
-        requires live_count <= live.length
-    {
-        transition end_offset == start_offset {
-            true -> PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count },
-            _ -> scan_overlap(start_offset, end_offset, live, live_count, 0u64)
-        }
+    let end_result: |geom|::CheckedU64 = |geom|::checked_add_u64(field.offset, field.geometry.byte_size);
+    transition {
+        !(alignment <= storage.byte_alignment && |geom|::is_aligned_pow2(field.offset, alignment)) ->
+            PlaceResult { error: TAGGED_ERR_INVALID_ALIGNMENT, live_count: live_count },
+        !(end_result.ok && end_result.value <= storage.byte_size) -> PlaceResult { error: TAGGED_ERR_OUT_OF_BOUNDS, live_count: live_count },
+        end_result.value == field.offset -> PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count },
+        _ -> scan_overlap(field.offset, end_result.value, live, live_count, 0u64)
     }
 
     machine scan_overlap(
@@ -134,221 +109,14 @@ machine place_region(
                     _ -> scan_overlap(start_offset, end_offset, live, live_count, live_index + 1u64)
                 }
             },
-            _ -> push_live(start_offset, end_offset, live, live_count)
-        }
-    }
-
-    machine push_live(
-        start_offset: u64,
-        end_offset: u64,
-        live: @mutable [ByteRange],
-        live_count: u64
-    ) -> PlaceResult
-        requires live_count <= live.length
-    {
-        transition live_count < live.length {
-            true -> {
-                live[live_count] = byte_range(start_offset, end_offset);
-                PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count + 1u64 }
-            },
-            _ -> PlaceResult { error: TAGGED_ERR_SCRATCH_TOO_SMALL, live_count: live_count }
-        }
-    }
-}
-
-machine u64_prefix_is_sorted(
-    values: @[u64],
-    count: u64
-) -> bool
-    requires count <= values.length
-{
-    transition count <= 1u64 {
-        true -> true,
-        _ -> check_pair(values, count, 0u64)
-    }
-
-    machine check_pair(
-        values: @[u64],
-        count: u64,
-        value_index: u64
-    ) -> bool
-        requires count <= values.length, value_index <= count
-        terminates by count - value_index
-    {
-        transition value_index < count {
-            false -> true,
-            true -> {
-                let next_index: u64 = value_index + 1u64;
-                transition next_index < count {
-                    false -> true,
+            _ ->
+                match live_count < live.length {
                     true -> {
-                        transition values[value_index] > values[next_index] {
-                            true -> false,
-                            _ -> check_pair(values, count, next_index)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// In-place O(N log N) heapsort for u64 duplicate-tag detection above 16 cases.
-machine sift_down_u64(
-    values: @mutable [u64],
-    root_index: u64,
-    end_index: u64
-)
-    requires end_index <= values.length, root_index < end_index
-{
-    sift_step(values, root_index, end_index)
-
-    machine sift_step(
-        values: @mutable [u64],
-        current_index: u64,
-        end_index: u64
-    )
-        requires end_index <= values.length, current_index < end_index
-        terminates by end_index - current_index
-    {
-        transition current_index < 4611686018427387904u64 {
-            true -> {
-                let left_child: u64 = current_index + current_index + 1u64;
-                transition left_child < end_index {
-                    true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_index: u64 = pick_larger(values, current_index, left_child, right_child, end_index);
-                        transition largest_index > current_index && end_index - largest_index < end_index - current_index {
-                            true -> {
-                                let swapped_value: u64 = values[current_index];
-                                values[current_index] = values[largest_index];
-                                values[largest_index] = swapped_value;
-                                sift_step(values, largest_index, end_index)
-                            },
-                            _ -> {}
-                        }
+                        live[live_count] = byte_range(start_offset, end_offset);
+                        PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count + 1u64 }
                     },
-                    _ -> {}
+                    _ -> PlaceResult { error: TAGGED_ERR_SCRATCH_TOO_SMALL, live_count: live_count }
                 }
-            },
-            _ -> {}
-        }
-    }
-
-    machine pick_larger(
-        values: @[u64],
-        current_index: u64,
-        left_child: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= values.length, current_index < end_index, left_child < end_index
-        ensures result < end_index
-    {
-        let best_after_left: u64 = match values[left_child] > values[current_index] {
-            true -> left_child,
-            _ -> current_index
-        };
-        match right_child < end_index {
-            true -> check_right(values, best_after_left, right_child, end_index),
-            _ -> best_after_left
-        }
-    }
-
-    machine check_right(
-        values: @[u64],
-        best_so_far: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= values.length, best_so_far < end_index, right_child < end_index
-        ensures result < end_index
-    {
-        match values[right_child] > values[best_so_far] {
-            true -> right_child,
-            _ -> best_so_far
-        }
-    }
-}
-
-machine heapsort_u64(
-    values: @mutable [u64],
-    count: u64
-)
-    requires count <= values.length
-{
-    transition count <= 1u64 {
-        true -> {},
-        _ -> {
-            transition u64_prefix_is_sorted(values, count) {
-                true -> {},
-                _ -> {
-                    heapify_loop(values, count, count / 2u64);
-                    extract_loop(values, count - 1u64);
-                }
-            }
-        }
-    }
-
-    machine heapify_loop(
-        values: @mutable [u64],
-        count: u64,
-        remaining_roots: u64
-    )
-        requires count <= values.length, remaining_roots <= count
-        terminates by remaining_roots
-    {
-        transition remaining_roots > 0u64 {
-            true -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down_u64(values, root_index, count);
-                heapify_loop(values, count, root_index)
-            },
-            _ -> {}
-        }
-    }
-
-    machine extract_loop(
-        values: @mutable [u64],
-        last_index: u64
-    )
-        requires last_index < values.length
-        terminates by last_index
-    {
-        transition last_index > 0u64 {
-            true -> {
-                let swapped_value: u64 = values[0u64];
-                values[0u64] = values[last_index];
-                values[last_index] = swapped_value;
-                sift_down_u64(values, 0u64, last_index);
-                extract_loop(values, last_index - 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-machine has_adjacent_dup_u64(
-    values: @[u64],
-    count: u64,
-    value_index: u64
-) -> bool
-    requires count <= values.length, value_index <= count
-    terminates by count - value_index
-{
-    transition value_index < count {
-        false -> false,
-        true -> {
-            let next_index: u64 = value_index + 1u64;
-            transition next_index < count {
-                false -> false,
-                true -> {
-                    transition values[value_index] == values[next_index] {
-                        true -> true,
-                        _ -> has_adjacent_dup_u64(values, count, next_index)
-                    }
-                }
-            }
         }
     }
 }
@@ -390,26 +158,16 @@ public machine tagged_sum_layout_validate(
     live_scratch: @mutable [ByteRange],
     tag_scratch: @mutable [u64]
 ) -> u8 {
-    transition cases.length == 0u64 {
-        true -> TAGGED_ERR_MISSING_CASES,
+    let tag_bytes: u64 = tag.geometry.byte_size;
+    transition {
+        cases.length == 0u64 -> TAGGED_ERR_MISSING_CASES,
+        !|geom|::is_aligned_pow2(storage.byte_size, storage.byte_alignment) -> TAGGED_ERR_INVALID_EXTENT,
+        tag_bytes < 1u64 || tag_bytes > 8u64 -> TAGGED_ERR_INVALID_TAG_WIDTH,
         _ -> {
-            let extent_valid: bool = |geom|::is_aligned_pow2(storage.byte_size, storage.byte_alignment);
-            transition !extent_valid {
-                true -> TAGGED_ERR_INVALID_EXTENT,
-                _ -> {
-                    let tag_bytes: u64 = tag.geometry.byte_size;
-                    transition tag_bytes < 1u64 || tag_bytes > 8u64 {
-                        true -> TAGGED_ERR_INVALID_TAG_WIDTH,
-                        _ -> {
-                            let tag_place: PlaceResult = place_region(storage, tag, live_scratch, 0u64);
-                            transition tag_place.error != TAGGED_ERR_NONE {
-                                true -> tag_place.error,
-                                _ ->
-                                    place_common_regions(storage, tag_bytes, common, cases, all_payloads, live_scratch, tag_place.live_count, tag_scratch, 0u64)
-                            }
-                        }
-                    }
-                }
+            let tag_place: PlaceResult = place_region(storage, tag, live_scratch, 0u64);
+            transition tag_place.error != TAGGED_ERR_NONE {
+                true -> tag_place.error,
+                _ -> place_common_regions(storage, tag_bytes, common, cases, all_payloads, live_scratch, tag_place.live_count, tag_scratch, 0u64)
             }
         }
     }
@@ -586,26 +344,17 @@ public machine tagged_sum_layout_validate(
         strictly_ascending: bool,
         duplicate_tag_seen: bool
     ) -> u8 {
-        transition duplicate_tag_seen {
-            true -> TAGGED_ERR_DUPLICATE_TAG,
-            _ -> {
-                transition check_linear || strictly_ascending {
-                    true -> TAGGED_ERR_NONE,
-                    _ -> {
-                        transition cases.length <= tag_scratch.length {
-                            true -> {
-                                copy_case_tags(cases, tag_scratch, 0u64);
-                                heapsort_u64(tag_scratch, cases.length);
-                                match has_adjacent_dup_u64(tag_scratch, cases.length, 0u64) {
-                                    true -> TAGGED_ERR_DUPLICATE_TAG,
-                                    _ -> TAGGED_ERR_NONE
-                                }
-                            },
-                            _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
-                        }
-                    }
+        transition {
+            duplicate_tag_seen -> TAGGED_ERR_DUPLICATE_TAG,
+            check_linear || strictly_ascending -> TAGGED_ERR_NONE,
+            cases.length <= tag_scratch.length -> {
+                copy_case_tags(cases, tag_scratch, 0u64);
+                match |mod_analyses|::sort_dedup_u64(tag_scratch, cases.length) < cases.length {
+                    true -> TAGGED_ERR_DUPLICATE_TAG,
+                    _ -> TAGGED_ERR_NONE
                 }
-            }
+            },
+            _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
         }
     }
 }

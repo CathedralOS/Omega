@@ -19,15 +19,6 @@ public machine begin_image(
     ok
 }
 
-machine invalidate(
-    image: @mutable |base|::Image
-) -> bool {
-    image.bytes[8] = 0;
-    image.expected = 0;
-    image.length = 0;
-    false
-}
-
 machine supported(
     node: Node,
     irq_lock: u8
@@ -103,10 +94,10 @@ public machine append_worker(
                     image.written = written + 1;
                     true
                 },
-                _ -> invalidate(image)
+                _ -> |base|::invalidate(image)
             }
         },
-        _ -> invalidate(image)
+        _ -> |base|::invalidate(image)
     }
 }
 
@@ -117,7 +108,7 @@ public machine finish_image(
     transition image.bytes[7] == 2 {
         true -> |base|::finish_image(image, ranks),
         _ -> {
-            _ = invalidate(image);
+            _ = |base|::invalidate(image);
             0
         }
     }
