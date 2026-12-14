@@ -476,12 +476,13 @@ fn parse_decomposition<'tokens, 'source>(
         (members, Default::default(), rest)
     } else {
         let checkpoint = syntax_trees.append_checkpoint();
-        let applied = crate::expressions::primary::try_uninvoked_application(
-            syntax_trees,
-            pattern_input,
-            Some(PunctuationKind::LeftBrace),
-        );
-        if let Some((path, rest)) = applied {
+        if pattern_input.after_uninvoked_application().is_some()
+            && let Some((path, rest)) = crate::expressions::primary::try_uninvoked_application(
+                syntax_trees,
+                pattern_input,
+                Some(PunctuationKind::LeftBrace),
+            )
+        {
             let (members, carrier) =
                 crate::patterns::bindings::retain_applied_head(syntax_trees, path);
             (members, carrier, rest)

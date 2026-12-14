@@ -283,6 +283,37 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
 }
 
+public machine test_static_paths_keep_qualified_heads_and_individual_members()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { Owner::<| lib | :: A :: go>::field :: value } use lib.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 22);
+    check(file.roots.tables.expressions.path_count == 5 && file.roots.tables.expressions.static_count == 2);
+    check(file.roots.tables.expressions.spans[0].span.start == 14 && file.roots.tables.expressions.spans[0].span.end == 57);
+    check(file.roots.tables.expressions.path_members[1].kind == |ids|::IDENT_KIND_OWNED);
+    check(file.roots.tables.expressions.path_text.owned_len == 8);
+    check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..8], "|lib|::A"));
+    match file.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::Name { path,.. } -> {
+            check(path.start.arena_index == 2 && path.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.static_arguments[1] {
+        |values|::StaticMachineArgument::Name { path,.. } -> {
+            check(path.start.arena_index == 4 && path.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_selected_members_keep_each_application_on_its_own_path()
     satisfies CallTests::run
     crashes? Trap

@@ -1127,7 +1127,7 @@ machine primary_path_head(
     stack: @mutable ExpressionStack,
     depth: u64
 ) -> Step {
-    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table) {
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::FullName) {
         |paths|::PathResult::Full -> Step::Stop { result: ExpressionResult::Incomplete },
         |paths|::PathResult::Expected { expected, site } -> Step::Stop {
                 result: ExpressionResult::Expected { code: expected, site: site }

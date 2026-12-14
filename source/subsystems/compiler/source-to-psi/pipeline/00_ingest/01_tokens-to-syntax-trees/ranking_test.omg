@@ -26,10 +26,11 @@ public machine test_subject_and_view_argument_order_survives_nested_calls()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() terminates by (i, size(x, y)) -> |nat|::Nat::IncreasingTo(limit) in 0..=limit {} use nat.omg;";
+    let source: @[u8] = "machine f() terminates by (i, size(x, y)) -> |nat|::Nat :: IncreasingTo(limit) in 0..=limit {} use nat.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.items[0].kind in |decl|::ClauseKind::TerminatesBy);
     check(file.roots.imports[0].qualifiers.count == 1);
+    check(file.roots.tables.expressions.path_text.owned_len == 0);
     match file.roots.items[0] {
         |parser|::Root::Machine { declaration } -> {
             check(declaration.terminates_guarantee);
