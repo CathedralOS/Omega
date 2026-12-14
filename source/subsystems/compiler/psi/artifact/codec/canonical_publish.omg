@@ -398,6 +398,10 @@ public data PublishedBlockExt [copy] {
     struct_arg_count: u32;
     first_cleanup: u32;
     cleanup_count: u32;
+    first_struct_arg_false: u32;
+    struct_arg_count_false: u32;
+    first_cleanup_false: u32;
+    cleanup_count_false: u32;
 }
 
 public data PublishedParameter [copy] {
@@ -1113,9 +1117,15 @@ machine count_nominal_cleanups_in_machine(
                         ext.term_kind == |twire|::TAG_RETURN_STRUCTURAL || ext.has_cleanup_override -> {
                             let cf: u64 = ext.first_cleanup as u64;
                             let cc: u64 = ext.cleanup_count as u64;
-                            match cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
+                            let acc1: u64 = match cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
                                 true -> count_nominal_cleanups_in_slice(input, cf, cc, 0u64, acc),
                                 false -> acc
+                            };
+                            let cf_f: u64 = ext.first_cleanup_false as u64;
+                            let cc_f: u64 = ext.cleanup_count_false as u64;
+                            match ext.has_cleanup_override && cc_f > 0u64 && cf_f <= input.cleanup_action_count && cc_f <= input.cleanup_action_count - cf_f {
+                                true -> count_nominal_cleanups_in_slice(input, cf_f, cc_f, 0u64, acc1),
+                                false -> acc1
                             }
                         },
                         _ -> acc
@@ -5027,6 +5037,11 @@ machine validate_machine_effects_and_ranks(
                         let sac: u64 = ext.struct_arg_count as u64;
                         let cf: u64 = ext.first_cleanup as u64;
                         let cc: u64 = ext.cleanup_count as u64;
+                        let saf_f: u64 = ext.first_struct_arg_false as u64;
+                        let sac_f: u64 = ext.struct_arg_count_false as u64;
+                        let cf_f: u64 = ext.first_cleanup_false as u64;
+                        let cc_f: u64 = ext.cleanup_count_false as u64;
+                        let false_zero: bool = saf_f == 0u64 && sac_f == 0u64 && cf_f == 0u64 && cc_f == 0u64;
                         mutable p: |places|::StructuralPathList;
                         mutable sargs: [|spwire|::StructuralArgument; 16];
                         let not_crash: bool = match row.exit {
@@ -5036,13 +5051,25 @@ machine validate_machine_effects_and_ranks(
                         let term_ok: bool = match {
                             ext.term_kind == 0u8 ->
                                 match ext.has_cleanup_override {
-                                    false -> ext.term_edge_id == 0u64 && ext.term_source_place == 0u64 && pc == 0u64 && csc == 0u64 && sac == 0u64
-                                            && cc == 0u64,
+                                    false ->
+                                        ext.term_edge_id == 0u64 && ext.term_source_place == 0u64 && pc == 0u64 && csc == 0u64 && sac == 0u64
+                                            && cc == 0u64 && false_zero,
                                     true -> {
                                         let scalar_ok: bool = match row.exit {
-                                            |scalar|::ScalarExit::Jump { successor as _ } -> materialize_struct_args(input, saf, sac, @mutable sargs),
-                                            |scalar|::ScalarExit::Return { edge as _, value as _ } -> sac == 0u64,
-                                            |scalar|::ScalarExit::ReturnUnit { edge as _ } -> sac == 0u64,
+                                            |scalar|::ScalarExit::Jump { successor as _ } ->
+                                                false_zero && materialize_struct_args(input, saf, sac, @mutable sargs),
+                                            |scalar|::ScalarExit::Conditional { condition as _, when_true as _, when_false as _ } -> {
+                                                let t_args_ok: bool = materialize_struct_args(input, saf, sac, @mutable sargs);
+                                                let f_args_ok: bool = t_args_ok && materialize_struct_args(input, saf_f, sac_f, @mutable sargs);
+                                                f_args_ok && cf_f <= input.cleanup_action_count && cc_f <= input.cleanup_action_count - cf_f && validate_cleanup_actions_slice(
+                                                    input,
+                                                    cf_f,
+                                                    cc_f,
+                                                    0u64
+                                                )
+                                            },
+                                            |scalar|::ScalarExit::Return { edge as _, value as _ } -> false_zero && sac == 0u64,
+                                            |scalar|::ScalarExit::ReturnUnit { edge as _ } -> false_zero && sac == 0u64,
                                             _ -> false
                                         };
                                         scalar_ok && ext.term_edge_id == 0u64 && ext.term_source_place == 0u64 && pc == 0u64 && csc == 0u64 && cf <= input.cleanup_action_count
@@ -5050,12 +5077,12 @@ machine validate_machine_effects_and_ranks(
                                     }
                                 },
                             ext.term_kind == |twire|::TAG_STRUCTURAL_CASE ->
-                                not_crash && !ext.has_cleanup_override && ext.term_source_place != 0u64 && csc > 0u64 && sac == 0u64 && cc == 0u64
-                                    && materialize_operand_path(input, pf, pc, false, @mutable p) && csf <= input.case_succ_count && csc <= input.case_succ_count - csf
-                                    && validate_case_succs_slice(input, spec, csf, csc, 0u64),
+                                not_crash && !ext.has_cleanup_override && false_zero && ext.term_source_place != 0u64 && csc > 0u64 && sac == 0u64
+                                    && cc == 0u64 && materialize_operand_path(input, pf, pc, false, @mutable p) && csf <= input.case_succ_count
+                                    && csc <= input.case_succ_count - csf && validate_case_succs_slice(input, spec, csf, csc, 0u64),
                             ext.term_kind == |twire|::TAG_RETURN_STRUCTURAL ->
-                                not_crash && spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && !ext.has_cleanup_override && ext.term_edge_id != 0u64
-                                    && ext.term_source_place != 0u64 && pc == 0u64 && csc == 0u64 && sac == 0u64 && cf <= input.cleanup_action_count
+                                not_crash && spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && !ext.has_cleanup_override && false_zero
+                                    && ext.term_edge_id != 0u64 && ext.term_source_place != 0u64 && pc == 0u64 && csc == 0u64 && sac == 0u64 && cf <= input.cleanup_action_count
                                     && cc <= input.cleanup_action_count - cf && validate_cleanup_actions_slice(input, cf, cc, 0u64),
                             _ -> false
                         };
@@ -5162,13 +5189,8 @@ machine validate_machine_effects_and_ranks(
                                     @mutable canon_path
                                 ),
                             sop.op_tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && materialize_operand_path(
-                                    input,
-                                    fa,
-                                    ca,
-                                    false,
-                                    @mutable op_path
-                                ),
+                                (sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR || sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL) && sop.id_a != 0u64
+                                    && materialize_operand_path(input, fa, ca, false, @mutable op_path),
                             sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_LEAF_COPY ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && materialize_canonical_path(
                                     input,
@@ -9163,12 +9185,31 @@ machine encode_semantic_module(
                     let sac: u64 = bext.struct_arg_count as u64;
                     let cf: u64 = bext.first_cleanup as u64;
                     let cc: u64 = bext.cleanup_count as u64;
+                    let saf_f: u64 = bext.first_struct_arg_false as u64;
+                    let sac_f: u64 = bext.struct_arg_count_false as u64;
+                    let cf_f: u64 = bext.first_cleanup_false as u64;
+                    let cc_f: u64 = bext.cleanup_count_false as u64;
                     match exit {
                         |scalar|::ScalarExit::Jump { successor } -> {
                             let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |twire|::TAG_JUMP);
                             match w0.ok {
                                 true -> write_plain_successor(input, out, w0.next_pos, successor, saf, sac, cf, cc),
                                 false -> w0
+                            }
+                        },
+                        |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |twire|::TAG_CONDITIONAL);
+                            let w1: |codec_bytes|::WriteResult = match w0.ok {
+                                true -> |codec_bytes|::write_u64(out, w0.next_pos, condition),
+                                _ -> w0
+                            };
+                            let w2: |codec_bytes|::WriteResult = match w1.ok {
+                                true -> write_plain_successor(input, out, w1.next_pos, when_true, saf, sac, cf, cc),
+                                _ -> w1
+                            };
+                            match w2.ok {
+                                true -> write_plain_successor(input, out, w2.next_pos, when_false, saf_f, sac_f, cf_f, cc_f),
+                                _ -> w2
                             }
                         },
                         |scalar|::ScalarExit::Return { edge, value } -> {
@@ -9379,9 +9420,19 @@ machine encode_semantic_module(
                                             bext.term_kind == |twire|::TAG_RETURN_STRUCTURAL || bext.has_cleanup_override -> {
                                                 let cf: u64 = bext.first_cleanup as u64;
                                                 let cc: u64 = bext.cleanup_count as u64;
-                                                match cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
+                                                let w_true: |codec_bytes|::WriteResult = match cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
                                                     true -> write_nominal_cleanup_behaviors_slice(input, out, after_term.next_pos, row.id, cf, cc, 0u64),
                                                     false -> fail
+                                                };
+                                                let cf_f: u64 = bext.first_cleanup_false as u64;
+                                                let cc_f: u64 = bext.cleanup_count_false as u64;
+                                                match w_true.ok && bext.has_cleanup_override && cc_f > 0u64 {
+                                                    false -> w_true,
+                                                    true ->
+                                                        match cf_f <= input.cleanup_action_count && cc_f <= input.cleanup_action_count - cf_f {
+                                                            true -> write_nominal_cleanup_behaviors_slice(input, out, w_true.next_pos, row.id, cf_f, cc_f, 0u64),
+                                                            false -> fail
+                                                        }
                                                 }
                                             },
                                             _ -> after_term
