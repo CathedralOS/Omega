@@ -81,6 +81,38 @@ machine test_nested_calls_and_arrays_publish_only_their_own_values()
     check(page[5].arena_index == 1u32 && page[6].arena_index == 7u32 && page[7].arena_index == 8u32);
 }
 
+machine test_uninvoked_arguments_need_a_live_name_after_rewind()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "encode::<Entry>";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 6u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 8u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 9u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 14u32));
+    |tokens|::stream_finish(@mutable stream);
+    let separator: |input|::ParserCursor = |input|::cursor_advance(@stream, |input|::cursor_new(@stream, 1u32));
+    mutable table: |values|::ExpressionTable;
+    let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
+    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 6 } };
+    let name: |identifiers|::Identifier = |identifiers|::ident_source_backed(7u32, location);
+    let callee: |rel|::PageHandle = |values|::insert(@mutable table, 7u32, location, |values|::ExpressionNode::Name { name: name,.. });
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable table, callee) in |static_calls|::Result::Uninvoked);
+    check(table.static_count == 1 && table.path_count == 1);
+
+    |values|::rewind(@mutable table, saved);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable table, callee) in |static_calls|::Result::Invalid);
+    check(table.count == 0 && table.static_count == 0 && table.path_count == 0);
+    let replacement: |rel|::PageHandle = |values|::insert(@mutable table, 8u32, location, |values|::ExpressionNode::Name { name: name,.. });
+    check(replacement.arena_index == callee.arena_index && replacement.generation != callee.generation);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable table, callee) in |static_calls|::Result::Invalid);
+    check(table.count == 1 && table.static_count == 0 && table.path_count == 0);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable table, replacement) in |static_calls|::Result::Uninvoked);
+}
+
 machine test_static_integers_fit_a_full_expression_page()
     satisfies ExpressionListTests::run
     crashes? Trap

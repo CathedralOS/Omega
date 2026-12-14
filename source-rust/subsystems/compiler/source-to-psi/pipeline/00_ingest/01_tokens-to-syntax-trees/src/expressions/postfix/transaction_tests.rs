@@ -362,6 +362,31 @@ fn uninvoked_symbols_still_validate_lifetime_order() {
 }
 
 #[test]
+fn uninvoked_arguments_need_a_live_name_after_rewind() {
+    let source_id = source_text::SourceId(7);
+    let tokens = crate::frontend_fixture::Lexer::new("encode::<Entry>")
+        .tokenize()
+        .unwrap();
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let checkpoint = syntax.append_checkpoint();
+    let (name, rest) =
+        crate::expressions::parse::parse_expression_handle(&mut syntax, input).unwrap();
+    assert!(rest.is_empty());
+    assert!(syntax.expressions.applied_name(name).is_some());
+
+    syntax.rewind_appended(checkpoint);
+    assert!(syntax.expressions.applied_name(name).is_none());
+    let (_, separator) = input.take_identifier().unwrap();
+    assert!(
+        try_parse_static_machine_arguments(&mut syntax, separator)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(syntax.expressions.iter_expressions().count(), 0);
+}
+
+#[test]
 fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
     for spelling in [
         "::<Outer<Entry>()",
