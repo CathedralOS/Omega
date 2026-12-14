@@ -608,15 +608,22 @@ public machine validate_complete_external_loan(
     reach_receipt_id: u64,
     receipt: ExternalCompletionReceipt
 ) -> u8 {
-    let snap_ok: bool = receipt.loan_id == loan_id && receipt.borrower == grant.borrower && receipt.direction == grant.direction && receipt.reach_receipt == reach_receipt_id
-        && receipt.address_space == loan.address_space && receipt.provenance == loan.provenance && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root
-        && receipt.rights_mask == loan.rights_mask && receipt.base == loan.base && receipt.length == loan.length;
-    transition (!snap_ok) {
-        true -> LC_ERR_MISMATCH,
+    let pol_ok: bool = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
+        && loan.polarity == |ext|::POLARITY_EXCLUSIVE);
+    transition (!pol_ok) {
+        true -> LC_ERR_POLARITY,
         false -> {
-            transition (!receipt.borrow_released || !|ext|::rights_contains(receipt.established_mask, grant.completion_mask)) {
-                true -> LC_ERR_OBLIGATIONS_MISSING,
-                false -> LC_OK
+            let snap_ok: bool = receipt.loan_id == loan_id && receipt.borrower == grant.borrower && receipt.direction == grant.direction && receipt.reach_receipt == reach_receipt_id
+                && receipt.address_space == loan.address_space && receipt.provenance == loan.provenance && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root
+                && receipt.rights_mask == loan.rights_mask && receipt.base == loan.base && receipt.length == loan.length;
+            transition (!snap_ok) {
+                true -> LC_ERR_MISMATCH,
+                false -> {
+                    transition (!receipt.borrow_released || !|ext|::rights_contains(receipt.established_mask, grant.completion_mask)) {
+                        true -> LC_ERR_OBLIGATIONS_MISSING,
+                        false -> LC_OK
+                    }
+                }
             }
         }
     }
@@ -630,7 +637,7 @@ public machine bind_ordering_coordinate(
     base: u64,
     length: u64
 ) -> u8 {
-    transition (kind >= slots.length || !|ext|::validate_range(base, length)) {
+    transition (kind > COORD_COMPLETION || kind >= slots.length || !|ext|::validate_range(base, length)) {
         true -> LC_ERR_MISMATCH,
         false -> {
             transition (slots[kind].present) {

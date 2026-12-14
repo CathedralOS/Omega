@@ -1307,101 +1307,106 @@ public machine initialize_zeroed_run_plan(
                 true -> 1u64,
                 false -> request.element_alignment
             };
-            let aligned: bool = (request.base & (align - 1u64)) == 0u64;
-            let fits: bool = request.length >= request.element_size && aligned;
-            let count_value: u64 = match (fits) {
-                true -> 1u64,
-                false -> 0u64
-            };
-            transition (!request.has_binding) {
-                true -> {
-                    transition (fits && request.element_size > 0u64) {
-                        true -> fail_zeroed_init(RUN_ERR_CONTENT_MISMATCH, backing_state, residents),
-                        false ->
-                            ZeroedRunInitResult {
-                                status: RUN_OK,
-                                descriptor: RunDescriptor {
-                                    base: request.base,
-                                    length: request.length,
-                                    count: count_value,
-                                    has_binding: false,
-                                    binding: empty_binding()
-                                },
-                                backing_state: backing_state,
-                                residents: residents
-                            }
-                    }
-                },
+            transition ((align & (align - 1u64)) != 0u64) {
+                true -> fail_zeroed_init(RUN_ERR_MALFORMED, backing_state, residents),
                 false -> {
-                    let binding: |storage|::ProviderStorageBinding = request.binding;
-                    let valid_vacant: bool = run_binding_is_live(allocs, residents, binding) && !binding.has_resident && binding.length == request.length;
-                    transition (!valid_vacant) {
-                        true -> fail_zeroed_init(RUN_ERR_CONTENT_MISMATCH, backing_state, residents),
+                    let aligned: bool = (request.base & (align - 1u64)) == 0u64;
+                    let fits: bool = request.length >= request.element_size && aligned;
+                    let count_value: u64 = match (fits) {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    transition (!request.has_binding) {
+                        true -> {
+                            transition (fits && request.element_size > 0u64) {
+                                true -> fail_zeroed_init(RUN_ERR_CONTENT_MISMATCH, backing_state, residents),
+                                false ->
+                                    ZeroedRunInitResult {
+                                        status: RUN_OK,
+                                        descriptor: RunDescriptor {
+                                            base: request.base,
+                                            length: request.length,
+                                            count: count_value,
+                                            has_binding: false,
+                                            binding: empty_binding()
+                                        },
+                                        backing_state: backing_state,
+                                        residents: residents
+                                    }
+                            }
+                        },
                         false -> {
-                            let write_res: |backing|::BackingWriteResult = match (fits && request.element_size > 0u64) {
-                                true -> |backing|::write_backing_slice(backing_state, binding.offset, |backing|::zero_bytes16(), request.element_size),
-                                false -> |backing|::BackingWriteResult { ok: true, state: backing_state }
-                            };
-                            transition (!write_res.ok) {
-                                true -> fail_zeroed_init(RUN_ERR_MALFORMED, backing_state, residents),
+                            let binding: |storage|::ProviderStorageBinding = request.binding;
+                            let valid_vacant: bool = run_binding_is_live(allocs, residents, binding) && !binding.has_resident && binding.length == request.length;
+                            transition (!valid_vacant) {
+                                true -> fail_zeroed_init(RUN_ERR_CONTENT_MISMATCH, backing_state, residents),
                                 false -> {
-                                    transition (fits && !request.is_u8_element) {
-                                        false ->
-                                            ZeroedRunInitResult {
-                                                status: RUN_OK,
-                                                descriptor: RunDescriptor {
-                                                    base: request.base,
-                                                    length: request.length,
-                                                    count: count_value,
-                                                    has_binding: true,
-                                                    binding: binding
-                                                },
-                                                backing_state: write_res.state,
-                                                residents: residents
-                                            },
-                                        true -> {
-                                            let free_slot: FreeSlotLookup = find_free_run_slot_loop(residents, 0u64);
-                                            transition (!free_slot.found) {
-                                                true -> fail_zeroed_init(RUN_ERR_CAPACITY, backing_state, residents),
-                                                false -> {
-                                                    transition (free_slot.slot_index < |storage|::MAX_SLOTS) {
-                                                        false -> fail_zeroed_init(RUN_ERR_CAPACITY, backing_state, residents),
-                                                        true -> {
-                                                            let plain_slot: ResidentRunSlot = ResidentRunSlot {
-                                                                kind: RUN_RESIDENT_PLAIN_ELEMENTS,
-                                                                window_alloc_slot: binding.allocation_slot,
-                                                                window_offset: binding.offset,
-                                                                window_length: binding.length,
-                                                                element_count: 1u64,
-                                                                has_vacancies: false,
-                                                                has_claims: false,
-                                                                has_affine: false,
-                                                                initialized_by: 0u64,
-                                                                compatibility_tag: 0u64
-                                                            };
-                                                            let updated_residents: [ResidentRunSlot; 8] = set_run_slot(
-                                                                residents,
-                                                                free_slot.slot_index,
-                                                                plain_slot
-                                                            );
-                                                            let final_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-                                                                allocation_slot: binding.allocation_slot,
-                                                                offset: binding.offset,
-                                                                length: binding.length,
-                                                                has_resident: true,
-                                                                resident_slot: free_slot.slot_index
-                                                            };
-                                                            ZeroedRunInitResult {
-                                                                status: RUN_OK,
-                                                                descriptor: RunDescriptor {
-                                                                    base: request.base,
-                                                                    length: request.length,
-                                                                    count: count_value,
-                                                                    has_binding: true,
-                                                                    binding: final_binding
-                                                                },
-                                                                backing_state: write_res.state,
-                                                                residents: updated_residents
+                                    let write_res: |backing|::BackingWriteResult = match (fits && request.element_size > 0u64) {
+                                        true -> |backing|::write_backing_slice(backing_state, binding.offset, |backing|::zero_bytes16(), request.element_size),
+                                        false -> |backing|::BackingWriteResult { ok: true, state: backing_state }
+                                    };
+                                    transition (!write_res.ok) {
+                                        true -> fail_zeroed_init(RUN_ERR_MALFORMED, backing_state, residents),
+                                        false -> {
+                                            transition (fits && !request.is_u8_element) {
+                                                false ->
+                                                    ZeroedRunInitResult {
+                                                        status: RUN_OK,
+                                                        descriptor: RunDescriptor {
+                                                            base: request.base,
+                                                            length: request.length,
+                                                            count: count_value,
+                                                            has_binding: true,
+                                                            binding: binding
+                                                        },
+                                                        backing_state: write_res.state,
+                                                        residents: residents
+                                                    },
+                                                true -> {
+                                                    let free_slot: FreeSlotLookup = find_free_run_slot_loop(residents, 0u64);
+                                                    transition (!free_slot.found) {
+                                                        true -> fail_zeroed_init(RUN_ERR_CAPACITY, backing_state, residents),
+                                                        false -> {
+                                                            transition (free_slot.slot_index < |storage|::MAX_SLOTS) {
+                                                                false -> fail_zeroed_init(RUN_ERR_CAPACITY, backing_state, residents),
+                                                                true -> {
+                                                                    let plain_slot: ResidentRunSlot = ResidentRunSlot {
+                                                                        kind: RUN_RESIDENT_PLAIN_ELEMENTS,
+                                                                        window_alloc_slot: binding.allocation_slot,
+                                                                        window_offset: binding.offset,
+                                                                        window_length: binding.length,
+                                                                        element_count: 1u64,
+                                                                        has_vacancies: false,
+                                                                        has_claims: false,
+                                                                        has_affine: false,
+                                                                        initialized_by: 0u64,
+                                                                        compatibility_tag: 0u64
+                                                                    };
+                                                                    let updated_residents: [ResidentRunSlot; 8] = set_run_slot(
+                                                                        residents,
+                                                                        free_slot.slot_index,
+                                                                        plain_slot
+                                                                    );
+                                                                    let final_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                                        allocation_slot: binding.allocation_slot,
+                                                                        offset: binding.offset,
+                                                                        length: binding.length,
+                                                                        has_resident: true,
+                                                                        resident_slot: free_slot.slot_index
+                                                                    };
+                                                                    ZeroedRunInitResult {
+                                                                        status: RUN_OK,
+                                                                        descriptor: RunDescriptor {
+                                                                            base: request.base,
+                                                                            length: request.length,
+                                                                            count: count_value,
+                                                                            has_binding: true,
+                                                                            binding: final_binding
+                                                                        },
+                                                                        backing_state: write_res.state,
+                                                                        residents: updated_residents
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1541,68 +1546,74 @@ public machine retire_byte_run_plan(
     residents: [ResidentRunSlot; 8],
     request: RetireByteRunRequest
 ) -> RetireByteRunResult {
-    transition (request.has_live_loan || !request.requirements_satisfied) {
-        true -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER, residents),
+    transition (request.retire_op > RETIRE_PLAIN_RUN) {
+        true -> fail_retire_byte_run(RUN_ERR_MALFORMED, residents),
         false -> {
-            let desc: RunDescriptor = request.descriptor;
-            transition (request.retire_op == RETIRE_BYTE_RUN && desc.count != desc.length) {
-                true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH, residents),
+            transition (request.has_live_loan || !request.requirements_satisfied) {
+                true -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER, residents),
                 false -> {
-                    let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
-                        && domain_set_is_subset(request.backing_domains, request.result_domains);
-                    transition (!claims_ok) {
-                        true -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER, residents),
+                    let desc: RunDescriptor = request.descriptor;
+                    transition (request.retire_op == RETIRE_BYTE_RUN && desc.count != desc.length) {
+                        true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH, residents),
                         false -> {
-                            transition (!desc.has_binding) {
-                                true -> RetireByteRunResult {
-                                        status: RUN_OK,
-                                        has_binding: false,
-                                        cleaned_binding: empty_binding(),
-                                        residents: residents
-                                    },
+                            let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
+                                && domain_set_is_subset(request.backing_domains, request.result_domains);
+                            transition (!claims_ok) {
+                                true -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER, residents),
                                 false -> {
-                                    let binding: |storage|::ProviderStorageBinding = desc.binding;
-                                    transition (!run_binding_is_live(allocs, residents, binding) || binding.length != desc.length) {
-                                        true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH, residents),
+                                    transition (!desc.has_binding) {
+                                        true ->
+                                            RetireByteRunResult {
+                                                status: RUN_OK,
+                                                has_binding: false,
+                                                cleaned_binding: empty_binding(),
+                                                residents: residents
+                                            },
                                         false -> {
-                                            let cleaned: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-                                                allocation_slot: binding.allocation_slot,
-                                                offset: binding.offset,
-                                                length: binding.length,
-                                                has_resident: false,
-                                                resident_slot: 0u64
-                                            };
-                                            transition (!binding.has_resident) {
-                                                true ->
-                                                    RetireByteRunResult {
-                                                        status: RUN_OK,
-                                                        has_binding: true,
-                                                        cleaned_binding: cleaned,
-                                                        residents: residents
-                                                    },
+                                            let binding: |storage|::ProviderStorageBinding = desc.binding;
+                                            transition (!run_binding_is_live(allocs, residents, binding) || binding.length != desc.length) {
+                                                true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH, residents),
                                                 false -> {
-                                                    transition (binding.resident_slot < |storage|::MAX_SLOTS) {
-                                                        false -> fail_retire_byte_run(RUN_ERR_MALFORMED, residents),
-                                                        true -> {
-                                                            let slot: ResidentRunSlot = residents[binding.resident_slot];
-                                                            transition (slot.kind == RUN_RESIDENT_EMPTY) {
-                                                                true -> fail_retire_byte_run(RUN_ERR_MALFORMED, residents),
-                                                                false -> {
-                                                                    let blocked: bool = slot.kind == RUN_RESIDENT_LIVE && (slot.has_vacancies
-                                                                        || slot.has_claims || slot.has_affine);
-                                                                    transition (blocked) {
-                                                                        true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH, residents),
+                                                    let cleaned: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                                        allocation_slot: binding.allocation_slot,
+                                                        offset: binding.offset,
+                                                        length: binding.length,
+                                                        has_resident: false,
+                                                        resident_slot: 0u64
+                                                    };
+                                                    transition (!binding.has_resident) {
+                                                        true ->
+                                                            RetireByteRunResult {
+                                                                status: RUN_OK,
+                                                                has_binding: true,
+                                                                cleaned_binding: cleaned,
+                                                                residents: residents
+                                                            },
+                                                        false -> {
+                                                            transition (binding.resident_slot < |storage|::MAX_SLOTS) {
+                                                                false -> fail_retire_byte_run(RUN_ERR_MALFORMED, residents),
+                                                                true -> {
+                                                                    let slot: ResidentRunSlot = residents[binding.resident_slot];
+                                                                    transition (slot.kind == RUN_RESIDENT_EMPTY) {
+                                                                        true -> fail_retire_byte_run(RUN_ERR_MALFORMED, residents),
                                                                         false -> {
-                                                                            let updated_residents: [ResidentRunSlot; 8] = set_run_slot(
-                                                                                residents,
-                                                                                binding.resident_slot,
-                                                                                empty_resident_run_slot()
-                                                                            );
-                                                                            RetireByteRunResult {
-                                                                                status: RUN_OK,
-                                                                                has_binding: true,
-                                                                                cleaned_binding: cleaned,
-                                                                                residents: updated_residents
+                                                                            let blocked: bool = slot.kind == RUN_RESIDENT_LIVE && (slot.has_vacancies
+                                                                                || slot.has_claims || slot.has_affine);
+                                                                            transition (blocked) {
+                                                                                true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH, residents),
+                                                                                false -> {
+                                                                                    let updated_residents: [ResidentRunSlot; 8] = set_run_slot(
+                                                                                        residents,
+                                                                                        binding.resident_slot,
+                                                                                        empty_resident_run_slot()
+                                                                                    );
+                                                                                    RetireByteRunResult {
+                                                                                        status: RUN_OK,
+                                                                                        has_binding: true,
+                                                                                        cleaned_binding: cleaned,
+                                                                                        residents: updated_residents
+                                                                                    }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
@@ -1781,7 +1792,7 @@ public machine relocate_access_run_plan(
             let src: |storage|::ProviderStorageBinding = request.source_binding;
             let dst: |storage|::ProviderStorageBinding = request.destination_binding;
             let count_matches_custody: bool = (request.count == 0u64) == !src.has_resident;
-            transition (!count_matches_custody) {
+            transition (!count_matches_custody || dst.has_resident) {
                 true -> fail_relocate(RUN_ERR_CONTENT_MISMATCH, 0u8, request, destination_backing, residents),
                 false -> {
                     transition (!run_binding_is_live(allocs, residents, src) || !run_binding_is_live(allocs, residents, dst)) {

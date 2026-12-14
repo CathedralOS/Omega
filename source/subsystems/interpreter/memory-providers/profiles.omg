@@ -973,30 +973,38 @@ public machine complete_resource_profile_call(
     transition actual_result_type_id != pending.result_type_id {
         true -> PROFILE_ERR_CONTENT_MISMATCH,
         false -> {
-            let limit: u64 = match completed_table.length < MAX_COMPLETED_PROFILES {
-                true -> completed_table.length,
-                _ -> MAX_COMPLETED_PROFILES
-            };
-            let lookup: LookupProfileOutcome = scan_completed_profiles(@completed_table[..], 0u64, limit, result_home_place_id, false, 0u64);
-            transition lookup.found {
-                true -> PROFILE_ERR_CONTENT_MISMATCH,
+            transition completed_table.length > MAX_COMPLETED_PROFILES {
+                true -> PROFILE_ERR_CAPACITY,
                 false -> {
-                    transition !lookup.has_vacant {
-                        true -> PROFILE_ERR_CAPACITY,
+                    let lookup: LookupProfileOutcome = scan_completed_profiles(
+                        @completed_table[..],
+                        0u64,
+                        completed_table.length,
+                        result_home_place_id,
+                        false,
+                        0u64
+                    );
+                    transition lookup.found {
+                        true -> PROFILE_ERR_CONTENT_MISMATCH,
                         false -> {
-                            transition lookup.vacant_slot < completed_table.length {
-                                false -> PROFILE_ERR_CAPACITY,
-                                true -> {
-                                    completed_table[lookup.vacant_slot] = CompletedResourceProfile {
-                                        live: true,
-                                        home_place_id: result_home_place_id,
-                                        boundary_id: pending.boundary_id,
-                                        provider_machine_id: pending.provider_machine_id,
-                                        has_backing: pending.has_backing,
-                                        backing: pending.backing,
-                                        result_type_id: pending.result_type_id
-                                    };
-                                    PROFILE_OK
+                            transition !lookup.has_vacant {
+                                true -> PROFILE_ERR_CAPACITY,
+                                false -> {
+                                    transition lookup.vacant_slot < completed_table.length {
+                                        false -> PROFILE_ERR_CAPACITY,
+                                        true -> {
+                                            completed_table[lookup.vacant_slot] = CompletedResourceProfile {
+                                                live: true,
+                                                home_place_id: result_home_place_id,
+                                                boundary_id: pending.boundary_id,
+                                                provider_machine_id: pending.provider_machine_id,
+                                                has_backing: pending.has_backing,
+                                                backing: pending.backing,
+                                                result_type_id: pending.result_type_id
+                                            };
+                                            PROFILE_OK
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1021,9 +1029,19 @@ machine required_content_domain_ok(
                     }
                 },
                 false -> {
-                    transition request.operation_kind == LIFECYCLE_OP_RELOCATE && !request.operand_occupied {
-                        true -> |life|::domain_set_contains(request.storage_domains, request.vacant_domain),
-                        false -> true
+                    transition request.operation_kind == LIFECYCLE_OP_VIEW {
+                        true -> true,
+                        false -> {
+                            transition request.operation_kind == LIFECYCLE_OP_RELOCATE {
+                                true -> {
+                                    transition !request.operand_occupied {
+                                        true -> |life|::domain_set_contains(request.storage_domains, request.vacant_domain),
+                                        false -> true
+                                    }
+                                },
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
@@ -1044,11 +1062,21 @@ machine resident_presence_matches_operation(
             transition operation_kind == LIFECYCLE_OP_MOVE_OUT {
                 true -> has_resident,
                 false -> {
-                    transition operation_kind == LIFECYCLE_OP_RELOCATE && !operand_occupied {
-                        true -> {
-                            !has_resident
-                        },
-                        false -> true
+                    transition operation_kind == LIFECYCLE_OP_VIEW {
+                        true -> true,
+                        false -> {
+                            transition operation_kind == LIFECYCLE_OP_RELOCATE {
+                                true -> {
+                                    transition !operand_occupied {
+                                        true -> {
+                                            !has_resident
+                                        },
+                                        false -> true
+                                    }
+                                },
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
@@ -1066,41 +1094,51 @@ public machine validate_lifecycle_profile(
     requires profile_region_count <= profile_regions.length
 {
     let empty_bind: |storage|::ProviderStorageBinding = request.storage_binding;
-    let limit: u64 = match completed_table.length < MAX_COMPLETED_PROFILES {
-        true -> completed_table.length,
-        _ -> MAX_COMPLETED_PROFILES
-    };
-    let lookup: LookupProfileOutcome = scan_completed_profiles(completed_table, 0u64, limit, request.profile_home_place_id, false, 0u64);
-    transition !lookup.found {
-        true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_bind },
+    transition completed_table.length > MAX_COMPLETED_PROFILES {
+        true -> LifecycleProfileOutcome { status: PROFILE_ERR_CAPACITY, binding: empty_bind },
         false -> {
-            transition lookup.slot_index < completed_table.length {
-                false -> LifecycleProfileOutcome { status: PROFILE_ERR_MALFORMED, binding: empty_bind },
-                true -> {
-                    let completion: CompletedResourceProfile = completed_table[lookup.slot_index];
-                    let provider_ok: bool = request.has_admitted_provider && request.admitted_provider_machine_id == completion.provider_machine_id;
-                    let carrier_ok: bool = request.actual_profile_type_id == request.expected_profile_type_id && completion.result_type_id == request.expected_profile_type_id
-                        && completion.boundary_id == request.required_boundary_id && provider_ok && request.actual_carrier_type_id == request.expected_carrier_type_id
-                        && |life|::domain_set_contains(request.storage_domains, request.granted_domain) && required_content_domain_ok(request);
-                    transition !carrier_ok {
-                        true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_bind },
-                        false -> {
-                            transition !request.has_storage_binding || !completion.has_backing || !bindings_equal(completion.backing, request.storage_binding)
-                                    || !resident_presence_matches_operation(
-                                    request.operation_kind,
-                                    request.operand_occupied,
-                                    request.storage_binding.has_resident
-                                ) || !request.descriptor_is_live || !request.geometry_matches {
+            let lookup: LookupProfileOutcome = scan_completed_profiles(
+                completed_table,
+                0u64,
+                completed_table.length,
+                request.profile_home_place_id,
+                false,
+                0u64
+            );
+            transition !lookup.found {
+                true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_bind },
+                false -> {
+                    transition lookup.slot_index < completed_table.length {
+                        false -> LifecycleProfileOutcome { status: PROFILE_ERR_MALFORMED, binding: empty_bind },
+                        true -> {
+                            let completion: CompletedResourceProfile = completed_table[lookup.slot_index];
+                            let provider_ok: bool = request.has_admitted_provider && request.admitted_provider_machine_id == completion.provider_machine_id;
+                            let carrier_ok: bool = request.actual_profile_type_id == request.expected_profile_type_id && completion.result_type_id == request.expected_profile_type_id
+                                && completion.boundary_id == request.required_boundary_id && provider_ok && request.actual_carrier_type_id == request.expected_carrier_type_id
+                                && |life|::domain_set_contains(request.storage_domains, request.granted_domain) && required_content_domain_ok(request);
+                            transition !carrier_ok {
                                 true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_bind },
                                 false -> {
-                                    let window_status: u8 = validate_resource_profile_window(
-                                        profile_regions,
-                                        profile_region_count,
-                                        request.storage_binding.length
-                                    );
-                                    transition window_status != PROFILE_OK {
-                                        true -> LifecycleProfileOutcome { status: window_status, binding: empty_bind },
-                                        false -> LifecycleProfileOutcome { status: PROFILE_OK, binding: request.storage_binding }
+                                    transition !request.has_storage_binding || !completion.has_backing || !bindings_equal(
+                                            completion.backing,
+                                            request.storage_binding
+                                        ) || !resident_presence_matches_operation(
+                                            request.operation_kind,
+                                            request.operand_occupied,
+                                            request.storage_binding.has_resident
+                                        ) || !request.descriptor_is_live || !request.geometry_matches {
+                                        true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_bind },
+                                        false -> {
+                                            let window_status: u8 = validate_resource_profile_window(
+                                                profile_regions,
+                                                profile_region_count,
+                                                request.storage_binding.length
+                                            );
+                                            transition window_status != PROFILE_OK {
+                                                true -> LifecycleProfileOutcome { status: window_status, binding: empty_bind },
+                                                false -> LifecycleProfileOutcome { status: PROFILE_OK, binding: request.storage_binding }
+                                            }
+                                        }
                                     }
                                 }
                             }
