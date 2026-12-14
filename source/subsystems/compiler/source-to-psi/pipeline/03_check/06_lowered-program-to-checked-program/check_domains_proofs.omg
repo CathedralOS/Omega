@@ -6954,7 +6954,7 @@ public machine check_assert_inst(
                                         _ -> leaf_slot
                                     };
                                     let keyed: PolyTarget = match leaf_slot == 0 && inst.op != |psi|::OP_MOVE && |psi|::int_bit_width(inst.type_id) > 1 {
-                                        true -> joined_source(ir, cs, cs.val_key[target_id] as u64, inst.type_id, def_index),
+                                        true -> joined_source(prog, ir, cs, cs.val_key[target_id] as u64, inst.type_id, def_index),
                                         _ -> PolyTarget { .. }
                                     };
                                     transition keyed.kind != 0 {
@@ -6975,6 +6975,7 @@ public machine check_assert_inst(
         // The checker keeps only identities common to every live edge. Use
         // those for the expression, never a predecessor's temporary bounds.
         machine joined_source(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             key: u64,
@@ -6982,7 +6983,7 @@ public machine check_assert_inst(
             before: u64
         ) -> PolyTarget {
             transition {
-                key > 0 && key < |psi|::MAX_PLACES -> input(ir, key, ty, 1),
+                key > 0 && key < |psi|::MAX_PLACES -> input(prog, ir, key, ty, 1),
                 key > |crel|::VALUE_KEY_BASE && key < |crel|::VALUE_KEY_BASE + |psi|::MAX_VALS -> {
                     let value: u64 = key - |crel|::VALUE_KEY_BASE;
                     let definition: u64 = |psi|::defining_inst(ir, value, before);
@@ -6995,6 +6996,7 @@ public machine check_assert_inst(
                 _ -> PolyTarget { .. }
             }
             machine input(
+                prog: @|pops|::ProgramArena,
                 ir: @|psi|::TerminalMachine,
                 key: u64,
                 ty: u16,
@@ -7003,11 +7005,21 @@ public machine check_assert_inst(
                 requires place <= |psi|::MAX_PLACES
                 terminates by |psi|::MAX_PLACES - place
             {
-                transition {
-                    place >= |psi|::MAX_PLACES || place > ir.place_count -> PolyTarget { .. },
-                    ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].mutable_flag == 0 && ir.places[place].type_id == ty && |cint|::place_slot(ir, place) == key ->
-                        PolyTarget { kind: 1, first: place, second: 0 },
-                    _ -> input(ir, key, ty, place + 1)
+                transition place < |psi|::MAX_PLACES && place <= ir.place_count {
+                    true -> {
+                        let parameter: |psi|::Place = ir.places[place];
+                        let base: u64 = |cint|::place_slot(ir, place);
+                        // seed_param_bounds gives each tracked input field its
+                        // own slot. Retain that field number through destructuring.
+                        let fields: bool = parameter.field_count > 0 && parameter.field_count <= 16 && (ir.place_flags[place] & |psi|::PLACE_COLLAPSE_SLOTS) == 0
+                            && |psi|::is_data_type(|psi|::strip_domains(prog, parameter.type_id));
+                        transition parameter.kind == |psi|::PLACE_PARAM && parameter.mutable_flag == 0 && base > 0 && base <= key && ((base == key
+                                && parameter.type_id == ty) || (fields && key - base < parameter.field_count)) {
+                            true -> PolyTarget { kind: 1, first: place, second: key - base },
+                            _ -> input(prog, ir, key, ty, place + 1)
+                        }
+                    },
+                    _ -> PolyTarget { .. }
                 }
             }
         }

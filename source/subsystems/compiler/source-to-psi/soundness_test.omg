@@ -978,6 +978,20 @@ machine soundness_joined_polynomial_values(
         ir,
         cs
     ) && cs.err_kind == |cst|::CHK_POSTCOND;
+    let projected_ok: bool = |drv|::check_source(
+        "data Input { spare:u64; n:u64; } data Pair { left:u64; right:u64; } machine split(input:Input,b:u64,t:bool)->Pair requires b<=input.n ensures embed(result.left)+embed(result.right)==embed(input.n) { let { spare, n } = input; match t { true -> Pair { left:b, right:n-b }, false -> Pair { left:b, right:n-b } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let distinct_ok: bool = !|drv|::check_source(
+        "data Input { spare:u64; n:u64; } data Pair { left:u64; right:u64; } machine split(input:Input,b:u64,t:bool)->Pair requires b<=input.n ensures embed(result.left)+embed(result.right)==embed(input.spare) { let { spare, n } = input; match t { true -> Pair { left:b, right:n-b }, false -> Pair { left:b, right:n-b } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_POSTCOND;
     require_zero(
         match {
             !difference_ok -> 1u64,
@@ -987,6 +1001,8 @@ machine soundness_joined_polynomial_values(
             !other_ok -> 5u64,
             !stale_ok -> 6u64,
             !mode_ok -> 7u64,
+            !projected_ok -> 8u64,
+            !distinct_ok -> 9u64,
             _ -> 0u64
         }
     );
