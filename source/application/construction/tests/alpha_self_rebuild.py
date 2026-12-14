@@ -352,8 +352,69 @@ machine main() -> u8 {{
         refused("i32", 42, operation, "let d: i32 = 0;", "(-d)")
 
 
+def verify_arithmetic_carriers(binary: Path, gen2: Path) -> None:
+    # Comparing the result avoids relying on the binding or return type
+    # to catch an incompatible operand. Test both declaration orders.
+    helpers = """
+machine byte_value() -> u8 { 42 }
+machine word_value() -> u32 { 42 }
+machine predicate() -> bool { true }
+machine action() {}
+"""
+
+    def check(expression, expected=None, *, forward=False):
+        entry = f"""
+machine main() -> u8 {{
+    let small: u8 = 42;
+    let signed: i32 = 42;
+    let large: u32 = 42;
+    let wide: u64 = 42;
+    transition ({expression}) == {expected if expected is not None else 0} {{ true -> 42, _ -> 7 }}
+}}
+"""
+        source = (entry + helpers if forward else helpers + entry).encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        tapes = []
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            if expected is None:
+                assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), (compiler, source)
+            else:
+                assert result.returncode == 0 and result.stdout and not result.stderr, (compiler, source)
+                assert alpha_observe(result.stdout, b"") == (42, b""), (compiler, source)
+                assert run_alpha_native(result.stdout) == (42, b""), (compiler, source)
+                tapes.append(result.stdout)
+        if tapes:
+            assert tapes[0] == tapes[1], source
+
+    for name in ("small", "signed", "large", "wide"):
+        check(f"{name} + 0", 42)
+        check(f"{name} - 0", 42)
+        check(f"1 * {name}", 42)
+    check("(small as u32) - large", 0)
+    check("(large as u64) + (wide * 0)", 42)
+    for operation in ("+", "-", "*"):
+        for left, right in (
+            ("small", "true"), ("false", "true"), ("small", "256"),
+            ("signed", "2147483648"), ("large", "4294967296"),
+            ("small", "large"), ("signed", "large"), ("large", "wide"),
+            ("small", "(large * 0)"), ("small", "(42 as u32)"),
+        ):
+            check(f"{left} {operation} {right}")
+            check(f"{right} {operation} {left}")
+        for forward in (False, True):
+            for other in ("word_value()", "predicate()", "action()"):
+                check(f"byte_value() {operation} {other}", forward=forward)
+                check(f"{other} {operation} byte_value()", forward=forward)
+    for forward in (False, True):
+        check("byte_value() + 0", 42, forward=forward)
+        check("word_value() - 0", 42, forward=forward)
+        check("1 * byte_value()", 42, forward=forward)
+
+
 def verify_expression_types(binary: Path, gen2: Path) -> None:
     verify_division(binary, gen2)
+    verify_arithmetic_carriers(binary, gen2)
     # The bootstrap stages share source inputs. The construction application
     # reports a type error directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
