@@ -4,10 +4,8 @@
 //
 // 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
 // storage/places/views/{byte_views.rs, byte_predicates.rs}.
-// ByteSequencePredicate bitmask flags.
-public const PRED_UTF8: u64 = 1u64;
-public const PRED_ASCII_ONLY: u64 = 2u64;
-public const PRED_NO_NUL: u64 = 4u64;
+
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 
 // StructuralAccess tags.
 public const ACCESS_OWNED: u64 = 0u64;
@@ -59,24 +57,6 @@ public machine stable_byte_predicate_equation_allowed(
     }
 }
 
-// Closure of primitive byte predicate implications: AsciiOnly implies Utf8.
-public machine byte_predicate_closure(
-    mask: u64
-) -> u64 {
-    match (mask & PRED_ASCII_ONLY) != 0u64 {
-        true -> mask | PRED_UTF8,
-        false -> mask
-    }
-}
-
-public machine byte_predicates_imply(
-    supplied_mask: u64,
-    required_mask: u64
-) -> bool {
-    let closed: u64 = byte_predicate_closure(supplied_mask);
-    (closed & required_mask) == required_mask
-}
-
 // Mirrors `byte_views.rs::byte_read_predicate_premises`.
 // AsciiOnly implies byte <= 127; NoNul implies byte >= 1; Utf8 alone implies no per-byte bound.
 public machine byte_read_predicate_bounds(
@@ -84,13 +64,12 @@ public machine byte_read_predicate_bounds(
     result_is_unsigned_int: bool,
     result_is_address: bool,
     result_bits: u64,
-    known_predicate_mask: u64
+    known: |predicates|::ByteSequencePredicateSet
 ) -> ByteReadBoundsOutcome {
     match result_is_unsigned_int && !result_is_address && result_bits == 8u64 {
         true -> {
-            let closed: u64 = byte_predicate_closure(known_predicate_mask);
-            let has_ascii: bool = (closed & PRED_ASCII_ONLY) != 0u64;
-            let has_no_nul: bool = (closed & PRED_NO_NUL) != 0u64;
+            let has_ascii: bool = (known.bits & |predicates|::BP_ASCII_ONLY) != 0u8;
+            let has_no_nul: bool = (known.bits & |predicates|::BP_NO_NUL) != 0u8;
             ByteReadBoundsOutcome {
                 status: BYTE_READ_U8_BOUNDS,
                 has_upper_bound: has_ascii,

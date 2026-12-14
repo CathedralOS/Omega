@@ -4,6 +4,8 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/view_cells.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/byte_views.rs
 
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+
 public const ABSENT_U64: u64 = 18446744073709551615u64;
 
 // Operation kinds relevant to indexed view accesses
@@ -19,11 +21,6 @@ public const SRC_ORIGIN_OTHER: u64 = 0u64;
 public const SRC_ORIGIN_INCOMING_SLOT: u64 = 1u64;
 public const SRC_ORIGIN_INCOMING_CONTENTS: u64 = 2u64;
 public const SRC_ORIGIN_BACKING_ARG: u64 = 3u64;
-
-// Byte-sequence predicate bit flags
-public const PRED_ASCII_ONLY: u64 = 1u64;
-public const PRED_NO_NUL: u64 = 2u64;
-public const PRED_UTF8: u64 = 4u64;
 
 // StructuralAccess
 public const ACCESS_OWNED: u64 = 0u64;
@@ -200,25 +197,25 @@ public data ByteReadBounds [copy] {
 // Emits `read <= 127` for `AsciiOnly`, `1 <= read` for `NoNul`, and no per-byte
 // bound for `Utf8` alone or for wide unsigned (`u32`/`u64`) byte sequence reads.
 public machine derive_byte_read_predicate_bounds(
-    op_kind: u64,
+    operation_kind: u64,
     result_is_integer: bool,
     result_is_unsigned: bool,
     result_is_address: bool,
     result_bits: u64,
-    predicate_mask: u64
+    known: |predicates|::ByteSequencePredicateSet
 ) -> ByteReadBounds {
     let is_u8: bool = result_is_integer && result_is_unsigned && !result_is_address && result_bits == 8u64;
     match is_u8 {
         true ->
             ByteReadBounds {
                 carrier_status: BYTE_CARRIER_U8,
-                has_upper_bound: (predicate_mask & PRED_ASCII_ONLY) != 0u64,
+                has_upper_bound: (known.bits & |predicates|::BP_ASCII_ONLY) != 0u8,
                 upper_bound: 127u64,
-                has_lower_bound: (predicate_mask & PRED_NO_NUL) != 0u64,
+                has_lower_bound: (known.bits & |predicates|::BP_NO_NUL) != 0u8,
                 lower_bound: 1u64
             },
         false -> {
-            let is_wide: bool = op_kind == OP_BYTE_SEQ_READ && result_is_integer && result_is_unsigned && !result_is_address && (result_bits == 32u64
+            let is_wide: bool = operation_kind == OP_BYTE_SEQ_READ && result_is_integer && result_is_unsigned && !result_is_address && (result_bits == 32u64
                 || result_bits == 64u64);
             match is_wide {
                 true ->
