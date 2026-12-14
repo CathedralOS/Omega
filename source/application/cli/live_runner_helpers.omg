@@ -38,7 +38,6 @@ use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
 
 public const CLI_SRC_CAP: u64 = 65536;
-public const SCMD_LOCAL_SCAN: u8 = 250;
 
 // --- Leaf Console Number Printers ---
 
