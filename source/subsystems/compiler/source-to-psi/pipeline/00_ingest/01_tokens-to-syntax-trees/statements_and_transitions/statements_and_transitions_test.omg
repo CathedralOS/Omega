@@ -1,3 +1,4 @@
+use {syntax_trees_text}/relocation.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use statements.omg;
@@ -79,13 +80,69 @@ public machine test_statement_tail_and_block_value_admission()
     assert_true(|statements|::classify_statement_tail(|tokens|::KIND_IDENTIFIER, true) == |statements|::STATEMENT_TAIL_BARE_VALUE_TRANSITION);
     assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON, false) == |statements|::STATEMENT_TAIL_SEMICOLON);
 
-    assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_ORDINARY, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
-    assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_DISPATCH, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
-    assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_CRASH_TRANSITION, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
-    assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_BARE_VALUE_TRANSITION, true) == |statements|::BLOCK_STATEMENT_TAIL_VALUE);
-    assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_BARE_VALUE_TRANSITION, false) == |statements|::BLOCK_STATEMENT_REFUSED);
-    assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_ASSEMBLY, false) == |statements|::BLOCK_STATEMENT_REFUSED);
-    assert_true(|statements|::classify_block_value_statement(|statements|::STATEMENT_KIND_ROOT_OR_PROOF_BINDING, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Assignment, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Call, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Expression, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::LocalData, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Dispatch, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::CrashTransition, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::BareValueTransition, true) == |statements|::BLOCK_STATEMENT_TAIL_VALUE);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::BareValueTransition, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::OtherTransition, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Assembly, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::AuthoredAssembly, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::AssemblyFact, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::RootBinding, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::ProofOutputBindingStatement, false) == |statements|::BLOCK_STATEMENT_REFUSED);
+}
+
+public machine test_finish_block_value()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    let pending: [|relocation|::PageHandle; 3] = [
+        |relocation|::PageHandle { arena_index: 7u32, generation: 3u32 },
+        |relocation|::PageHandle { arena_index: 9u32, generation: 3u32 },
+        |relocation|::PageHandle { arena_index: 11u32, generation: 3u32 }
+    ];
+    let tail: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 5u32, generation: 2u32 };
+    let unit: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+    mutable page: [|relocation|::PageHandle; 3];
+    match |statements|::finish_block_value(@pending[..1u64], unit, @mutable page[..], 0u32, 4u32) {
+        |statements|::BlockValueResult::Ready { block } -> assert_true(block.statements.count == 1u32 && block.tail.arena_index == 0u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |statements|::finish_block_value(@pending[..], unit, @mutable page[..], 1u32, 4u32) {
+        |statements|::BlockValueResult::Full -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |statements|::finish_block_value(@pending[..], tail, @mutable page[..], 1u32, 4u32) {
+        |statements|::BlockValueResult::Ready { block } -> {
+            assert_true(block.statements.start.arena_index == 2u32 && block.statements.start.generation == 4u32 && block.statements.count == 2u32);
+            assert_true(block.tail.arena_index == 5u32 && block.tail.generation == 2u32)
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(page[0].arena_index == 7u32 && page[1].arena_index == 7u32 && page[2].arena_index == 9u32 && page[2].generation == 3u32);
+    match |statements|::finish_block_value(@pending[2u64..], tail, @mutable page[..], 3u32, 4u32) {
+        |statements|::BlockValueResult::Ready { block } ->
+            assert_true(block.statements.start.arena_index == 0u32 && block.statements.count == 0u32 && block.tail.arena_index == 5u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |statements|::finish_block_value(@pending[..0u64], unit, @mutable page[..], 3u32, 4u32) {
+        |statements|::BlockValueResult::Ready { block } -> assert_true(block.statements.count == 0u32 && block.tail.arena_index == 0u32),
+        _ -> {
+            crash Trap;
+        }
+    };
 }
 
 public machine test_transition_arm_targets()

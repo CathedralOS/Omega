@@ -42,6 +42,85 @@ fn final_values_are_completion_edges_but_semicolon_expressions_are_not() {
 }
 
 #[test]
+fn nested_block_statements_keep_their_tails_out_of_the_enclosing_body() {
+    use syntax_trees::expression::ExpressionNode;
+    let parsed = crate::tests::parse_source(
+        "machine run() {
+            before();
+            let result: u64 = match flag {
+                true -> {
+                    first();
+                    let value: u64 = match ready {
+                        true -> { inner(); 1 },
+                        _ -> { 2 }
+                    };
+                    last();
+                    value
+                },
+                _ -> { fallback(); }
+            };
+            after();
+        }",
+    );
+    let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
+    copied.extend_from(&parsed);
+    for trees in [&parsed, &copied] {
+        let machine = crate::tests::root_machine(trees, "machine");
+        let state = crate::tests::entry_state(trees, machine);
+        let call_name = |handle| {
+            let StatementNode::Call(call) = trees.statements.statement(handle) else {
+                panic!("call statement")
+            };
+            trees.expressions.call(call.expression).target.as_str(trees)
+        };
+        let arm_block = |handle, index: usize| {
+            let StatementNode::LocalData(local) = trees.statements.statement(handle) else {
+                panic!("local binding")
+            };
+            let ExpressionNode::Match(dispatch) = trees.expressions.expression(local.initial_value)
+            else {
+                panic!("match initializer")
+            };
+            let value = trees.expressions.match_arms(dispatch.arms)[index].value;
+            let ExpressionNode::Block(block) = trees.expressions.expression(value) else {
+                panic!("block arm")
+            };
+            *block
+        };
+        let &[before, result, after] = trees.items.statements(state.statements) else {
+            panic!("three machine statements")
+        };
+        assert_eq!((call_name(before), call_name(after)), ("before", "after"));
+        let outer = arm_block(result, 0);
+        let &[first, value, last] = trees.statements.block_statements(outer.statements) else {
+            panic!("three outer statements")
+        };
+        assert_eq!((call_name(first), call_name(last)), ("first", "last"));
+        assert!(matches!(
+            trees.expressions.expression(outer.tail),
+            ExpressionNode::Name { .. }
+        ));
+        let inner = arm_block(value, 0);
+        let &[call] = trees.statements.block_statements(inner.statements) else {
+            panic!("one inner statement")
+        };
+        assert_eq!(call_name(call), "inner");
+        assert!(matches!(
+            trees.expressions.expression(inner.tail),
+            ExpressionNode::Integer(_)
+        ));
+        let tail_only = arm_block(value, 1);
+        assert!(tail_only.statements.is_empty() && tail_only.tail.is_valid());
+        let unit = arm_block(result, 1);
+        let &[fallback] = trees.statements.block_statements(unit.statements) else {
+            panic!("one fallback statement")
+        };
+        assert_eq!(call_name(fallback), "fallback");
+        assert!(!unit.tail.is_valid());
+    }
+}
+
+#[test]
 fn nested_machine_declarations_and_copies_retain_direct_child_cohorts() {
     let source =
         "machine outer() -> u64 { 42 machine first() { machine inner() {} } machine second() {} }";

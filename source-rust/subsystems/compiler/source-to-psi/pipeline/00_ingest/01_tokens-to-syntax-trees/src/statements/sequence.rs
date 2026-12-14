@@ -65,7 +65,6 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
         .deepen()?;
     let statement_handle_frontier = syntax_trees.items.statement_handle_frontier();
     let mut tail_expression = ExpressionHandle::invalid();
-    let mut tail_statement = None;
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         let statement_start = input;
         let (parsed_statements, remaining_input) = parse_statement_handles(syntax_trees, input)?;
@@ -82,7 +81,6 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
                             syntax_trees.statements.transition_target(transition.target) =>
                 {
                     tail_expression = *value;
-                    tail_statement = Some(statement);
                 }
                 StatementNode::Transition(transition)
                     if matches!(transition.exit, TransitionExit::Crash(_)) => {}
@@ -107,27 +105,27 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
     let input = input
         .take_punctuation(PunctuationKind::RightBrace, "}")?
         .with_depth(block_start_depth);
-    let mut statements = syntax_trees
-        .items
-        .detach_statement_handles_since(statement_handle_frontier);
-    if let Some(tail) = tail_statement {
-        if statements.last() == Some(&tail) {
-            statements.pop();
+    let tables = &mut syntax_trees.tables;
+    let finish_block_value = |pending: &[StatementHandle]| {
+        // A bare value is one transition immediately before the closing brace.
+        // Keep its expression as the tail so it runs only once.
+        let count = pending.len() - usize::from(tail_expression.is_valid());
+        let statements = if count == 0 {
+            HandleSpan::empty()
         } else {
-            statements.retain(|statement| *statement != tail);
-        }
-    }
-    let statements = if statements.is_empty() {
-        HandleSpan::empty()
-    } else {
-        syntax_trees.statements.insert_block_statements(statements)
-    };
-    let block = syntax_trees
-        .expressions
-        .insert(ExpressionNode::Block(TableBlockExpression {
+            tables
+                .statements
+                .insert_block_statements(pending[..count].iter().copied())
+        };
+        TableBlockExpression {
             statements,
             tail: tail_expression,
-        }));
+        }
+    };
+    let value = tables
+        .items
+        .drain_statement_handles_since(statement_handle_frontier, finish_block_value);
+    let block = tables.expressions.insert(ExpressionNode::Block(value));
     syntax_trees
         .expressions
         .set_source_span(block, block_start_cursor.source_span_until(input));

@@ -65,7 +65,7 @@ public machine test_machine_path_splitting_and_header_validation()
     assert_true(|m|::validate_machine_declaration_header(false, false, false, 64u64, true) == |m|::MACHINE_HEADER_OK);
 }
 
-public machine test_math_bindings_arrow_domains_and_block_values()
+public machine test_math_bindings_and_arrow_domains()
     satisfies Stage01MachinesAndMathBindingsTests::run
     crashes? Trap
 {
@@ -107,12 +107,4 @@ public machine test_math_bindings_arrow_domains_and_block_values()
     assert_true(|m|::classify_arrow_domain_head(@unit_type[..], 0u64) == |m|::ARROW_DOMAIN_UNIT);
     assert_true(|m|::classify_arrow_domain_head(@simple_binder[..], 0u64) == |m|::ARROW_DOMAIN_NAMED_BINDER);
     assert_true(|m|::classify_arrow_domain_head(@nested_paren[..], 0u64) == |m|::ARROW_DOMAIN_PARENTHESIZED);
-
-    // Block-value statement admission.
-    assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_LOCAL_DATA, false) == |m|::BLOCK_STMT_ALLOWED);
-    assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_TRANSITION_CRASH, false) == |m|::BLOCK_STMT_ALLOWED);
-    assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_TRANSITION_ORDINARY_VALUE, true) == |m|::BLOCK_STMT_TAIL_VALUE);
-    assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_TRANSITION_ORDINARY_VALUE, false) == |m|::BLOCK_STMT_FORBIDDEN);
-    assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_ASSEMBLY, false) == |m|::BLOCK_STMT_FORBIDDEN);
-    assert_true(|m|::classify_block_value_statement(|m|::STMT_KIND_ROOT_BINDING, false) == |m|::BLOCK_STMT_FORBIDDEN);
 }

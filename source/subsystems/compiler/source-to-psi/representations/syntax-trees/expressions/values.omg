@@ -9,6 +9,12 @@ public data TableStructLiteralField [copy] {
     value: |rel|::PageHandle;
 }
 
+// A final value is evaluated after the statements. An invalid tail means Unit.
+public data TableBlockExpression [copy] {
+    statements: |rel|::PageHandleSpan;
+    tail: |rel|::PageHandle;
+}
+
 // The arm owns its guard. Subjectless arms and whole-row wildcards have
 // an empty component pattern span.
 public data TableMatchArm [copy] {

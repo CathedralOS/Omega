@@ -1,5 +1,5 @@
-// Stage 01 machine path splitting, mathematical let/arrow binder lookahead, and block-value validation.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{declarations/machines.rs,declarations/mathematical_bindings.rs,statements/sequence.rs}.
+// Stage 01 machine path splitting and mathematical let/arrow binder lookahead.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/{machines.rs,mathematical_bindings.rs}.
 
 public const MACHINE_HEADER_OK: u32 = 0u32;
 public const MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES: u32 = 1u32;
@@ -16,22 +16,6 @@ public const ARROW_DOMAIN_ORDINARY: u32 = 0u32;
 public const ARROW_DOMAIN_UNIT: u32 = 1u32;
 public const ARROW_DOMAIN_NAMED_BINDER: u32 = 2u32;
 public const ARROW_DOMAIN_PARENTHESIZED: u32 = 3u32;
-
-public const BLOCK_STMT_ALLOWED: u32 = 0u32;
-public const BLOCK_STMT_TAIL_VALUE: u32 = 1u32;
-public const BLOCK_STMT_FORBIDDEN: u32 = 2u32;
-
-public const STMT_KIND_ASSIGNMENT: u32 = 0u32;
-public const STMT_KIND_CALL: u32 = 1u32;
-public const STMT_KIND_EXPRESSION: u32 = 2u32;
-public const STMT_KIND_LOCAL_DATA: u32 = 3u32;
-public const STMT_KIND_DISPATCH: u32 = 4u32;
-public const STMT_KIND_TRANSITION_ORDINARY_VALUE: u32 = 5u32;
-public const STMT_KIND_TRANSITION_CRASH: u32 = 6u32;
-public const STMT_KIND_TRANSITION_OTHER: u32 = 7u32;
-public const STMT_KIND_ASSEMBLY: u32 = 8u32;
-public const STMT_KIND_ROOT_BINDING: u32 = 9u32;
-public const STMT_KIND_PROOF_OUTPUT_BINDING: u32 = 10u32;
 
 public const MATH_TOKEN_OTHER: u32 = 0u32;
 public const MATH_TOKEN_LEFT_PAREN: u32 = 1u32;
@@ -355,27 +339,5 @@ public machine classify_arrow_domain_head(
                 }
             }
         }
-    }
-}
-
-// Mirrors `statements/sequence.rs::parse_block_value` statement admission and tail-value detachment.
-public machine classify_block_value_statement(
-    statement_kind: u32,
-    at_closing_brace: bool
-) -> u32 {
-    match statement_kind {
-        0u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_ASSIGNMENT
-        1u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_CALL
-        2u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_EXPRESSION
-        3u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_LOCAL_DATA
-        4u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_DISPATCH
-        5u32 -> { // STMT_KIND_TRANSITION_ORDINARY_VALUE
-            match at_closing_brace {
-                true -> BLOCK_STMT_TAIL_VALUE,
-                false -> BLOCK_STMT_FORBIDDEN
-            }
-        },
-        6u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_TRANSITION_CRASH
-        _ -> BLOCK_STMT_FORBIDDEN
     }
 }
