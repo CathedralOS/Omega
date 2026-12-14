@@ -13,6 +13,11 @@ from independent.epsilon.composition import compiler_source, linked_program
 from independent.epsilon.deployment_evaluator import deployment_input_gamma, deployment_input_limit
 
 
+# Only the published application consumes the complete uncompressed packet.
+# The Epsilon compiler itself still receives a bounded source literal.
+APPLICATION_INPUT_LIMIT = 128 << 20
+
+
 def compile_controls(stock, deployed, limit):
     console = (ROOT / "tests/bootstrap/independent/epsilon/console.epsilon").read_bytes()
     source = console + b"data Main {console: Console;} machine Main::main(@mutable self) {self.console.exit_process(42);}\n"
@@ -38,7 +43,7 @@ def compile_controls(stock, deployed, limit):
                "deployed_output_sha256": digest(wide[1])}
 
 
-def check_application(compiler, delta, gamma, support, limit, work):
+def check_application(compiler, delta, gamma, support, work):
     console = (ROOT / "tests/bootstrap/independent/epsilon/console.epsilon").read_bytes()
     source = console + b"""data Main { console: Console; }
 machine Main::main(@mutable self) {
@@ -62,15 +67,19 @@ machine Main::finish(@mutable self, input: @[u8]) {
     original = produce(delta, delta_request(linked_program(observation), support, profile=2),
                        work / "customer.gamma", None)
     stock, _ = gamma_program("linux", gamma, original, work / "customer-stock", None)
-    deployed, _ = gamma_program("linux", gamma, deployment_input_gamma(original, limit),
+    deployed, _ = gamma_program("linux", gamma, deployment_input_gamma(original, APPLICATION_INPUT_LIMIT),
                                 work / "customer-deployed", None)
-    for size, byte in [(1, 7), (8 << 20, 42), ((8 << 20) + 1, 19)]:
+    for size, byte in [(1, 7), (8 << 20, 42), ((8 << 20) + 1, 19),
+                       (deployment_input_limit() + 1, 41), (APPLICATION_INPUT_LIMIT, 23)]:
         data = bytes(size - 1) + bytes([byte])
         expected = (0, bytes([0, byte, 0, 0, 0]) + b"\x00fg\xff")
         stock_expected = expected if size <= (8 << 20) else (253, b"")
         if execute(deployed, data) != expected or execute(stock, data) != stock_expected:
             raise ValueError(f"generated Epsilon application did not observe guest byte {size - 1}")
         yield {"input_bytes": size, "guest_exit": byte}
+    if execute(deployed, bytes(APPLICATION_INPUT_LIMIT + 1)) != (253, b""):
+        raise ValueError("expected over-limit refusal before application output")
+    yield {"input_bytes": APPLICATION_INPUT_LIMIT + 1, "deployed_exit": 253}
 
 
 def main():
@@ -88,7 +97,7 @@ def main():
     work = args.output.resolve()
     work.mkdir(parents=True)
     gamma = (args.stages / "gamma-compiler").resolve(strict=True)
-    limit = deployment_input_limit()
+    limit = APPLICATION_INPUT_LIMIT if args.application else deployment_input_limit()
     report = {"gamma_compiler_sha256": digest(gamma.read_bytes()), "deployed_input_limit": limit}
     if args.application:
         original = args.application.read_bytes()
@@ -111,7 +120,8 @@ def main():
         stock, _ = gamma_program("linux", gamma, original, work / "stock", None)
         report["stock_sha256"] = digest(stock.read_bytes())
         report["controls"] = list(compile_controls(stock, product, limit))
-        report["application_controls"] = list(check_application(product, delta, gamma, support, limit, work))
+        report["application_input_limit"] = APPLICATION_INPUT_LIMIT
+        report["application_controls"] = list(check_application(product, delta, gamma, support, work))
     if args.source:
         data = args.source.read_bytes()
         outcome, observation = execute(product, data)
