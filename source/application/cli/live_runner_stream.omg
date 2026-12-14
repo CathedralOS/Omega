@@ -128,6 +128,9 @@ machine read_and_exec(
 public data ProjectWorkspace {
     pool: |pl_pool|::ProjectPool;
     tables: ProjectTables;
+    // Project dispatch keeps this buffer live through every compiler pass.
+    // Use the project allocation so it does not consume the loader stack.
+    tokens: |lex|::TokenStream;
 }
 
 public data ProjectTables {
