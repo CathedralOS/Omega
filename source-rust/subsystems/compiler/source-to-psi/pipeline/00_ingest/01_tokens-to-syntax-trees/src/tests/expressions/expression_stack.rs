@@ -84,6 +84,57 @@ fn parse_expression(source: &str) -> (SyntaxTrees, ExpressionHandle) {
 }
 
 #[test]
+fn nested_calls_and_arrays_publish_only_their_own_values() {
+    let source =
+        "outer(before, [head, inner(left, right; proof), [], tail /* gap */], empty(), after,)";
+    let (parsed, root) = parse_expression(source);
+    let expressions = &parsed.expressions;
+    let spelling = |handle| {
+        let span = expressions.source_span(handle).span;
+        &source[span.start..span.end]
+    };
+    let ExpressionNode::Call(outer) = expressions.expression(root) else {
+        panic!("expected outer call");
+    };
+    let &[before, array, empty, after] = expressions.expression_handles(outer.arguments) else {
+        panic!("expected four outer arguments");
+    };
+    assert_eq!(spelling(before), "before");
+    assert_eq!(spelling(after), "after");
+    assert_eq!(
+        spelling(array),
+        "[head, inner(left, right; proof), [], tail /* gap */]"
+    );
+    let ExpressionNode::ArrayLiteral(elements) = expressions.expression(array) else {
+        panic!("expected array argument");
+    };
+    let &[head, inner, nested, tail] = expressions.expression_handles(*elements) else {
+        panic!("expected four array elements");
+    };
+    assert_eq!(spelling(head), "head");
+    assert_eq!(spelling(tail), "tail");
+    let ExpressionNode::Call(inner) = expressions.expression(inner) else {
+        panic!("expected inner call");
+    };
+    let &[left, right] = expressions.expression_handles(inner.arguments) else {
+        panic!("expected two inner arguments");
+    };
+    assert_eq!([spelling(left), spelling(right)], ["left", "right"]);
+    assert_eq!(inner.evidence_arguments.len(), 1);
+    assert_eq!(inner.evidence_arguments[0].as_str(&parsed), "proof");
+    let ExpressionNode::ArrayLiteral(nested) = expressions.expression(nested) else {
+        panic!("expected nested array");
+    };
+    let ExpressionNode::Call(empty) = expressions.expression(empty) else {
+        panic!("expected empty call");
+    };
+    for span in [*nested, empty.arguments] {
+        assert!(span.is_empty());
+        assert!(!span.start().is_valid());
+    }
+}
+
+#[test]
 fn each_dereference_follows_one_reference_after_field_selection() {
     let (syntax, mut expression) = parse_expression("$$record.view");
     for _ in 0..2 {
@@ -518,6 +569,11 @@ fn nested_expressions_parse_on_a_small_thread_stack() {
     let shapes = [
         format!("{}value{}", "(".repeat(LEVELS), ")".repeat(LEVELS)),
         format!("{}value{}", "compute(".repeat(LEVELS), ")".repeat(LEVELS)),
+        format!(
+            "{}value{}",
+            "compute(head, [first, ".repeat(LEVELS / 2),
+            ", last], tail)".repeat(LEVELS / 2)
+        ),
         format!("{}0{}", "table[".repeat(LEVELS), "]".repeat(LEVELS)),
         format!(
             "{}value{}",
