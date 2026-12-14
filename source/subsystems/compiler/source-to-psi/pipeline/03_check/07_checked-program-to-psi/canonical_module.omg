@@ -97,6 +97,7 @@ data BlockRankState [copy] {
 data ScalarFrame {
     places: [u64; 128];
     values: [u64; 1024];
+    machine_id: u64;
     next_value: u64;
     next_op: u64;
     next_edge: u64;
@@ -181,6 +182,7 @@ data ResolvedIndexTarget [copy] {
     field_id: u64;
     elem_stid: u64;
     elem_is_scalar: bool;
+    array_length: u64;
 }
 
 data PushedIndexPath [copy] {
@@ -5043,7 +5045,8 @@ machine finish_index_target(
     has_field_seg: bool,
     field_idx: u64,
     field_id: u64,
-    elem_stid: u64
+    elem_stid: u64,
+    array_length: u64
 ) -> ResolvedIndexTarget {
     let fail: ResolvedIndexTarget = ResolvedIndexTarget {
         ok: false,
@@ -5052,7 +5055,8 @@ machine finish_index_target(
         field_idx: 0u64,
         field_id: 0u64,
         elem_stid: 0u64,
-        elem_is_scalar: false
+        elem_is_scalar: false,
+        array_length: 0u64
     };
     let st_cnt: u64 = module.input.structural_type_count;
     transition elem_stid >= 1u64 && elem_stid <= st_cnt && st_cnt <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
@@ -5066,7 +5070,8 @@ machine finish_index_target(
                 field_idx: field_idx,
                 field_id: field_id,
                 elem_stid: elem_stid,
-                elem_is_scalar: elem_ts.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR
+                elem_is_scalar: elem_ts.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR,
+                array_length: array_length
             }
         }
     }
@@ -5091,7 +5096,8 @@ machine resolve_index_target(
         field_idx: 0u64,
         field_id: 0u64,
         elem_stid: 0u64,
-        elem_is_scalar: false
+        elem_is_scalar: false,
+        array_length: 0u64
     };
     transition pid == 0u64 || pid >= |psi|::MAX_PLACES || !sframe.place_established[pid] || sframe.place_pub_id[pid] == 0u64 {
         true -> fail,
@@ -5118,7 +5124,7 @@ machine resolve_index_target(
                     transition {
                         target_ts.shape_tag == |stype|::TAG_FIXED_ARRAY ->
                             match f_off == 0u64 && (count == 0u64 || count == target_ts.array_length) {
-                                true -> finish_index_target(module, dt.add_ref_seg, false, 0u64, 0u64, target_ts.target_type),
+                                true -> finish_index_target(module, dt.add_ref_seg, false, 0u64, 0u64, target_ts.target_type, target_ts.array_length),
                                 _ -> fail
                             },
                         target_ts.shape_tag == |stype|::TAG_RECORD_PACKED -> {
@@ -5149,7 +5155,7 @@ machine resolve_index_target(
                                         _ -> {
                                             let arr_ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[arr_stid - 1u64];
                                             match arr_ts.shape_tag == |stype|::TAG_FIXED_ARRAY && (count == 0u64 || count == arr_ts.array_length) {
-                                                true -> finish_index_target(module, dt.add_ref_seg, true, fidx, f.id, arr_ts.target_type),
+                                                true -> finish_index_target(module, dt.add_ref_seg, true, fidx, f.id, arr_ts.target_type, arr_ts.array_length),
                                                 _ -> fail
                                             }
                                         }
@@ -5277,7 +5283,14 @@ machine lower_struct_index_read(
                                                         count_a: path.seg_count,
                                                         ..
                                                     };
-                                                    transition emit_struct_op_scalar(module, frame, dst, st, sop, 0u64, 0u64) {
+                                                    transition emit_struct_op_scalar(module, frame, dst, st, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal(
+                                                            @mutable module.input,
+                                                            frame.machine_id,
+                                                            ob_id,
+                                                            idx_pub,
+                                                            idx_st,
+                                                            tgt.array_length
+                                                        ) {
                                                         true -> {
                                                             frame.next_obligation = ob_id + 1u64;
                                                             true
@@ -5306,7 +5319,14 @@ machine lower_struct_index_read(
                                                         ..
                                                     };
                                                     let new_pid: u64 = emit_struct_op_result(module, frame, sframe, tgt.elem_stid, sop, 0u64, 0u64);
-                                                    transition new_pid != 0u64 {
+                                                    transition new_pid != 0u64 && |canon|::canonical_push_runtime_index_seal(
+                                                            @mutable module.input,
+                                                            frame.machine_id,
+                                                            ob_id,
+                                                            idx_pub,
+                                                            idx_st,
+                                                            tgt.array_length
+                                                        ) {
                                                         true -> {
                                                             sframe.val_struct_place[dst] = new_pid;
                                                             sframe.val_struct_type[dst] = tgt.elem_stid;
@@ -5399,7 +5419,14 @@ machine lower_struct_index_write(
                                                         count_a: path.seg_count,
                                                         ..
                                                     };
-                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) {
+                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal(
+                                                            @mutable module.input,
+                                                            frame.machine_id,
+                                                            ob_id,
+                                                            idx_pub,
+                                                            idx_st,
+                                                            tgt.array_length
+                                                        ) {
                                                         true -> {
                                                             frame.next_obligation = ob_id + 1u64;
                                                             true
@@ -5437,7 +5464,14 @@ machine lower_struct_index_write(
                                                         count_b: 1u32,
                                                         ..
                                                     };
-                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) {
+                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) && |canon|::canonical_push_runtime_index_seal(
+                                                            @mutable module.input,
+                                                            frame.machine_id,
+                                                            ob_id,
+                                                            idx_pub,
+                                                            idx_st,
+                                                            tgt.array_length
+                                                        ) {
                                                         true -> {
                                                             frame.next_obligation = ob_id + 1u64;
                                                             true
@@ -6028,6 +6062,7 @@ public machine canonical_stage03_append_checked(
                     true -> next,
                     _ -> next + 1
                 };
+                frame.machine_id = machine_id;
                 frame.next_op = 1;
                 frame.next_edge = 1;
                 frame.next_obligation = 1u64;
@@ -6105,6 +6140,7 @@ public machine canonical_stage03_append_checked(
         mutable sframe: StructFrame;
         flow.cyclic = false;
         clear_reached(@mutable flow, 1u64);
+        frame.machine_id = machine_id;
         frame.next_value = 1u64;
         frame.next_op = 1u64;
         frame.next_edge = 1u64;
@@ -9042,7 +9078,16 @@ public machine canonical_stage03_append_checked(
                     false -> false,
                     _ -> {
                         let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp { op_tag: op_tag, id_a: lv, id_b: rv, id_c: ob_id, .. };
-                        transition emit_struct_op_scalar(module, frame, ins.dst, st, sop, 0u64, 0u64) {
+                        transition emit_struct_op_scalar(module, frame, ins.dst, st, sop, 0u64, 0u64) && |canon|::canonical_push_safety_int_seal(
+                                @mutable module.input,
+                                frame.machine_id,
+                                ob_id,
+                                op_tag,
+                                lv,
+                                rv,
+                                left_t,
+                                right_t
+                            ) {
                             true -> {
                                 frame.next_obligation = ob_id + 1u64;
                                 true
