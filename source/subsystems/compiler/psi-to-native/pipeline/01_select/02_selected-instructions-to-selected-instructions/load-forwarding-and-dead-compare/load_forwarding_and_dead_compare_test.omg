@@ -156,6 +156,13 @@ public machine test_dead_compare_units_sides_and_liveness()
         |dc|::UnitAuditInst { uses_unit: true, kills_unit: false }
     ];
     require_true(!|dc|::audit_dead_unit(@blocks[..], 4u64, @live_insts[..], 6u64, 0u64, 1u64));
+    // OOB start_pos, OOB successor, and >2 successors must fail closed.
+    require_true(!|dc|::audit_dead_unit(@blocks[..], 4u64, @safe_insts[..], 6u64, 0u64, 99u64));
+    let bad_blocks: [|dc|::UnitAuditBlock; 1] = [|dc|::UnitAuditBlock { inst_start: 0u64, inst_len: 1u64, succ_0: 5u64, succ_1: 0u64, succ_count: 1u64 }];
+    let passthrough: [|dc|::UnitAuditInst; 1] = [|dc|::UnitAuditInst { uses_unit: false, kills_unit: false }];
+    require_true(!|dc|::audit_dead_unit(@bad_blocks[..], 1u64, @passthrough[..], 1u64, 0u64, 0u64));
+    let wide_blocks: [|dc|::UnitAuditBlock; 1] = [|dc|::UnitAuditBlock { inst_start: 0u64, inst_len: 1u64, succ_0: 0u64, succ_1: 0u64, succ_count: 3u64 }];
+    require_true(!|dc|::audit_dead_unit(@wide_blocks[..], 1u64, @passthrough[..], 1u64, 0u64, 0u64));
 }
 
 public machine test_csr_predecessor_index_deduplication_and_lookup()

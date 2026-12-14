@@ -285,24 +285,28 @@ public machine audit_dead_unit(
     {
         // First scan the tail of `start_block` from `start_pos`.
         let b0: UnitAuditBlock = blocks[start_block];
-        let clamped_pos: u64 = match start_pos > b0.inst_len {
-            true -> b0.inst_len,
-            _ -> start_pos
-        };
-        let tail: u8 = scan_block_insts(insts, inst_count, b0.inst_start, b0.inst_len, clamped_pos);
-        // 0 = live (continue to successors), 1 = killed (safe), 2 = used (reject!).
-        match tail == 2u8 {
+        match start_pos > b0.inst_len {
             true -> false,
-            _ ->
-                match tail == 1u8 {
-                    true -> true,
-                    _ -> {
-                        mutable visited_head: [bool; 16];
-                        mutable queue: [u64; 16];
-                        let q1: u64 = enqueue_succs(b0, block_count, @mutable visited_head, @mutable queue, 0u64);
-                        bfs(blocks, block_count, insts, inst_count, @mutable visited_head, @mutable queue, 0u64, q1, MAX_AUDIT_BLOCKS)
-                    }
+            _ -> {
+                let tail: u8 = scan_block_insts(insts, inst_count, b0.inst_start, b0.inst_len, start_pos);
+                // 0 = live (continue to successors), 1 = killed (safe), 2 = used/malformed (reject!).
+                match tail == 2u8 {
+                    true -> false,
+                    _ ->
+                        match tail == 1u8 {
+                            true -> true,
+                            _ -> {
+                                mutable visited_head: [bool; 16];
+                                mutable queue: [u64; 16];
+                                let q1: u64 = enqueue_succs(b0, block_count, @mutable visited_head, @mutable queue, 0u64);
+                                match q1 > MAX_AUDIT_BLOCKS {
+                                    true -> false,
+                                    _ -> bfs(blocks, block_count, insts, inst_count, @mutable visited_head, @mutable queue, 0u64, q1, MAX_AUDIT_BLOCKS)
+                                }
+                            }
+                        }
                 }
+            }
         }
     }
 
@@ -333,15 +337,16 @@ public machine audit_dead_unit(
                                         }
                                 }
                             },
-                            _ -> 0u8
+                            _ -> 2u8
                         }
                     },
-                    _ -> 0u8
+                    _ -> 2u8
                 },
             _ -> 0u8
         }
     }
 
+    // Returns `MAX_AUDIT_BLOCKS + 1` as a fail-closed sentinel on OOB target or queue overflow.
     machine push_succ(
         target: u64,
         block_count: u64,
@@ -349,16 +354,24 @@ public machine audit_dead_unit(
         queue: @mutable [u64; 16],
         q_len: u64
     ) -> u64
-        requires block_count <= MAX_AUDIT_BLOCKS && q_len <= MAX_AUDIT_BLOCKS
-        ensures result >= q_len && result <= MAX_AUDIT_BLOCKS
+        requires block_count <= MAX_AUDIT_BLOCKS && q_len <= MAX_AUDIT_BLOCKS + 1u64
+        ensures result <= MAX_AUDIT_BLOCKS + 1u64
     {
-        match target < block_count && !visited_head[target] && q_len < MAX_AUDIT_BLOCKS {
-            true -> {
-                visited_head[target] = true;
-                queue[q_len] = target;
-                q_len + 1u64
-            },
-            _ -> q_len
+        match q_len > MAX_AUDIT_BLOCKS || target >= block_count {
+            true -> MAX_AUDIT_BLOCKS + 1u64,
+            _ ->
+                match visited_head[target] {
+                    true -> q_len,
+                    _ ->
+                        match q_len < MAX_AUDIT_BLOCKS {
+                            true -> {
+                                visited_head[target] = true;
+                                queue[q_len] = target;
+                                q_len + 1u64
+                            },
+                            _ -> MAX_AUDIT_BLOCKS + 1u64
+                        }
+                }
         }
     }
 
@@ -370,15 +383,20 @@ public machine audit_dead_unit(
         q_len: u64
     ) -> u64
         requires block_count <= MAX_AUDIT_BLOCKS && q_len <= MAX_AUDIT_BLOCKS
-        ensures result >= q_len && result <= MAX_AUDIT_BLOCKS
+        ensures result <= MAX_AUDIT_BLOCKS + 1u64
     {
-        let q1: u64 = match blk.succ_count >= 1u64 {
-            true -> push_succ(blk.succ_0, block_count, visited_head, queue, q_len),
-            _ -> q_len
-        };
-        match blk.succ_count >= 2u64 {
-            true -> push_succ(blk.succ_1, block_count, visited_head, queue, q1),
-            _ -> q1
+        match blk.succ_count > 2u64 {
+            true -> MAX_AUDIT_BLOCKS + 1u64,
+            _ -> {
+                let q1: u64 = match blk.succ_count >= 1u64 {
+                    true -> push_succ(blk.succ_0, block_count, visited_head, queue, q_len),
+                    _ -> q_len
+                };
+                match blk.succ_count >= 2u64 {
+                    true -> push_succ(blk.succ_1, block_count, visited_head, queue, q1),
+                    _ -> q1
+                }
+            }
         }
     }
 
@@ -397,28 +415,35 @@ public machine audit_dead_unit(
         blocks.length && inst_count <= insts.length && q_head <= q_len && q_len <= MAX_AUDIT_BLOCKS
         terminates by rem
     {
-        transition q_head < q_len && rem > 0u64 {
-            true -> {
-                let b_idx: u64 = queue[q_head];
-                match b_idx >= block_count {
+        transition q_head < q_len {
+            false -> true,
+            true ->
+                match rem == 0u64 {
                     true -> false,
                     _ -> {
-                        let blk: UnitAuditBlock = blocks[b_idx];
-                        let status: u8 = scan_block_insts(insts, inst_count, blk.inst_start, blk.inst_len, 0u64);
-                        match status == 2u8 {
+                        let b_idx: u64 = queue[q_head];
+                        match b_idx >= block_count {
                             true -> false,
                             _ -> {
-                                let next_len: u64 = match status == 1u8 {
-                                    true -> q_len,
-                                    _ -> enqueue_succs(blk, block_count, visited_head, queue, q_len)
-                                };
-                                bfs(blocks, block_count, insts, inst_count, visited_head, queue, q_head + 1u64, next_len, rem - 1u64)
+                                let blk: UnitAuditBlock = blocks[b_idx];
+                                let status: u8 = scan_block_insts(insts, inst_count, blk.inst_start, blk.inst_len, 0u64);
+                                match status == 2u8 {
+                                    true -> false,
+                                    _ -> {
+                                        let next_len: u64 = match status == 1u8 {
+                                            true -> q_len,
+                                            _ -> enqueue_succs(blk, block_count, visited_head, queue, q_len)
+                                        };
+                                        match next_len > MAX_AUDIT_BLOCKS || q_head + 1u64 > next_len {
+                                            true -> false,
+                                            _ -> bfs(blocks, block_count, insts, inst_count, visited_head, queue, q_head + 1u64, next_len, rem - 1u64)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            },
-            _ -> true
         }
     }
 }

@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -48,7 +47,9 @@ public machine test_default_abi_eligibility_and_entry_control()
     ) == |cp|::CTRL_REQUIRES_CALL_RETURN && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_OK
         && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_AARCH64, |cp|::CTRL_SUPERVISOR_AARCH64_X8, 0u32) == |cp|::CTRL_OK
         && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_WASM, |cp|::CTRL_CALL_RETURN, 0u32) == |cp|::CTRL_WASM_SYSCALL_UNSUPPORTED
-        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 1u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL);
+        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 1u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL
+        && |cp|::check_binding_entry_control(99u8, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_REQUIRES_CALL_RETURN
+        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, 99u8, |cp|::CTRL_SUPERVISOR_AARCH64_X8, 0u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL);
 }
 
 public machine test_callback_private_slots_half_open_and_identity_collisions()
@@ -109,11 +110,16 @@ public machine test_callback_private_slots_half_open_and_identity_collisions()
             requirement_text_hash: 999u64
         }
     ];
+    let slots_inverted: [|cp|::PrivateSlotDesc; 1] = [|cp|::PrivateSlotDesc { start: 16u64, end: 8u64, slot_id: 1u64, requirement_id: 10u64, requirement_text_hash: 100u64 }];
+    let fields_empty: [|cp|::ByteInterval; 1] = [|cp|::ByteInterval { start: 8u64, end: 8u64 }];
     require_ok(|cp|::validate_callback_private_slots(@fields[..], @slots_ok[..]) == |cp|::LAYOUT_OK && |cp|::validate_callback_private_slots(
         @fields[..],
         @slots_field_overlap[..]
     ) == |cp|::LAYOUT_OVERLAPS_FIELD && |cp|::validate_callback_private_slots(@fields[..], @slots_sibling_overlap[..]) == |cp|::LAYOUT_OVERLAPS_SLOT
-        && |cp|::validate_callback_private_slots(@fields[..], @slots_req_collision[..]) == |cp|::LAYOUT_IDENTITY_COLLISION);
+        && |cp|::validate_callback_private_slots(@fields[..], @slots_req_collision[..]) == |cp|::LAYOUT_IDENTITY_COLLISION && |cp|::validate_callback_private_slots(
+        @fields[..],
+        @slots_inverted[..]
+    ) == |cp|::LAYOUT_INVALID_INTERVAL && |cp|::validate_callback_private_slots(@fields_empty[..], @slots_ok[..]) == |cp|::LAYOUT_INVALID_INTERVAL);
 }
 
 public machine test_flat_sorted_policy_cache_upsert_and_lookup()

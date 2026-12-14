@@ -81,28 +81,29 @@ public machine check_binding_entry_control(
     entry_control: u8,
     syscall_immediate: u32
 ) -> u32 {
-    match binding_kind == BINDING_IMPORT || binding_kind == BINDING_FUNCTION_FIELD {
-        true -> {
+    transition {
+        binding_kind == BINDING_IMPORT || binding_kind == BINDING_FUNCTION_FIELD ->
             match entry_control == CTRL_CALL_RETURN {
                 true -> CTRL_OK,
                 _ -> CTRL_REQUIRES_CALL_RETURN
-            }
-        },
-        _ -> {
-            match arch == ARCH_WASM {
-                true -> CTRL_WASM_SYSCALL_UNSUPPORTED,
-                _ -> {
-                    let expected: u8 = match arch == ARCH_X86_64 {
-                        true -> CTRL_SUPERVISOR_X86_RAX,
-                        _ -> CTRL_SUPERVISOR_AARCH64_X8
-                    };
-                    match entry_control == expected && syscall_immediate == 0u32 {
+            },
+        binding_kind == BINDING_SYSCALL -> {
+            transition {
+                arch == ARCH_WASM -> CTRL_WASM_SYSCALL_UNSUPPORTED,
+                arch == ARCH_X86_64 ->
+                    match entry_control == CTRL_SUPERVISOR_X86_RAX && syscall_immediate == 0u32 {
                         true -> CTRL_OK,
                         _ -> CTRL_REQUIRES_SUPERVISOR_CALL
-                    }
-                }
+                    },
+                arch == ARCH_AARCH64 ->
+                    match entry_control == CTRL_SUPERVISOR_AARCH64_X8 && syscall_immediate == 0u32 {
+                        true -> CTRL_OK,
+                        _ -> CTRL_REQUIRES_SUPERVISOR_CALL
+                    },
+                _ -> CTRL_REQUIRES_SUPERVISOR_CALL
             }
-        }
+        },
+        _ -> CTRL_REQUIRES_CALL_RETURN
     }
 }
 
@@ -114,6 +115,7 @@ public const LAYOUT_OK: u32 = 0u32;
 public const LAYOUT_OVERLAPS_FIELD: u32 = 1u32;
 public const LAYOUT_OVERLAPS_SLOT: u32 = 2u32;
 public const LAYOUT_IDENTITY_COLLISION: u32 = 3u32;
+public const LAYOUT_INVALID_INTERVAL: u32 = 4u32;
 
 public data ByteInterval [copy] {
     start: u64;
@@ -135,6 +137,25 @@ public machine intervals_overlap(
     b_end: u64
 ) -> bool {
     a_start < b_end && b_start < a_end
+}
+
+machine fields_valid_loop(
+    fields: @[ByteInterval],
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    transition idx < fields.length {
+        true -> {
+            let f: ByteInterval = fields[idx];
+            match f.start < f.end {
+                true -> fields_valid_loop(fields, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
 }
 
 machine overlaps_any_field_loop(
@@ -196,15 +217,19 @@ machine validate_slots_loop(
     transition idx < slots.length {
         true -> {
             let cur: PrivateSlotDesc = slots[idx];
-            match overlaps_any_field_loop(fields, cur.start, cur.end, 0u64) {
-                true -> LAYOUT_OVERLAPS_FIELD,
-                _ -> {
-                    let prior_status: u32 = check_prior_slots_loop(slots, cur, idx, 0u64);
-                    match prior_status != LAYOUT_OK {
-                        true -> prior_status,
-                        _ -> validate_slots_loop(fields, slots, idx + 1u64)
+            match cur.start >= cur.end {
+                true -> LAYOUT_INVALID_INTERVAL,
+                _ ->
+                    match overlaps_any_field_loop(fields, cur.start, cur.end, 0u64) {
+                        true -> LAYOUT_OVERLAPS_FIELD,
+                        _ -> {
+                            let prior_status: u32 = check_prior_slots_loop(slots, cur, idx, 0u64);
+                            match prior_status != LAYOUT_OK {
+                                true -> prior_status,
+                                _ -> validate_slots_loop(fields, slots, idx + 1u64)
+                            }
+                        }
                     }
-                }
             }
         },
         _ -> LAYOUT_OK
@@ -215,7 +240,10 @@ public machine validate_callback_private_slots(
     occupied_fields: @[ByteInterval],
     private_slots: @[PrivateSlotDesc]
 ) -> u32 {
-    validate_slots_loop(occupied_fields, private_slots, 0u64)
+    match fields_valid_loop(occupied_fields, 0u64) {
+        true -> validate_slots_loop(occupied_fields, private_slots, 0u64),
+        _ -> LAYOUT_INVALID_INTERVAL
+    }
 }
 
 // =========================================================================
@@ -296,8 +324,7 @@ machine shift_right_loop(
             rows[cursor] = rows[cursor - 1u64];
             shift_right_loop(rows, pos, cursor - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
