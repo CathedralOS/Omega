@@ -1,0 +1,17 @@
+use main.omg as application;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg as process;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "first_program" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Path { location: @STDLIB@ });
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|process|::ProcessExit>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @allowed[..]);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |application|::start);
+    Build::bind(plan, windows_arm64::ProgramEntry, |application|::start);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |application|::start);
+    Build::bind(plan, linux_arm64::ProgramEntry, |application|::start);
+    Build::bind(plan, macos_arm64::ProgramEntry, |application|::start);
+}

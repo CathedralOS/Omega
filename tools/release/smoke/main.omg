@@ -1,0 +1,8 @@
+use {omega}/language/core/process/process_exit.omg as process;
+
+public machine start()
+reaches |process|::ProcessExit
+crashes none
+{
+    |process|::ProcessExit::exit_process(42);
+}
