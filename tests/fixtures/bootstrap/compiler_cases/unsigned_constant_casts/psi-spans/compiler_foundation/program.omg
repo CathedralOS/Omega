@@ -1,0 +1,5 @@
+use program_tables.omg as tables;
+
+public const MAX_QUAL_TYPES: u64 = |tables|::MAX_QUAL_TYPES;
+public const MAX_TYPES: u64 = |tables|::MAX_TYPES;
+public const MAX_DECLS: u64 = |tables|::MAX_DECLS;
