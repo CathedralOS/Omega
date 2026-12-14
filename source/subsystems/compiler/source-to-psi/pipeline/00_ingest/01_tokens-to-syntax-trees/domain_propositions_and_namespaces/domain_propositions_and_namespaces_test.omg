@@ -66,22 +66,9 @@ public machine test_domain_naming_classification_and_access_tail()
     assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_ESTABLISHED, |d|::DOMAIN_BODY_OTHER, true, false) == |d|::DOMAIN_ACCESS_ERR_RETIRED_ESTABLISHED);
     assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_OTHER, |d|::DOMAIN_BODY_OTHER, true, true) == |d|::DOMAIN_ACCESS_OK_TERMINATED_AFTER_REQUIRES);
     assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_OTHER, |d|::DOMAIN_BODY_OTHER, false, true) == |d|::DOMAIN_ACCESS_ERR_EXPECTED_END);
-
-    // Legacy authored route lookahead: `pkg::route;` -> true, `single;` -> false, non-ident -> false.
-    let legacy_route: [u32; 4] = [
-        |d|::PATH_TOKEN_IDENTIFIER,
-        |d|::PATH_TOKEN_COLON_COLON,
-        |d|::PATH_TOKEN_IDENTIFIER,
-        |d|::PATH_TOKEN_SEMICOLON
-    ];
-    let single_ident: [u32; 2] = [|d|::PATH_TOKEN_IDENTIFIER, |d|::PATH_TOKEN_SEMICOLON];
-    let non_ident: [u32; 1] = [|d|::PATH_TOKEN_SEMICOLON];
-    assert_true(|d|::is_legacy_authored_route(@legacy_route[..], 0u64));
-    assert_true(!|d|::is_legacy_authored_route(@single_ident[..], 0u64));
-    assert_true(!|d|::is_legacy_authored_route(@non_ident[..], 0u64));
 }
 
-public machine test_propositions_namespaces_and_trait_header()
+public machine test_propositions_and_trait_header()
     satisfies Stage01DomainPropositionsAndNamespacesTests::run
     crashes? Trap
 {
@@ -91,31 +78,6 @@ public machine test_propositions_namespaces_and_trait_header()
     assert_true(|d|::validate_proposition_declaration(false, false, true, false, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_DECLARATION);
     assert_true(|d|::validate_proposition_declaration(false, false, false, true, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_DECLARATION);
     assert_true(|d|::validate_proposition_declaration(false, false, true, true, true) == |d|::PROPOSITION_STATUS_OK_PRIMITIVE);
-
-    // Package declaration dot/colon-colon path scanner with optional semicolon.
-    let dotted_path: [u32; 6] = [
-        |d|::PATH_TOKEN_IDENTIFIER,
-        |d|::PATH_TOKEN_DOT,
-        |d|::PATH_TOKEN_IDENTIFIER,
-        |d|::PATH_TOKEN_COLON_COLON,
-        |d|::PATH_TOKEN_IDENTIFIER,
-        |d|::PATH_TOKEN_SEMICOLON
-    ];
-    let dotted_result: |d|::PackagePathScanResult = |d|::scan_package_declaration_path(@dotted_path[..], 0u64);
-    assert_true(dotted_result.valid);
-    assert_true(dotted_result.segment_count == 3u64);
-    assert_true(dotted_result.end_index == 6u64);
-    assert_true(dotted_result.consumed_semicolon);
-
-    let trailing_sep: [u32; 2] = [|d|::PATH_TOKEN_IDENTIFIER, |d|::PATH_TOKEN_DOT];
-    let bad_result: |d|::PackagePathScanResult = |d|::scan_package_declaration_path(@trailing_sep[..], 0u64);
-    assert_true(!bad_result.valid);
-
-    let bare_path: [u32; 1] = [|d|::PATH_TOKEN_IDENTIFIER];
-    let bare_result: |d|::PackagePathScanResult = |d|::scan_package_declaration_path(@bare_path[..], 0u64);
-    assert_true(bare_result.valid);
-    assert_true(bare_result.segment_count == 1u64);
-    assert_true(!bare_result.consumed_semicolon);
 
     // Trait header requires gate.
     assert_true(|d|::allows_trait_header_requires(false, true));

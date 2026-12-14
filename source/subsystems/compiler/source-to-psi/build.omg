@@ -5,6 +5,7 @@ use {system}/virtual_memory.omg as vmem;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/imports_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/namespaces_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -40,6 +41,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations" }));
     _ = Build::dependency(
         builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/domain_propositions_and_namespaces" })
+    );
+    _ = Build::dependency(
+        builder,
         |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/parameters_and_properties" })
     );
     _ = Build::dependency(
@@ -58,6 +63,7 @@ machine build(
         Build::service::<|fsa|::FilesystemContentRead>(builder)
     ];
     _ = |dependency|::add(builder, system_dep, @system_reach[..]);
+    _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
     _ = builder.tests.group::<|lexer_test|::LexerTests::run>();
     _ = builder.tests.group::<|imports_test|::ImportTests::run>();
     _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();

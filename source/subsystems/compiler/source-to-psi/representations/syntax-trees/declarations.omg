@@ -1,0 +1,7 @@
+// declarations/mod.rs. The path indexes contiguous source-backed members
+// in the syntax tree's identifier path storage.
+use relocation.omg as spans;
+
+public data PackageDeclaration [copy] {
+    path: |spans|::PageHandleSpan;
+}

@@ -1,0 +1,156 @@
+// Exercise the Rust declarations/namespaces.rs and domains.rs rules on
+// admitted bytes, including the trivia that the cursor steps over.
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_domain_propositions_and_namespaces}/domain_propositions_and_namespaces.omg as domains;
+use {stage01_domain_propositions_and_namespaces}/namespaces.omg;
+use {syntax_trees_text}/identifiers.omg;
+
+public trait NamespaceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine lex(
+    source: @[u8],
+    stream: @mutable |tokens|::CompactTokenStream
+) -> |input|::ParserCursor
+    crashes? Trap
+{
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
+    check(result.status == |lexer|::OK);
+    |input|::cursor_new(stream, 42u32)
+}
+
+machine check_member(
+    member: |identifiers|::Identifier,
+    start: u64,
+    end: u64
+)
+    crashes? Trap
+{
+    check(|identifiers|::ident_is_source_backed(member) && member.source_gen == 7u32);
+    check(member.source_span.source_id == 42u64 && member.source_span.span.start == start && member.source_span.span.end == end);
+}
+
+public machine test_package_path_members_and_remaining_input()
+    satisfies NamespaceTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|identifiers|::Identifier; 5];
+    let head: |input|::ParserCursor = lex("package a /*gap*/ . public :: z; package b", @mutable stream);
+    let path: |input|::ParserCursor = |input|::cursor_advance(@stream, head);
+    let first: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(@stream, path, 7u32, @mutable members[..], 1u32, 3u32);
+    transition first {
+        |namespaces|::PackageResult::Parsed { declaration, rest } -> {
+            check(declaration.path.start.arena_index == 2u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 3u32);
+            check_member(members[1], 8u64, 9u64);
+            check_member(members[2], 20u64, 26u64);
+            check_member(members[3], 30u64, 31u64);
+            check(rest.pos == 15u64);
+            let second_path: |input|::ParserCursor = |input|::cursor_advance(@stream, rest);
+            let second: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(@stream, second_path, 7u32, @mutable members[..], 4u32, 3u32);
+            check_last(second);
+            check_member(members[4], 41u64, 42u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_last(
+    result: |namespaces|::PackageResult
+)
+    crashes? Trap
+{
+    transition result {
+        |namespaces|::PackageResult::Parsed { declaration, rest } -> {
+            check(declaration.path.start.arena_index == 5u32 && declaration.path.count == 1u32 && rest.pos == rest.end);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reject(
+    source: @[u8],
+    start: u32,
+    end: u32
+)
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|identifiers|::Identifier; 2];
+    let head: |input|::ParserCursor = lex(source, @mutable stream);
+    let path: |input|::ParserCursor = |input|::cursor_advance(@stream, head);
+    transition |namespaces|::parse_package_declaration(@stream, path, 7u32, @mutable members[..], 0u32, 3u32) {
+        |namespaces|::PackageResult::Refused { refusal } -> {
+            check(refusal.source_span.source_id == 42u32 && refusal.source_span.start == start && refusal.source_span.end == end);
+            check(refusal.found_eof == (start == end));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_missing_members_and_page_capacity()
+    satisfies NamespaceTests::run
+    crashes? Trap
+{
+    reject("package a.", 10u32, 10u32);
+    reject("package a::self;", 11u32, 15u32);
+    reject("package ;", 8u32, 9u32);
+    reject("package a:: /*x*/ ;", 18u32, 19u32);
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|identifiers|::Identifier; 1];
+    let head: |input|::ParserCursor = lex("package a.b", @mutable stream);
+    let path: |input|::ParserCursor = |input|::cursor_advance(@stream, head);
+    transition |namespaces|::parse_package_declaration(@stream, path, 7u32, @mutable members[..], 0u32, 3u32) {
+        |namespaces|::PackageResult::Full -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine route(
+    source: @[u8]
+) -> bool
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    let head: |input|::ParserCursor = lex(source, @mutable stream);
+    |domains|::is_legacy_authored_route(@stream, head)
+}
+
+public machine test_route_requires_an_identifier_head_and_semicolon()
+    satisfies NamespaceTests::run
+    crashes? Trap
+{
+    check(route("pkg::route;"));
+    check(route(" /*x*/ pkg /* y */ :: public :: route ;"));
+    check(!route("public::route;"));
+    check(!route("pkg::self;"));
+    check(!route("pkg.route;"));
+    check(!route("pkg::route"));
+    check(!route("single;"));
+    check(!route(";"));
+}
