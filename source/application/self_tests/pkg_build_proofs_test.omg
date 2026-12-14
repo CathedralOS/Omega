@@ -3263,6 +3263,21 @@ machine build_records_unsupported_state_specialization(
     |fix|::require_true(|sa_cor|::span_eq(src, cfg.bad_opt_start, cfg.bad_opt_len, "StateSpecialization"));
 }
 
+machine build_local_call_scope(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable providers: |ptab|::ProviderTable;
+    let imported: @[u8] = "use main.omg as app; use helpers.omg as lib; machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"entry\" }; |lib|::configure(b); } machine configure(b: @mutable BuildPlan) { Build::bind(b, linux_x86_64::ProgramEntry, |app|::main); }";
+    let local: @[u8] = "use main.omg as app; use helpers.omg as lib; machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"entry\" }; configure(b); } machine configure(b: @mutable BuildPlan) { Build::bind(b, linux_x86_64::ProgramEntry, |app|::main); }";
+    |fix|::require_true(|cli|::parse_build_file_policies(imported, ts, @mutable cfg, @mutable providers) && cfg.ok && cfg.bound_targets == 0);
+    |fix|::require_true(|cli|::parse_build_file_policies(local, ts, @mutable cfg, @mutable providers) && cfg.ok && cfg.bound_targets == |cli|::target_bit(|cli|::TGT_LINUX_X86_64));
+}
+
 machine m19_g9_r7_nt1(
     ts: @mutable |lex|::TokenStream
 )
