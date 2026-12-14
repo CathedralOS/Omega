@@ -37,33 +37,25 @@ public machine compile(
     disable_opt: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
+    scratch: @mutable |lr_hlp|::CompilerScratch,
     stats: @mutable |pl_pool|::StreamPassStats,
-    link: @mutable |pl_pool|::StreamLinkView,
-    fix_kind: @mutable [u8],
-    fix_pos: @mutable [u32],
-    fix_target: @mutable [u32]
+    link: @mutable |pl_pool|::StreamLinkView
 ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    |psi|::set_machine_address_bytes(ir, |sa_cor|::target_addr_bytes(target));
+    |psi|::set_machine_address_bytes(@mutable scratch.ir, |sa_cor|::target_addr_bytes(target));
     |loader|::reset_stream_pass_stats(stats);
-    |emit|::reset_output(out);
-    mutable ms: |sa_cor|::CliMonoState;
-    |cli|::cli_stream_reset_mono(@mutable ms);
-    mutable ef: |sa_cor|::ExclFacts;
-    |cli|::reset_excl_facts(@mutable ef);
-    mutable ledger: |lr_hlp|::StreamExclLedger;
-    |lr_pol|::init_excl_ledger(@mutable ledger);
+    |emit|::reset_output(@mutable scratch.out);
+    |cli|::cli_stream_reset_mono(@mutable scratch.mono);
+    |cli|::reset_excl_facts(@mutable scratch.excl_facts);
+    |lr_pol|::init_excl_ledger(@mutable scratch.excl_ledger);
     let miss_un_std: u64 = match |lr_hlp|::pool_has_core_unsafe(pool) {
         true -> |cli|::cli_missing_unsafe_std_mask(@policy.prov),
         _ -> 0
     };
-    ledger.miss_un_std_mask = miss_un_std;
+    scratch.excl_ledger.miss_un_std_mask = miss_un_std;
     let excl_active: bool = policy.excl_svc_mask != 0 || policy.excl_std_mask != 0 || policy.excl_targets.count > 0 || miss_un_std != 0;
     let init_done: |pl_pool|::FileSet = |lr_pol|::compute_skip(pool, 0, |pl_pool|::done_mask_zero());
     blocks? file_topo_loop(
@@ -78,17 +70,17 @@ public machine compile(
         init_done,
         ts,
         prog,
-        @mutable ms,
-        ir,
-        cs,
-        out,
+        @mutable scratch.mono,
+        @mutable scratch.ir,
+        @mutable scratch.cs,
+        @mutable scratch.out,
         stats,
         link,
-        @mutable ef,
-        @mutable ledger,
-        fix_kind,
-        fix_pos,
-        fix_target
+        @mutable scratch.excl_facts,
+        @mutable scratch.excl_ledger,
+        @mutable scratch.fix_kind[..],
+        @mutable scratch.fix_pos[..],
+        @mutable scratch.fix_target[..]
     )
 }
 

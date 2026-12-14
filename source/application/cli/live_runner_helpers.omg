@@ -2914,6 +2914,21 @@ public data StreamExclLedger {
     seeds: [u16; 128];
 }
 
+// Reusable per-command compiler scratch allocated inside page-backed
+// `ProjectWorkspace` so CLI command dispatch and streaming compilation do not
+// stack-allocate large IR, checker, output, linker, or exclusion buffers.
+public data CompilerScratch {
+    ir: |psi|::TerminalMachine;
+    cs: |cst|::CheckState;
+    out: |obuf|::OutputBuffer;
+    mono: |sa_cor|::CliMonoState;
+    excl_facts: |sa_cor|::ExclFacts;
+    excl_ledger: StreamExclLedger;
+    fix_kind: [u8; 65536];
+    fix_pos: [u32; 65536];
+    fix_target: [u32; 65536];
+}
+
 public machine comp_parent_hash(
     src: @[u8],
     prog: @|pops|::ProgramArena,

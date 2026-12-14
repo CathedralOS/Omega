@@ -91,25 +91,19 @@ machine process_lines(
     terminates?
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
 {
-    mutable ts: |lex|::TokenStream;
-    mutable ir: |psi|::TerminalMachine;
-    mutable cs: |cst|::CheckState;
     mutable src_buf: [u8; 65536];
     mutable line_buf: [u8; 512];
 
-    blocks? |lr_stm|::process_line(first_line, first_len, @mutable src_buf, @mutable ts, project, @mutable ir, @mutable cs);
+    blocks? |lr_stm|::process_line(first_line, first_len, @mutable src_buf, project);
     transition first_eof {
         true -> done(),
-        _ -> blocks? next_line(@mutable line_buf, @mutable src_buf, @mutable ts, project, @mutable ir, @mutable cs)
+        _ -> blocks? next_line(@mutable line_buf, @mutable src_buf, project)
     }
 
     machine next_line(
         line_buf: @mutable [u8; 512],
         src_buf: @mutable [u8; 65536],
-        ts: @mutable |lex|::TokenStream,
-        project: @mutable |lr_stm|::ProjectWorkspace,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
+        project: @mutable |lr_stm|::ProjectWorkspace
     )
         blocks?
         terminates?
@@ -117,9 +111,9 @@ machine process_lines(
     {
         let rr: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
         transition rr {
-            |console|::LineReadResult::LineComplete { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, project, ir, cs),
-            |console|::LineReadResult::Full { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, project, ir, cs),
-            |console|::LineReadResult::EndOfInput { count } -> blocks? handle_eof(line_buf, count, src_buf, ts, project, ir, cs),
+            |console|::LineReadResult::LineComplete { count } -> blocks? handle_more(line_buf, count, false, src_buf, project),
+            |console|::LineReadResult::Full { count } -> blocks? handle_more(line_buf, count, false, src_buf, project),
+            |console|::LineReadResult::EndOfInput { count } -> blocks? handle_eof(line_buf, count, src_buf, project),
             _ -> done()
         }
     }
@@ -129,10 +123,7 @@ machine process_lines(
         count: u64,
         is_eof: bool,
         src_buf: @mutable [u8; 65536],
-        ts: @mutable |lex|::TokenStream,
-        project: @mutable |lr_stm|::ProjectWorkspace,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
+        project: @mutable |lr_stm|::ProjectWorkspace
     )
         blocks?
         terminates?
@@ -142,10 +133,10 @@ machine process_lines(
             true -> count,
             _ -> 512
         };
-        blocks? |lr_stm|::process_line(@line_buf[..], len, src_buf, ts, project, ir, cs);
+        blocks? |lr_stm|::process_line(@line_buf[..], len, src_buf, project);
         transition is_eof {
             true -> done(),
-            _ -> blocks? next_line(line_buf, src_buf, ts, project, ir, cs)
+            _ -> blocks? next_line(line_buf, src_buf, project)
         }
     }
 
@@ -153,17 +144,14 @@ machine process_lines(
         line_buf: @mutable [u8; 512],
         count: u64,
         src_buf: @mutable [u8; 65536],
-        ts: @mutable |lex|::TokenStream,
-        project: @mutable |lr_stm|::ProjectWorkspace,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
+        project: @mutable |lr_stm|::ProjectWorkspace
     )
         blocks?
         terminates?
         reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     {
         transition count > 0 {
-            true -> blocks? handle_more(line_buf, count, true, src_buf, ts, project, ir, cs),
+            true -> blocks? handle_more(line_buf, count, true, src_buf, project),
             _ -> done()
         }
     }
@@ -324,7 +312,17 @@ machine dispatch_project(
         },
         plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE ->
             blocks? do_source_parse(path, @mutable workspace.pool, @mutable workspace.tokens, @mutable workspace.tables.program),
-        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable workspace.pool, @mutable workspace.tokens, @mutable workspace.tables)
+        _ ->
+            blocks? do_project_cmd(
+                av,
+                plan,
+                path,
+                out_path,
+                @mutable workspace.pool,
+                @mutable workspace.tokens,
+                @mutable workspace.tables,
+                @mutable workspace.scratch
+            )
     }
 
     machine do_source_parse(
@@ -378,7 +376,8 @@ machine dispatch_project(
         out_path: @[u8],
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        project: @mutable |lr_stm|::ProjectTables
+        project: @mutable |lr_stm|::ProjectTables,
+        scratch: @mutable |lr_hlp|::CompilerScratch
     ) -> i32
         blocks?
         reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
@@ -423,6 +422,7 @@ machine dispatch_project(
                     @mutable project.declarations,
                     ts,
                     @mutable project.program,
+                    scratch,
                     @mutable publication
                 ),
             _ -> {
@@ -463,6 +463,7 @@ machine dispatch_project(
         sidx: @mutable |pops|::StreamDeclIndex,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch,
         publication: @mutable |build_report|::NativePublication
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
@@ -485,10 +486,10 @@ machine dispatch_project(
         let t_cmd: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pol: |lr_hlp|::BuildPolicyState;
         let plen0: u64 = pool.len;
-        let cmd_rc: i32 = blocks? load_and_run_project(av, plan, path, out_path, use_stream_p2, plen0, pool, sidx, ts, prog, @mutable pol, publication);
+        let cmd_rc: i32 = blocks? load_and_run_project(av, plan, path, out_path, use_stream_p2, plen0, pool, sidx, ts, prog, scratch, @mutable pol, publication);
         let cmd_us: u64 = |lr_hlp|::elapsed_us_since(t_cmd);
         let ver_rc: i32 = match plan.verify && cmd_rc == 0 && plan.cmd == |cli_spec|::SCMD_BUILD && !pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
-            true -> run_post_verify(plan, path, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog),
+            true -> run_post_verify(plan, path, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog, scratch),
             _ -> cmd_rc
         };
         let total_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
@@ -517,6 +518,7 @@ machine dispatch_project(
             sidx: @mutable |pops|::StreamDeclIndex,
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |pops|::ProgramArena,
+            scratch: @mutable |lr_hlp|::CompilerScratch,
             pol: @mutable |lr_hlp|::BuildPolicyState,
             publication: @mutable |build_report|::NativePublication
         ) -> i32
@@ -592,7 +594,7 @@ machine dispatch_project(
                         },
                         _ -> {}
                     };
-                    blocks? |lr_stm|::os_handle_stream_cmd(av, plan, path, out_path, pool, sidx, pol, ts, prog)
+                    blocks? |lr_stm|::os_handle_stream_cmd(av, plan, path, out_path, pool, sidx, pol, ts, prog, scratch)
                 },
                 pool.streaming_mode && (plan.run_tests || plan.compare_tests) -> {
                     |lr_hlp|::report_err_simple("test", path, "incomplete test plan: streaming mode cannot execute registered tests");
@@ -602,7 +604,7 @@ machine dispatch_project(
                     |lr_hlp|::report_err_simple("cli", path, "streaming mode does not support run, psi inspect, or --emit-psi");
                     1
                 },
-                _ -> blocks? dispatch_loaded(av, plan, path, out_path, pool, pol, ts, prog, publication)
+                _ -> blocks? dispatch_loaded(av, plan, path, out_path, pool, pol, ts, prog, scratch, publication)
             }
         }
         machine first_bound_target(
@@ -901,13 +903,14 @@ machine dispatch_project(
         entry_name_l: u64,
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        prog: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch
     ) -> i32
         requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
     {
-        let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
+        let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog, scratch);
         match (plan.verbose || plan.timings) && vrc == 0 {
             true -> |stderr_svc|::ErrorConsole::write_line("verify: ok"),
             _ -> {}
@@ -1046,6 +1049,7 @@ machine dispatch_project(
         pol: @mutable |lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch,
         publication: @mutable |build_report|::NativePublication
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
@@ -1088,9 +1092,10 @@ machine dispatch_project(
                     plan.max_psi_output_bytes,
                     pol,
                     ts,
-                    prog
+                    prog,
+                    scratch
                 ),
-            plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, pool, bld_efid, bld_ens, bld_enl, pol, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, pool, bld_efid, bld_ens, bld_enl, pol, ts, prog, scratch),
             multi_tgt && (plan.run_tests || plan.compare_tests) -> {
                 |lr_hlp|::report_err_simple("test", path, "incomplete test plan: registered tests require one target per invocation");
                 2
@@ -1128,7 +1133,8 @@ machine dispatch_project(
                     @deferred_run,
                     pol,
                     ts,
-                    prog
+                    prog,
+                    scratch
                 )
             },
             plan.cmd == |cli_spec|::SCMD_BUILD && !multi_tgt && bld_unbound -> {
@@ -1136,7 +1142,23 @@ machine dispatch_project(
                 1
             },
             plan.cmd == |cli_spec|::SCMD_BUILD && (plan.run_tests || plan.compare_tests) ->
-                blocks? dispatch_build_with_tests(av, plan, path, out_path, pool, bld_efid, bld_ens, bld_enl, eff_tgt, eff_dmask, pol, ts, prog, publication),
+                blocks? dispatch_build_with_tests(
+                    av,
+                    plan,
+                    path,
+                    out_path,
+                    pool,
+                    bld_efid,
+                    bld_ens,
+                    bld_enl,
+                    eff_tgt,
+                    eff_dmask,
+                    pol,
+                    ts,
+                    prog,
+                    scratch,
+                    publication
+                ),
             plan.cmd == |cli_spec|::SCMD_BUILD && multi_tgt ->
                 blocks? |lr_stm|::os_handle_build_multi_target(
                     av,
@@ -1149,7 +1171,8 @@ machine dispatch_project(
                     eff_dmask,
                     pol,
                     ts,
-                    prog
+                    prog,
+                    scratch
                 ),
             plan.cmd == |cli_spec|::SCMD_BUILD -> {
                 mutable deferred_build: [bool; 4096];
@@ -1171,11 +1194,12 @@ machine dispatch_project(
                     pol,
                     ts,
                     prog,
+                    scratch,
                     publication
                 )
             },
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= |cli_spec|::ARG_BYTES ->
-                blocks? |lr_pol|::os_handle_psi_inspect_machine_loaded(path, out_path, pool, @av.buf[ms..me], pol, ts, prog),
+                blocks? |lr_pol|::os_handle_psi_inspect_machine_loaded(path, out_path, pool, @av.buf[ms..me], pol, ts, prog, scratch),
             _ -> 64
         }
     }
@@ -1194,6 +1218,7 @@ machine dispatch_project(
         pol: @mutable |lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch,
         publication: @mutable |build_report|::NativePublication
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
@@ -1243,6 +1268,7 @@ machine dispatch_project(
                     pol,
                     ts,
                     prog,
+                    scratch,
                     publication
                 )
             }
