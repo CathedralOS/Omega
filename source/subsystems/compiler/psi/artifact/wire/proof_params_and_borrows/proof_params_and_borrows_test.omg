@@ -196,4 +196,40 @@ public machine test_proof_outputs_and_borrow_wire_codecs()
     let trunc: |ppb|::ReadBorrowBoundary = |ppb|::read_borrow_boundary(@buf, 4u64, 0u64);
     require_true(trunc.code == |ppb|::ERR_UNEXPECTED_END);
     require_true(|ppb|::is_valid_restoration_class(|ppb|::RESTORE_EXCLUSIVE_REACTIVATION) && !|ppb|::is_valid_restoration_class(3u8));
+
+    // Out-of-range narrow wire fields fail closed with ERR_VALUE_OVERFLOW instead of truncating.
+    let bad_cc_scalar: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
+        @mutable buf,
+        0u64,
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_SCALAR, scalar_or_id: 256u32 }
+    );
+    require_true(bad_cc_scalar.code == |ppb|::ERR_VALUE_OVERFLOW && bad_cc_scalar.offset == 0u64);
+    let bad_pr_scalar: |ppb|::WireCursor = |ppb|::write_proof_runtime_result(
+        @mutable buf,
+        0u64,
+        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_SCALAR, payload: 300u32 }
+    );
+    require_true(bad_pr_scalar.code == |ppb|::ERR_VALUE_OVERFLOW && bad_pr_scalar.offset == 0u64);
+    let bad_seg_field: |ppb|::WireCursor = |ppb|::write_borrow_place_segment(
+        @mutable buf,
+        0u64,
+        |ppb|::BorrowPlaceSegment { tag: |ppb|::PLACE_SEG_FIELD, a: 4294967296u64, b: 0u64 }
+    );
+    require_true(bad_seg_field.code == |ppb|::ERR_VALUE_OVERFLOW && bad_seg_field.offset == 0u64);
+    let bad_seg_case: |ppb|::WireCursor = |ppb|::write_borrow_place_segment(
+        @mutable buf,
+        0u64,
+        |ppb|::BorrowPlaceSegment { tag: |ppb|::PLACE_SEG_CASE, a: 4294967296u64, b: 0u64 }
+    );
+    require_true(bad_seg_case.code == |ppb|::ERR_VALUE_OVERFLOW && bad_seg_case.offset == 0u64);
+    let bad_seg_sel: |ppb|::WireCursor = |ppb|::write_borrow_place_segment(
+        @mutable buf,
+        0u64,
+        |ppb|::BorrowPlaceSegment {
+            tag: |ppb|::PLACE_SEG_CAPTURED_SELECTOR,
+            a: 4294967296u64,
+            b: 0u64
+        }
+    );
+    require_true(bad_seg_sel.code == |ppb|::ERR_VALUE_OVERFLOW && bad_seg_sel.offset == 0u64);
 }

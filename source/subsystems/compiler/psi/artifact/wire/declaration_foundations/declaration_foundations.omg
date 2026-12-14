@@ -786,7 +786,11 @@ machine validate_boundary_requires_loop(
                 false -> {
                     let req: BoundaryQualClause = clauses[start];
                     let arg_idx: u64 = req.argument_index as u64;
-                    match arg_idx >= boundary.struct_param_count {
+                    let span_ok: bool = match boundary.struct_param_start <= params.length {
+                        false -> false,
+                        true -> boundary.struct_param_count <= params.length - boundary.struct_param_start
+                    };
+                    match !span_ok || arg_idx >= boundary.struct_param_count {
                         true -> ERR_BOUNDARY_REQ_ARG_INDEX,
                         false -> {
                             let p_pos: u64 = boundary.struct_param_start +% arg_idx;
@@ -847,7 +851,11 @@ machine validate_boundary_normal_quals_loop(
                 false -> {
                     let guar: BoundaryQualClause = clauses[start];
                     let arg_idx: u64 = guar.argument_index as u64;
-                    match arg_idx >= boundary.struct_param_count {
+                    let span_ok: bool = match boundary.struct_param_start <= params.length {
+                        false -> false,
+                        true -> boundary.struct_param_count <= params.length - boundary.struct_param_start
+                    };
+                    match !span_ok || arg_idx >= boundary.struct_param_count {
                         true -> ERR_BOUNDARY_GUAR_ARG_INDEX,
                         false -> {
                             let p_pos: u64 = boundary.struct_param_start +% arg_idx;
