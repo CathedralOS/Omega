@@ -132,4 +132,23 @@ public machine test_selected_plan_roster_and_toolchain_settled_membership()
     let wrong_settled: [u64; 2] = [100u64, 300u64];
     require_true(|sr|::settled_rosters_agree(@settled[..], 2u64, @expected_settled[..], 2u64));
     require_true(!|sr|::settled_rosters_agree(@settled[..], 2u64, @wrong_settled[..], 2u64));
+
+    // Full settled_identities slice fails atomically without mutating ids, slots, or plan_count.
+    mutable full_settled: [u64; 2] = [100u64, 200u64];
+    let r_cap: |sr|::InsertRosterResult = |sr|::admit_selected_plan(
+        @mutable ids[..],
+        @mutable slots[..],
+        3u64,
+        @mutable full_settled[..],
+        2u64,
+        |sr|::PlanDescriptor {
+            identity: 150u64,
+            boundary_slot: 10u64,
+            toolchain_settled: true
+        }
+    );
+    require_true(r_cap.status == |sr|::ROSTER_ERR_CAPACITY && r_cap.new_plans == 3u64 && r_cap.new_settled == 2u64);
+    require_true(!|sr|::contains_u64(@ids[..], 3u64, 150u64));
+    require_true(ids[0u64] == 100u64 && ids[1u64] == 200u64 && ids[2u64] == 300u64);
+    require_true(slots[0u64] == 5u64 && slots[1u64] == 15u64 && slots[2u64] == 20u64);
 }

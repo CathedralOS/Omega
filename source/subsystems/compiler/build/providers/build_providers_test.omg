@@ -182,9 +182,49 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
         bufs.binding.permissions[1u64].requirement_identity
     ) < 0i8);
 
+    // Overlapping source spans summing past MAX_IDENT_BYTES fail atomically without wiping prior permissions.
+    mutable ovf_ids: |acc|::IdentityTable;
+    ovf_ids.bytes[0u64] = 97u8;
+    ovf_ids.bytes[1u64] = 98u8;
+    ovf_ids.byte_len = 602u64;
+    ovf_ids.count = 2u64;
+    ovf_ids.spans[0u64] = |acc|::TextSpan { start: 0u32, len: 600u32 };
+    ovf_ids.spans[1u64] = |acc|::TextSpan { start: 1u32, len: 600u32 };
+    mutable ovf_perms: [|acc|::ServiceTerminalAuthorityPermission; 2];
+    ovf_perms[0u64] = |acc|::ServiceTerminalAuthorityPermission {
+        service_schema: schema,
+        requirement_identity: 0u32,
+        permitted_mask: |acc|::AUTH_PROCESS_INPUT
+    };
+    ovf_perms[1u64] = |acc|::ServiceTerminalAuthorityPermission {
+        service_schema: schema,
+        requirement_identity: 1u32,
+        permitted_mask: |acc|::AUTH_PROCESS_OUTPUT
+    };
+    // Fill remaining 600 bytes with printable ASCII 'x' so validation accepts the spans.
+    fill_ascii(@mutable ovf_ids.bytes[2..601], 0u64);
+    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @ovf_perms[..], 2u64, @ovf_ids) == |acc|::ACC_BIND_ERR_CAPACITY);
+    require_true(bufs.binding.permission_count == 2u64 && bufs.binding.identities.count == 2u64);
+
     // Host service role constructor accepts FilesystemHostService and refuses ConsoleIo.
     require_true(|acc|::accepted_binding_new_service(|acc|::ROLE_CONSOLE_IO, pkg, @DECL_FS[..], schema, @mutable bufs.binding) == |acc|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH);
     require_true(|acc|::accepted_binding_new_service(|acc|::ROLE_FILESYSTEM_HOST, pkg, @DECL_FS[..], schema, @mutable bufs.binding) == |acc|::ACC_BIND_OK);
+
+    machine fill_ascii(
+        dst: @mutable [u8],
+        i: u64
+    )
+        requires i <= dst.length
+        terminates by dst.length - i
+    {
+        transition i < dst.length {
+            true -> {
+                dst[i] = 120u8;
+                fill_ascii(dst, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine test_evaluated_binding_receipt_identity_and_build_origin(
@@ -250,7 +290,18 @@ public machine test_evaluated_binding_receipt_identity_and_build_origin(
     ) == |eb|::EVAL_BIND_OK);
     require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_b.identity[..]));
 
-    // Attaching valid Build origin updates identity; attaching a second time fails.
+    // Attaching valid Build origin updates identity; zero vocabulary_marker and duplicate origin fail.
+    let bad_vocab_origin: |eb|::BuildNativeBindingOrigin = |eb|::BuildNativeBindingOrigin {
+        requirement_identity: 0u32,
+        source_occurrence_digest: fill32(10u8),
+        vocabulary_marker: 0u32,
+        program_fingerprint: fill32(11u8),
+        work_schedule: 1u32,
+        storage_schedule: 1u32,
+        observation_digest: fill32(12u8)
+    };
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, bad_vocab_origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
+
     let origin: |eb|::BuildNativeBindingOrigin = |eb|::BuildNativeBindingOrigin {
         requirement_identity: 0u32,
         source_occurrence_digest: fill32(10u8),
@@ -263,6 +314,26 @@ public machine test_evaluated_binding_receipt_identity_and_build_origin(
     require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_OK);
     require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_a.identity[..]));
     require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN);
+
+    // Full IdentityTable fails closed with EVAL_BIND_ERR_CAPACITY instead of storing sentinel handle.
+    let saved_count: u64 = bufs.identities.count;
+    bufs.identities.count = |acc|::MAX_IDENTS;
+    require_true(|eb|::evaluated_binding_receipt_new(
+        true,
+        pkg,
+        @PRODUCER_BUILD_OP[..],
+        @mutable bufs.identities,
+        closure_d,
+        1u32,
+        usage,
+        eval_d,
+        1u32,
+        mat_d,
+        loc_d,
+        @mutable bufs.enc,
+        @mutable bufs.receipt_b
+    ) == |eb|::EVAL_BIND_ERR_CAPACITY);
+    bufs.identities.count = saved_count;
 
     // Syscall validation rejects non-Linux targets, >u32 numbers, and mismatched digests.
     require_true(|eb|::validate_evaluated_foreign_syscall(|eb|::TARGET_MACOS_ARM64, 60u64, loc_d, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_INVALID_SYSCALL_TARGET);
@@ -312,6 +383,7 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     require_true(|ss|::schema_validate_calling_applications(@bufs.schema_a) == |ss|::SCHEMA_OK);
     require_true(!|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_EXACT_APPLICATION));
     require_true(|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_PLAN_PROMISE));
+    require_true(!|ss|::calling_plan_agrees(@plan_a, @plan_a, 2u8));
 
     // Zero promise is rejected by schema validation.
     bufs.schema_b.calling_applications[0u64].plan.promise = fill32(0u8);
@@ -330,14 +402,54 @@ public machine test_service_schema_calling_applications_and_binding_digests(
         ..
     };
     |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    |ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1);
+    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1));
     let d_sys60: [u8; 32] = |dde|::dde_finish(@bufs.enc);
 
     b1.number_or_slot = 61i64;
     |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    |ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1);
+    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1));
     let d_sys61: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(!|acc|::digest32_eq(@d_sys60[..], @d_sys61[..]));
+
+    // BIND_INTRINSIC encodes tag 3 + text_a only (matching `plans::encode_provider_binding_full`, unaffected by receipt_digest).
+    mutable intr: |ss|::ProviderBindingSummary = |ss|::ProviderBindingSummary {
+        kind: |ss|::BIND_INTRINSIC,
+        number_or_slot: 0i64,
+        text_a_len: 4u64,
+        text_b_len: 0u64,
+        has_package: false,
+        receipt_digest: fill32(1u8),
+        ..
+    };
+    intr.text_a[0u64] = 101u8;
+    intr.text_a[1u64] = 120u8;
+    intr.text_a[2u64] = 105u8;
+    intr.text_a[3u64] = 116u8;
+    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
+    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
+    let d_intr_a: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+
+    intr.receipt_digest = fill32(9u8);
+    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
+    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
+    let d_intr_b: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    require_true(|acc|::digest32_eq(@d_intr_a[..], @d_intr_b[..]));
+
+    mutable intr_full: |pl|::ProviderBindingRecord;
+    intr_full.kind = |ss|::BIND_INTRINSIC;
+    let exit_bytes: [u8; 4] = "exit";
+    intr_full.text_a = |pl|::make_short_text(@exit_bytes[..]);
+    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
+    require_true(|pl|::encode_provider_binding_full_checked(@mutable bufs.enc, @intr_full));
+    let d_intr_full: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    require_true(|acc|::digest32_eq(@d_intr_a[..], @d_intr_full[..]));
+
+    // Unknown binding kind and oversized text_a_len fail closed in `encode_provider_binding_summary`.
+    intr.kind = 99u8;
+    require_true(!|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
+    intr.kind = |ss|::BIND_INTRINSIC;
+    intr.text_a_len = |acc|::MAX_TEXT_LEN + 1u64;
+    require_true(!|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
 }
 
 public machine test_provider_plan_schema_and_selection_validation(
@@ -1162,10 +1274,22 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
     require_true(|acc|::digest32_is_zero(@digest_out[..]));
 
-    // Valid Import locator succeeds.
+    // Valid Import locator succeeds for both checked identity digest and checked report fingerprint.
     bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
     require_true(|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
     require_true(!|acc|::digest32_is_zero(@digest_out[..]));
+
+    mutable fp_out: u64 = 0u64;
+    require_true(|pl|::provider_plan_report_fingerprint_checked(@bufs.plan_a, @mutable fp_out));
+    require_true(fp_out != 0u64);
+    bufs.plan_a.rows[0u64].binding.kind = 99u8;
+    require_true(!|pl|::provider_plan_report_fingerprint_checked(@bufs.plan_a, @mutable fp_out));
+    require_true(fp_out == 0u64);
+    require_true(!|pl|::encode_provider_binding_full_checked(@mutable bufs.enc, @bufs.plan_a.rows[0u64].binding));
+    bufs.plan_a.rows[0u64].binding.kind = |ss|::BIND_IMPORT;
+    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
+    require_true(!|pl|::encode_provider_binding_full_checked(@mutable bufs.enc, @bufs.plan_a.rows[0u64].binding));
+    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
 
     machine check_bad_kinds(
         methods: @[|sel|::SchemaMethodSummary],

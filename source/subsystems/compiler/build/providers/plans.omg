@@ -879,6 +879,36 @@ public machine provider_plan_report_fingerprint(
     }
 }
 
+// Verify a single provider binding record's lengths and discriminants before encoding.
+public machine provider_binding_record_is_well_formed(
+    b: @ProviderBindingRecord
+) -> bool {
+    let texts_ok: bool = b.text_a.len <= MAX_SHORT_TEXT && b.text_b.len <= MAX_SHORT_TEXT && b.text_c.len <= MAX_SHORT_TEXT && b.text_d.len <= MAX_SHORT_TEXT;
+    let kind_ok: bool = match b.kind {
+        0u8 -> b.locator_kind <= LOCATOR_WASM_IMPORT,
+        2u8 -> true,
+        3u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        _ -> false
+    };
+    texts_ok && kind_ok
+}
+
+// Fail-closed wrapper around `encode_provider_binding_full`.
+public machine encode_provider_binding_full_checked(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    b: @ProviderBindingRecord
+) -> bool {
+    transition provider_binding_record_is_well_formed(b) {
+        true -> {
+            encode_provider_binding_full(enc, b);
+            true
+        },
+        _ -> false
+    }
+}
+
 // Verify every bounded length and binding discriminant in `plan` so
 // cryptographic digests never silently truncate oversized preimages.
 public machine provider_plan_record_is_well_formed(
@@ -890,21 +920,6 @@ public machine provider_plan_record_is_well_formed(
     transition hdr_ok {
         true -> check_rows(@plan.rows[..], plan.row_count, 0u64),
         _ -> false
-    }
-
-    machine binding_ok(
-        b: ProviderBindingRecord
-    ) -> bool {
-        let texts_ok: bool = b.text_a.len <= MAX_SHORT_TEXT && b.text_b.len <= MAX_SHORT_TEXT && b.text_c.len <= MAX_SHORT_TEXT && b.text_d.len <= MAX_SHORT_TEXT;
-        let kind_ok: bool = match b.kind {
-            0u8 -> b.locator_kind <= LOCATOR_WASM_IMPORT,
-            2u8 -> true,
-            3u8 -> true,
-            7u8 -> true,
-            8u8 -> true,
-            _ -> false
-        };
-        texts_ok && kind_ok
     }
 
     machine check_rows(
@@ -919,7 +934,7 @@ public machine provider_plan_record_is_well_formed(
             true -> {
                 let r: ProviderPlanRowRecord = rows[i];
                 let row_ok: bool = r.method.len <= MAX_SHORT_TEXT && r.requirement_identity.len <= MAX_SHORT_TEXT && r.declared_requirement_identity.len <= MAX_SHORT_TEXT
-                    && r.lifetime_partition_len <= MAX_LIFETIME_PARTS && binding_ok(r.binding);
+                    && r.lifetime_partition_len <= MAX_LIFETIME_PARTS && provider_binding_record_is_well_formed(@r.binding);
                 transition row_ok {
                     true -> check_rows(rows, n, i + 1u64),
                     _ -> false
@@ -945,6 +960,24 @@ public machine provider_plan_identity_digest_checked(
         _ -> {
             mutable z: [u8; 32];
             $out = z;
+            false
+        }
+    }
+}
+
+// Fail-closed report fingerprint: refuses truncated/out-of-bounds plan
+// records or unknown binding discriminants instead of hashing truncated preimages.
+public machine provider_plan_report_fingerprint_checked(
+    plan: @ProviderPlanRecord,
+    out: @mutable u64
+) -> bool {
+    transition provider_plan_record_is_well_formed(plan) {
+        true -> {
+            $out = provider_plan_report_fingerprint(plan);
+            true
+        },
+        _ -> {
+            $out = 0u64;
             false
         }
     }
