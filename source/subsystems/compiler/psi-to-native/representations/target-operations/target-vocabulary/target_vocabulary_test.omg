@@ -131,8 +131,8 @@ public machine test_provenance_and_execution_facts()
     require_true(ok_res.error == |ef|::EXEC_FACTS_OK);
     require_true(|ef|::find_entry_summary(@entries[..], 5u64) == 0u64);
     require_true(|ef|::find_entry_summary(@entries[..], 9u64) == 1u64);
-    require_true(|ef|::encoded_execution_facts_len(4u64, 1u64, 3u64) == 219u64);
-    require_true(|ef|::encoded_execution_facts_len(0u64, 0u64, 0u64) == 196u64);
+    require_true(|ef|::encoded_execution_facts_len(4u64, 1u64, 3u64) == 221u64);
+    require_true(|ef|::encoded_execution_facts_len(0u64, 0u64, 0u64) == 198u64);
 
     // Deterministic BLAKE3 identity: sealing twice produces identical digest.
     let ok_res2: |ef|::ExecutionFactsSealResult = |ef|::seal_execution_facts(
@@ -147,6 +147,22 @@ public machine test_provenance_and_execution_facts()
         @entry_bytes_pool[..]
     );
     require_true(|pubf|::digest32_eq(@ok_res.identity, @ok_res2.identity));
+
+    // Work schedule markers exceeding u32::MAX fail closed instead of clamping.
+    mutable overflow_roots: |ef|::NativeExecutionRoots = roots;
+    overflow_roots.work_schedule_marker = 4294967296u64;
+    let ov_res: |ef|::ExecutionFactsSealResult = |ef|::seal_execution_facts(
+        @mutable enc,
+        overflow_roots,
+        @main_roots[..],
+        @main_reached[..],
+        @main_bytes[..],
+        @entries[..],
+        @entry_roots_pool[..],
+        @entry_reached_pool[..],
+        @entry_bytes_pool[..]
+    );
+    require_true(ov_res.error == |ef|::EXEC_FACTS_ERR_WORK_SCHEDULE_OVERFLOW);
 
     // Omitting main entry fails.
     let bad_main_roots: [u64; 1] = [5u64];
@@ -210,18 +226,28 @@ public machine test_entry_emission_and_publication_facts()
     let mac_target: |tp|::NativeTarget = |tp|::target_macos_arm64();
     let lin_target: |tp|::NativeTarget = |tp|::target_linux_x64();
 
-    let sel_ok: |pubf|::SelectedEntryResult = |pubf|::entry_facts_selected_terminal_entry(entry_facts, psi_id, 1u64, mac_target);
+    let sel_ok: |pubf|::SelectedEntryResult = |pubf|::entry_facts_selected_terminal_entry(entry_facts, psi_id, 1u64, mac_target, lin_target);
     require_true(sel_ok.error == |pubf|::ENTRY_OK && sel_ok.has_machine && sel_ok.machine_id == 1u64);
-    let sel_bad: |pubf|::SelectedEntryResult = |pubf|::entry_facts_selected_terminal_entry(entry_facts, psi_id, 1u64, lin_target);
+    let sel_bad: |pubf|::SelectedEntryResult = |pubf|::entry_facts_selected_terminal_entry(entry_facts, psi_id, 1u64, lin_target, lin_target);
     require_true(sel_bad.error == |pubf|::ENTRY_ERR_TARGET_MISMATCH);
     require_true(|pubf|::entry_facts_admits_hosted_entry(entry_facts, psi_id, 1u64, |tp|::PROFILE_MACOS_ARM64));
     require_true(!|pubf|::entry_facts_admits_hosted_entry(entry_facts, psi_id, 1u64, |tp|::PROFILE_LINUX_X64));
     require_true(|pubf|::entry_facts_has_entry_body(entry_facts, 1u64));
 
-    let sc_ok: |pubf|::ScopeCustodyResult = |pubf|::entry_facts_native_execution_scope_for(entry_facts, psi_id, mac_target, 1u64, closure);
+    let sc_ok: |pubf|::ScopeCustodyResult = |pubf|::entry_facts_native_execution_scope_for(entry_facts, psi_id, mac_target, lin_target, 1u64, closure);
     require_true(sc_ok.error == |pubf|::ENTRY_OK && sc_ok.has_scope);
-    let sc_bad: |pubf|::ScopeCustodyResult = |pubf|::entry_facts_native_execution_scope_for(entry_facts, psi_id, mac_target, 1u64, other_closure);
+    let sc_bad: |pubf|::ScopeCustodyResult = |pubf|::entry_facts_native_execution_scope_for(entry_facts, psi_id, mac_target, lin_target, 1u64, other_closure);
     require_true(sc_bad.error == |pubf|::ENTRY_ERR_SCOPE_MISMATCH);
+
+    // Host-relative CLI profile must resolve against host_target (lin_target), not the queried mac_target;
+    // non-native AlphaBootstrap profile must fail closed in scope custody.
+    mutable cli_facts: |pubf|::NativeEntryFacts = entry_facts;
+    cli_facts.deployment.profile = |tp|::PROFILE_CROSS_PLATFORM_CLI;
+    require_true(|pubf|::entry_facts_selected_terminal_entry(cli_facts, psi_id, 1u64, mac_target, lin_target).error == |pubf|::ENTRY_ERR_TARGET_MISMATCH);
+    require_true(|pubf|::entry_facts_native_execution_scope_for(cli_facts, psi_id, mac_target, lin_target, 1u64, closure).error == |pubf|::ENTRY_ERR_SCOPE_MISMATCH);
+    mutable alpha_facts: |pubf|::NativeEntryFacts = entry_facts;
+    alpha_facts.deployment.profile = |tp|::PROFILE_ALPHA_BOOTSTRAP;
+    require_true(|pubf|::entry_facts_native_execution_scope_for(alpha_facts, psi_id, lin_target, lin_target, 1u64, closure).error == |pubf|::ENTRY_ERR_SCOPE_MISMATCH);
 
     // SemanticEmissionFacts target audit token lifecycle & semantic equality ignoring custody token.
     mutable ef1: |pubf|::SemanticEmissionFacts = |pubf|::SemanticEmissionFacts {
@@ -300,6 +326,17 @@ public machine test_entry_emission_and_publication_facts()
         @catalog[0..0]
     );
     require_true(bad_ord.error == |pubf|::PUB_ERR_SITES_UNORDERED);
+
+    // Unknown site provenance kind and unknown call target kind fail closed.
+    let bad_kind_sites: [|pubf|::PublicationSiteRow; 3] = [
+        sites[0u64],
+        sites[1u64],
+        |pubf|::PublicationSiteRow { kind: 9u8, id: 1u64, ordinal: 2u32 }
+    ];
+    require_true(|pubf|::seal_publication_facts(@mutable enc, @funcs[..], @bad_kind_sites[..], @lits[..], @lit_bytes[..], @calls[..], @catalog[0..0]).error == |pubf|::PUB_ERR_INVALID_TAG);
+
+    let bad_kind_calls: [|pubf|::PublicationCallTargetRow; 1] = [|pubf|::PublicationCallTargetRow { operation_id: 2u64, target_kind: 1u8, primary_id: 9u64, contract_id: 0u64 }];
+    require_true(|pubf|::seal_publication_facts(@mutable enc, @funcs[..], @sites[..], @lits[..], @lit_bytes[..], @bad_kind_calls[..], @catalog[0..0]).error == |pubf|::PUB_ERR_INVALID_TAG);
 }
 
 public machine test_arithmetic_and_operations()

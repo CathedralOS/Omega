@@ -100,11 +100,14 @@ public machine test_bindings_digest_and_admission()
     let rows: [|bd|::RetainedBindingDigestRow; 1] = [|bd|::RetainedBindingDigestRow { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8) }];
     let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
     let sup_b: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
-    let h1: [u8; 32] = |bd|::identity_digest(@rows[..], @sup_a[..]);
-    let h1_again: [u8; 32] = |bd|::identity_digest(@rows[..], @sup_a[..]);
-    let h2: [u8; 32] = |bd|::identity_digest(@rows[..], @sup_b[..]);
-    require_true(digests_eq(@h1, @h1_again));
-    require_true(!digests_eq(@h1, @h2));
+    let sup_bad: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: 99u8, machine_id: 11, boundary_id: 0 }];
+    let r1: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_a[..]);
+    let r1_again: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_a[..]);
+    let r2: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_b[..]);
+    let r_bad: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_bad[..]);
+    require_true(r1.ok && r1_again.ok && r2.ok && !r_bad.ok);
+    require_true(digests_eq(@r1.digest, @r1_again.digest));
+    require_true(!digests_eq(@r1.digest, @r2.digest));
 
     let uniq_ids: [u64; 3] = [5, 1, 9];
     let dup_ids: [u64; 3] = [5, 1, 5];
@@ -391,7 +394,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         |bd|::EntryTableSupplier {
             kind: |bd|::SUPPLIER_FOREIGN_EXPORT,
             machine_id: 9u64,
-            boundary_id: 0u64
+            boundary_id: 77u64
         },
         |bd|::EntryTableSupplier {
             kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,

@@ -103,9 +103,36 @@ public machine write_assumption(
     match tag == INVALID_PROFILE_TAG {
         true -> review_err(REVIEW_ERR_UNKNOWN_PROFILE, 0u8),
         _ ->
-            match row.condition_tag <= 1u8 {
-                true -> write_fields(row, tag, arena, w, out),
-                _ -> review_err(REVIEW_ERR_UNKNOWN_CONDITION, 0u8)
+            match row.condition_tag > 1u8 {
+                true -> review_err(REVIEW_ERR_UNKNOWN_CONDITION, 0u8),
+                _ ->
+                    match !|pid|::vocabulary_marker_is_current(row.psi.vocabulary_marker) {
+                        true -> review_err(REVIEW_ERR_FOREIGN_VOCABULARY, 0u8),
+                        _ ->
+                            match row.entry == 0u64 {
+                                true -> review_err(REVIEW_ERR_INVALID_MACHINE_ID, 0u8),
+                                _ ->
+                                    match row.installation == 0u64 {
+                                        true -> review_err(REVIEW_ERR_INVALID_OPERATION_ID, 0u8),
+                                        _ ->
+                                            match row.interval != 0u8 {
+                                                true -> review_err(REVIEW_ERR_UNKNOWN_INTERVAL, row.interval),
+                                                _ ->
+                                                    match row.condition_tag == 1u8 && row.delivery != 0u8 {
+                                                        true -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, row.delivery),
+                                                        _ -> {
+                                                            let spans_ok: bool = row.source_provenance.start <= row.source_provenance.end && row.source_provenance.end <= arena.length
+                                                                && row.caller_provenance.start <= row.caller_provenance.end && row.caller_provenance.end <= arena.length;
+                                                            match spans_ok {
+                                                                true -> write_fields(row, tag, arena, w, out),
+                                                                _ -> review_err(REVIEW_ERR_SPAN_OOB, 0u8)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
             }
     }
 
@@ -175,29 +202,20 @@ public machine write_assumption(
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> ReviewStatus {
-        match row.interval == 0u8 {
-            true -> {
-                let s6: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
-                match s6.code == |lim|::REC_OK {
-                    true ->
-                        match row.condition_tag == 1u8 {
-                            true ->
-                                match row.delivery == 0u8 {
-                                    true -> {
-                                        let s7: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
-                                        match s7.code == |lim|::REC_OK {
-                                            true -> write_tail(row, arena, w, out),
-                                            _ -> review_err(REVIEW_ERR_RECORD, s7.code)
-                                        }
-                                    },
-                                    _ -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, 0u8)
-                                },
-                            _ -> write_tail(row, arena, w, out)
-                        },
-                    _ -> review_err(REVIEW_ERR_RECORD, s6.code)
-                }
-            },
-            _ -> review_err(REVIEW_ERR_UNKNOWN_INTERVAL, 0u8)
+        let s6: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
+        match s6.code == |lim|::REC_OK {
+            true ->
+                match row.condition_tag == 1u8 {
+                    true -> {
+                        let s7: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
+                        match s7.code == |lim|::REC_OK {
+                            true -> write_tail(row, arena, w, out),
+                            _ -> review_err(REVIEW_ERR_RECORD, s7.code)
+                        }
+                    },
+                    _ -> write_tail(row, arena, w, out)
+                },
+            _ -> review_err(REVIEW_ERR_RECORD, s6.code)
         }
     }
 
@@ -278,6 +296,7 @@ machine read_digest(
 
 // Reads one embedded `InstallationEnvironmentAssumption` record (mirrors `Record::read`).
 // Provenance `TextSpan`s point directly into `bytes` with zero copying.
+// Stages into a local record so `out_row` is untouched on error.
 public machine read_assumption(
     r: @mutable |rr|::RecordReader,
     bytes: @[u8],
@@ -291,9 +310,25 @@ public machine read_assumption(
                     let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
                     match enter.code == |lim|::REC_OK {
                         true -> {
-                            let res: ReviewStatus = read_body(kr.value, r, bytes, out_row);
+                            mutable staged: |env|::InstallationEnvironmentAssumption;
+                            let res: ReviewStatus = read_body(kr.value, r, bytes, @mutable staged);
                             |rr|::rr_leave_record(r);
-                            res
+                            match res.code == REVIEW_OK {
+                                true -> {
+                                    out_row.condition_tag = staged.condition_tag;
+                                    out_row.psi = staged.psi;
+                                    out_row.profile = staged.profile;
+                                    out_row.entry = staged.entry;
+                                    out_row.installation = staged.installation;
+                                    out_row.interval = staged.interval;
+                                    out_row.delivery = staged.delivery;
+                                    out_row.environment_description_sha256 = staged.environment_description_sha256;
+                                    out_row.source_provenance = staged.source_provenance;
+                                    out_row.caller_provenance = staged.caller_provenance;
+                                    res
+                                },
+                                _ -> res
+                            }
                         },
                         _ -> review_err(REVIEW_ERR_RECORD, enter.code)
                     }
@@ -563,7 +598,20 @@ public machine decode_installation_assumptions(
             match hdr.status.code == |lim|::REC_OK {
                 true ->
                     match schema_matches(bytes, hdr.start, hdr.end) {
-                        true -> read_rows_seq(bytes, host_fallback, r, out_rows),
+                        true -> {
+                            let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
+                            match enter.code == |lim|::REC_OK {
+                                true -> {
+                                    let seq_res: DecodeAssumptionsResult = read_rows_seq(bytes, host_fallback, r, out_rows);
+                                    |rr|::rr_leave_record(r);
+                                    match seq_res.code == REVIEW_OK && seq_res.row_count <= out_rows.length {
+                                        true -> finish_and_validate(bytes, host_fallback, r, out_rows, seq_res.row_count),
+                                        _ -> seq_res
+                                    }
+                                },
+                                _ -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: enter.code, row_count: 0u64 }
+                            }
+                        },
                         _ -> DecodeAssumptionsResult {
                                 code: REVIEW_ERR_FOREIGN_SCHEMA,
                                 detail: 0u8,
@@ -621,7 +669,7 @@ public machine decode_installation_assumptions(
                     _ -> DecodeAssumptionsResult { code: st.code, detail: st.detail, row_count: 0u64 }
                 }
             },
-            _ -> finish_and_validate(bytes, host_fallback, r, out_rows, count)
+            _ -> DecodeAssumptionsResult { code: REVIEW_OK, detail: 0u8, row_count: count }
         }
     }
 

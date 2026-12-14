@@ -47,6 +47,7 @@ public const EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH: u8 = 2u8;
 public const EXEC_FACTS_ERR_ENTRY_OMITS_SELF: u8 = 3u8;
 public const EXEC_FACTS_ERR_SUMMARY_UNORDERED: u8 = 4u8;
 public const EXEC_FACTS_ERR_FOREIGN_CALLER_OR_TARGETS: u8 = 5u8;
+public const EXEC_FACTS_ERR_WORK_SCHEDULE_OVERFLOW: u8 = 6u8;
 
 public data NativeExecutionRoots [copy] {
     psi: |fi|::TerminalPsiIdentity;
@@ -256,8 +257,8 @@ public machine find_entry_summary(
 }
 
 // Compute exact O(1) encoded byte length for flat `main_bytes` + `entry_bytes_pool`
-// (mirrors `execution_facts.rs::encoded_len`: 32+32+2+32+4+32+40+8+8+8 = 196 header bytes).
-public const EXECUTION_FACTS_FIXED_HEADER_BYTES: u64 = 196u64;
+// (mirrors `execution_facts.rs::encoded_len`: 32+32+2+32+4+32+40+8+8+8 = 198 header bytes).
+public const EXECUTION_FACTS_FIXED_HEADER_BYTES: u64 = 198u64;
 public const EXECUTION_FACTS_ENTRY_HEADER_BYTES: u64 = 16u64;
 
 public machine encoded_execution_facts_len(
@@ -284,22 +285,30 @@ public machine seal_execution_facts(
     entry_bytes_pool: @[u8]
 ) -> ExecutionFactsSealResult {
     mutable zero: [u8; 32];
-    let main_ordered: bool = is_strictly_ordered_u64(main_roots) && is_strictly_ordered_u64(main_reached) && is_sorted_subset_u64(main_roots, main_reached);
-    transition !main_ordered {
-        true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_SUMMARY_UNORDERED, identity: zero },
+    transition roots.work_schedule_marker > 4294967295u64 {
+        true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_WORK_SCHEDULE_OVERFLOW, identity: zero },
         _ -> {
-            transition !contains_sorted_u64(main_roots, roots.entry) {
-                true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_MAIN_OMITS_ENTRY, identity: zero },
+            let main_ordered: bool = is_strictly_ordered_u64(main_roots) && is_strictly_ordered_u64(main_reached) && is_sorted_subset_u64(
+                main_roots,
+                main_reached
+            );
+            transition !main_ordered {
+                true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_SUMMARY_UNORDERED, identity: zero },
                 _ -> {
-                    transition !entry_roster_matches(main_roots, roots.entry, entries) {
-                        true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH, identity: zero },
+                    transition !contains_sorted_u64(main_roots, roots.entry) {
+                        true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_MAIN_OMITS_ENTRY, identity: zero },
                         _ -> {
-                            let entries_err: u8 = validate_entries(entries, entry_roots_pool, entry_reached_pool, entry_bytes_pool, 0u64);
-                            transition entries_err != EXEC_FACTS_OK {
-                                true -> ExecutionFactsSealResult { error: entries_err, identity: zero },
+                            transition !entry_roster_matches(main_roots, roots.entry, entries) {
+                                true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH, identity: zero },
                                 _ -> {
-                                    let dig: [u8; 32] = hash_facts(enc, roots, main_bytes, entries, entry_bytes_pool);
-                                    ExecutionFactsSealResult { error: EXEC_FACTS_OK, identity: dig }
+                                    let entries_err: u8 = validate_entries(entries, entry_roots_pool, entry_reached_pool, entry_bytes_pool, 0u64);
+                                    transition entries_err != EXEC_FACTS_OK {
+                                        true -> ExecutionFactsSealResult { error: entries_err, identity: zero },
+                                        _ -> {
+                                            let dig: [u8; 32] = hash_facts(enc, roots, main_bytes, entries, entry_bytes_pool);
+                                            ExecutionFactsSealResult { error: EXEC_FACTS_OK, identity: dig }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -352,17 +361,15 @@ public machine seal_execution_facts(
         main_bytes: @[u8],
         entries: @[EntrySummarySpan],
         bytes_pool: @[u8]
-    ) -> [u8; 32] {
+    ) -> [u8; 32]
+        requires roots.work_schedule_marker <= 4294967295u64
+    {
         let dom: [u8; 32] = NATIVE_EXECUTION_FACTS_DOMAIN;
         |de|::dde_init(enc, @dom[..]);
         |de|::dde_raw(enc, @roots.psi.program_fingerprint[..]);
         |de|::dde_u16(enc, roots.psi.vocabulary_marker);
         |de|::dde_raw(enc, @roots.optimization_unit[..]);
-        let work_schedule_u32: u32 = match roots.work_schedule_marker <= 4294967295u64 {
-            true -> roots.work_schedule_marker as u32,
-            _ -> 4294967295u32
-        };
-        |de|::dde_u32(enc, work_schedule_u32);
+        |de|::dde_u32(enc, roots.work_schedule_marker as u32);
         |de|::dde_raw(enc, @roots.selection[..]);
         |de|::dde_u64(enc, roots.budget_per_pass[0u64]);
         |de|::dde_u64(enc, roots.budget_per_pass[1u64]);

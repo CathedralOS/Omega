@@ -92,19 +92,50 @@ machine bindings_digest_domain(
     ]
 }
 
+public data BindingsDigestResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
 // Mirrors `RetainedNativeBindings::identity_digest` byte-for-byte.
+// Fails closed if any supplier carries an unknown kind tag.
 public machine identity_digest(
     rows: @[RetainedBindingDigestRow],
     suppliers: @[EntryTableSupplier]
-) -> [u8; 32] {
-    mutable enc: |de|::DomainDigestEncoder;
-    let domain: [u8; 31] = bindings_digest_domain();
-    |de|::dde_init(@mutable enc, @domain[..]);
-    |de|::dde_u64(@mutable enc, rows.length);
-    hash_rows(@mutable enc, rows, 0);
-    |de|::dde_u64(@mutable enc, suppliers.length);
-    hash_suppliers(@mutable enc, suppliers, 0);
-    |de|::dde_finish(@enc)
+) -> BindingsDigestResult {
+    mutable zero: [u8; 32];
+    match all_suppliers_valid(suppliers, 0u64) {
+        false -> BindingsDigestResult { ok: false, digest: zero },
+        true -> {
+            mutable enc: |de|::DomainDigestEncoder;
+            let domain: [u8; 31] = bindings_digest_domain();
+            |de|::dde_init(@mutable enc, @domain[..]);
+            |de|::dde_u64(@mutable enc, rows.length);
+            hash_rows(@mutable enc, rows, 0);
+            |de|::dde_u64(@mutable enc, suppliers.length);
+            hash_suppliers(@mutable enc, suppliers, 0);
+            BindingsDigestResult { ok: true, digest: |de|::dde_finish(@enc) }
+        }
+    }
+
+    machine all_suppliers_valid(
+        ss: @[EntryTableSupplier],
+        i: u64
+    ) -> bool
+        requires i <= ss.length
+        terminates by ss.length - i
+    {
+        transition i < ss.length {
+            true -> {
+                let k: u8 = ss[i].kind;
+                match k == SUPPLIER_PHYSICAL_ENTRY || k == SUPPLIER_FOREIGN_EXPORT {
+                    true -> all_suppliers_valid(ss, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
 
     machine hash_rows(
         e: @mutable |de|::DomainDigestEncoder,
@@ -122,8 +153,7 @@ public machine identity_digest(
                 |de|::dde_raw(e, @r.schema_digest[..]);
                 hash_rows(e, rs, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -138,21 +168,21 @@ public machine identity_digest(
         transition i < ss.length {
             true -> {
                 let s: EntryTableSupplier = ss[i];
-                match s.kind == SUPPLIER_PHYSICAL_ENTRY {
-                    true -> {
+                match s.kind {
+                    1u8 -> {
                         |de|::dde_byte(e, 1u8);
                         |de|::dde_u64(e, s.machine_id);
                         |de|::dde_u64(e, s.boundary_id);
                     },
-                    _ -> {
+                    2u8 -> {
                         |de|::dde_byte(e, 2u8);
                         |de|::dde_u64(e, s.machine_id);
-                    }
+                    },
+                    _ -> {}
                 };
                 hash_suppliers(e, ss, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -554,7 +584,7 @@ public const RESULT_GEOM_ERR_UNERASED_STRUCTURAL: u8 = 3u8;
 public const RESULT_GEOM_ERR_MISMATCH: u8 = 4u8;
 
 // Mirrors `EntryTableSupplier`'s derived `Ord` ordering (`PhysicalEntry` before
-// `ForeignExport`, then `machine_id`, then `boundary_id`).
+// `ForeignExport`, then `machine_id`, then `boundary_id` for `PhysicalEntry`).
 public machine entry_table_supplier_less(
     left: EntryTableSupplier,
     right: EntryTableSupplier
@@ -564,7 +594,11 @@ public machine entry_table_supplier_less(
         _ ->
             match left.machine_id != right.machine_id {
                 true -> left.machine_id < right.machine_id,
-                _ -> left.boundary_id < right.boundary_id
+                _ ->
+                    match left.kind == SUPPLIER_PHYSICAL_ENTRY {
+                        true -> left.boundary_id < right.boundary_id,
+                        _ -> false
+                    }
             }
     }
 }
@@ -573,7 +607,7 @@ public machine entry_table_supplier_equal(
     left: EntryTableSupplier,
     right: EntryTableSupplier
 ) -> bool {
-    left.kind == right.kind && left.machine_id == right.machine_id && left.boundary_id == right.boundary_id
+    left.kind == right.kind && left.machine_id == right.machine_id && (left.kind != SUPPLIER_PHYSICAL_ENTRY || left.boundary_id == right.boundary_id)
 }
 
 // Mirrors `RetainedNativeBindings::with_entry_table_suppliers`: sorts suppliers
@@ -631,16 +665,14 @@ public machine sort_and_dedup_entry_table_suppliers(
                                 suppliers[outer_index] = previous;
                                 shift_down(suppliers, prev_index, candidate);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         insertion_sort(suppliers, outer_index + 1u64)
                     },
                     _ -> insertion_sort(suppliers, outer_index + 1u64)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -691,8 +723,7 @@ public machine sort_and_dedup_entry_table_suppliers(
                             true -> {
                                 suppliers[write_count] = current;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         dedup_sorted(suppliers, read_index + 1u64, write_count + 1u64)
                     }

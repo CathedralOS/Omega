@@ -25,6 +25,10 @@ public const DESC_ERR_NON_X86_64_TARGET: u8 = 5u8;
 public const DESC_ERR_UNKNOWN_CONDITION: u8 = 6u8;
 public const DESC_ERR_INVALID_UTF8: u8 = 7u8;
 public const DESC_ERR_SPAN_OOB: u8 = 8u8;
+public const DESC_ERR_INVALID_PROFILE: u8 = 9u8;
+public const DESC_ERR_INVALID_IDS: u8 = 10u8;
+public const DESC_ERR_FOREIGN_VOCABULARY: u8 = 11u8;
+public const DESC_ERR_INVALID_INTERVAL_OR_DELIVERY: u8 = 12u8;
 
 public data TextSpan [copy] {
     start: u64;
@@ -409,21 +413,40 @@ public machine validate_assumption_in_arena(
     arena: @[u8],
     host_fallback: |tp|::NativeTarget
 ) -> u8 {
-    match row.condition_tag {
-        0u8 -> validate_fields(row, arena),
-        1u8 -> {
-            match |tp|::profile_has_native_realization(row.profile) {
-                true -> {
-                    let target: |tp|::NativeTarget = |tp|::profile_native_target(row.profile, host_fallback);
-                    match target.architecture == |tp|::ARCH_X86_64 {
-                        true -> validate_fields(row, arena),
-                        _ -> DESC_ERR_NON_X86_64_TARGET
+    match !|pid|::vocabulary_marker_is_current(row.psi.vocabulary_marker) {
+        true -> DESC_ERR_FOREIGN_VOCABULARY,
+        _ ->
+            match row.entry == 0u64 || row.installation == 0u64 {
+                true -> DESC_ERR_INVALID_IDS,
+                _ ->
+                    match |tp|::profile_identity_tag(row.profile) == 0u8 {
+                        true -> DESC_ERR_INVALID_PROFILE,
+                        _ ->
+                            match row.condition_tag {
+                                0u8 ->
+                                    match row.interval == BOOTSTRAP_INTERVAL_ENTRY_UNTIL_PUBLISHED {
+                                        true -> validate_fields(row, arena),
+                                        _ -> DESC_ERR_INVALID_INTERVAL_OR_DELIVERY
+                                    },
+                                1u8 ->
+                                    match row.interval == INTERRUPT_INTERVAL_INSTALLED_SCOPE_LIFETIME && row.delivery == X86_DELIVERY_ARCH_EXCEPTIONS_AND_EXTERNAL_IRQS {
+                                        false -> DESC_ERR_INVALID_INTERVAL_OR_DELIVERY,
+                                        true ->
+                                            match |tp|::profile_has_native_realization(row.profile) {
+                                                true -> {
+                                                    let target: |tp|::NativeTarget = |tp|::profile_native_target(row.profile, host_fallback);
+                                                    match target.architecture == |tp|::ARCH_X86_64 {
+                                                        true -> validate_fields(row, arena),
+                                                        _ -> DESC_ERR_NON_X86_64_TARGET
+                                                    }
+                                                },
+                                                _ -> DESC_ERR_NON_X86_64_TARGET
+                                            }
+                                    },
+                                _ -> DESC_ERR_UNKNOWN_CONDITION
+                            }
                     }
-                },
-                _ -> DESC_ERR_NON_X86_64_TARGET
             }
-        },
-        _ -> DESC_ERR_UNKNOWN_CONDITION
     }
 
     machine validate_fields(
