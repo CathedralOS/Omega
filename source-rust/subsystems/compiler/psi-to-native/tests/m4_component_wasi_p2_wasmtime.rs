@@ -18,17 +18,11 @@ use native_compiler::wasm::validate::{
     validate_wasm_component_binary,
 };
 
+#[path = "support/wasmtime.rs"]
+mod wasmtime;
+
 fn find_wasmtime() -> Option<PathBuf> {
-    if let Ok(out) = Command::new("wasmtime").arg("--version").output()
-        && out.status.success()
-    {
-        return Some(PathBuf::from("wasmtime"));
-    }
-    let win_default = PathBuf::from(r"C:\Program Files\Wasmtime\bin\wasmtime.exe");
-    if win_default.exists() {
-        return Some(win_default);
-    }
-    None
+    wasmtime::discover_wasmtime()
 }
 
 fn std_globals(heap_start: i32) -> Vec<Global> {

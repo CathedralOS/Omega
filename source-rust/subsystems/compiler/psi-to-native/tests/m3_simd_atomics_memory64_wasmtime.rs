@@ -29,11 +29,8 @@ use semantic_vocabulary::{
     PackedIntegerBinaryOperation, PackedIntegerUnaryOperation,
 };
 
-const WASMTIME_BIN: &str = r"C:\Program Files\Wasmtime\bin\wasmtime.exe";
-
-fn wasmtime_available() -> bool {
-    Path::new(WASMTIME_BIN).exists()
-}
+#[path = "support/wasmtime.rs"]
+mod wasmtime;
 
 struct TempDirGuard(PathBuf);
 
@@ -68,13 +65,10 @@ fn wasmtime_invoke_with_flags(
     func_name: &str,
     args: &[&str],
 ) -> (bool, String, String) {
-    assert!(
-        wasmtime_available(),
-        "wasmtime executable must exist at {WASMTIME_BIN}"
-    );
+    let wasmtime_path = wasmtime::require_wasmtime("m3_simd_atomics_memory64_wasmtime");
     let wasm_path = dir.join("test.wasm");
     std::fs::write(&wasm_path, wasm_bytes).expect("write test.wasm");
-    let mut cmd = Command::new(WASMTIME_BIN);
+    let mut cmd = Command::new(&wasmtime_path);
     cmd.arg("run");
     for f in flags {
         cmd.arg(f);

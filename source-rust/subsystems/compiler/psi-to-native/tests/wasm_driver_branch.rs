@@ -34,11 +34,8 @@ use terminal_psi::{
     TrappingIntegerOperation, ValueDeclaration,
 };
 
-const WASMTIME_BIN: &str = r"C:\Program Files\Wasmtime\bin\wasmtime.exe";
-
-fn wasmtime_available() -> bool {
-    Path::new(WASMTIME_BIN).exists()
-}
+#[path = "support/wasmtime.rs"]
+mod wasmtime;
 
 struct TempDirGuard(PathBuf);
 
@@ -351,16 +348,16 @@ fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
     )
     .expect("in-process structural validator");
 
-    if !wasmtime_available() {
+    let Some(wasmtime_path) = wasmtime::discover_wasmtime() else {
         return;
-    }
+    };
 
     let tmp = TempDirGuard::new("driver_fact");
     let wasm_path = tmp.path().join("fact_module.wasm");
     let cwasm_path = tmp.path().join("fact_module.cwasm");
     std::fs::write(&wasm_path, wasm_artifact.wasm_bytes()).unwrap();
 
-    let compile_out = Command::new(WASMTIME_BIN)
+    let compile_out = Command::new(&wasmtime_path)
         .arg("compile")
         .arg("-o")
         .arg(&cwasm_path)
@@ -373,7 +370,7 @@ fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
         String::from_utf8_lossy(&compile_out.stderr)
     );
 
-    let run_out = Command::new(WASMTIME_BIN)
+    let run_out = Command::new(&wasmtime_path)
         .arg("run")
         .arg("--invoke")
         .arg("fact")
@@ -477,16 +474,16 @@ fn driver_produce_branches_to_wasm32_wasi_p2_component_and_wit() {
     )
     .expect("structural component validator with zero ambient imports");
 
-    if !wasmtime_available() {
+    let Some(wasmtime_path) = wasmtime::discover_wasmtime() else {
         return;
-    }
+    };
 
     let tmp = TempDirGuard::new("driver_fact_p2");
     let wasm_path = tmp.path().join("fact_p2.wasm");
     let cwasm_path = tmp.path().join("fact_p2.cwasm");
     std::fs::write(&wasm_path, wasm_artifact.wasm_bytes()).unwrap();
 
-    let compile_out = Command::new(WASMTIME_BIN)
+    let compile_out = Command::new(&wasmtime_path)
         .arg("compile")
         .arg("-W")
         .arg("component-model=y")
@@ -501,7 +498,7 @@ fn driver_produce_branches_to_wasm32_wasi_p2_component_and_wit() {
         String::from_utf8_lossy(&compile_out.stderr)
     );
 
-    let run_out = Command::new(WASMTIME_BIN)
+    let run_out = Command::new(&wasmtime_path)
         .arg("run")
         .arg("-W")
         .arg("component-model=y")

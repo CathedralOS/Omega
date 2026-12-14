@@ -4,13 +4,38 @@
 mod project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-#[cfg(windows)]
-const DEFAULT_WASMTIME: &str = r"C:\Program Files\Wasmtime\bin\wasmtime.exe";
-#[cfg(not(windows))]
-const DEFAULT_WASMTIME: &str = "/usr/local/bin/wasmtime";
+fn fallback_wasmtime_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
+            paths.push(
+                PathBuf::from(profile)
+                    .join(".wasmtime")
+                    .join("bin")
+                    .join("wasmtime.exe"),
+            );
+        }
+        paths.push(PathBuf::from(r"C:\Program Files\Wasmtime\bin\wasmtime.exe"));
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
+            paths.push(
+                PathBuf::from(home)
+                    .join(".wasmtime")
+                    .join("bin")
+                    .join("wasmtime"),
+            );
+        }
+        paths.push(PathBuf::from("/opt/homebrew/bin/wasmtime"));
+        paths.push(PathBuf::from("/usr/local/bin/wasmtime"));
+    }
+    paths
+}
 
 fn discover_wasmtime() -> Option<PathBuf> {
     if let Some(raw) = std::env::var_os("OMEGA_WASMTIME_BIN")
@@ -23,26 +48,34 @@ fn discover_wasmtime() -> Option<PathBuf> {
         return None;
     }
     if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
+        for directory in std::env::split_paths(&paths) {
             #[cfg(windows)]
             let names = ["wasmtime.exe", "wasmtime"];
             #[cfg(not(windows))]
             let names = ["wasmtime"];
             for name in names {
-                let candidate = dir.join(name);
+                let candidate = directory.join(name);
                 if candidate.is_file() {
                     return Some(candidate);
                 }
             }
         }
     }
-    let default = Path::new(DEFAULT_WASMTIME);
-    default.is_file().then(|| default.to_path_buf())
+    fallback_wasmtime_paths()
+        .into_iter()
+        .find(|candidate| candidate.is_file())
 }
 
 fn require_wasmtime() -> PathBuf {
     discover_wasmtime().unwrap_or_else(|| {
-        panic!("wasmtime is required for wasm_compare_tests (OMEGA_WASMTIME_BIN, PATH, or {DEFAULT_WASMTIME})")
+        let fallback_summary = fallback_wasmtime_paths()
+            .into_iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        panic!(
+            "wasmtime is required for wasm_compare_tests (OMEGA_WASMTIME_BIN, PATH, or {fallback_summary})"
+        )
     })
 }
 
