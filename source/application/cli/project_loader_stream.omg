@@ -1,4 +1,6 @@
 use cli/project_inventory.omg as inv;
+use cli/standalone_core.omg as sa_cor;
+use cli/build_imports.omg;
 // Read source windows and prepare file batches for the streamed compiler.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -1044,11 +1046,117 @@ public machine enqueue_file(
     }
 }
 
+// Product declarations named only in Build policy still need a project file.
+// Named package imports have their own dependency edges. Local imports inherit
+// the Build's package, even if the entry never imports the implementation.
+public machine enqueue_policy_sources(
+    pool: @mutable |pl_pool|::ProjectPool,
+    owner: u16,
+    start: u64,
+    size: u64,
+    ts: @mutable |lex|::TokenStream
+) -> bool
+    requires start <= |pl_pool|::POOL_CAP, size <= |pl_pool|::POOL_CAP - start
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable providers: |ptab|::ProviderTable;
+    let parsed: bool = |cli|::parse_build_file_policies(@pool.buf[start..start + size], ts, @mutable cfg, @mutable providers);
+    |lex|::reset_tokens(ts);
+    transition {
+        // Discovery has no diagnostic context for a policy error. The policy
+        // validator owns that failure and reports the source position and cause.
+        (!parsed || !cfg.ok || !providers.ok) && owner == |arena|::PKG_ROOT -> true,
+        !parsed || !cfg.ok || !providers.ok -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
+        cfg.interp_entry_len > 0 -> true,
+        _ -> selections(pool, owner, start, size, @cfg, 0) && bindings(pool, owner, start, size, @cfg, 0)
+    }
+
+    machine selections(
+        pool: @mutable |pl_pool|::ProjectPool,
+        owner: u16,
+        start: u64,
+        size: u64,
+        cfg: @|sa_cor|::BuildConfig,
+        i: u64
+    ) -> bool
+        requires start <= |pl_pool|::POOL_CAP, size <= |pl_pool|::POOL_CAP - start
+        terminates?
+    {
+        transition i < cfg.selection_count && i < |sa_cor|::MAX_BUILD_SEL_PROV {
+            true -> {
+                let row: |sa_cor|::ProviderSelection = cfg.selections[i];
+                let ok: bool = !|sa_cor|::is_m_reachable(cfg, row.owner) || (enqueue(pool, owner, start, size, cfg, row.slot) && enqueue(
+                    pool,
+                    owner,
+                    start,
+                    size,
+                    cfg,
+                    row.provider
+                ));
+                transition ok {
+                    true -> selections(pool, owner, start, size, cfg, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine bindings(
+        pool: @mutable |pl_pool|::ProjectPool,
+        owner: u16,
+        start: u64,
+        size: u64,
+        cfg: @|sa_cor|::BuildConfig,
+        i: u64
+    ) -> bool
+        requires start <= |pl_pool|::POOL_CAP, size <= |pl_pool|::POOL_CAP - start
+        terminates?
+    {
+        transition i < cfg.nat_bind_count && i < |sa_cor|::MAX_BUILD_NATIVE_BINDINGS {
+            true -> {
+                let row: |sa_cor|::NativeBinding = cfg.native_bindings[i];
+                transition !|sa_cor|::is_m_reachable(cfg, row.owner) || enqueue(pool, owner, start, size, cfg, row.slot) {
+                    true -> bindings(pool, owner, start, size, cfg, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine enqueue(
+        pool: @mutable |pl_pool|::ProjectPool,
+        owner: u16,
+        start: u64,
+        size: u64,
+        cfg: @|sa_cor|::BuildConfig,
+        name: |sa_cor|::SelectionName
+    ) -> bool
+        requires start <= |pl_pool|::POOL_CAP, size <= |pl_pool|::POOL_CAP - start
+        terminates?
+    {
+        let index: u64 = |build_imports|::find(@pool.buf[start..start + size], @cfg.imports, name.alias_start, name.alias_len);
+        transition name.alias_len > 0 && index < |arena|::MAX_IMPORTS {
+            true -> {
+                let file: |index_core|::ImportBinding = cfg.imports.entries[index];
+                transition {
+                    file.root_len > 0 -> true,
+                    file.rel_start <= size && file.rel_len <= size - file.rel_start -> enqueue_file(pool, owner, start + file.rel_start, file.rel_len) > 0,
+                    _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
 machine read_package_dependencies(
     pool: @mutable |pl_pool|::ProjectPool,
     ds: u64,
     dl: u64,
-    start: u64,
+    owner: u16,
     ts: @mutable |lex|::TokenStream,
     info: @mutable |pl_pool|::BuildParseInfo,
     deps: @mutable |pl_pool|::BuildDepList
@@ -1058,6 +1166,11 @@ machine read_package_dependencies(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    // A child has no package ID until its name has been registered.
+    let start: u64 = match owner == |arena|::PKG_INVALID {
+        true -> |pl_pool|::CHILD_BUILD_START,
+        _ -> |pl_pool|::PACKAGE_BUILD_START
+    };
     mutable path: [u8; 512];
     let len: u64 = join_paths(@pool.buf[ds..ds + dl], "build.omg", @mutable path[..]);
     info.has_pkg_name = false;
@@ -1082,6 +1195,7 @@ machine read_package_dependencies(
             };
             |lex|::reset_tokens(ts);
             transition {
+                parsed && owner != |arena|::PKG_INVALID && info.has_prod_only_op -> enqueue_policy_sources(pool, owner, start, size, ts),
                 parsed -> true,
                 pool.err_stage == |pl_pool|::LOAD_ERR_BUILD_IMPORT -> false,
                 _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
@@ -1342,7 +1456,7 @@ public machine register_build_deps(
     {
         mutable pinfo: |pl_pool|::BuildParseInfo;
         mutable sub_deps: |pl_pool|::BuildDepList;
-        let dep_parse_ok: bool = blocks? read_package_dependencies(pool, ds, dl, |pl_pool|::CHILD_BUILD_START, ts, @mutable pinfo, @mutable sub_deps);
+        let dep_parse_ok: bool = blocks? read_package_dependencies(pool, ds, dl, |arena|::PKG_INVALID, ts, @mutable pinfo, @mutable sub_deps);
         let fallback_base: u64 = |pl_pool|::path_dir_len(@pool.buf[ds..ds + dl]);
         let raw_ns: u64 = match pinfo.has_pkg_name {
             true -> pinfo.pkg_name_s,
@@ -1504,7 +1618,7 @@ public machine register_transitive_pkg_deps(
     {
         mutable info: |pl_pool|::BuildParseInfo;
         mutable sub_deps: |pl_pool|::BuildDepList;
-        let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, |pl_pool|::PACKAGE_BUILD_START, ts, @mutable info, @mutable sub_deps);
+        let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, pidx as u16, ts, @mutable info, @mutable sub_deps);
         let ok: bool = sub_ok && match sub_deps.count > 0 {
             true -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, ts, prog),
             _ -> true
