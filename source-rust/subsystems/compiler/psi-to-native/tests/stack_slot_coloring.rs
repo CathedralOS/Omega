@@ -67,8 +67,8 @@ fn max_aarch64_stack_reservation(image_bytes: &[u8]) -> Option<u32> {
         let segment_size =
             usize::try_from(u64::from_le_bytes(header[32..40].try_into().ok()?)).ok()?;
         let segment = image_bytes.get(segment_offset..segment_offset.checked_add(segment_size)?)?;
-        for chunk in segment.chunks_exact(4) {
-            let instruction = u32::from_le_bytes(chunk.try_into().ok()?);
+        for chunk in segment.as_chunks::<4>().0 {
+            let instruction = u32::from_le_bytes(*chunk);
             // AArch64 64-bit `SUB (immediate)` with `Rd = SP (31)` and `Rn = SP (31)`.
             if (instruction & 0xFF80_03FF) == 0xD100_03FF {
                 let immediate = (instruction >> 10) & 0xFFF;

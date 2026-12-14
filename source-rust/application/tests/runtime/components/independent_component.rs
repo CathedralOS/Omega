@@ -447,6 +447,16 @@ fn selected_component_wait_needs_progress_for_the_receivers_actual_input() {
         "
 public TwoWaits satisfies Wait {
     machine until_clear(signal: @Signal) terminates? { wait_for_clear(signal); wait_for_clear(signal); }
+}
+machine loop_wait(signal: @Signal, remaining: u32) terminates? {
+    transition remaining > 0 {
+        true -> { wait_for_clear(signal); loop_wait(signal, remaining - 1) },
+        false -> done()
+    }
+    machine done() {}
+}
+public UnprojectedWait satisfies Wait {
+    machine until_clear(signal: @Signal) terminates? { loop_wait(signal, 2); }
 }",
     );
     let build = read("application/build.omg");
@@ -502,7 +512,7 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
         let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = root.entry else {
             panic!("expected the selected work entry");
         };
-        assert_eq!(module.interfaces.provider_candidates.len(), 3);
+        assert_eq!(module.interfaces.provider_candidates.len(), 4);
         for candidate in &module.interfaces.provider_candidates {
             let provider = module.identities.text(candidate.provider_identity).unwrap();
             let admitted = components::admit(&receiver, &supplier, candidate);
@@ -534,14 +544,15 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
                 [&admitted],
                 |_| None,
             );
-            if components::is_provider(provider, "TwoWaits") {
+            if components::is_provider(provider, "UnprojectedWait") {
                 let failure =
                     failure.expect("an unprojected or unvisited input obligation stays open");
                 assert_eq!(failure.cause, ProgressFailure::UnprovedImport);
                 if !use_descriptor {
                     assert_eq!(failure.machine, entry);
                 }
-            } else if components::is_provider(provider, "ObservedWait")
+            } else if (components::is_provider(provider, "ObservedWait")
+                || components::is_provider(provider, "TwoWaits"))
                 && (requires.is_empty() || lend_before_wait)
             {
                 let failure =

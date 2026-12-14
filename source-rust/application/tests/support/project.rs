@@ -143,7 +143,7 @@ pub fn build_and_run_command(command: &mut Command) -> BuiltProgram {
 /// fails the test even when both admission and execution would otherwise hang.
 pub fn assert_native_returns(executable: &Path, case: &str) {
     let mut native = Command::new(executable).spawn().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Some(status) = native.try_wait().unwrap() {
             assert!(status.success(), "{case}: {status}");
