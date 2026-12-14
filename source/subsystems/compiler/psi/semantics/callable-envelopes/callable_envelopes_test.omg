@@ -40,7 +40,7 @@ public machine test_projected_and_named_invocation_paths()
             child_type: 0u64,
             array_length: 0u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         },
         |ce|::StructuralTypeDecl {
             id: 2u64,
@@ -52,7 +52,7 @@ public machine test_projected_and_named_invocation_paths()
             child_type: 3u64,
             array_length: 3u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         },
         |ce|::StructuralTypeDecl {
             id: 3u64,
@@ -64,7 +64,7 @@ public machine test_projected_and_named_invocation_paths()
             child_type: 4u64,
             array_length: 0u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         },
         |ce|::StructuralTypeDecl {
             id: 4u64,
@@ -76,7 +76,7 @@ public machine test_projected_and_named_invocation_paths()
             child_type: 5u64,
             array_length: 0u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         },
         |ce|::StructuralTypeDecl {
             id: 5u64,
@@ -88,7 +88,7 @@ public machine test_projected_and_named_invocation_paths()
             child_type: 0u64,
             array_length: 0u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         }
     ];
 
@@ -102,7 +102,7 @@ public machine test_projected_and_named_invocation_paths()
             field_kind: |ce|::FIELD_STRUCTURAL,
             structural_target: 2u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         },
         |ce|::StructuralFieldDecl {
             id: 21u64,
@@ -111,7 +111,7 @@ public machine test_projected_and_named_invocation_paths()
             field_kind: |ce|::FIELD_SCALAR,
             structural_target: 0u64,
             scalar_kind: |ce|::SCALAR_CALLABLE,
-            callable_contract: 77u32
+            callable_contract: 4294967303u64
         },
         |ce|::StructuralFieldDecl {
             id: 22u64,
@@ -120,7 +120,7 @@ public machine test_projected_and_named_invocation_paths()
             field_kind: |ce|::FIELD_SCALAR,
             structural_target: 0u64,
             scalar_kind: |ce|::SCALAR_CALLABLE,
-            callable_contract: 88u32
+            callable_contract: 88u64
         }
     ];
 
@@ -133,27 +133,14 @@ public machine test_projected_and_named_invocation_paths()
         |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 201u64, index: 0u64 }
     ];
 
-    let z: |ce|::PathStep = |ce|::PathStep { kind: 0u32, id_or_name: 0u64, index: 0u64 };
-    mutable resolved: [|ce|::PathStep; 6] = [z, z, z, z, z, z];
-    mutable named_out: [|ce|::PathStep; 6] = [z, z, z, z, z, z];
+    mutable resolved: [|ce|::PathStep; 6] = zero_value::<[|ce|::PathStep; 6]>();
+    mutable named_out: [|ce|::PathStep; 6] = zero_value::<[|ce|::PathStep; 6]>();
 
     let dense: bool = |ce|::types_are_dense(@types[..]);
     require_true(dense);
 
-    let proj: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
-        @types[..],
-        dense,
-        @fields[..],
-        @cases[..],
-        1u64,
-        @path[..],
-        0u64,
-        6u64,
-        @mutable resolved[..]
-    );
-    require_true(proj.found);
-    require_true(proj.contract == 77u32);
-    require_true(proj.len == 6u64);
+    let contract: u64 = |ce|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]);
+    require_true(contract == 4294967303u64);
     require_true(resolved[0].id_or_name == 10u64);
     require_true(resolved[1].id_or_name == 20u64);
     require_true(resolved[5].id_or_name == 21u64);
@@ -166,7 +153,7 @@ public machine test_projected_and_named_invocation_paths()
         @cases[..],
         1u64,
         @resolved[..],
-        proj.len,
+        path.length,
         @mutable named_out[..]
     );
     require_true(named.found);
@@ -178,41 +165,21 @@ public machine test_projected_and_named_invocation_paths()
 
     // Out-of-bounds FixedIndex is refused.
     path[2] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, id_or_name: 0u64, index: 3u64 };
-    let oob: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
-        @types[..],
-        dense,
-        @fields[..],
-        @cases[..],
-        1u64,
-        @path[..],
-        0u64,
-        6u64,
-        @mutable resolved[..]
-    );
-    require_true(!oob.found);
+    let out_of_bounds: u64 = |ce|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]);
+    require_true(out_of_bounds == 0u64);
 
     // Erased callable field is refused.
     path[2] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, id_or_name: 0u64, index: 1u64 };
     path[5] = |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 202u64, index: 0u64 };
-    let erased: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
-        @types[..],
-        dense,
-        @fields[..],
-        @cases[..],
-        1u64,
-        @path[..],
-        0u64,
-        6u64,
-        @mutable resolved[..]
-    );
-    require_true(!erased.found);
+    let erased: u64 = |ce|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]);
+    require_true(erased == 0u64);
 
     // Duplicate structural type ID disables dense path and is refused by unique lookup.
     path[5] = |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 201u64, index: 0u64 };
-    let dup_types: [|ce|::StructuralTypeDecl; 6] = [types[0], types[1], types[2], types[3], types[4], types[4]];
-    require_true(!|ce|::types_are_dense(@dup_types[..]));
-    let dup: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
-        @dup_types[..],
+    let duplicate_types: [|ce|::StructuralTypeDecl; 6] = [types[0], types[1], types[2], types[3], types[4], types[4]];
+    require_true(!|ce|::types_are_dense(@duplicate_types[..]));
+    let duplicate_contract: u64 = |ce|::projected_callable(
+        @duplicate_types[..],
         false,
         @fields[..],
         @cases[..],
@@ -222,7 +189,126 @@ public machine test_projected_and_named_invocation_paths()
         6u64,
         @mutable resolved[..]
     );
-    require_true(!dup.found);
+    require_true(duplicate_contract == 0u64);
+}
+
+machine array_chain(
+    types: @mutable [|ce|::StructuralTypeDecl],
+    path: @mutable [|ce|::PathStep],
+    index: u64
+)
+    requires index <= path.length && path.length < types.length
+    terminates by path.length - index
+{
+    transition index < path.length {
+        false -> {},
+        true -> {
+            types[index] = |ce|::StructuralTypeDecl {
+                id: index + 1u64,
+                shape: |ce|::SHAPE_FIXED_ARRAY,
+                child_type: index + 2u64,
+                array_length: 1u64,
+                ..
+            };
+            path[index] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, .. };
+            array_chain(types, path, index + 1u64)
+        }
+    }
+}
+
+machine validate_array_invocations(
+    types: @[|ce|::StructuralTypeDecl],
+    invocations: @[|ce|::EnvelopeInvocation],
+    paths: @[|ce|::PathStep]
+) -> u32 {
+    let fields: [|ce|::StructuralFieldDecl; 0] = [];
+    let cases: [|ce|::StructuralCaseDecl; 0] = [];
+    let domains: [|ce|::StructuralDomainDecl; 0] = [];
+    let services: [u32; 1] = [1u32];
+    let order: [u32; 1] = [|ce|::PARAM_STRUCTURAL];
+    let scalars: [u32; 0] = [];
+    let structures: [u64; 1] = [1u64];
+    let premises: [|ce|::TerminationPremise; 0] = [];
+    let premise_paths: [|ce|::PathStep; 0] = [];
+    |ce|::validate_envelope(
+        types,
+        @fields[..],
+        @cases[..],
+        @domains[..],
+        @services[..],
+        @order[..],
+        @scalars[..],
+        @structures[..],
+        @services[..],
+        invocations,
+        |ce|::EnvelopeFlags { .. },
+        @premises[..],
+        paths,
+        @premise_paths[..]
+    )
+}
+
+public machine test_validation_and_descriptor_projection_agree_on_long_paths()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    mutable types: [|ce|::StructuralTypeDecl; 34] = zero_value::<[|ce|::StructuralTypeDecl; 34]>();
+    mutable paths: [|ce|::PathStep; 34] = zero_value::<[|ce|::PathStep; 34]>();
+    array_chain(@mutable types[..], @mutable paths[1u64..], 0u64);
+    types[33] = |ce|::StructuralTypeDecl {
+        id: 34u64,
+        shape: |ce|::SHAPE_PRIMITIVE_SCALAR,
+        scalar_kind: |ce|::SCALAR_CALLABLE,
+        callable_contract: 4294967303u64,
+        ..
+    };
+    paths[33] = |ce|::PathStep { kind: |ce|::STEP_ELEMENT, .. };
+    let parameter: |ce|::EnvelopeInvocation = |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, .. };
+    let service: |ce|::EnvelopeInvocation = |ce|::EnvelopeInvocation { kind: |ce|::INV_SERVICE, target: 1u32, .. };
+    let projected: |ce|::EnvelopeInvocation = |ce|::EnvelopeInvocation {
+        kind: |ce|::INV_PROJECTED,
+        path_start: 1u64,
+        path_len: 33u64,
+        ..
+    };
+    let invocations: [|ce|::EnvelopeInvocation; 3] = [parameter, service, projected];
+    let reversed: [|ce|::EnvelopeInvocation; 3] = [service, parameter, projected];
+    require_true(validate_array_invocations(@types[..], @invocations[..], @paths[..]) == |ce|::ENV_OK);
+    require_true(validate_array_invocations(@types[..], @reversed[..], @paths[..]) == |ce|::ENV_ERR_AUTHORITY_ORDER);
+
+    let fields: [|ce|::StructuralFieldDecl; 0] = [];
+    let cases: [|ce|::StructuralCaseDecl; 0] = [];
+    mutable resolved: [|ce|::PathStep; 33] = zero_value::<[|ce|::PathStep; 33]>();
+    require_true(|ce|::projected_callable(@types[..], true, @fields[..], @cases[..], 1u64, @paths[..], 1u64, 33u64, @mutable resolved[..32u64]) == 0u64);
+    require_true(|ce|::projected_callable(@types[..], true, @fields[..], @cases[..], 1u64, @paths[..], 1u64, 33u64, @mutable resolved[..]) == 4294967303u64);
+    require_true(resolved[0].kind == |ce|::STEP_FIXED_INDEX && resolved[32].kind == |ce|::STEP_ELEMENT);
+
+    types[33].callable_contract = 0u64;
+    require_true(validate_array_invocations(@types[..], @invocations[..], @paths[..]) == |ce|::ENV_ERR_PROJECTED_NOT_CALLABLE);
+    types[33].callable_contract = 4294967303u64;
+    paths[33] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: 1u64, .. };
+    require_true(validate_array_invocations(@types[..], @invocations[..], @paths[..]) == |ce|::ENV_ERR_PROJECTED_NOT_CALLABLE);
+    require_true(|ce|::projected_callable(@types[..], true, @fields[..], @cases[..], 1u64, @paths[..], 1u64, 33u64, @mutable resolved[..]) == 0u64);
+
+    // Rust orders FixedIndex before Case. Ordering is checked before projection.
+    paths[0] = |ce|::PathStep { kind: |ce|::STEP_CASE, id_or_name: 1u64, .. };
+    let variant: |ce|::EnvelopeInvocation = |ce|::EnvelopeInvocation { kind: |ce|::INV_PROJECTED, path_len: 1u64, .. };
+    let wrong_order: [|ce|::EnvelopeInvocation; 2] = [variant, projected];
+    require_true(validate_array_invocations(@types[..], @wrong_order[..], @paths[..]) == |ce|::ENV_ERR_AUTHORITY_ORDER);
+
+    // A fixed index carries no name. Unused bits must not hide a duplicate.
+    paths[0] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, .. };
+    paths[1].id_or_name = 2u64;
+    let duplicate: [|ce|::EnvelopeInvocation; 2] = [
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PROJECTED, path_len: 1u64, .. },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PROJECTED,
+            path_start: 1u64,
+            path_len: 1u64,
+            ..
+        }
+    ];
+    require_true(validate_array_invocations(@types[..], @duplicate[..], @paths[..]) == |ce|::ENV_ERR_AUTHORITY_ORDER);
 }
 
 machine validate_premise(
@@ -240,7 +326,6 @@ machine validate_premise(
     let invocations: [|ce|::EnvelopeInvocation; 0] = [];
     let premises: [|ce|::TerminationPremise; 1] = [|ce|::TerminationPremise { parameter: 0u32, domain: 1u64, path_start: start, path_len: length }];
     let names: [|ce|::PathStep; 0] = [];
-    mutable scratch: [|ce|::PathStep; 0] = [];
     |ce|::validate_envelope(
         types,
         fields,
@@ -255,8 +340,7 @@ machine validate_premise(
         |ce|::EnvelopeFlags { terminates: true, .. },
         @premises[..],
         @names[..],
-        path,
-        @mutable scratch[..]
+        path
     )
 }
 
@@ -343,7 +427,6 @@ machine validate_services(
     let structures: [u64; 0] = [];
     let premises: [|ce|::TerminationPremise; 0] = [];
     let paths: [|ce|::PathStep; 0] = [];
-    mutable scratch: [|ce|::PathStep; 0] = [];
     let invocations: [|ce|::EnvelopeInvocation; 1] = [|ce|::EnvelopeInvocation { kind: |ce|::INV_SERVICE, target: target,.. }];
     |ce|::validate_envelope(
         @types[..],
@@ -359,8 +442,7 @@ machine validate_services(
         |ce|::EnvelopeFlags { .. },
         @premises[..],
         @paths[..],
-        @paths[..],
-        @mutable scratch[..]
+        @paths[..]
     )
 }
 
@@ -399,7 +481,7 @@ public machine test_validate_envelope_and_refinement()
             child_type: 2u64,
             array_length: 0u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         },
         |ce|::StructuralTypeDecl {
             id: 2u64,
@@ -411,10 +493,10 @@ public machine test_validate_envelope_and_refinement()
             child_type: 0u64,
             array_length: 0u64,
             scalar_kind: |ce|::SCALAR_PLAIN,
-            callable_contract: 0u32
+            callable_contract: 0u64
         }
     ];
-    let fields: [|ce|::StructuralFieldDecl; 1] = [|ce|::StructuralFieldDecl { id: 10u64, identity: 50u32, erased: false, field_kind: |ce|::FIELD_SCALAR, structural_target: 0u64, scalar_kind: |ce|::SCALAR_CALLABLE, callable_contract: 9u32 }];
+    let fields: [|ce|::StructuralFieldDecl; 1] = [|ce|::StructuralFieldDecl { id: 10u64, identity: 50u32, erased: false, field_kind: |ce|::FIELD_SCALAR, structural_target: 0u64, scalar_kind: |ce|::SCALAR_CALLABLE, callable_contract: 9u64 }];
     let cases: [|ce|::StructuralCaseDecl; 0] = [];
     let domains: [|ce|::StructuralDomainDecl; 1] = [|ce|::StructuralDomainDecl { id: 4u64, carrier: 2u64 }];
     let services: [u32; 2] = [10u32, 20u32];
@@ -431,14 +513,14 @@ public machine test_validate_envelope_and_refinement()
     let req_reach: [u32; 2] = [10u32, 20u32];
     mutable invs: [|ce|::EnvelopeInvocation; 3] = [
         |ce|::EnvelopeInvocation {
-            kind: |ce|::INV_SERVICE,
-            target: 10u32,
+            kind: |ce|::INV_PARAMETER,
+            target: 1u32,
             path_start: 0u64,
             path_len: 0u64
         },
         |ce|::EnvelopeInvocation {
-            kind: |ce|::INV_PARAMETER,
-            target: 1u32,
+            kind: |ce|::INV_SERVICE,
+            target: 10u32,
             path_start: 0u64,
             path_len: 0u64
         },
@@ -451,8 +533,6 @@ public machine test_validate_envelope_and_refinement()
     ];
     let prems: [|ce|::TerminationPremise; 1] = [|ce|::TerminationPremise { parameter: 2u32, domain: 4u64, path_start: 0u64, path_len: 1u64 }];
     let req_flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: true, blocks: false, terminates: true };
-    let z: |ce|::PathStep = |ce|::PathStep { kind: 0u32, id_or_name: 0u64, index: 0u64 };
-    mutable scratch: [|ce|::PathStep; 4] = [z, z, z, z];
 
     require_true(|ce|::validate_envelope(
         @types[..],
@@ -468,12 +548,11 @@ public machine test_validate_envelope_and_refinement()
         req_flags,
         @prems[..],
         @inv_pool[..],
-        @prem_pool[..],
-        @mutable scratch[..]
+        @prem_pool[..]
     ) == |ce|::ENV_OK);
 
     // Non-callable scalar formal at position 0 is refused.
-    invs[1].target = 0u32;
+    invs[0].target = 0u32;
     require_true(|ce|::validate_envelope(
         @types[..],
         @fields[..],
@@ -488,12 +567,11 @@ public machine test_validate_envelope_and_refinement()
         req_flags,
         @prems[..],
         @inv_pool[..],
-        @prem_pool[..],
-        @mutable scratch[..]
+        @prem_pool[..]
     ) == |ce|::ENV_ERR_NON_CALLABLE_SCALAR);
 
     // Out-of-range formal position is refused.
-    invs[1].target = 3u32;
+    invs[0].target = 3u32;
     require_true(|ce|::validate_envelope(
         @types[..],
         @fields[..],
@@ -508,14 +586,13 @@ public machine test_validate_envelope_and_refinement()
         req_flags,
         @prems[..],
         @inv_pool[..],
-        @prem_pool[..],
-        @mutable scratch[..]
+        @prem_pool[..]
     ) == |ce|::ENV_ERR_FORMAL_ESCAPE);
 
-    // Restore valid invs[1] and test refinement.
-    invs[1].target = 1u32;
+    // Restore valid invs[0] and test refinement.
+    invs[0].target = 1u32;
     let sel_reach: [u32; 1] = [10u32];
-    let sel_invs: [|ce|::EnvelopeInvocation; 1] = [invs[1]];
+    let sel_invs: [|ce|::EnvelopeInvocation; 1] = [invs[0]];
     let sel_flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: false, blocks: false, terminates: true };
     require_true(|ce|::callable_envelope_refines(
         @req_reach[..],
@@ -579,42 +656,17 @@ public machine test_sorted_and_unsorted_subset_refinement()
     let empty_pool: [|ce|::PathStep; 0] = [];
     let empty_prems: [|ce|::TerminationPremise; 0] = [];
     let req_invs: [|ce|::EnvelopeInvocation; 4] = [
-        |ce|::EnvelopeInvocation {
-            kind: |ce|::INV_SERVICE,
-            target: 10u32,
-            path_start: 0u64,
-            path_len: 0u64
-        },
-        |ce|::EnvelopeInvocation {
-            kind: |ce|::INV_SERVICE,
-            target: 30u32,
-            path_start: 0u64,
-            path_len: 0u64
-        },
-        |ce|::EnvelopeInvocation {
-            kind: |ce|::INV_PARAMETER,
-            target: 1u32,
-            path_start: 0u64,
-            path_len: 0u64
-        },
-        |ce|::EnvelopeInvocation {
-            kind: |ce|::INV_PARAMETER,
-            target: 4u32,
-            path_start: 0u64,
-            path_len: 0u64
-        }
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, target: 1u32, .. },
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, target: 4u32, .. },
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_SERVICE, target: 10u32, .. },
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_SERVICE, target: 30u32, .. }
     ];
     let sel_invs_ok: [|ce|::EnvelopeInvocation; 2] = [req_invs[1], req_invs[3]];
     let sel_invs_bad: [|ce|::EnvelopeInvocation; 2] = [
-        req_invs[0],
-        |ce|::EnvelopeInvocation {
-            kind: |ce|::INV_PARAMETER,
-            target: 2u32,
-            path_start: 0u64,
-            path_len: 0u64
-        }
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, target: 2u32, .. },
+        req_invs[2]
     ];
-    let sel_invs_unsorted: [|ce|::EnvelopeInvocation; 2] = [req_invs[3], req_invs[0]];
+    let sel_invs_unsorted: [|ce|::EnvelopeInvocation; 2] = [req_invs[2], req_invs[1]];
     let flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: false, blocks: false, terminates: false };
 
     // Sorted two-pointer fast path: valid subset passes.
