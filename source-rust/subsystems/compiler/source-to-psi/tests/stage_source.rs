@@ -1265,6 +1265,54 @@ fn a_const_array_argument_uses_a_machine_length() {
 }
 
 #[test]
+fn a_const_array_argument_uses_the_full_unsigned_range() {
+    let package = PackageKeyIdentity::from_digest([0x7b; 32]).unwrap();
+    let source = "machine take<const N: u64, const A: [u64; N * 2 - 8589934590]>() {}
+    public machine published() {
+        take::<4294967296, ([9223372036854775808 + 9223372036854775807, 4294967296 * 2])>();
+    }";
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    for invalid in [
+        source.replace("9223372036854775807", "9223372036854775808"),
+        source.replace("4294967296 * 2", "9223372036854775808 * 2"),
+    ] {
+        let (files, root) = captured(package, &invalid);
+        let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("18446744073709551616, which does not fit in `u64`")),
+            "{errors:?}"
+        );
+    }
+
+    let anonymous = "machine take<const A: [u8; 2]>() {}
+    public machine published() { take::<([255 + 1 - 1, 0 * 256])>(); }";
+    let (files, root) = captured(package, anonymous);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    for (invalid, reason) in [
+        (
+            anonymous.replace("255 + 1 - 1", "255u8 + 1u8 - 1u8"),
+            "overflow `u8`",
+        ),
+        (anonymous.replace("0 * 256", "0u8 * 256"), "256"),
+        (
+            anonymous.replace("255 + 1 - 1", "255 + 1"),
+            "does not fit in `u8`",
+        ),
+    ] {
+        let (files, root) = captured(package, &invalid);
+        let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_const_array_argument_waits_for_its_declared_length() {
     let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
     let repeated = "machine take<const A: [u64; 1 + 1]>() {}

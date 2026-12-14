@@ -3391,6 +3391,56 @@ machine lower_scalar_identity_carrier(
     require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
 }
 
+machine lower_wide_const_array_arithmetic(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    machine_ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // The intermediate product is wider than u32. The final extent is two.
+    let wide: @[u8] = "machine take<const N: u64, const A: [u64; N * 2 - 8589934590]>() {} public machine published() { take::<4294967296, ([9223372036854775808 + 9223372036854775807, 4294967296 * 2])>(); }";
+    require_true(|index|::scan_file(wide, tokens, program));
+    let caller: u64 = find_last_machine_did(program);
+    require_true(lower_plain(wide, program, specializations, caller, tokens, machine_ir) && machine_ir.ok);
+    require_true(program.static_aggregate_count == 1 && program.static_aggregates[1].count == 2);
+    require_true(program.static_aggregates[1].values[0] == 18446744073709551615u64 && program.static_aggregates[1].values[1] == 8589934592u64);
+
+    let anonymous: @[u8] = "machine take<const A: [u8; 2]>() {} machine probe() { take::<([255 + 1 - 1, 0 * 256])>(); }";
+    require_true(|index|::scan_file(anonymous, tokens, program));
+    let probe: u64 = find_last_machine_did(program);
+    require_true(lower_plain(anonymous, program, specializations, probe, tokens, machine_ir) && machine_ir.ok);
+    require_true(program.static_aggregate_count == 1 && program.static_aggregates[1].values[0] == 255 && program.static_aggregates[1].values[1] == 0);
+
+    let sum: @[u8] = "machine take<const A: [u64; 1]>() {} machine probe() { take::<([9223372036854775808 + 9223372036854775808])>(); }";
+    let product: @[u8] = "machine take<const A: [u64; 1]>() {} machine probe() { take::<([9223372036854775808 * 2])>(); }";
+    let narrow: @[u8] = "machine take<const A: [u8; 1]>() {} machine probe() { take::<([255u8 + 1u8 - 1u8])>(); }";
+    let operand: @[u8] = "machine take<const A: [u8; 1]>() {} machine probe() { take::<([0u8 * 256])>(); }";
+    let result: @[u8] = "machine take<const A: [u8; 1]>() {} machine probe() { take::<([255 + 1])>(); }";
+    require_true(refused(sum, tokens, program, specializations, machine_ir));
+    require_true(refused(product, tokens, program, specializations, machine_ir));
+    require_true(refused(narrow, tokens, program, specializations, machine_ir));
+    require_true(refused(operand, tokens, program, specializations, machine_ir));
+    require_true(refused(result, tokens, program, specializations, machine_ir));
+
+    machine refused(
+        source: @[u8],
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena,
+        specializations: @mutable |mcor|::MonoTable,
+        machine_ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let indexed: bool = |index|::scan_file(source, tokens, program);
+        let caller: u64 = find_last_machine_did(program);
+        indexed && !lower_plain(source, program, specializations, caller, tokens, machine_ir) && program.static_aggregate_count == 0
+    }
+}
+
 machine lower_dependent_const_arrays(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
