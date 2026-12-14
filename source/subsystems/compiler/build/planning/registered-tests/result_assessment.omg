@@ -408,16 +408,20 @@ public machine assess_registered_test(
     both_observed: bool,
     comparison_verdict: u8
 ) -> AssessmentOutcome {
+    let psi_status_valid: bool = psi_status <= ENGINE_UNAVAILABLE;
+    let native_status_valid: bool = !has_native || native_status <= ENGINE_UNAVAILABLE;
+    let mode_valid: bool = execution_mode == |pw|::EXECUTION_MODE_INTERPRET || execution_mode == |pw|::EXECUTION_MODE_AVAILABLE || execution_mode == |pw|::EXECUTION_MODE_COMPARE;
+
     let psi_passed: bool = psi_status == ENGINE_OK;
-    let psi_failed: bool = psi_status == ENGINE_FAILED || psi_status == ENGINE_INCOMPLETE;
+    let psi_failed: bool = !psi_status_valid || psi_status == ENGINE_FAILED || psi_status == ENGINE_INCOMPLETE;
     let psi_unavail: bool = psi_status == ENGINE_UNAVAILABLE;
 
     let native_passed: bool = has_native && native_status == ENGINE_OK;
-    let native_failed: bool = has_native && (native_status == ENGINE_FAILED || native_status == ENGINE_INCOMPLETE);
+    let native_failed: bool = has_native && (!native_status_valid || native_status == ENGINE_FAILED || native_status == ENGINE_INCOMPLETE);
     let native_unavail: bool = has_native && native_status == ENGINE_UNAVAILABLE;
 
     let any_passed: bool = psi_passed || native_passed;
-    let base_failed: bool = psi_failed || native_failed || !any_passed;
+    let base_failed: bool = !mode_valid || psi_failed || native_failed || !any_passed;
     let has_unavailable: bool = psi_unavail || native_unavail;
 
     match execution_mode == |pw|::EXECUTION_MODE_COMPARE {

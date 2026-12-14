@@ -46,6 +46,7 @@ public const TT_ERR_PARENT_LIFETIME: u8 = 11u8;
 public const TT_ERR_REQUIREMENT_CONTRACT: u8 = 12u8;
 public const TT_ERR_REQUIREMENT_FORMAL_COUNT: u8 = 13u8;
 public const TT_ERR_CAPACITY: u8 = 14u8;
+public const TT_ERR_INVALID_NAMESPACE: u8 = 15u8;
 
 public const SCOPE_MAX_BINDERS: u64 = 64u64;
 public const SCOPE_MAX_LIFETIMES: u64 = 64u64;
@@ -99,9 +100,29 @@ machine scope_has_binder(
     }
 }
 
-// Mirrors `telescope.rs::SignatureScope::extend`: validates non-zero unique
-// binder symbols, assigns lexical ordinals (`$T{start+i}`, `service-parameter:{i}`,
-// or `type-parameter:{i}`), and appends lifetime identities.
+machine slice_has_u32(
+    values: @[u32],
+    symbol_id: u32,
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count && count <= values.length
+    terminates by count - idx
+{
+    transition idx < count {
+        true ->
+            match values[idx] == symbol_id {
+                true -> true,
+                _ -> slice_has_u32(values, symbol_id, idx + 1u64, count)
+            },
+        _ -> false
+    }
+}
+
+// Mirrors `telescope.rs::SignatureScope::extend`: validates namespace kind,
+// non-zero unique binder symbols, and total capacity before mutating scope,
+// assigns lexical ordinals (`$T{start+i}`, `service-parameter:{i}`, or
+// `type-parameter:{i}`), and appends lifetime identities.
 public machine signature_scope_extend(
     scope: @mutable SignatureScopeTable,
     owner_symbol: u32,
@@ -109,18 +130,57 @@ public machine signature_scope_extend(
     lifetime_count: u32,
     namespace_kind: u8
 ) -> u8 {
-    match scope.binder_count > SCOPE_MAX_BINDERS || scope.lifetime_count > SCOPE_MAX_LIFETIMES {
-        true -> TT_ERR_CAPACITY,
-        _ -> {
-            let base_ordinal: u64 = match namespace_kind == BINDER_NS_DECLARATION {
-                true -> scope.binder_count,
-                _ -> 0u64
-            };
-            let bst: u8 = add_binders(scope, binder_symbols, namespace_kind, base_ordinal, 0u64);
-            match bst != TT_OK {
-                true -> bst,
-                _ -> add_lifetimes(scope, owner_symbol, 0u64, lifetime_count as u64)
+    let ns_valid: bool = namespace_kind == BINDER_NS_DECLARATION || namespace_kind == BINDER_NS_SERVICE_PARAMETER || namespace_kind == BINDER_NS_TYPE_PARAMETER;
+    match !ns_valid {
+        true -> TT_ERR_INVALID_NAMESPACE,
+        _ ->
+            match scope.binder_count > SCOPE_MAX_BINDERS || scope.lifetime_count > SCOPE_MAX_LIFETIMES {
+                true -> TT_ERR_CAPACITY,
+                _ -> {
+                    let check_st: u8 = validate_binders(scope, binder_symbols, 0u64);
+                    match check_st != TT_OK {
+                        true -> check_st,
+                        _ ->
+                            match binder_symbols.length > SCOPE_MAX_BINDERS - scope.binder_count || (lifetime_count as u64) > SCOPE_MAX_LIFETIMES - scope.lifetime_count {
+                                true -> TT_ERR_CAPACITY,
+                                _ -> {
+                                    let base_ordinal: u64 = match namespace_kind == BINDER_NS_DECLARATION {
+                                        true -> scope.binder_count,
+                                        _ -> 0u64
+                                    };
+                                    let bst: u8 = add_binders(scope, binder_symbols, namespace_kind, base_ordinal, 0u64);
+                                    match bst != TT_OK {
+                                        true -> bst,
+                                        _ -> add_lifetimes(scope, owner_symbol, 0u64, lifetime_count as u64)
+                                    }
+                                }
+                            }
+                    }
+                }
             }
+    }
+
+    machine validate_binders(
+        sc: @SignatureScopeTable,
+        syms: @[u32],
+        idx: u64
+    ) -> u8
+        requires sc.binder_count <= SCOPE_MAX_BINDERS && idx <= syms.length
+        terminates by syms.length - idx
+    {
+        transition idx < syms.length {
+            true -> {
+                let sym: u32 = syms[idx];
+                match sym == 0u32 {
+                    true -> TT_ERR_INVALID_OR_DUP_BINDER,
+                    _ ->
+                        match scope_has_binder(sc, sym, 0u64, sc.binder_count) || slice_has_u32(syms, sym, 0u64, idx) {
+                            true -> TT_ERR_INVALID_OR_DUP_BINDER,
+                            _ -> validate_binders(sc, syms, idx + 1u64)
+                        }
+                }
+            },
+            _ -> TT_OK
         }
     }
 
@@ -137,34 +197,22 @@ public machine signature_scope_extend(
         transition idx < syms.length {
             true -> {
                 let sym: u32 = syms[idx];
-                match sym == 0u32 {
-                    true -> TT_ERR_INVALID_OR_DUP_BINDER,
-                    _ ->
-                        match sc.binder_count <= SCOPE_MAX_BINDERS {
-                            true ->
-                                match scope_has_binder(sc, sym, 0u64, sc.binder_count) {
-                                    true -> TT_ERR_INVALID_OR_DUP_BINDER,
-                                    _ ->
-                                        match sc.binder_count < SCOPE_MAX_BINDERS {
-                                            true -> {
-                                                let slot: u64 = sc.binder_count;
-                                                let ord_u64: u64 = match base <= 4294967295u64 && idx <= 4294967295u64 - base {
-                                                    true -> base + idx,
-                                                    _ -> 0u64
-                                                };
-                                                sc.binders[slot] = ScopeBinderRow {
-                                                    symbol_id: sym,
-                                                    namespace_kind: ns,
-                                                    assigned_ordinal: ord_u64 as u32
-                                                };
-                                                sc.binder_count = slot + 1u64;
-                                                add_binders(sc, syms, ns, base, idx + 1u64)
-                                            },
-                                            _ -> TT_ERR_CAPACITY
-                                        }
-                                },
-                            _ -> TT_ERR_CAPACITY
-                        }
+                match sc.binder_count < SCOPE_MAX_BINDERS {
+                    true -> {
+                        let slot: u64 = sc.binder_count;
+                        let ord_u64: u64 = match base <= 4294967295u64 && idx <= 4294967295u64 - base {
+                            true -> base + idx,
+                            _ -> 0u64
+                        };
+                        sc.binders[slot] = ScopeBinderRow {
+                            symbol_id: sym,
+                            namespace_kind: ns,
+                            assigned_ordinal: ord_u64 as u32
+                        };
+                        sc.binder_count = slot + 1u64;
+                        add_binders(sc, syms, ns, base, idx + 1u64)
+                    },
+                    _ -> TT_ERR_CAPACITY
                 }
             },
             _ -> TT_OK
@@ -297,7 +345,27 @@ machine bound_less(
         _ ->
             match a.binder_ordinal > b.binder_ordinal {
                 true -> false,
-                _ -> a.trait_symbol < b.trait_symbol
+                _ ->
+                    match a.trait_symbol < b.trait_symbol {
+                        true -> true,
+                        _ ->
+                            match a.trait_symbol > b.trait_symbol {
+                                true -> false,
+                                _ ->
+                                    match !a.has_lifetime_arg && b.has_lifetime_arg {
+                                        true -> true,
+                                        _ ->
+                                            match a.has_lifetime_arg && !b.has_lifetime_arg {
+                                                true -> false,
+                                                _ ->
+                                                    match a.has_lifetime_arg {
+                                                        true -> a.lifetime_ordinal < b.lifetime_ordinal,
+                                                        _ -> false
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
             }
     }
 }
@@ -315,8 +383,7 @@ machine sort_bounds(
             insert_bound(rows, i);
             sort_bounds(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_bound(
@@ -336,12 +403,10 @@ machine sort_bounds(
                         rs[j] = tmp;
                         insert_bound(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -642,8 +707,7 @@ machine sort_quals(
             insert_qual(rows, i);
             sort_quals(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_qual(
@@ -663,12 +727,10 @@ machine sort_quals(
                         rs[j] = tmp;
                         insert_qual(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

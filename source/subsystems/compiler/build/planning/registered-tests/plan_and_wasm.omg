@@ -159,53 +159,70 @@ public machine plan_test_engines(
     native_policy: u8,
     execution_mode: u8
 ) -> PlannedEnginesResult {
-    let is_linux: bool = target_is_linux(target_profile);
-    let is_darwin: bool = target_is_darwin(target_profile);
-    let is_wasi: bool = target_is_wasi(target_profile);
-    let target_matches_host: bool = has_supported_host && host_profile == target_profile;
-    let windows_host_private_psi: bool = is_windows_host && target_is_windows(target_profile) && target_matches_host;
-    let psi_private_filesystem: bool = is_linux || is_darwin || windows_host_private_psi || is_wasi;
-    let psi_unavailable_reason: u8 = match private_filesystem && !psi_private_filesystem {
-        true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
-        false -> ENGINE_UNAVAILABLE_NONE
-    };
-    let native_missing_adapter: u8 = match private_filesystem && !(is_linux || is_wasi) {
-        true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
-        false -> ENGINE_UNAVAILABLE_NONE
-    };
-    let psi_scheduled: bool = psi_policy != ENGINE_POLICY_DISABLED && psi_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
-    match execution_mode == EXECUTION_MODE_INTERPRET {
-        true ->
-            match native_policy == ENGINE_POLICY_REQUIRED {
+    let psi_policy_valid: bool = psi_policy <= ENGINE_POLICY_REQUIRED;
+    let native_policy_valid: bool = native_policy <= ENGINE_POLICY_REQUIRED;
+    let mode_valid: bool = execution_mode == EXECUTION_MODE_INTERPRET || execution_mode == EXECUTION_MODE_AVAILABLE || execution_mode == EXECUTION_MODE_COMPARE;
+    match psi_policy_valid && native_policy_valid && mode_valid {
+        false ->
+            PlannedEnginesResult {
+                psi_scheduled: false,
+                psi_unavailable_reason: ENGINE_UNAVAILABLE_NONE,
+                has_native_destination: false,
+                native_scheduled: false,
+                native_unavailable_reason: ENGINE_UNAVAILABLE_NONE
+            },
+        true -> {
+            let is_linux: bool = target_is_linux(target_profile);
+            let is_darwin: bool = target_is_darwin(target_profile);
+            let is_wasi: bool = target_is_wasi(target_profile);
+            let target_matches_host: bool = has_supported_host && host_profile == target_profile;
+            let windows_host_private_psi: bool = is_windows_host && target_is_windows(target_profile) && target_matches_host;
+            let psi_private_filesystem: bool = is_linux || is_darwin || windows_host_private_psi || is_wasi;
+            let psi_unavailable_reason: u8 = match private_filesystem && !psi_private_filesystem {
+                true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
+                false -> ENGINE_UNAVAILABLE_NONE
+            };
+            let native_missing_adapter: u8 = match private_filesystem && !(is_linux || is_wasi) {
+                true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
+                false -> ENGINE_UNAVAILABLE_NONE
+            };
+            let psi_enabled: bool = psi_policy == ENGINE_POLICY_IF_AVAILABLE || psi_policy == ENGINE_POLICY_REQUIRED;
+            let native_enabled: bool = native_policy == ENGINE_POLICY_IF_AVAILABLE || native_policy == ENGINE_POLICY_REQUIRED;
+            let psi_scheduled: bool = psi_enabled && psi_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
+            match execution_mode == EXECUTION_MODE_INTERPRET {
                 true ->
+                    match native_policy == ENGINE_POLICY_REQUIRED {
+                        true ->
+                            PlannedEnginesResult {
+                                psi_scheduled: psi_scheduled,
+                                psi_unavailable_reason: psi_unavailable_reason,
+                                has_native_destination: true,
+                                native_scheduled: false,
+                                native_unavailable_reason: ENGINE_UNAVAILABLE_REQUIRES_BUILD
+                            },
+                        false ->
+                            PlannedEnginesResult {
+                                psi_scheduled: psi_scheduled,
+                                psi_unavailable_reason: psi_unavailable_reason,
+                                has_native_destination: false,
+                                native_scheduled: false,
+                                native_unavailable_reason: ENGINE_UNAVAILABLE_NONE
+                            }
+                    },
+                false -> {
+                    let native_unavailable_reason: u8 = match target_matches_host || target_is_wasm(target_profile) {
+                        true -> native_missing_adapter,
+                        false -> ENGINE_UNAVAILABLE_CROSS_TARGET
+                    };
+                    let native_scheduled: bool = native_enabled && native_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
                     PlannedEnginesResult {
                         psi_scheduled: psi_scheduled,
                         psi_unavailable_reason: psi_unavailable_reason,
                         has_native_destination: true,
-                        native_scheduled: false,
-                        native_unavailable_reason: ENGINE_UNAVAILABLE_REQUIRES_BUILD
-                    },
-                false ->
-                    PlannedEnginesResult {
-                        psi_scheduled: psi_scheduled,
-                        psi_unavailable_reason: psi_unavailable_reason,
-                        has_native_destination: false,
-                        native_scheduled: false,
-                        native_unavailable_reason: ENGINE_UNAVAILABLE_NONE
+                        native_scheduled: native_scheduled,
+                        native_unavailable_reason: native_unavailable_reason
                     }
-            },
-        false -> {
-            let native_unavailable_reason: u8 = match target_matches_host || target_is_wasm(target_profile) {
-                true -> native_missing_adapter,
-                false -> ENGINE_UNAVAILABLE_CROSS_TARGET
-            };
-            let native_scheduled: bool = native_policy != ENGINE_POLICY_DISABLED && native_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
-            PlannedEnginesResult {
-                psi_scheduled: psi_scheduled,
-                psi_unavailable_reason: psi_unavailable_reason,
-                has_native_destination: true,
-                native_scheduled: native_scheduled,
-                native_unavailable_reason: native_unavailable_reason
+                }
             }
         }
     }

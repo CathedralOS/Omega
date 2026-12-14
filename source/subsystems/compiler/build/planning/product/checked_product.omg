@@ -334,7 +334,49 @@ public machine checked_product_backfill_requested(
     rows: @mutable [CheckedDeploymentRow],
     requested_mask: u16
 ) -> u8 {
-    walk(state, rows, requested_mask & ALL_SUPPORTED_PROFILES_MASK, 0u8)
+    match (requested_mask & ~ALL_SUPPORTED_PROFILES_MASK) != 0u16 {
+        true -> CHECKED_ERR_INVALID_TARGET,
+        false ->
+            match state.deployment_count <= rows.length {
+                false -> CHECKED_ERR_CAPACITY_EXHAUSTED,
+                true -> {
+                    let missing: u64 = count_missing(rows, state.deployment_count, requested_mask, 0u8, 0u64);
+                    match missing <= rows.length - state.deployment_count {
+                        false -> CHECKED_ERR_CAPACITY_EXHAUSTED,
+                        true -> walk(state, rows, requested_mask, 0u8)
+                    }
+                }
+            }
+    }
+
+    machine count_missing(
+        dst: @[CheckedDeploymentRow],
+        count: u64,
+        req_mask: u16,
+        profile: u8,
+        acc: u64
+    ) -> u64
+        requires count <= dst.length && profile <= 11u8 && acc <= profile as u64
+        ensures result <= 11u64
+        terminates by 11u8 - profile
+    {
+        match profile < 11u8 {
+            true -> {
+                let bit: u16 = target_profile_bit(profile);
+                match (req_mask & bit) != 0u16 {
+                    true -> {
+                        let found: u64 = find_deployment_index(dst, count, profile, 0u64);
+                        match found < count {
+                            true -> count_missing(dst, count, req_mask, profile + 1u8, acc),
+                            false -> count_missing(dst, count, req_mask, profile + 1u8, acc + 1u64)
+                        }
+                    },
+                    false -> count_missing(dst, count, req_mask, profile + 1u8, acc)
+                }
+            },
+            false -> acc
+        }
+    }
 
     machine walk(
         st: @mutable CheckedProductState,

@@ -1269,6 +1269,19 @@ public machine test_signature_telescope_and_trait_review(
     // Invalid (zero) binder symbol rejected.
     let zero_binder: [u32; 1] = [0u32];
     require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @zero_binder[..], 0u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
+    // Invalid namespace rejected without mutating scope.
+    let fresh_binder: [u32; 1] = [40u32];
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @fresh_binder[..], 1u32, 99u8) == |tt|::TT_ERR_INVALID_NAMESPACE);
+    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
+    // Partial batch with duplicate or zero symbol, or overflowing lifetime capacity, must not partially mutate scope.
+    let partial_dup_binders: [u32; 2] = [40u32, 40u32];
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @partial_dup_binders[..], 1u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
+    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
+    let partial_zero_binders: [u32; 2] = [40u32, 0u32];
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @partial_zero_binders[..], 1u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
+    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @fresh_binder[..], 64u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_CAPACITY);
+    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
 
     // 2. TypeParameterKind & structural machine parameter contract (`telescope.rs`).
     require_true(|tt|::validate_type_parameter_kind(|tt|::TYPE_PARAM_TYPE) == |tt|::TT_OK);
@@ -1283,7 +1296,7 @@ public machine test_signature_telescope_and_trait_review(
     // 3. Conformance bound resolution (`telescope.rs::conformance_bounds`).
     let decl_params: [u32; 2] = [10u32, 20u32];
     let decl_lts: [u32; 2] = [500u32, 600u32];
-    let raw_bounds: [|tt|::ConformanceBoundInput; 2] = [
+    let raw_bounds: [|tt|::ConformanceBoundInput; 4] = [
         |tt|::ConformanceBoundInput {
             binder_symbol: 20u32,
             trait_symbol: 70u32,
@@ -1295,13 +1308,27 @@ public machine test_signature_telescope_and_trait_review(
             trait_symbol: 80u32,
             has_lifetime_arg: false,
             lifetime_name_id: 0u32
+        },
+        |tt|::ConformanceBoundInput {
+            binder_symbol: 20u32,
+            trait_symbol: 70u32,
+            has_lifetime_arg: false,
+            lifetime_name_id: 0u32
+        },
+        |tt|::ConformanceBoundInput {
+            binder_symbol: 20u32,
+            trait_symbol: 70u32,
+            has_lifetime_arg: true,
+            lifetime_name_id: 500u32
         }
     ];
     mutable bounds_out: [|tt|::ConformanceBoundRow; 4];
     let b_ok: |tt|::ResolveBoundsOutcome = |tt|::resolve_conformance_bounds(@decl_params[..], @decl_lts[..], @raw_bounds[..], @mutable bounds_out[..]);
-    require_true(b_ok.status == |tt|::TT_OK && b_ok.count == 2u64);
+    require_true(b_ok.status == |tt|::TT_OK && b_ok.count == 4u64);
     require_true(bounds_out[0u64].binder_ordinal == 0u32 && bounds_out[0u64].trait_symbol == 80u32);
-    require_true(bounds_out[1u64].binder_ordinal == 1u32 && bounds_out[1u64].has_lifetime_arg && bounds_out[1u64].lifetime_ordinal == 1u32);
+    require_true(bounds_out[1u64].binder_ordinal == 1u32 && bounds_out[1u64].trait_symbol == 70u32 && !bounds_out[1u64].has_lifetime_arg);
+    require_true(bounds_out[2u64].binder_ordinal == 1u32 && bounds_out[2u64].trait_symbol == 70u32 && bounds_out[2u64].has_lifetime_arg && bounds_out[2u64].lifetime_ordinal == 0u32);
+    require_true(bounds_out[3u64].binder_ordinal == 1u32 && bounds_out[3u64].trait_symbol == 70u32 && bounds_out[3u64].has_lifetime_arg && bounds_out[3u64].lifetime_ordinal == 1u32);
 
     // Missing bound binder rejected.
     let bad_bounds: [|tt|::ConformanceBoundInput; 1] = [|tt|::ConformanceBoundInput { binder_symbol: 99u32, trait_symbol: 70u32, has_lifetime_arg: false, lifetime_name_id: 0u32 }];

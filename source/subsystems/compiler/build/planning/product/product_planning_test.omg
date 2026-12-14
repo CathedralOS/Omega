@@ -286,6 +286,14 @@ public machine test_checked_product_partitioning_and_queries()
         0u64,
         0u64
     ) == |checked_product|::CHECKED_ERR_DUPLICATE_TARGET);
+
+    // Unsupported high profile bits and insufficient backfill capacity fail closed without partial mutation.
+    let bit_wx64: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_WINDOWS_X64);
+    let bit_larm: u16 = |checked_product|::target_profile_bit(|observations|::TARGET_PROFILE_LINUX_ARM64);
+    require_true(|checked_product|::checked_product_backfill_requested(@mutable cp, @mutable rows[..], bit_wx64 | 2048u16) == |checked_product|::CHECKED_ERR_INVALID_TARGET);
+    require_true(cp.deployment_count == 2u64);
+    require_true(|checked_product|::checked_product_backfill_requested(@mutable cp, @mutable rows[..], bit_wx64 | bit_larm | bit_w32) == |checked_product|::CHECKED_ERR_CAPACITY_EXHAUSTED);
+    require_true(cp.deployment_count == 2u64);
 }
 
 public machine test_service_closure_and_sort_dedup_fast_paths()
