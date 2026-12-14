@@ -40,7 +40,7 @@ public machine encode_string_range(
 ) -> |cb|::WriteResult {
     transition r.start <= r.end && r.end <= pool.length {
         true -> encode_string(out, pos, pool[r.start..r.end]),
-        _ -> encode_string(out, pos, "")
+        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
     }
 }
 
@@ -85,7 +85,7 @@ public machine encode_u16_range(
 ) -> |cb|::WriteResult {
     transition r.start <= r.end && r.end <= pool.length {
         true -> encode_u16_list(out, pos, pool[r.start..r.end]),
-        _ -> |cb|::write_u64(out, pos, 0u64)
+        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
     }
 }
 

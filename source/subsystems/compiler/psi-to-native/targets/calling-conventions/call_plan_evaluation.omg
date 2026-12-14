@@ -229,9 +229,10 @@ machine u16_min(
 machine reg_arch(
     reg: |na|::MachineRegister
 ) -> u8 {
-    transition reg.wire_class == |na|::REG_CLASS_X86_GPR || reg.wire_class == |na|::REG_CLASS_X86_XMM {
-        true -> |tp|::ARCH_X86_64,
-        _ -> |tp|::ARCH_AARCH64
+    transition {
+        reg.wire_class == |na|::REG_CLASS_X86_GPR || reg.wire_class == |na|::REG_CLASS_X86_XMM -> |tp|::ARCH_X86_64,
+        reg.wire_class == |na|::REG_CLASS_AARCH64_X || reg.wire_class == |na|::REG_CLASS_AARCH64_V -> |tp|::ARCH_AARCH64,
+        _ -> |voc|::ARCH_INVALID
     }
 }
 

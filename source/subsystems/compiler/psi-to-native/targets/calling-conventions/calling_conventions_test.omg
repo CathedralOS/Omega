@@ -145,6 +145,16 @@ machine test_vocabulary_shapes_clobbers_and_state_plan(
     assert_true(|tp|::bytes_eq(|voc|::adapter_register_view_name(|na|::reg_aarch64_v(4u8), 8u8), "d4"));
     assert_true(|voc|::gpr_code(|na|::reg_x86_gpr(15u8)).some && |voc|::gpr_code(|na|::reg_x86_gpr(15u8)).value == 15u8);
     assert_true(!|voc|::gpr_code(|na|::reg_x86_xmm(0u8)).some);
+    assert_true(!|voc|::gpr_code(|na|::MachineRegister { wire_class: 0u8, index: 0u8 }).some);
+    assert_true(|voc|::policy_architecture(|voc|::POLICY_WASM32_CORE) == |tp|::ARCH_WASM32);
+    assert_true(|voc|::policy_architecture(|voc|::POLICY_NONE) == |voc|::ARCH_INVALID);
+    assert_true(|voc|::policy_architecture(99u8) == |voc|::ARCH_INVALID);
+    assert_true(|voc|::policy_for_program_entry_convention(|voc|::ENTRY_CONV_WASM_CANONICAL_ABI) == |voc|::POLICY_WASM_CANONICAL_ABI);
+    assert_true(|voc|::policy_for_program_entry_convention(99u8) == |voc|::POLICY_NONE);
+    let bad_target: |tp|::NativeTarget = |tp|::NativeTarget { architecture: 99u8, object_format: |tp|::FMT_ELF, .. };
+    assert_true(|voc|::policy_native_for_target(bad_target) == |voc|::POLICY_NONE);
+    assert_true(|voc|::regime_architecture(|voc|::MachineRegime { kind: |voc|::REGIME_WASM64_LINEAR, exception_level: 0u8 }) == |tp|::ARCH_WASM64);
+    assert_true(|voc|::regime_architecture(|voc|::MachineRegime { kind: 99u8, exception_level: 0u8 }) == |voc|::ARCH_INVALID);
     assert_true(|voc|::link_register(|tp|::ARCH_AARCH64).some);
     assert_true(|voc|::indirect_result_return_register(|tp|::ARCH_X86_64).some);
 
