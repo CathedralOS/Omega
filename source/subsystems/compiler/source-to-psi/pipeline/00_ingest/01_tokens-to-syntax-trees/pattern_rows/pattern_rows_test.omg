@@ -28,6 +28,23 @@ machine assert_true(
     };
 }
 
+machine expect_row(
+    result: |pr|::ParsedRow,
+    expected_guard: |relocation|::PageHandle
+) -> |relocation|::PageHandleSpan
+    crashes? Trap
+{
+    match result {
+        |pr|::ParsedRow::Parsed { patterns, guard } -> {
+            assert_true(guard.arena_index == expected_guard.arena_index && guard.generation == expected_guard.generation);
+            patterns
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_nested_match_pattern_spans()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
@@ -51,11 +68,29 @@ public machine test_nested_match_pattern_spans()
     ];
     assert_true(pending[0].capture.arena_index == 0u32 && pending[1].capture.arena_index == 0u32);
     mutable page: [|values|::MatchPattern; 3];
-    let nested: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 0u32, 5u32, @pending[2u64..]);
+    let guard: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 6u32, generation: 4u32 };
+    let absent: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+    let kinds: [u8; 3] = [
+        |delimiters|::LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |delimiters|::RIGHT_PAREN
+    ];
+    mutable entries: [|pr|::BindingSubjectEntry; 1];
+    let nested: |relocation|::PageHandleSpan = expect_row(
+        |pr|::finish_match_row("", @kinds[..], 1u64, @pending[2u64..], @entries[..0u64], absent, @mutable page[..], 0u32, 5u32),
+        absent
+    );
     assert_true(nested.start.arena_index == 1u32 && nested.start.generation == 5u32 && nested.count == 1u32);
-    let tuple: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 1u32, 5u32, @pending[0u64..2u64]);
+    let tuple: |relocation|::PageHandleSpan = expect_row(
+        |pr|::finish_match_row("", @kinds[..], 2u64, @pending[0u64..2u64], @entries[..0u64], guard, @mutable page[..], 1u32, 5u32),
+        guard
+    );
     assert_true(tuple.start.arena_index == 2u32 && tuple.start.generation == 5u32 && tuple.count == 2u32);
-    let fallback: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 3u32, 5u32, @pending[3u64..]);
+    // A whole-row wildcard consumes no space even on a full page.
+    let fallback: |relocation|::PageHandleSpan = expect_row(
+        |pr|::finish_match_row("", @kinds[1u64..2u64], 2u64, @pending[1u64..2u64], @entries[..0u64], guard, @mutable page[..], 3u32, 5u32),
+        guard
+    );
     assert_true(fallback.start.arena_index == 0u32 && fallback.start.generation == 0u32 && fallback.count == 0u32);
     assert_true(
         match page[0] {
@@ -77,6 +112,72 @@ public machine test_nested_match_pattern_spans()
             _ -> false
         }
     );
+}
+
+public machine test_dispatch_row_refusals_leave_the_page_unchanged()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    let left: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 2u32 };
+    let right: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    let absent: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+    let kinds: [u8; 2] = [|delimiters|::LEFT_PAREN, |cm|::KIND_IDENTIFIER];
+    let components: [|control_flow|::DispatchPattern; 3] = [
+        |pr|::value_pattern(left),
+        |pr|::value_pattern(absent),
+        |control_flow|::DispatchPattern {
+            capture: right,
+            pattern: |values|::MatchPattern::Destructure {
+                pattern: |values|::TableDestructurePattern {
+                    proof_selectors: |relocation|::PageHandleSpan { start: right, count: 1u32 },
+                    ..
+                }
+            }
+        }
+    ];
+    let entries: [|pr|::BindingSubjectEntry; 2] = [
+        |pr|::BindingSubjectEntry {
+            name: |cm|::TokenSpan { start: 0u32, end: 1u32 },
+            subject: left
+        },
+        |pr|::BindingSubjectEntry {
+            name: |cm|::TokenSpan { start: 2u32, end: 3u32 },
+            subject: right
+        }
+    ];
+    mutable page: [|values|::MatchPattern; 2];
+    let single: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[1u64..], 0u64, @components[..1u64], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
+    assert_true(expect_row(single, left).count == 0u32);
+    let extra_guard: |pr|::ParsedRow = |pr|::finish_match_row(
+        "",
+        @kinds[1u64..],
+        0u64,
+        @components[..1u64],
+        @entries[..0u64],
+        right,
+        @mutable page[..],
+        0u32,
+        4u32
+    );
+    assert_true(extra_guard in |pr|::ParsedRow::ExpectedTransitionPattern);
+    let anonymous: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 0u64, @components[..2u64], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
+    assert_true(anonymous in |pr|::ParsedRow::SubjectlessTuple);
+    let short: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[1u64..2u64], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
+    assert_true(short in |pr|::ParsedRow::ArityMismatch);
+    let long: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[..], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
+    assert_true(long in |pr|::ParsedRow::ExcessComponent);
+    let selector: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[1u64..], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
+    assert_true(selector in |pr|::ParsedRow::TupleProofSelector);
+    let duplicate: |pr|::ParsedRow = |pr|::finish_match_row("x x", @kinds[..], 2u64, @components[..2u64], @entries[..], absent, @mutable page[..], 0u32, 4u32);
+    assert_true(
+        match duplicate {
+            |pr|::ParsedRow::DuplicateBinding { name } -> name.start == 2u32 && name.end == 3u32,
+            _ -> false
+        }
+    );
+    let full: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[..2u64], @entries[..0u64], absent, @mutable page[..], 1u32, 4u32);
+    assert_true(full in |pr|::ParsedRow::Full);
+    assert_true((page[0] in |values|::MatchPattern::Wildcard) && (page[1] in |values|::MatchPattern::Wildcard));
 }
 
 public machine test_dispatch_row_routing()
@@ -146,7 +247,11 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                     assert_true(|pr|::classify_dispatch_row_path(0u64, @stream.kinds[..6u64], dispatch.pattern) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
                     let pending: [|control_flow|::DispatchPattern; 1] = [dispatch];
                     mutable page: [|values|::MatchPattern; 1];
-                    let span: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 0u32, 4u32, @pending[..]);
+                    let entry: [|pr|::BindingSubjectEntry; 1] = [|pr|::BindingSubjectEntry { name: field.binding, subject: field.subject_expression }];
+                    let span: |relocation|::PageHandleSpan = expect_row(
+                        |pr|::finish_match_row(source, @stream.kinds[..6u64], 1u64, @pending[..], @entry[..], saved, @mutable page[..], 0u32, 4u32),
+                        saved
+                    );
                     assert_true(
                         span.count == 1u32 && match page[0] {
                             |values|::MatchPattern::Destructure { pattern } ->
