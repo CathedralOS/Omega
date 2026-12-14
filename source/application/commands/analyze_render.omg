@@ -959,6 +959,232 @@ machine find_unescaped_close_paren(
     }
 }
 
+machine find_last_double_colon_loop(
+    text: @[u8],
+    idx: u64,
+    last_after: u64
+) -> u64
+    requires idx <= text.length, last_after <= text.length
+    ensures result <= text.length
+    terminates by text.length - idx
+{
+    transition text.length < 2u64 || idx >= text.length - 1u64 {
+        true -> last_after,
+        false -> {
+            let next_after: u64 = match text[idx] == 58u8 && text[idx + 1u64] == 58u8 {
+                true -> idx + 2u64,
+                false -> last_after
+            };
+            find_last_double_colon_loop(text, idx + 1u64, next_after)
+        }
+    }
+}
+
+machine find_byte_loop(
+    text: @[u8],
+    needle: u8,
+    idx: u64
+) -> u64
+    requires idx <= text.length
+    ensures result <= text.length
+    terminates by text.length - idx
+{
+    transition idx >= text.length {
+        true -> text.length,
+        false ->
+            match text[idx] == needle {
+                true -> idx,
+                false -> find_byte_loop(text, needle, idx + 1u64)
+            }
+    }
+}
+
+machine copy_unescaped_to_stage_loop(
+    stage: @mutable [u8],
+    pos: u64,
+    src: @[u8],
+    idx: u64
+) -> u64
+    requires pos <= stage.length, idx <= src.length
+    ensures result <= stage.length
+    terminates by src.length - idx
+{
+    transition idx >= src.length || pos >= stage.length {
+        true -> pos,
+        false -> {
+            let b: u8 = src[idx];
+            let next_i: u64 = idx + 1u64;
+            transition b == 92u8 {
+                true -> {
+                    transition next_i < src.length {
+                        true -> {
+                            stage[pos] = src[next_i];
+                            copy_unescaped_to_stage_loop(stage, pos + 1u64, src, next_i + 1u64)
+                        },
+                        false -> {
+                            stage[pos] = b;
+                            copy_unescaped_to_stage_loop(stage, pos + 1u64, src, next_i)
+                        }
+                    }
+                },
+                false -> {
+                    stage[pos] = b;
+                    copy_unescaped_to_stage_loop(stage, pos + 1u64, src, next_i)
+                }
+            }
+        }
+    }
+}
+
+machine copy_bytes_into_pool_loop(
+    pool: @mutable [u8],
+    dst: u64,
+    src: @[u8],
+    idx: u64,
+    len: u64
+)
+    requires dst <= pool.length, len <= pool.length - dst, len <= src.length, idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> {},
+        false -> {
+            pool[dst + idx] = src[idx];
+            copy_bytes_into_pool_loop(pool, dst, src, idx + 1u64, len)
+        }
+    }
+}
+
+machine unwrap_nested_machine_in_place(
+    pool: @mutable [u8],
+    tmp: |model|::AppendTextOutcome
+) -> |model|::AppendTextOutcome {
+    transition !tmp.ok {
+        true -> tmp,
+        false -> {
+            let off: u64 = tmp.slice.offset as u64;
+            let tlen: u64 = tmp.slice.length as u64;
+            transition off > pool.length || tlen > pool.length - off || tlen < 19u64 {
+                true -> tmp,
+                false -> {
+                    let end_off: u64 = off + tlen;
+                    transition end_off == 0u64 || end_off > pool.length {
+                        true -> tmp,
+                        false -> {
+                            let last_idx: u64 = end_off - 1u64;
+                            transition last_idx >= pool.length {
+                                true -> tmp,
+                                false -> {
+                                    transition pool[last_idx] != 41u8 {
+                                        true -> tmp,
+                                        false -> {
+                                            let nested_rel: u64 = find_substr_loop(@pool[off..end_off], "::nested-machine(", 0u64);
+                                            transition nested_rel >= tlen || tlen - nested_rel < 18u64 {
+                                                true -> tmp,
+                                                false -> {
+                                                    let body_start: u64 = nested_rel + 17u64;
+                                                    let body_end: u64 = tlen - 1u64;
+                                                    transition body_start >= body_end {
+                                                        true -> tmp,
+                                                        false -> {
+                                                            let owner_rel: u64 = find_substr_loop(@pool[off..off + body_end], "owner(", body_start);
+                                                            let name_rel: u64 = find_substr_loop(@pool[off..off + body_end], "name(", body_start);
+                                                            transition owner_rel >= body_end || body_end - owner_rel < 7u64 || name_rel >= body_end
+                                                                    || body_end - name_rel < 6u64 {
+                                                                true -> tmp,
+                                                                false -> {
+                                                                    let ow_s: u64 = owner_rel + 6u64;
+                                                                    let ow_e: u64 = find_unescaped_close_paren(@pool[off..off + body_end], ow_s, 0u64);
+                                                                    let lf_s: u64 = name_rel + 5u64;
+                                                                    let lf_e: u64 = find_unescaped_close_paren(@pool[off..off + body_end], lf_s, 0u64);
+                                                                    transition ow_s > ow_e || ow_e > body_end || lf_s > lf_e || lf_e > body_end
+                                                                            || ow_e > pool.length - off || lf_e > pool.length - off || nested_rel > pool.length - off
+                                                                            || ow_s > 4294967295u64 || ow_e > 4294967295u64 || lf_s > 4294967295u64
+                                                                            || lf_e > 4294967295u64 {
+                                                                        true -> tmp,
+                                                                        false -> {
+                                                                            // Unescape owner into small temp buffer, strip prefix before last :: and suffix from #
+                                                                            mutable ow_buf: [u8; 256];
+                                                                            let ow_len: u64 = copy_unescaped_to_stage_loop(
+                                                                                @mutable ow_buf[..],
+                                                                                0u64,
+                                                                                @pool[off + ow_s..off + ow_e],
+                                                                                0u64
+                                                                            );
+                                                                            let ow_after_cc: u64 = find_last_double_colon_loop(@ow_buf[0..ow_len], 0u64, 0u64);
+                                                                            let ow_hash: u64 = find_byte_loop(@ow_buf[0..ow_len], 35u8, ow_after_cc);
+                                                                            transition ow_after_cc > ow_hash || ow_hash > ow_len {
+                                                                                true -> tmp,
+                                                                                false -> {
+                                                                                    mutable stage: [u8; 512];
+                                                                                    let p1: u64 = copy_unescaped_to_stage_loop(
+                                                                                        @mutable stage[..],
+                                                                                        0u64,
+                                                                                        @pool[off..off + nested_rel],
+                                                                                        0u64
+                                                                                    );
+                                                                                    let p2: u64 = copy_unescaped_to_stage_loop(
+                                                                                        @mutable stage[..],
+                                                                                        p1,
+                                                                                        "::",
+                                                                                        0u64
+                                                                                    );
+                                                                                    let p3: u64 = copy_unescaped_to_stage_loop(
+                                                                                        @mutable stage[..],
+                                                                                        p2,
+                                                                                        @ow_buf[ow_after_cc..ow_hash],
+                                                                                        0u64
+                                                                                    );
+                                                                                    let p4: u64 = copy_unescaped_to_stage_loop(
+                                                                                        @mutable stage[..],
+                                                                                        p3,
+                                                                                        "::",
+                                                                                        0u64
+                                                                                    );
+                                                                                    let slen: u64 = copy_unescaped_to_stage_loop(
+                                                                                        @mutable stage[..],
+                                                                                        p4,
+                                                                                        @pool[off + lf_s..off + lf_e],
+                                                                                        0u64
+                                                                                    );
+                                                                                    transition slen <= tlen && slen <= pool.length - off && slen <= 512u64
+                                                                                            && (tmp.slice.offset as u64) + slen <= 4294967295u64 {
+                                                                                        true -> {
+                                                                                            copy_bytes_into_pool_loop(pool, off, @stage[..], 0u64, slen);
+                                                                                            let s32: u32 = slen as u32;
+                                                                                            |model|::AppendTextOutcome {
+                                                                                                ok: true,
+                                                                                                slice: |model|::TextSlice {
+                                                                                                    offset: tmp.slice.offset,
+                                                                                                    length: s32
+                                                                                                },
+                                                                                                next_used: tmp.slice.offset + s32
+                                                                                            }
+                                                                                        },
+                                                                                        false -> tmp
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine unwrap_nominal_in_place(
     pool: @mutable [u8],
     tmp: |model|::AppendTextOutcome
@@ -980,7 +1206,7 @@ machine unwrap_nominal_in_place(
                                     let src_pos: u64 = off + b_start;
                                     let span_len: u64 = b_end - b_start;
                                     match span_len <= pool.length - src_pos {
-                                        true -> shift_unescaped_in_place(pool, tmp.slice.offset, off, src_pos, span_len),
+                                        true -> unwrap_nested_machine_in_place(pool, shift_unescaped_in_place(pool, tmp.slice.offset, off, src_pos, span_len)),
                                         false -> tmp
                                     }
                                 },
@@ -990,7 +1216,7 @@ machine unwrap_nominal_in_place(
                         false -> tmp
                     }
                 },
-                false -> tmp
+                false -> unwrap_nested_machine_in_place(pool, tmp)
             }
         }
     }
