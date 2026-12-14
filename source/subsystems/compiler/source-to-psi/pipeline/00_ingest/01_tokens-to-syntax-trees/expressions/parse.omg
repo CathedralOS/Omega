@@ -218,7 +218,7 @@ machine run(
                                         |generic|::Result::Call { items, opening } ->
                                             begin_arguments(source, stream, table, stack, depth, handle, items, opening),
                                         |generic|::Result::Uninvoked { application, end, after } -> {
-                                            transition starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
+                                            match starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
                                                 true -> Step::Stop { result: ExpressionResult::Incomplete },
                                                 false -> try_uninvoked_application(table, stack, depth, handle, rest, application, end, after)
                                             }
