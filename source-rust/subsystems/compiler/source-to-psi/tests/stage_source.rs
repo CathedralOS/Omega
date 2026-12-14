@@ -1152,27 +1152,47 @@ fn selected_requirement_reach_keeps_its_receiver_arguments() {
             machine read() -> u64 reaches Reading<T>;
         }
         public Narrow satisfies Reading<u32> {
-            machine read() -> u64 reaches none { 17u64 }
+            machine read() -> u64 reaches Reading<u32> { 17u64 }
         }
         public Wide satisfies Reading<u64> {
-            machine read() -> u64 reaches none { 29u64 }
+            machine read() -> u64 reaches Reading<u64> { 29u64 }
+        }
+        public Quiet satisfies Reading<u16> {
+            machine read() -> u64 reaches none { 41u64 }
         }";
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
     let module = artifact.semantic_module();
     let candidates = &module.interfaces.provider_candidates;
-    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates.len(), 3);
     let mut applications = Vec::new();
+    let mut pure_count = 0usize;
     for candidate in candidates {
         let boundary = module.boundary_machine(candidate.boundary).unwrap();
         let receiver = boundary.owning_service.unwrap();
         assert_eq!(boundary.published_service_ceiling, [receiver]);
         assert!(boundary.published_synchronous_entries.is_empty());
         let selected = module.machine(candidate.candidate).unwrap();
-        assert_eq!(selected.contract.published_service_ceiling, [receiver]);
+        let provider_name = module
+            .identities
+            .text(candidate.provider_identity)
+            .unwrap_or_default();
+        if provider_name.contains("Quiet") {
+            assert!(selected.contract.published_service_ceiling.is_empty());
+            pure_count += 1;
+        } else {
+            assert!(
+                provider_name.contains("Narrow") || provider_name.contains("Wide"),
+                "unexpected provider identity: {provider_name}"
+            );
+            assert_eq!(selected.contract.published_service_ceiling, [receiver]);
+        }
         applications.push(receiver);
     }
+    assert_eq!(pure_count, 1);
     assert_ne!(applications[0], applications[1]);
+    assert_ne!(applications[0], applications[2]);
+    assert_ne!(applications[1], applications[2]);
 }
 
 #[test]
@@ -1895,9 +1915,9 @@ fn typed_trees_check_their_record_format_before_reading_the_forest() {
             record_storage::decode::<typed_trees::TypedTrees>(&former_header, limits).unwrap_err();
         assert_eq!(error.reason, "unsupported TypedTrees record format");
     }
-    let header = b"OmegaTypedTrees3";
+    let header = b"OmegaTypedTrees4";
     assert!(bytes.starts_with(header));
-    for version in *b"124" {
+    for version in *b"1235" {
         let mut other_format = bytes.clone();
         other_format[header.len() - 1] = version;
         assert_eq!(
@@ -2690,7 +2710,7 @@ fn an_indexed_domain_retains_the_members_of_its_applied_carrier() {
             " in Live<Placed, Word>",
             "Placed",
             "Word in Word::Other",
-            Some("does not qualify carrier"),
+            Some("does not apply to type"),
         ),
     ] {
         let source = format!(
@@ -3207,7 +3227,7 @@ fn proof_product(source: &str) -> StageSource<'static> {
     let core = Path::new("toolchain/core");
     let foundation = files
         .add_with_metadata(
-            core.join("foundation.omg"),
+            std::path::PathBuf::from("toolchain/core/proof/foundation.omg"),
             include_str!("../../../../../source/library/core/proof/foundation.omg").into(),
             core.to_owned(),
             None,
@@ -3574,17 +3594,20 @@ fn a_bounded_addend_extends_a_scaled_count() {
 fn issued_by_supports_boundary_crossing_direct_conformer_and_lifetime_callable_issuers() {
     let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
 
-    // 1. Boundary provider crossing under IssuedByAny (positive + negative twin).
+    // 1. Boundary provider crossing under IssuedByAny (positive + negative twins).
     let boundary_source = r#"
 use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 public data Folder {}
 public domain Folder::Writable
-access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(provider_choose)]>;
+access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(fallback_issuer)]>;
 public boundary trait Desktop {
     machine choose_folder() -> Folder
     ensures result in Folder::Writable
     reaches Desktop;
+}
+machine fallback_issuer() -> Folder {
+    Folder {}
 }
 machine provider_choose() -> Folder
 satisfies Desktop::choose_folder
@@ -3596,8 +3619,8 @@ machine main() {}
     compile(core_product(package, boundary_source), None)
         .expect("boundary provider crossing should establish IssuedByAny boundary route");
     let unrouted_boundary = boundary_source.replace(
-        "IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(provider_choose)]>",
-        "IssuedBy<|reflect|::callable(provider_choose)>",
+        "IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(fallback_issuer)]>",
+        "IssuedBy<|reflect|::callable(fallback_issuer)>",
     );
     let errors = compile(core_product(package, &unrouted_boundary), None)
         .expect_err("boundary provider without boundary route must not establish on crossing");
@@ -3605,6 +3628,18 @@ machine main() {}
         errors
             .iter()
             .any(|error| error.message.contains("normal completion")),
+        "{errors:?}"
+    );
+    let conformer_callable = boundary_source.replace(
+        "|reflect|::callable(fallback_issuer)",
+        "|reflect|::callable(provider_choose)",
+    );
+    let errors = compile(core_product(package, &conformer_callable), None)
+        .expect_err("declared conformer cannot be selected directly in reflect::callable");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot select a declared conformer")),
         "{errors:?}"
     );
 

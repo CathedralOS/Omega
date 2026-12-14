@@ -142,7 +142,7 @@ impl Program {
         }
         if seeded
             .iter()
-            .any(|(_, text)| text.contains("use {omega}/language/core/numeric/numeric_policy.omg"))
+            .any(|(_, text)| text.contains("numeric/numeric_policy.omg"))
         {
             for (path, text) in [
                 (

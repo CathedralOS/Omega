@@ -1398,11 +1398,11 @@ fn boundary_declaration_facts_do_not_admit_pure_execution() {
     let external = "use {omega}/language/core/types/never.omg;\nuse {omega}/language/core/process/process_exit.omg;\nmachine build() -> |never|::Never reaches |process_exit|::ProcessExit { |process_exit|::ProcessExit::exit_process(0); }";
     let core = [
         (
-            "never.omg",
+            "types/never.omg",
             include_str!("../../../../../../../../source/library/core/types/never.omg"),
         ),
         (
-            "process_exit.omg",
+            "process/process_exit.omg",
             include_str!("../../../../../../../../source/library/core/process/process_exit.omg"),
         ),
     ];

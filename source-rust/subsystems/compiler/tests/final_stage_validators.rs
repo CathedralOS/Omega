@@ -14,9 +14,10 @@ use terminal_codec::CanonicalTerminalArtifact;
 
 #[test]
 fn saved_psi_requests_do_not_store_the_parser_tables_inline() {
-    let parsed = size_of::<source_compiler::ParsedStageSources>();
-    assert!(size_of::<Program<'_>>() < parsed);
-    assert!(size_of::<CompileRequest<'_>>() < parsed);
+    let syntax_tables = size_of::<syntax_trees::SyntaxTrees>();
+    assert!(size_of::<source_compiler::ParsedStageSources>() < syntax_tables);
+    assert!(size_of::<Program<'_>>() < syntax_tables);
+    assert!(size_of::<CompileRequest<'_>>() < syntax_tables);
 }
 
 #[test]

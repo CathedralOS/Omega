@@ -444,6 +444,7 @@ dependencies = [
  "source-compiler",
  "source-provenance",
  "symbols",
+ "syntax-trees",
  "target",
  "target-operations-to-selected-instructions",
  "terminal-codec",
