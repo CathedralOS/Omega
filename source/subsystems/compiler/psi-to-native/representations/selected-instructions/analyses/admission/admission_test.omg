@@ -51,8 +51,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -507,4 +506,32 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     require_true(|leg|::flat_class_cell_index(@boundaries[..], 2u64, 5u64, 3u64, 3u32) == 3u64);
     require_true(|leg|::flat_class_cell_index(@boundaries[..], 2u64, 5u64, 3u64, 10u32) == 5u64);
     require_true(|leg|::flat_class_cell_index(@boundaries[..], 2u64, 5u64, 3u64, 20u32) == 6u64);
+
+    // 3. Checked early-clobber CSR rejects undersized output buffer or OOB register instead of dropping constraints.
+    mutable tiny_indices: [u64; 2] = [0u64, 0u64];
+    let csr_small: |leg|::EarlyClobberCsrResult = |leg|::try_build_early_clobbers_csr(
+        4u64,
+        @early_regs[..],
+        4u64,
+        @mutable early_offsets[..],
+        @mutable write_cursors[..],
+        @mutable tiny_indices[..]
+    );
+    require_true(!csr_small.ok && csr_small.total_entries == 0u64);
+
+    let oob_regs: [u32; 2] = [1u32, 9u32];
+    let csr_oob: |leg|::EarlyClobberCsrResult = |leg|::try_build_early_clobbers_csr(
+        4u64,
+        @oob_regs[..],
+        2u64,
+        @mutable early_offsets[..],
+        @mutable write_cursors[..],
+        @mutable flat_early_indices[..]
+    );
+    require_true(!csr_oob.ok && csr_oob.total_entries == 0u64);
+
+    // 4. Flat class cell index fails closed on u64 overflow in try_flat_class_cell_index and saturates in flat_class_cell_index.
+    let cell_ovf: |leg|::ClassCellIndexResult = |leg|::try_flat_class_cell_index(@boundaries[..], 0u64, 2u64, 18446744073709551615u64, 8u32);
+    require_true(!cell_ovf.ok);
+    require_true(|leg|::flat_class_cell_index(@boundaries[..], 0u64, 2u64, 18446744073709551615u64, 8u32) == 18446744073709551615u64);
 }

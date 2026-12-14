@@ -1673,13 +1673,22 @@ machine zero_early_offsets_loop(
     terminates by limit - slot_index
 {
     transition slot_index >= limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[slot_index] = 0u64;
             zero_early_offsets_loop(buf, limit, slot_index + 1u64)
         }
     }
+}
+
+public data EarlyClobberCsrResult [copy] {
+    ok: bool;
+    total_entries: u64;
+}
+
+public data ClassCellIndexResult [copy] {
+    ok: bool;
+    index: u64;
 }
 
 machine count_early_by_reg_loop(
@@ -1688,23 +1697,27 @@ machine count_early_by_reg_loop(
     early_count: u64,
     early_offsets: @mutable [u64],
     entry_index: u64
-)
+) -> bool
     requires early_count <= early_regs.length && reg_count < early_offsets.length && entry_index <= early_count
     terminates by early_count - entry_index
 {
     transition entry_index >= early_count {
-        true -> {
-        },
+        true -> true,
         false -> {
             let reg_slot: u64 = early_regs[entry_index] as u64;
             match reg_slot < reg_count && reg_slot + 1u64 < early_offsets.length {
+                false -> false,
                 true -> {
-                    early_offsets[reg_slot + 1u64] = early_offsets[reg_slot + 1u64] +% 1u64;
-                },
-                false -> {
+                    let cur_count: u64 = early_offsets[reg_slot + 1u64];
+                    match cur_count < 18446744073709551615u64 {
+                        false -> false,
+                        true -> {
+                            early_offsets[reg_slot + 1u64] = cur_count + 1u64;
+                            count_early_by_reg_loop(reg_count, early_regs, early_count, early_offsets, entry_index + 1u64)
+                        }
+                    }
                 }
-            };
-            count_early_by_reg_loop(reg_count, early_regs, early_count, early_offsets, entry_index + 1u64)
+            }
         }
     }
 }
@@ -1715,18 +1728,24 @@ machine prefix_sum_early_offsets_loop(
     write_cursors: @mutable [u64],
     reg_index: u64,
     running_total: u64
-) -> u64
+) -> EarlyClobberCsrResult
     requires reg_count < early_offsets.length && reg_count <= write_cursors.length && reg_index <= reg_count
     terminates by reg_count - reg_index
 {
     transition reg_index >= reg_count {
-        true -> running_total,
+        true -> EarlyClobberCsrResult { ok: true, total_entries: running_total },
         false -> {
             let next_slot: u64 = reg_index + 1u64;
-            write_cursors[reg_index] = running_total;
-            let next_total: u64 = running_total +% early_offsets[next_slot];
-            early_offsets[next_slot] = next_total;
-            prefix_sum_early_offsets_loop(reg_count, early_offsets, write_cursors, next_slot, next_total)
+            let count: u64 = early_offsets[next_slot];
+            match count <= 18446744073709551615u64 - running_total {
+                false -> EarlyClobberCsrResult { ok: false, total_entries: 0u64 },
+                true -> {
+                    write_cursors[reg_index] = running_total;
+                    let next_total: u64 = running_total + count;
+                    early_offsets[next_slot] = next_total;
+                    prefix_sum_early_offsets_loop(reg_count, early_offsets, write_cursors, next_slot, next_total)
+                }
+            }
         }
     }
 }
@@ -1738,31 +1757,63 @@ machine scatter_early_by_reg_loop(
     write_cursors: @mutable [u64],
     flat_early_indices: @mutable [u64],
     entry_index: u64
-)
+) -> bool
     requires early_count <= early_regs.length && reg_count <= write_cursors.length && entry_index <= early_count
     terminates by early_count - entry_index
 {
     transition entry_index >= early_count {
-        true -> {
-        },
+        true -> true,
         false -> {
             let reg_slot: u64 = early_regs[entry_index] as u64;
             match reg_slot < reg_count && reg_slot < write_cursors.length {
+                false -> false,
                 true -> {
                     let write_index: u64 = write_cursors[reg_slot];
                     match write_index < flat_early_indices.length {
+                        false -> false,
                         true -> {
                             flat_early_indices[write_index] = entry_index;
-                            write_cursors[reg_slot] = write_index +% 1u64;
-                        },
-                        false -> {
+                            write_cursors[reg_slot] = write_index + 1u64;
+                            scatter_early_by_reg_loop(reg_count, early_regs, early_count, write_cursors, flat_early_indices, entry_index + 1u64)
                         }
                     }
-                },
-                false -> {
                 }
-            };
-            scatter_early_by_reg_loop(reg_count, early_regs, early_count, write_cursors, flat_early_indices, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+// Checked 2-pass flat CSR grouping of early-clobber constraints by `def_virtual_register`.
+// Fails closed if any `early_regs[i] >= reg_count`, if `flat_early_indices` is undersized,
+// or if any count addition overflows `u64`.
+public machine try_build_early_clobbers_csr(
+    reg_count: u64,
+    early_regs: @[u32],
+    early_count: u64,
+    early_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    flat_early_indices: @mutable [u64]
+) -> EarlyClobberCsrResult
+    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
+{
+    match early_count > flat_early_indices.length {
+        true -> EarlyClobberCsrResult { ok: false, total_entries: 0u64 },
+        false -> {
+            zero_early_offsets_loop(early_offsets, reg_count + 1u64, 0u64);
+            match count_early_by_reg_loop(reg_count, early_regs, early_count, early_offsets, 0u64) {
+                false -> EarlyClobberCsrResult { ok: false, total_entries: 0u64 },
+                true -> {
+                    let summed: EarlyClobberCsrResult = prefix_sum_early_offsets_loop(reg_count, early_offsets, write_cursors, 0u64, 0u64);
+                    match !summed.ok || summed.total_entries > flat_early_indices.length {
+                        true -> EarlyClobberCsrResult { ok: false, total_entries: 0u64 },
+                        false ->
+                            match scatter_early_by_reg_loop(reg_count, early_regs, early_count, write_cursors, flat_early_indices, 0u64) {
+                                true -> summed,
+                                false -> EarlyClobberCsrResult { ok: false, total_entries: 0u64 }
+                            }
+                    }
+                }
+            }
         }
     }
 }
@@ -1778,12 +1829,9 @@ public machine build_early_clobbers_csr(
     flat_early_indices: @mutable [u64]
 ) -> u64
     requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
+    requires early_count <= flat_early_indices.length
 {
-    zero_early_offsets_loop(early_offsets, reg_count + 1u64, 0u64);
-    count_early_by_reg_loop(reg_count, early_regs, early_count, early_offsets, 0u64);
-    let total_entries: u64 = prefix_sum_early_offsets_loop(reg_count, early_offsets, write_cursors, 0u64, 0u64);
-    scatter_early_by_reg_loop(reg_count, early_regs, early_count, write_cursors, flat_early_indices, 0u64);
-    total_entries
+    try_build_early_clobbers_csr(reg_count, early_regs, early_count, early_offsets, write_cursors, flat_early_indices).total_entries
 }
 
 machine partition_point_u32_loop(
@@ -1817,6 +1865,27 @@ machine partition_point_u32_loop(
     }
 }
 
+// Checked flat per-class boundary cell index lookup failing closed on `u64` offset overflow.
+public machine try_flat_class_cell_index(
+    boundaries: @[u32],
+    boundary_start: u64,
+    boundary_end: u64,
+    cell_start: u64,
+    point: u32
+) -> ClassCellIndexResult
+    requires boundary_start <= boundary_end && boundary_end <= boundaries.length
+{
+    let bound_pos: u64 = partition_point_u32_loop(boundaries, boundary_start, boundary_end - boundary_start, point);
+    let cell_offset: u64 = match bound_pos >= boundary_start {
+        true -> bound_pos - boundary_start,
+        false -> 0u64
+    };
+    match cell_offset <= 18446744073709551615u64 - cell_start {
+        true -> ClassCellIndexResult { ok: true, index: cell_start + cell_offset },
+        false -> ClassCellIndexResult { ok: false, index: 0u64 }
+    }
+}
+
 // Mirrors flat per-class boundary cell index lookup in `CandidateViews::candidates_at`
 // (`boundary_start..boundary_end` partition point + flat cell slab offset `cell_start + cell`).
 public machine flat_class_cell_index(
@@ -1828,10 +1897,9 @@ public machine flat_class_cell_index(
 ) -> u64
     requires boundary_start <= boundary_end && boundary_end <= boundaries.length
 {
-    let bound_pos: u64 = partition_point_u32_loop(boundaries, boundary_start, boundary_end - boundary_start, point);
-    let cell_offset: u64 = match bound_pos >= boundary_start {
-        true -> bound_pos - boundary_start,
-        false -> 0u64
-    };
-    cell_start +% cell_offset
+    let checked: ClassCellIndexResult = try_flat_class_cell_index(boundaries, boundary_start, boundary_end, cell_start, point);
+    match checked.ok {
+        true -> checked.index,
+        false -> 18446744073709551615u64
+    }
 }
