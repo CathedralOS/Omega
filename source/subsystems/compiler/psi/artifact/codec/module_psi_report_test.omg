@@ -2188,7 +2188,7 @@ machine verify_machine_bodies_report(
     expect_segment(
         actual,
         @mutable pos,
-        "psisync-v6.1 report rows=13 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:12 slots=10:0 map=000000000000000000268d0000\n"
+        "psisync-v6.1 report rows=24 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:23 slots=10:0 map=000000000000000000268d00000000000000000000000000\n"
     );
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
