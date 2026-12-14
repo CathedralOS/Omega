@@ -2923,7 +2923,7 @@ public machine resolve_base_tid(
         transition {
             did > 0 && did < |arena|::MAX_DECLS -> intern_data_type(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
-            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
+            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l),
             is_atom_q -> 0,
             is_ext_imp -> intern_inline_data(prog),
             _ -> 0
@@ -2972,7 +2972,7 @@ public machine resolve_base_tid(
         transition {
             did > 0 && did < |arena|::MAX_DECLS -> intern_data_type(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
-            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
+            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l),
             is_atom_q && na.args_l > 0 && ns_q < 1000000000 && ns_q < src.length && nl_q >= 8 && nl_q <= src.length - ns_q ->
                 try_qual_gen_atomic(src, prog, ns_q, nl_q),
             is_atom_q -> 0,
@@ -3023,7 +3023,7 @@ public machine resolve_base_tid(
         transition {
             did > 0 && did < |arena|::MAX_DECLS -> intern_data_type(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
-            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l, 0),
+            adid > 0 && adid < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, adid, na.args_s, na.args_l),
             max_did > 0 && max_did < |arena|::MAX_DECLS && is_self_sum_ref(src, prog, start, len, max_did) -> intern_self_sum(prog, max_did),
             _ -> 0
         }
@@ -3258,16 +3258,76 @@ data AliasStepRes [copy] {
     args_l: u64;
 }
 
-// Each alias declares its own domain list in its own file. Resolve the
-// carrier first, then apply the enclosing lists as the chain unwinds.
+// Only aliases that add domains need to be revisited after resolving the
+// carrier. Keep their declarations so each list uses its own file scope.
+data AliasDomains [copy] {
+    owners: [u64; 8];
+    count: u64;
+}
+
 machine resolve_alias_tid(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     adid: u64,
     args_s: u64,
-    args_l: u64,
-    dep: u64
+    args_l: u64
 ) -> u16
+    requires adid < |arena|::MAX_DECLS
+{
+    mutable domains: AliasDomains = AliasDomains { .. };
+    let target: AliasStepRes = resolve_alias_target(src, prog, adid, args_s, args_l, 0, @mutable domains);
+    let base: u16 = match {
+        target.kind == 1 -> target.tid,
+        target.kind == 2 && target.did < |arena|::MAX_DECLS -> intern_call_ty(prog, target.did),
+        target.did < |arena|::MAX_DECLS -> intern_data_type(prog, target.did),
+        _ -> intern_data_type(prog, adid)
+    };
+    transition domains.count > 0 && domains.count <= 8 {
+        true -> qualify(src, prog, base, @domains, domains.count),
+        _ -> base
+    }
+    machine qualify(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        ty: u16,
+        domains: @AliasDomains,
+        remaining: u64
+    ) -> u16
+        requires remaining <= 8
+        terminates by remaining
+    {
+        transition remaining > 0 && ty > 0 && (ty as u64) < |arena|::MAX_TYPES {
+            true -> {
+                let owner: u64 = domains.owners[remaining - 1];
+                let next: u16 = match owner < |arena|::MAX_DECLS {
+                    true -> {
+                        let ad: |ptab|::Decl = prog.decls[owner];
+                        let s: u64 = ad.alias_type_start;
+                        let l: u64 = ad.alias_type_len;
+                        let at: u64 = |psi|::find_in_kw_offset(src, s, l);
+                        match s <= src.length && l <= src.length - s && at > s && at <= 1000000000 && at + 2 < s + l {
+                            true -> intern_qualified_type(src, prog, ty, at + 2, s + l - (at + 2), owner),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                };
+                qualify(src, prog, next, domains, remaining - 1)
+            },
+            _ -> ty
+        }
+    }
+}
+
+machine resolve_alias_target(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    adid: u64,
+    args_s: u64,
+    args_l: u64,
+    dep: u64,
+    domains: @mutable AliasDomains
+) -> AliasStepRes
     requires adid < |arena|::MAX_DECLS, dep <= 8
     terminates by 8u64 - dep
 {
@@ -3275,24 +3335,21 @@ machine resolve_alias_tid(
     let rs: u64 = ad.alias_type_start;
     let rl: u64 = ad.alias_type_len;
     transition {
-        rl == 0 || dep >= 8 || rs > src.length || rl > src.length - rs -> intern_data_type(prog, adid),
+        rl == 0 || dep >= 8 || rs > src.length || rl > src.length - rs -> AliasStepRes { did: adid, .. },
         _ -> {
             let base_len: u64 = |icor|::strip_in_domain_len(src, rs, rl);
+            let count: u64 = domains.count;
+            match base_len < rl && count < 8 {
+                true -> {
+                    domains.owners[count] = adid;
+                    domains.count = count + 1;
+                },
+                _ -> {}
+            };
             let step: AliasStepRes = step_once(src, prog, adid, ad.file_id, rs, base_len, args_s, args_l);
-            let target: u16 = match {
-                step.follow && step.did < |arena|::MAX_DECLS -> resolve_alias_tid(src, prog, step.did, step.args_s, step.args_l, dep + 1),
-                step.kind == 1 -> step.tid,
-                step.kind == 2 && step.did < |arena|::MAX_DECLS -> intern_call_ty(prog, step.did),
-                step.did < |arena|::MAX_DECLS -> intern_data_type(prog, step.did),
-                _ -> intern_data_type(prog, adid)
-            };
-            let at: u64 = match base_len < rl {
-                true -> |psi|::find_in_kw_offset(src, rs, rl),
-                _ -> 0
-            };
-            transition at > rs && at <= 1000000000 && at + 2 < rs + rl && target > 0 && (target as u64) < |arena|::MAX_TYPES {
-                true -> intern_qualified_type(src, prog, target, at + 2, rs + rl - (at + 2), adid),
-                _ -> target
+            transition step.follow && step.did < |arena|::MAX_DECLS {
+                true -> resolve_alias_target(src, prog, step.did, step.args_s, step.args_l, dep + 1, domains),
+                _ -> step
             }
         }
     }
