@@ -24,6 +24,7 @@ public data PlaceOccupancy [copy] {
     scalar_arrays: [bool; 8];
     live_claims: [bool; 8];
     affine_frontier: [bool; 8];
+    is_literal: [bool; 8];
     literal_digest: [u64; 8];
     literal_type: [u64; 8];
 }
@@ -112,6 +113,7 @@ public machine empty_occupancy(
         scalar_arrays: f,
         live_claims: f,
         affine_frontier: f,
+        is_literal: f,
         literal_digest: z,
         literal_type: z
     }
@@ -124,7 +126,7 @@ public machine result_place_in_use(
     transition (place >= MAX_PLACES) {
         true -> true,
         false -> {
-            st.structural_values[place] || st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place]
+            st.structural_values[place] || st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place] || st.affine_frontier[place]
         }
     }
 }
@@ -169,6 +171,7 @@ public machine establish_structural_local(
                     scalar_arrays: st.scalar_arrays,
                     live_claims: st.live_claims,
                     affine_frontier: next_af,
+                    is_literal: st.is_literal,
                     literal_digest: st.literal_digest,
                     literal_type: st.literal_type
                 },
@@ -194,7 +197,7 @@ public machine establish_byte_sequence_literal(
                 routed_to_linear_home: false
             },
         false -> {
-            let other_occupancy: bool = st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place];
+            let other_occupancy: bool = st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place] || st.affine_frontier[place];
             transition (other_occupancy) {
                 true -> EstablishOutcome {
                         status: EST_MALFORMED,
@@ -204,7 +207,7 @@ public machine establish_byte_sequence_literal(
                 false -> {
                     transition (st.structural_values[place]) {
                         true -> {
-                            let same: bool = st.literal_type[place] == structural_type && st.literal_digest[place] == digest;
+                            let same: bool = st.is_literal[place] && st.literal_type[place] == structural_type && st.literal_digest[place] == digest;
                             transition (same) {
                                 true -> EstablishOutcome { status: EST_OK, state: st, routed_to_linear_home: false },
                                 false -> EstablishOutcome {
@@ -223,6 +226,7 @@ public machine establish_byte_sequence_literal(
                                     scalar_arrays: st.scalar_arrays,
                                     live_claims: st.live_claims,
                                     affine_frontier: st.affine_frontier,
+                                    is_literal: set_bool_8(st.is_literal, place, true),
                                     literal_digest: set_u64_8(st.literal_digest, place, digest),
                                     literal_type: set_u64_8(st.literal_type, place, structural_type)
                                 },

@@ -498,7 +498,7 @@ public machine step_element_view_index_boundary(
                 uses_shared_observation: false
             },
         false -> {
-            transition (tip_kind == |aggregate_views|::TIP_SCALAR || tip_kind == |aggregate_views|::TIP_SCALAR_REGION) {
+            transition (tip_kind == |aggregate_views|::TIP_SCALAR || tip_kind == |aggregate_views|::TIP_SCALAR_REGION || tip_kind > |aggregate_views|::TIP_AGGREGATE) {
                 true ->
                     ElementViewIndexStep {
                         ok: false,

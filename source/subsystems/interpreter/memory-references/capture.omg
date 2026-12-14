@@ -812,7 +812,7 @@ public machine validate_reference_contract(
     referent_exists: bool,
     access: u8
 ) -> ReferenceContractResult {
-    transition (!is_reference_shape || !referent_exists || access == |origin_backings|::ACCESS_OWNED) {
+    transition (!is_reference_shape || !referent_exists || access == |origin_backings|::ACCESS_OWNED || access > |origin_backings|::ACCESS_WRITE_ONLY_BORROW) {
         true -> ReferenceContractResult {
                 ok: false,
                 referent_type: 0u64,

@@ -51,6 +51,12 @@ machine test_establishment_and_host_reference_tree()
     assert_true(lit_diff.status == |est|::EST_MALFORMED);
     let lit_on_linear: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(lit1.state, 1u64, 10u64, 999u64, true);
     assert_true(lit_on_linear.status == |est|::EST_MALFORMED);
+    let lit_on_affine: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(lit1.state, 2u64, 0u64, 0u64, true);
+    assert_true(lit_on_affine.status == |est|::EST_MALFORMED);
+    let unr: |est|::EstablishOutcome = |est|::establish_structural_local(lit1.state, 5u64, |est|::MULT_UNRESTRICTED);
+    assert_true(unr.status == |est|::EST_OK);
+    let lit_on_unrestricted_zero: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(unr.state, 5u64, 0u64, 0u64, true);
+    assert_true(lit_on_unrestricted_zero.status == |est|::EST_MALFORMED);
 
     // Root Resident with Aggregate child is admitted; nested Resident or unknown payload is refused.
     let res_node: |est|::HostReferenceNode = |est|::HostReferenceNode {

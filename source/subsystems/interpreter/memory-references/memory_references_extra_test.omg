@@ -319,6 +319,7 @@ machine test_capture_lookups_carrier_access_and_contracts()
     let contract_ok: |capture|::ReferenceContractResult = |capture|::validate_reference_contract(true, 80u64, true, |origin_backings|::ACCESS_SHARED_BORROW);
     assert_condition(contract_ok.ok && contract_ok.referent_type == 80u64);
     assert_condition(!|capture|::validate_reference_contract(true, 80u64, true, |origin_backings|::ACCESS_OWNED).ok);
+    assert_condition(!|capture|::validate_reference_contract(true, 80u64, true, 4u8).ok);
 
     assert_condition(|capture|::validate_byte_window_endpoints(true, false, true, false, 4u64, 12u64, 16u64) == |capture|::CAPTURE_ERR_OK);
     assert_condition(|capture|::validate_byte_window_endpoints(true, false, true, false, 14u64, 12u64, 16u64) == |capture|::CAPTURE_ERR_MALFORMED);
@@ -760,6 +761,13 @@ machine test_projection_byte_owner_presentation_and_boundaries()
         |aggregate_views|::TIP_SCALAR,
         true
     ).ok);
+    assert_condition(!|projection|::step_element_view_index_boundary(
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        true,
+        |origin_backings|::ACCESS_SHARED_BORROW,
+        4u8,
+        true
+    ).ok);
 
     let deref_placed: |projection|::ProjectionDereferenceStep = |projection|::step_referent_dereference_boundary(
         40u64,
@@ -1012,6 +1020,28 @@ machine test_placed_projection_and_dispatch()
         1u64
     );
     assert_condition(!ext_struct_rejected.ok && ext_struct_rejected.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+
+    mutable bad_accessor_slots: [|placed|::AccessViewPlanSlot; 8] = slots;
+    bad_accessor_slots[0u64].accessor_kind = 4u8;
+    let bad_accessor_rejected: |placed|::AccessBoundaryDispatchResult = |placed|::dispatch_access_boundary(
+        bad_accessor_slots,
+        1u64,
+        700u64,
+        2u64,
+        0u64,
+        true,
+        0u64,
+        true,
+        proj_res.updated,
+        true,
+        |origin_backings|::ACCESS_MUTABLE_BORROW,
+        210u64,
+        true,
+        210u64,
+        ram_rows,
+        1u64
+    );
+    assert_condition(!bad_accessor_rejected.ok && bad_accessor_rejected.error_code == |placed|::PLACED_ERR_MALFORMED);
 }
 
 machine test_placed_scalar_routes_and_cell_operations()
@@ -1224,6 +1254,40 @@ machine test_placed_transfer_geometry_overlap_and_custody()
         16u64,
         20u64,
         20u64
+    ) == |placed|::PLACED_ERR_MALFORMED);
+
+    // Non-byte-multiple transfer width fails closed before authorization.
+    mutable odd_width_row: |placed|::AccessRamFieldRow = row;
+    odd_width_row.transfer_width_bits = 12u16;
+    mutable shared_ram_ref: |placed|::AccessReference = ram_ref;
+    shared_ram_ref.access = |origin_backings|::ACCESS_SHARED_BORROW;
+    assert_condition(|placed_transfer|::validate_placed_transfer_geometry(
+        shared_ram_ref,
+        slot,
+        odd_width_row,
+        |placed|::ACCESSOR_SWAP,
+        500u64,
+        500u64,
+        false,
+        16u64,
+        24u64,
+        24u64
+    ) == |placed|::PLACED_ERR_MALFORMED);
+
+    // Overflowing reference.byte_offset + region_end fails closed.
+    mutable ovf_ram_ref: |placed|::AccessReference = ram_ref;
+    ovf_ram_ref.byte_offset = |placed|::PLACED_U64_MAX - 10u64;
+    assert_condition(|placed_transfer|::validate_placed_transfer_geometry(
+        ovf_ram_ref,
+        slot,
+        row,
+        |placed|::ACCESSOR_SWAP,
+        500u64,
+        500u64,
+        false,
+        16u64,
+        24u64,
+        24u64
     ) == |placed|::PLACED_ERR_MALFORMED);
 
     mutable pe_ref: |placed|::AccessReference = ram_ref;
