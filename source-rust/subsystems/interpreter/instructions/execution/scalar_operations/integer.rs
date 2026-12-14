@@ -1,7 +1,7 @@
 use crate::boundary::errors::{TerminalInterpretError, host_address_mixed, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, dispatched_operation};
-use semantic_vocabulary::{IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarBitOperation, ScalarType};
 use terminal_psi::{Operation, OperationKind, integer_less_or_equal_pair_pattern};
 
 pub(crate) fn integer_scalar_type(
@@ -276,53 +276,12 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IntegerBitOp { operation: bit_operation, operand });
         let scalar_type = integer_scalar_type(operation)?;
-        let bits: u64 = if let Some(TerminalScalarValue::Integer {
-            scalar_type: operand_type,
-            value: IntegerValue::Unsigned(raw),
-        }) = self.values.get(&operand)
-        {
-            if *operand_type != scalar_type {
-                return Err(malformed());
-            }
-            u64::try_from(*raw).map_err(|_| malformed())?
-        } else {
-            let (operand_type, operand) = self.integer_operand_big(operand)?;
-            if operand_type != scalar_type {
-                return Err(malformed());
-            }
-            operand.to_u64().ok_or(malformed())?
-        };
-        if !scalar_type.is_computational()
-            || scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
-        {
-            return Err(malformed());
-        }
-        let result: u64 = match (scalar_type.bits(), bit_operation) {
-            (Some(64), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
-                u64::from(bits.trailing_zeros())
-            }
-            (Some(32), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
-                u64::from((bits as u32).trailing_zeros())
-            }
-            (Some(64), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
-                u64::from(bits.leading_zeros())
-            }
-            (Some(32), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
-                u64::from((bits as u32).leading_zeros())
-            }
-            (Some(64), semantic_vocabulary::ScalarBitOperation::SwapBytes) => bits.swap_bytes(),
-            (Some(32), semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
-                u64::from((bits as u32).swap_bytes())
-            }
-            _ => return Err(malformed()),
-        };
-        self.store_scalar(
-            operation,
-            TerminalScalarValue::Integer {
-                scalar_type,
-                value: IntegerValue::Unsigned(u128::from(result)),
-            },
-        )
+        let input = self
+            .values
+            .get(&operand)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(operand))?;
+        let result = integer_bit_op(bit_operation, scalar_type, input)?;
+        self.store_scalar(operation, result)
     }
 
     pub(crate) fn execute_integer_widen(
@@ -730,9 +689,56 @@ impl TerminalExecution<'_> {
     }
 }
 
+fn integer_bit_op(
+    operation: ScalarBitOperation,
+    scalar_type: IntegerType,
+    operand: &TerminalScalarValue,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    use ScalarBitOperation::{LeadingZeros, SwapBytes, TrailingZeros};
+
+    let bits = match operand {
+        TerminalScalarValue::HostAddress { .. } => return Err(host_address_mixed()),
+        TerminalScalarValue::Integer {
+            scalar_type: operand_type,
+            value: IntegerValue::Unsigned(bits),
+        } if *operand_type == scalar_type => *bits,
+        TerminalScalarValue::WideInteger {
+            scalar_type: operand_type,
+            value,
+        } if *operand_type == scalar_type => u128::from(value.to_u64().ok_or_else(malformed)?),
+        _ => return Err(malformed()),
+    };
+    if !scalar_type.is_computational() || scalar_type.sign() != IntegerSign::Unsigned {
+        return Err(malformed());
+    }
+    let result = match scalar_type.bits() {
+        Some(32) => {
+            let word = u32::try_from(bits).map_err(|_| malformed())?;
+            u64::from(match operation {
+                TrailingZeros => word.trailing_zeros(),
+                LeadingZeros => word.leading_zeros(),
+                SwapBytes => word.swap_bytes(),
+            })
+        }
+        Some(64) => {
+            let word = u64::try_from(bits).map_err(|_| malformed())?;
+            match operation {
+                TrailingZeros => u64::from(word.trailing_zeros()),
+                LeadingZeros => u64::from(word.leading_zeros()),
+                SwapBytes => word.swap_bytes(),
+            }
+        }
+        _ => return Err(malformed()),
+    };
+    Ok(TerminalScalarValue::Integer {
+        scalar_type,
+        value: IntegerValue::Unsigned(u128::from(result)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::host_address_ordering;
+    use super::{host_address_ordering, integer_bit_op};
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::boundary::values::TerminalScalarValue;
     use crate::engine::execution::TerminalExecution;
@@ -807,6 +813,53 @@ mod tests {
             error,
             TerminalInterpretError::VerifiedOperationMalformed { .. }
         ));
+    }
+
+    #[test]
+    fn bit_operations_enforce_word_widths() {
+        use semantic_vocabulary::IntegerSign::Unsigned;
+        use semantic_vocabulary::ScalarBitOperation::{LeadingZeros, SwapBytes, TrailingZeros};
+
+        let word = IntegerType::new(Unsigned, 32).unwrap();
+        let double_word = IntegerType::new(Unsigned, 64).unwrap();
+        let integer = |scalar_type, bits| TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(bits),
+        };
+        let oversized = integer(word, 1 << 32);
+        for operation in [TrailingZeros, LeadingZeros, SwapBytes] {
+            assert!(matches!(
+                integer_bit_op(operation, word, &oversized),
+                Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+            ));
+        }
+        assert_eq!(
+            integer_bit_op(TrailingZeros, word, &integer(word, 0)),
+            Ok(integer(word, 32))
+        );
+        let high_bit = integer(double_word, 1 << 63);
+        assert_eq!(
+            integer_bit_op(LeadingZeros, double_word, &high_bit),
+            Ok(integer(double_word, 0))
+        );
+        assert_eq!(
+            integer_bit_op(SwapBytes, double_word, &high_bit),
+            Ok(integer(double_word, 0x80))
+        );
+        assert!(integer_bit_op(SwapBytes, word, &high_bit).is_err());
+        let wide = TerminalScalarValue::WideInteger {
+            scalar_type: double_word,
+            value: Box::new(bignum::BigInt::from_u64(1).shl_bits(64)),
+        };
+        assert!(integer_bit_op(LeadingZeros, double_word, &wide).is_err());
+        let host = TerminalScalarValue::HostAddress {
+            scalar_type: IntegerType::address(64).unwrap(),
+            address: 0x7000,
+        };
+        assert_eq!(
+            integer_bit_op(SwapBytes, double_word, &host),
+            Err(TerminalInterpretError::HostAddressMixed)
+        );
     }
 
     #[test]

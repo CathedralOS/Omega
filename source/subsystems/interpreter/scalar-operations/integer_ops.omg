@@ -5,6 +5,7 @@
 
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/integer_types.omg as types;
+use {omega}/language/core/numeric/integer.omg;
 
 public const SCALAR_CELL_BOOLEAN: u8 = 0u8;
 public const SCALAR_CELL_INTEGER: u8 = 1u8;
@@ -297,115 +298,44 @@ public machine execute_integer_bitwise_not(
     }
 }
 
-machine count_trailing_zeros_bits(
-    raw_bits: u64,
-    bit_width: u64
-) -> u64
-    requires bit_width <= 64u64
-{
-    scan_low(raw_bits, bit_width, 0u64)
-
-    machine scan_low(
-        remaining_bits: u64,
-        total_width: u64,
-        bit_index: u64
-    ) -> u64
-        requires total_width <= 64u64
-        requires bit_index <= total_width
-        terminates by total_width - bit_index
-    {
-        match bit_index < total_width {
-            true ->
-                match (remaining_bits & 1u64) != 0u64 {
-                    true -> bit_index,
-                    false -> scan_low(remaining_bits >> 1u64, total_width, bit_index + 1u64)
-                },
-            false -> total_width
-        }
-    }
-}
-
-machine count_leading_zeros_bits(
-    raw_bits: u64,
-    bit_width: u64
-) -> u64
-    requires bit_width >= 1u64 && bit_width <= 64u64
-{
-    scan_high(raw_bits, bit_width, 0u64)
-
-    machine scan_high(
-        bits_value: u64,
-        total_width: u64,
-        zero_count: u64
-    ) -> u64
-        requires total_width >= 1u64 && total_width <= 64u64
-        requires zero_count <= total_width
-        terminates by total_width - zero_count
-    {
-        match zero_count < total_width {
-            true -> {
-                let shift_amount: u64 = total_width - 1u64 - zero_count;
-                match ((bits_value >> shift_amount) & 1u64) != 0u64 {
-                    true -> zero_count,
-                    false -> scan_high(bits_value, total_width, zero_count + 1u64)
-                }
-            },
-            false -> total_width
-        }
-    }
-}
-
-machine swap_bytes_u32(
-    raw_bits: u64
-) -> u64 {
-    let byte_zero: u64 = raw_bits & 255u64;
-    let byte_one: u64 = (raw_bits >> 8u64) & 255u64;
-    let byte_two: u64 = (raw_bits >> 16u64) & 255u64;
-    let byte_three: u64 = (raw_bits >> 24u64) & 255u64;
-    (byte_zero << 24u64) | (byte_one << 16u64) | (byte_two << 8u64) | byte_three
-}
-
-machine swap_bytes_u64(
-    raw_bits: u64
-) -> u64 {
-    let low_swapped: u64 = swap_bytes_u32(raw_bits & 4294967295u64) & 4294967295u64;
-    let high_swapped: u64 = swap_bytes_u32((raw_bits >> 32u64) & 4294967295u64) & 4294967295u64;
-    (low_swapped << 32u64) | high_swapped
-}
-
-// Mirrors `execute_integer_bit_op` (`integer.rs:273-326`):
-// supports `TrailingZeros`, `LeadingZeros`, and `SwapBytes` on unsigned computational
-// 32-bit and 64-bit carriers only.
+// Mirrors execute_integer_bit_op and integer_bit_op in integer.rs.
 public machine execute_integer_bit_op(
     bit_operation: u8,
     scalar_type: |types|::IntegerType,
     operand: TerminalScalarCell
 ) -> ScalarOpOutcome {
-    let type_ok: bool = operand.cell_kind == SCALAR_CELL_INTEGER && !operand.integer_value.is_signed && |types|::int_type_eq(operand.integer_type, scalar_type)
-        && |types|::int_type_is_computational(scalar_type) && scalar_type.sign == |carrier|::SIGN_UNSIGNED;
-    match {
+    let bits: u64 = operand.integer_value.unsigned_val;
+    transition {
         operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-        !type_ok -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-        _ -> {
-            let bits: u64 = operand.integer_value.unsigned_val;
-            let width: u16 = scalar_type.width.bits;
-            let low_word: u64 = bits & 4294967295u64;
-            match {
-                width == 64u16 && bit_operation == BIT_OP_TRAILING_ZEROS ->
-                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_trailing_zeros_bits(bits, 64u64)))),
-                width == 64u16 && bit_operation == BIT_OP_LEADING_ZEROS ->
-                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_leading_zeros_bits(bits, 64u64)))),
-                width == 64u16 && bit_operation == BIT_OP_SWAP_BYTES ->
-                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(swap_bytes_u64(bits)))),
-                width == 32u16 && bit_operation == BIT_OP_TRAILING_ZEROS ->
-                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_trailing_zeros_bits(low_word, 32u64)))),
-                width == 32u16 && bit_operation == BIT_OP_LEADING_ZEROS ->
-                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(count_leading_zeros_bits(low_word, 32u64)))),
-                width == 32u16 && bit_operation == BIT_OP_SWAP_BYTES ->
-                    scalar_outcome_ok(make_integer_cell(scalar_type, |types|::int_val_u(swap_bytes_u32(low_word)))),
+        operand.cell_kind != SCALAR_CELL_INTEGER || operand.integer_value.is_signed || !|types|::int_type_eq(operand.integer_type, scalar_type) ->
+            scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        scalar_type.sign != |carrier|::SIGN_UNSIGNED || !|types|::int_type_is_computational(scalar_type) || !|types|::int_type_has_closed_bits(scalar_type) ->
+            scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        scalar_type.width.bits == 32u16 && bits <= 0xffff_ffffu64 -> {
+            let word: u32 = bits as u32;
+            transition {
+                bit_operation == BIT_OP_TRAILING_ZEROS -> success(scalar_type, |integer|::trailing_zeros_u32(word) as u64),
+                bit_operation == BIT_OP_LEADING_ZEROS -> success(scalar_type, |integer|::leading_zeros_u32(word) as u64),
+                bit_operation == BIT_OP_SWAP_BYTES -> success(scalar_type, |integer|::swap_bytes_u32(word) as u64),
                 _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
             }
-        }
+        },
+        scalar_type.width.bits == 64u16 -> {
+            transition {
+                bit_operation == BIT_OP_TRAILING_ZEROS -> success(scalar_type, |integer|::trailing_zeros_u64(bits)),
+                bit_operation == BIT_OP_LEADING_ZEROS -> success(scalar_type, |integer|::leading_zeros_u64(bits)),
+                bit_operation == BIT_OP_SWAP_BYTES -> success(scalar_type, |integer|::swap_bytes_u64(bits)),
+                _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+            }
+        },
+        _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+    }
+
+    machine success(
+        result_type: |types|::IntegerType,
+        result_bits: u64
+    ) -> ScalarOpOutcome {
+        scalar_outcome_ok(make_integer_cell(result_type, |types|::int_val_u(result_bits)))
     }
 }
 
