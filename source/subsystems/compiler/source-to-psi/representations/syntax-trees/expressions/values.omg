@@ -101,6 +101,7 @@ public machine has_application(
 // retain their magnitude in the source without a second text allocation.
 // spelling_end includes the suffix even if the operator site replaces the node span.
 public data ExpressionNode [copy] {
+    case ZeroValue(type_reference: |rel|::PageHandle);
     case TypeExpression(type_reference: |rel|::PageHandle);
     case Match(value: TableMatchExpression);
     case SavedSubject(value: TableSavedSubject);
