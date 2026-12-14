@@ -821,6 +821,89 @@ machine proof_expansion_diagnostic(
     ));
 }
 
+machine borrow_conflict_sites(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "chosen selected";
+    mutable buf: |diag|::DiagBuffer;
+    prog.decl_count = 1;
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    ir.decl_id = 1;
+    ir.place_count = 2;
+    ir.places[1] = |psi|::Place { kind: |psi|::PLACE_LOCAL, name_len: 6, .. };
+    ir.places[2] = |psi|::Place { kind: |psi|::PLACE_LOCAL, name_start: 7, name_len: 8, .. };
+    ir.inst_count = 1;
+    ir.insts[1] = |psi|::Inst { op: |psi|::OP_STORE, dst: 1, arg0: 2, .. };
+    cs.err_kind = |cst|::CHK_BORROW_CONFLICT;
+    cs.err_inst = 1;
+    cs.loan_count = 1;
+    cs.loan_root[1] = 1;
+    cs.loan_carrier[1] = 2;
+    cs.loan_active[1] = |cst|::LOAN_ACTIVE;
+    let store: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, store, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "mutates `chosen` while local borrow `selected` is still active (conflicting loans)"
+    ));
+    ir.insts[1] = |psi|::Inst { op: |psi|::OP_MOVE, arg0: 1, arg1: |psi|::FIELD_WHOLE, .. };
+    let transfer: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, transfer, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "receives an owned value while local borrow `selected` is still active"
+    ));
+    ir.insts[1] = |psi|::Inst { op: |psi|::OP_READ, arg0: 1, .. };
+    let read_site: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, read_site, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "reads `chosen` while local borrow `selected` is still active"
+    ));
+    |fix|::require_true(|diag|::format_check_message("chosen", read_site, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "storage is observed outside its live exclusive reference"
+    ) && !slice_contains(@buf.bytes[..], buf.len, "chosen"));
+    ir.insts[1] = |psi|::Inst { op: |psi|::OP_FIELD_WRITE, dst: 1, arg0: 2, .. };
+    let field: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, field, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "storage is changed while a conflicting reference remains live"
+    ) && !slice_contains(@buf.bytes[..], buf.len, "selected"));
+    ir.insts[1] = |psi|::Inst { op: |psi|::OP_READ, arg0: 1, .. };
+    cs.loan_count = 2;
+    cs.loan_root[2] = 1;
+    cs.loan_active[2] = |cst|::LOAN_ACTIVE;
+    let ambiguous: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, ambiguous, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "storage is observed outside its live exclusive reference (conflicting loans)"
+    ) && !slice_contains(@buf.bytes[..], buf.len, "selected"));
+    ir.inst_count = 0;
+    let missing: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    |fix|::require_true(|diag|::format_check_message(src, missing, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "conflicting active borrow on place (conflicting loans)"
+    ));
+    let deferred: |diag|::CheckMessage = |diag|::CheckMessage { code: store.code, evidence: store.evidence, .. };
+    |fix|::require_true(|diag|::format_check_message("", deferred, @mutable buf) && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "storage is changed while a conflicting reference remains live (conflicting loans)"
+    ));
+}
+
 machine consumed_storage_sites(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
