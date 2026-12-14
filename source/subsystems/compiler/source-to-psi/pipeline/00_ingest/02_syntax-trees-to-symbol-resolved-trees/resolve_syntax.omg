@@ -1,0 +1,2396 @@
+// Stage 02 additive zero-copy syntax-to-symbol resolver over `SyntaxTreeTables`.
+//
+// Follows `wiki/drafts/designs/compiler_pipeline_architecture.md`:
+// - Reads frozen `SyntaxTreeTables` by immutable reference (zero AST copy).
+// - Interns identifier bytes into a flat `NamePool` returning dense 1-based `u32` IDs.
+// - Indexes builtin scalar types, semantic domains, top-level declarations,
+//   nested machines/states, fields, variants, generic parameters, parameters,
+//   and block-scoped locals into a flat symbol table.
+// - Publishes dense `u32` sentinel side-tables (`type_syms`, `expr_syms`,
+//   `0 = NONE`) indexed directly by syntax node slot.
+// - Uses bounded iterative worklists (zero call-stack recursion) and fails
+//   closed on duplicate declarations, undeclared types, undeclared identifiers,
+//   invalid handles, or table capacity overflow.
+
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
+use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
+
+public const MAX_NAME_BYTES: u64 = 4096u64;
+public const MAX_NAMES: u64 = 512u64;
+public const MAX_SYMBOLS: u64 = 512u64;
+public const MAX_TYPE_SYMS: u64 = 512u64;
+public const MAX_EXPR_SYMS: u64 = 2048u64;
+public const MAX_WALK_DEPTH: u64 = 64u64;
+const WORKLIST_CAP: u64 = 256u64;
+const WORKLIST_FUEL: u64 = 4096u64;
+
+public const SYMBOL_NONE: u32 = 0u32;
+public const ROOT_SYMBOL: u32 = 1u32;
+
+// Symbol kind tags extending `lexical_lookup::KIND_*` (0..8).
+public const KIND_TYPE_ALIAS: u8 = 9u8;
+public const KIND_CONSTANT: u8 = 10u8;
+public const KIND_CAPABILITY: u8 = 11u8;
+public const KIND_GENERIC_PARAM: u8 = 12u8;
+public const KIND_PARAMETER: u8 = 13u8;
+public const KIND_LOCAL: u8 = 14u8;
+public const KIND_VARIANT: u8 = 15u8;
+public const KIND_FIELD: u8 = 16u8;
+public const KIND_LIFETIME_PARAM: u8 = 17u8;
+public const KIND_BLOCK_SCOPE: u8 = 18u8;
+
+// Lookup namespace masks.
+public const NS_TYPE: u32 = 1u32;
+public const NS_VALUE: u32 = 2u32;
+public const NS_DOMAIN: u32 = 4u32;
+
+// Fail-closed refusal kinds.
+public const REFUSAL_NONE: u8 = 0u8;
+public const REFUSAL_DUPLICATE_DECLARATION: u8 = 1u8;
+public const REFUSAL_UNDECLARED_TYPE: u8 = 2u8;
+public const REFUSAL_UNDECLARED_IDENTIFIER: u8 = 3u8;
+public const REFUSAL_AMBIGUOUS_NAME: u8 = 4u8;
+public const REFUSAL_CAPACITY: u8 = 5u8;
+public const REFUSAL_INVALID_HANDLE: u8 = 6u8;
+public const REFUSAL_DEPTH_LIMIT: u8 = 7u8;
+
+// Worklist item kinds for flat iterative traversal.
+const WORK_EXPR: u8 = 1u8;
+const WORK_STMT: u8 = 2u8;
+const WORK_TYPE: u8 = 3u8;
+const WORK_BIND_LOCAL: u8 = 4u8;
+
+public data NamePool {
+    bytes: [u8; MAX_NAME_BYTES];
+    starts: [u32; MAX_NAMES];
+    lengths: [u32; MAX_NAMES];
+    count: u32;
+    byte_len: u32;
+}
+
+public data ResolveRefusal [copy] {
+    kind: u8;
+    span_start: u64;
+    span_end: u64;
+    existing_symbol: u32;
+    related_symbol: u32;
+}
+
+public data ResolvedSyntaxSideTable {
+    names: NamePool;
+    symbol_count: u32;
+    symbol_kind: [u8; MAX_SYMBOLS];
+    symbol_parent: [u32; MAX_SYMBOLS];
+    symbol_name: [u32; MAX_SYMBOLS];
+    symbol_is_public: [bool; MAX_SYMBOLS];
+    symbol_decl_index: [u32; MAX_SYMBOLS];
+    type_syms: [u32; MAX_TYPE_SYMS];
+    expr_syms: [u32; MAX_EXPR_SYMS];
+    refusal: ResolveRefusal;
+}
+
+data WorkItem [copy] {
+    kind: u8;
+    handle: |rel|::PageHandle;
+    scope_symbol: u32;
+}
+
+data WorkStack {
+    items: [WorkItem; WORKLIST_CAP];
+    len: u64;
+}
+
+data MachineWorkItem [copy] {
+    parent_symbol: u32;
+    machine_slot: u32;
+    machine_sym: u32;
+}
+
+data MachineWorkStack {
+    items: [MachineWorkItem; WORKLIST_CAP];
+    len: u64;
+}
+
+public machine is_ok(
+    resolved: @ResolvedSyntaxSideTable
+) -> bool {
+    resolved.refusal.kind == REFUSAL_NONE
+}
+
+machine record_refusal(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    span_start: u64,
+    span_end: u64,
+    existing_symbol: u32,
+    related_symbol: u32
+) {
+    transition resolved.refusal.kind == REFUSAL_NONE {
+        true -> {
+            resolved.refusal = ResolveRefusal {
+                kind: kind,
+                span_start: span_start,
+                span_end: span_end,
+                existing_symbol: existing_symbol,
+                related_symbol: related_symbol
+            };
+        },
+        false -> {}
+    }
+}
+
+machine push_work(
+    stack: @mutable WorkStack,
+    kind: u8,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 || !is_ok(resolved) {
+        true -> {},
+        false -> {
+            let slot: u64 = stack.len;
+            transition slot < WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = WorkItem { kind: kind, handle: handle, scope_symbol: scope_symbol };
+                    stack.len = slot + 1u64;
+                },
+                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+machine push_machine_work(
+    stack: @mutable MachineWorkStack,
+    parent_symbol: u32,
+    machine_slot: u32,
+    machine_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition is_ok(resolved) {
+        false -> {},
+        true -> {
+            let slot: u64 = stack.len;
+            transition slot < WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = MachineWorkItem {
+                        parent_symbol: parent_symbol,
+                        machine_slot: machine_slot,
+                        machine_sym: machine_sym
+                    };
+                    stack.len = slot + 1u64;
+                },
+                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+machine zero_type_syms(
+    table: @mutable [u32; MAX_TYPE_SYMS],
+    index: u64
+)
+    requires index <= MAX_TYPE_SYMS
+    terminates by MAX_TYPE_SYMS - index
+{
+    transition index < MAX_TYPE_SYMS {
+        true -> {
+            table[index] = SYMBOL_NONE;
+            zero_type_syms(table, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine zero_expr_syms(
+    table: @mutable [u32; MAX_EXPR_SYMS],
+    index: u64
+)
+    requires index <= MAX_EXPR_SYMS
+    terminates by MAX_EXPR_SYMS - index
+{
+    transition index < MAX_EXPR_SYMS {
+        true -> {
+            table[index] = SYMBOL_NONE;
+            zero_expr_syms(table, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine bytes_equal_slice(
+    pool_bytes: @[u8; MAX_NAME_BYTES],
+    start: u64,
+    target: @[u8],
+    offset: u64
+) -> bool
+    requires offset <= target.length && start <= MAX_NAME_BYTES && target.length <= MAX_NAME_BYTES - start
+    terminates by target.length - offset
+{
+    transition offset < target.length {
+        true -> {
+            transition pool_bytes[start + offset] == target [offset] {
+                true -> bytes_equal_slice(pool_bytes, start, target, offset + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine copy_slice_into_pool(
+    pool_bytes: @mutable [u8; MAX_NAME_BYTES],
+    base: u64,
+    source: @[u8],
+    offset: u64
+)
+    requires offset <= source.length && base <= MAX_NAME_BYTES && source.length <= MAX_NAME_BYTES - base
+    terminates by source.length - offset
+{
+    transition offset < source.length {
+        true -> {
+            pool_bytes[base + offset] = source[offset];
+            copy_slice_into_pool(pool_bytes, base, source, offset + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine lookup_name_id(
+    pool: @NamePool,
+    text: @[u8]
+) -> u32 {
+    let limit: u64 = pool.count as u64;
+    transition limit <= MAX_NAMES {
+        true -> scan(pool, text, 0u64, limit),
+        false -> 0u32
+    }
+
+    machine scan(
+        pool: @NamePool,
+        text: @[u8],
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= MAX_NAMES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                let start: u64 = pool.starts[slot] as u64;
+                let length: u64 = pool.lengths[slot] as u64;
+                transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
+                    true -> {
+                        transition bytes_equal_slice(@pool.bytes, start, text, 0u64) {
+                            true -> (slot + 1u64) as u32,
+                            false -> scan(pool, text, slot + 1u64, limit)
+                        }
+                    },
+                    false -> scan(pool, text, slot + 1u64, limit)
+                }
+            },
+            false -> 0u32
+        }
+    }
+}
+
+public machine intern_name(
+    pool: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    let existing: u32 = lookup_name_id(pool, text);
+    transition existing != 0u32 {
+        true -> existing,
+        false -> {
+            let slot: u64 = pool.count as u64;
+            let base: u64 = pool.byte_len as u64;
+            transition slot < MAX_NAMES && base <= MAX_NAME_BYTES && text.length <= MAX_NAME_BYTES - base {
+                false -> 0u32,
+                true -> {
+                    copy_slice_into_pool(@mutable pool.bytes, base, text, 0u64);
+                    pool.starts[slot] = base as u32;
+                    pool.lengths[slot] = text.length as u32;
+                    pool.count = (slot + 1u64) as u32;
+                    pool.byte_len = (base + text.length) as u32;
+                    (slot + 1u64) as u32
+                }
+            }
+        }
+    }
+}
+
+machine intern_identifier(
+    source: @[u8],
+    owned_arena: @|ids|::IdentifierTextArena,
+    identifier: |ids|::Identifier,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    transition identifier.kind {
+        |ids|::IDENT_KIND_SOURCE_BACKED -> {
+            let start: u64 = identifier.source_span.span.start;
+            let end: u64 = identifier.source_span.span.end;
+            transition start <= end && end <= source.length {
+                true -> {
+                    let name_id: u32 = intern_name(@mutable resolved.names, @source[start..end]);
+                    match name_id == 0u32 {
+                        true -> {
+                            record_refusal(resolved, REFUSAL_CAPACITY, start, end, 0u32, 0u32);
+                        },
+                        false -> {}
+                    };
+                    name_id
+                },
+                false -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, start, end, 0u32, 0u32);
+                    0u32
+                }
+            }
+        },
+        |ids|::IDENT_KIND_OWNED -> {
+            let start: u64 = identifier.owned_start;
+            let length: u64 = identifier.owned_len;
+            transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
+                true -> {
+                    let name_id: u32 = intern_name(@mutable resolved.names, @owned_arena.owned_bytes[start..(start + length)]);
+                    match name_id == 0u32 {
+                        true -> {
+                            record_refusal(resolved, REFUSAL_CAPACITY, identifier.source_span.span.start, identifier.source_span.span.end, 0u32, 0u32);
+                        },
+                        false -> {}
+                    };
+                    name_id
+                },
+                false -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, identifier.source_span.span.start, identifier.source_span.span.end, 0u32, 0u32);
+                    0u32
+                }
+            }
+        },
+        _ -> 0u32
+    }
+}
+
+machine kind_in_namespace(
+    kind: u8,
+    namespace_mask: u32
+) -> bool {
+    let is_type: bool = kind == |lookup|::KIND_DATA || kind == |lookup|::KIND_TRAIT || kind == |lookup|::KIND_BUILTIN_TYPE || kind == KIND_TYPE_ALIAS
+        || kind == KIND_CAPABILITY || kind == KIND_GENERIC_PARAM;
+    let is_value: bool = kind == |lookup|::KIND_MACHINE || kind == |lookup|::KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL
+        || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == |lookup|::KIND_DATA;
+    let is_domain: bool = kind == |lookup|::KIND_DOMAIN;
+    ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32 && is_domain)
+}
+
+machine find_direct_child_in_namespace(
+    resolved: @ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    let limit: u64 = resolved.symbol_count as u64;
+    transition limit <= MAX_SYMBOLS && name_id != 0u32 {
+        true -> scan(resolved, parent_symbol, name_id, namespace_mask, 0u64, limit),
+        false -> SYMBOL_NONE
+    }
+
+    machine scan(
+        resolved: @ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        name_id: u32,
+        namespace_mask: u32,
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= MAX_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && kind_in_namespace(
+                        resolved.symbol_kind[slot],
+                        namespace_mask
+                    ) {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(resolved, parent_symbol, name_id, namespace_mask, slot + 1u64, limit)
+                }
+            },
+            false -> SYMBOL_NONE
+        }
+    }
+}
+
+machine find_latest_child_in_namespace(
+    resolved: @ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    let limit: u64 = resolved.symbol_count as u64;
+    transition limit <= MAX_SYMBOLS && name_id != 0u32 {
+        true -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, limit),
+        false -> SYMBOL_NONE
+    }
+
+    machine scan_reverse(
+        resolved: @ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        name_id: u32,
+        namespace_mask: u32,
+        remaining: u64
+    ) -> u32
+        requires remaining <= MAX_SYMBOLS
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let slot: u64 = remaining - 1u64;
+                transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && kind_in_namespace(
+                        resolved.symbol_kind[slot],
+                        namespace_mask
+                    ) {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, slot)
+                }
+            },
+            false -> SYMBOL_NONE
+        }
+    }
+}
+
+public machine lookup_lexical(
+    resolved: @ResolvedSyntaxSideTable,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    walk_scopes(resolved, scope_symbol, name_id, namespace_mask, MAX_WALK_DEPTH)
+
+    machine walk_scopes(
+        resolved: @ResolvedSyntaxSideTable,
+        current_scope: u32,
+        name_id: u32,
+        namespace_mask: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel
+    {
+        transition fuel == 0u64 || current_scope == SYMBOL_NONE {
+            true -> SYMBOL_NONE,
+            false -> {
+                let found: u32 = find_latest_child_in_namespace(resolved, current_scope, name_id, namespace_mask);
+                transition found != SYMBOL_NONE {
+                    true -> found,
+                    false -> {
+                        let scope_index: u64 = (current_scope - 1u32) as u64;
+                        transition scope_index < (resolved.symbol_count as u64) && scope_index < MAX_SYMBOLS {
+                            true -> walk_scopes(resolved, resolved.symbol_parent[scope_index], name_id, namespace_mask, fuel - 1u64),
+                            false -> SYMBOL_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_symbol_raw(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    parent_symbol: u32,
+    name_id: u32,
+    is_public: bool,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32 {
+    let slot: u64 = resolved.symbol_count as u64;
+    transition slot < MAX_SYMBOLS {
+        false -> {
+            record_refusal(resolved, REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+            SYMBOL_NONE
+        },
+        true -> {
+            resolved.symbol_kind[slot] = kind;
+            resolved.symbol_parent[slot] = parent_symbol;
+            resolved.symbol_name[slot] = name_id;
+            resolved.symbol_is_public[slot] = is_public;
+            resolved.symbol_decl_index[slot] = decl_index;
+            resolved.symbol_count = (slot + 1u64) as u32;
+            (slot + 1u64) as u32
+        }
+    }
+}
+
+machine insert_unique_symbol(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    parent_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32,
+    is_public: bool,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32 {
+    let duplicate: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask);
+    transition duplicate != SYMBOL_NONE {
+        true -> {
+            record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, duplicate, SYMBOL_NONE);
+            SYMBOL_NONE
+        },
+        false -> insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
+    }
+}
+
+machine seed_builtin_symbol(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    name: @[u8]
+) {
+    let name_id: u32 = intern_name(@mutable resolved.names, name);
+    _ = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name_id, true, 0u32, 0u64, 0u64);
+}
+
+public machine init_side_table(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.names.count = 0u32;
+    resolved.names.byte_len = 0u32;
+    resolved.symbol_count = 0u32;
+    resolved.refusal = ResolveRefusal { .. };
+    zero_type_syms(@mutable resolved.type_syms, 0u64);
+    zero_expr_syms(@mutable resolved.expr_syms, 0u64);
+
+    // Slot 0 -> ROOT_SYMBOL (1u32).
+    let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
+    _ = insert_symbol_raw(resolved, |lookup|::KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
+
+    // Seed built-in scalar types and semantic domains.
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u8");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u16");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u32");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "u64");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i8");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i16");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i32");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "i64");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "f32");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "f64");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "bool");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "usize");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "isize");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "str");
+    seed_builtin_symbol(resolved, |lookup|::KIND_BUILTIN_TYPE, "Never");
+    seed_builtin_symbol(resolved, |lookup|::KIND_DOMAIN, "Wrapping");
+    seed_builtin_symbol(resolved, |lookup|::KIND_DOMAIN, "Saturating");
+    seed_builtin_symbol(resolved, |lookup|::KIND_DOMAIN, "Trapping");
+}
+
+machine index_generic_parameters(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    generics: |decl|::GenericParameters,
+    owner_symbol: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let type_span: |rel|::PageHandleSpan = generics.type_parameters;
+    transition type_span.count > 0u32 && type_span.start.arena_index > 0u32 {
+        true -> {
+            let start_slot: u64 = (type_span.start.arena_index - 1u32) as u64;
+            let count: u64 = type_span.count as u64;
+            transition start_slot <= tables.generics.types.length && count <= tables.generics.types.length - start_slot {
+                true -> walk_type_params(source, tables, start_slot, 0u64, count, owner_symbol, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine walk_type_params(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        owner_symbol: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.generics.types.length && count <= tables.generics.types.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let param: |decl|::TypeParameter = tables.generics.types[start_slot + offset];
+                let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, param.name, resolved);
+                transition name_id != 0u32 && is_ok(resolved) {
+                    true -> {
+                        _ = insert_unique_symbol(
+                            resolved,
+                            KIND_GENERIC_PARAM,
+                            owner_symbol,
+                            name_id,
+                            NS_TYPE | NS_VALUE,
+                            false,
+                            (start_slot + offset) as u32,
+                            param.name.source_span.span.start,
+                            param.name.source_span.span.end
+                        );
+                        walk_type_params(source, tables, start_slot, offset + 1u64, count, owner_symbol, resolved)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine index_data_definition(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |decl|::DataDefinition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, definition.name, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        false -> SYMBOL_NONE,
+        true -> {
+            let data_sym: u32 = insert_unique_symbol(
+                resolved,
+                |lookup|::KIND_DATA,
+                ROOT_SYMBOL,
+                name_id,
+                NS_TYPE,
+                definition.is_public,
+                decl_index,
+                definition.name.source_span.span.start,
+                definition.name.source_span.span.end
+            );
+            transition data_sym != SYMBOL_NONE && is_ok(resolved) {
+                false -> SYMBOL_NONE,
+                true -> {
+                    index_generic_parameters(source, tables, definition.generics, data_sym, resolved);
+                    index_data_members(source, tables, definition.members, data_sym, resolved);
+                    data_sym
+                }
+            }
+        }
+    }
+
+    machine index_data_members(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        members_span: |rel|::PageHandleSpan,
+        data_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
+            true -> {
+                let start_slot: u64 = (members_span.start.arena_index - 1u32) as u64;
+                let count: u64 = members_span.count as u64;
+                transition start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
+                    true -> walk_members(source, tables, start_slot, 0u64, count, data_sym, resolved),
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine walk_members(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        data_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let member: |decl|::DataMember = tables.data_members[start_slot + offset];
+                match member {
+                    |decl|::DataMember::Field { value } -> {
+                        let field_name: u32 = intern_identifier(source, @tables.type_references.generated_names, value.name, resolved);
+                        match field_name != 0u32 && is_ok(resolved) {
+                            true -> {
+                                _ = insert_unique_symbol(
+                                    resolved,
+                                    KIND_FIELD,
+                                    data_sym,
+                                    field_name,
+                                    NS_VALUE,
+                                    true,
+                                    (start_slot + offset) as u32,
+                                    value.name.source_span.span.start,
+                                    value.name.source_span.span.end
+                                );
+                            },
+                            false -> {}
+                        };
+                    },
+                    |decl|::DataMember::Variant { name, payload } -> {
+                        let variant_name: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
+                        match variant_name != 0u32 && is_ok(resolved) {
+                            true -> {
+                                _ = insert_unique_symbol(
+                                    resolved,
+                                    KIND_VARIANT,
+                                    data_sym,
+                                    variant_name,
+                                    NS_VALUE,
+                                    true,
+                                    (start_slot + offset) as u32,
+                                    name.source_span.span.start,
+                                    name.source_span.span.end
+                                );
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                walk_members(source, tables, start_slot, offset + 1u64, count, data_sym, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine index_type_alias(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |decl|::TypeAliasDefinition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, definition.name, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        false -> SYMBOL_NONE,
+        true -> {
+            let alias_sym: u32 = insert_unique_symbol(
+                resolved,
+                KIND_TYPE_ALIAS,
+                ROOT_SYMBOL,
+                name_id,
+                NS_TYPE,
+                definition.is_public,
+                decl_index,
+                definition.name.source_span.span.start,
+                definition.name.source_span.span.end
+            );
+            transition alias_sym != SYMBOL_NONE && is_ok(resolved) {
+                false -> SYMBOL_NONE,
+                true -> {
+                    index_generic_parameters(source, tables, definition.generics, alias_sym, resolved);
+                    alias_sym
+                }
+            }
+        }
+    }
+}
+
+public machine index_const_declaration(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |decl|::ConstSyntax,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        false -> SYMBOL_NONE,
+        true ->
+            insert_unique_symbol(
+                resolved,
+                KIND_CONSTANT,
+                ROOT_SYMBOL,
+                name_id,
+                NS_VALUE,
+                declaration.is_public,
+                decl_index,
+                declaration.name.source_span.span.start,
+                declaration.name.source_span.span.end
+            )
+    }
+}
+
+public machine index_trait_declaration(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |machines|::TraitDefinition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        false -> SYMBOL_NONE,
+        true -> {
+            let trait_sym: u32 = insert_unique_symbol(
+                resolved,
+                |lookup|::KIND_TRAIT,
+                ROOT_SYMBOL,
+                name_id,
+                NS_TYPE,
+                declaration.is_public,
+                decl_index,
+                declaration.name.source_span.span.start,
+                declaration.name.source_span.span.end
+            );
+            transition trait_sym != SYMBOL_NONE && is_ok(resolved) {
+                false -> SYMBOL_NONE,
+                true -> {
+                    index_generic_parameters(source, tables, declaration.generics, trait_sym, resolved);
+                    trait_sym
+                }
+            }
+        }
+    }
+}
+
+public machine index_capability_declaration(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |decl|::CapabilityDefinition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        false -> SYMBOL_NONE,
+        true ->
+            insert_unique_symbol(
+                resolved,
+                KIND_CAPABILITY,
+                ROOT_SYMBOL,
+                name_id,
+                NS_TYPE,
+                true,
+                decl_index,
+                declaration.name.source_span.span.start,
+                declaration.name.source_span.span.end
+            )
+    }
+}
+
+machine machine_leaf_identifier(
+    path: |rel|::PageHandleSpan,
+    members: @[|ids|::Identifier]
+) -> |ids|::Identifier {
+    transition path.count > 0u32 && path.start.arena_index > 0u32 {
+        true -> {
+            let start_slot: u64 = (path.start.arena_index - 1u32) as u64;
+            let count: u64 = path.count as u64;
+            transition count > 0u64 && start_slot < members.length && count - 1u64 < members.length - start_slot {
+                true -> {
+                    let leaf_index: u64 = start_slot + (count - 1u64);
+                    transition leaf_index < members.length {
+                        true -> members[leaf_index],
+                        false -> |ids|::ident_missing()
+                    }
+                },
+                false -> |ids|::ident_missing()
+            }
+        },
+        false -> |ids|::ident_missing()
+    }
+}
+
+machine push_nested_machine_span(
+    tables: @|trees|::SyntaxTreeTables,
+    nested_span: |rel|::PageHandleSpan,
+    parent_symbol: u32,
+    stack: @mutable MachineWorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition nested_span.count > 0u32 && nested_span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (nested_span.start.arena_index - 1u32) as u64;
+            let count: u64 = nested_span.count as u64;
+            transition start_slot <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - start_slot {
+                true -> enqueue(start_slot, count, parent_symbol, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine enqueue(
+        start_slot: u64,
+        remaining: u64,
+        parent_symbol: u32,
+        stack: @mutable MachineWorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires start_slot <= 128u64 && remaining <= 128u64 - start_slot
+        terminates by remaining
+    {
+        transition remaining > 0u64 && is_ok(resolved) {
+            true -> {
+                let slot: u64 = start_slot + (remaining - 1u64);
+                push_machine_work(stack, parent_symbol, slot as u32, SYMBOL_NONE, resolved);
+                enqueue(start_slot, remaining - 1u64, parent_symbol, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine index_single_machine(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: @[|ids|::Identifier],
+    parent_symbol: u32,
+    declaration: |machines|::Machine,
+    decl_index: u32,
+    is_nested: bool,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let leaf: |ids|::Identifier = machine_leaf_identifier(declaration.path, members);
+    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, leaf, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        false -> SYMBOL_NONE,
+        true -> {
+            let kind: u8 = match is_nested {
+                true -> |lookup|::KIND_STATE,
+                false -> |lookup|::KIND_MACHINE
+            };
+            let machine_sym: u32 = insert_unique_symbol(
+                resolved,
+                kind,
+                parent_symbol,
+                name_id,
+                NS_VALUE,
+                declaration.is_public,
+                decl_index,
+                leaf.source_span.span.start,
+                leaf.source_span.span.end
+            );
+            transition machine_sym != SYMBOL_NONE && is_ok(resolved) {
+                false -> SYMBOL_NONE,
+                true -> {
+                    index_generic_parameters(source, tables, declaration.generics, machine_sym, resolved);
+                    machine_sym
+                }
+            }
+        }
+    }
+}
+
+public machine index_machine_declaration(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: @[|ids|::Identifier],
+    parent_symbol: u32,
+    declaration: |machines|::Machine,
+    decl_index: u32,
+    is_nested: bool,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let root_sym: u32 = index_single_machine(source, tables, members, parent_symbol, declaration, decl_index, is_nested, resolved);
+    transition root_sym == SYMBOL_NONE || !is_ok(resolved) {
+        true -> SYMBOL_NONE,
+        false -> {
+            mutable work: MachineWorkStack;
+            work.len = 0u64;
+            push_nested_machine_span(tables, declaration.nested_machines, root_sym, @mutable work, resolved);
+            drain_nested(source, tables, members, @mutable work, WORKLIST_FUEL, resolved);
+            root_sym
+        }
+    }
+
+    machine drain_nested(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        members: @[|ids|::Identifier],
+        work: @mutable MachineWorkStack,
+        fuel: u64,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        terminates by fuel
+    {
+        transition fuel > 0u64 && work.len > 0u64 && is_ok(resolved) {
+            true -> {
+                let top_index: u64 = work.len - 1u64;
+                work.len = top_index;
+                transition top_index < WORKLIST_CAP {
+                    true -> {
+                        let item: MachineWorkItem = work.items[top_index];
+                        let slot: u64 = item.machine_slot as u64;
+                        transition slot < tables.nested_machines.items.length {
+                            true -> {
+                                let nested: |machines|::Machine = tables.nested_machines.items[slot];
+                                let nested_sym: u32 = index_single_machine(
+                                    source,
+                                    tables,
+                                    members,
+                                    item.parent_symbol,
+                                    nested,
+                                    item.machine_slot,
+                                    true,
+                                    resolved
+                                );
+                                match nested_sym != SYMBOL_NONE && is_ok(resolved) {
+                                    true -> push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved),
+                                    false -> {}
+                                };
+                                drain_nested(source, tables, members, work, fuel - 1u64, resolved)
+                            },
+                            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {
+                match work.len > 0u64 && is_ok(resolved) {
+                    true -> record_refusal(resolved, REFUSAL_DEPTH_LIMIT, 0u64, 0u64, 0u32, 0u32),
+                    false -> {}
+                };
+            }
+        }
+    }
+}
+
+machine resolve_static_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    static_name: |types|::StaticName,
+    scope_symbol: u32,
+    namespace_mask: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    // File-qualified external names (`|alias|::Type`) are deferred to multi-file
+    // package resolution; leave as `SYMBOL_NONE` on single-file resolution.
+    transition static_name.qualifier.kind != |ids|::IDENT_KIND_MISSING {
+        true -> SYMBOL_NONE,
+        false -> {
+            let path: |rel|::PageHandleSpan = static_name.path;
+            transition path.count > 0u32 && path.start.arena_index > 0u32 {
+                false -> SYMBOL_NONE,
+                true -> {
+                    let start_slot: u64 = (path.start.arena_index - 1u32) as u64;
+                    let count: u64 = path.count as u64;
+                    transition start_slot < tables.type_references.names.length && count <= tables.type_references.names.length - start_slot {
+                        false -> {
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
+                            SYMBOL_NONE
+                        },
+                        true -> {
+                            let head: |ids|::Identifier = tables.type_references.names[start_slot];
+                            let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, head, resolved);
+                            transition name_id == 0u32 || !is_ok(resolved) {
+                                true -> SYMBOL_NONE,
+                                false -> {
+                                    let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, namespace_mask);
+                                    transition found == SYMBOL_NONE {
+                                        true -> {
+                                            record_refusal(
+                                                resolved,
+                                                REFUSAL_UNDECLARED_TYPE,
+                                                head.source_span.span.start,
+                                                head.source_span.span.end,
+                                                0u32,
+                                                0u32
+                                            );
+                                            SYMBOL_NONE
+                                        },
+                                        false -> found
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_name_expression(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |ids|::Identifier,
+    members: |rel|::PageHandleSpan,
+    scope_symbol: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    transition members.count > 0u32 && members.start.arena_index > 0u32 {
+        true -> {
+            let start_slot: u64 = (members.start.arena_index - 1u32) as u64;
+            let count: u64 = members.count as u64;
+            transition start_slot < tables.expressions.path_members.length && count <= tables.expressions.path_members.length - start_slot {
+                false -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, name.source_span.span.start, name.source_span.span.end, 0u32, 0u32);
+                    SYMBOL_NONE
+                },
+                true -> {
+                    let head_ident: |ids|::Identifier = tables.expressions.path_members[start_slot];
+                    let head_name: u32 = intern_identifier(source, @tables.expressions.path_text, head_ident, resolved);
+                    transition head_name == 0u32 || !is_ok(resolved) {
+                        true -> SYMBOL_NONE,
+                        false -> {
+                            let base_sym: u32 = lookup_lexical(resolved, scope_symbol, head_name, NS_VALUE | NS_TYPE);
+                            transition base_sym == SYMBOL_NONE {
+                                true -> {
+                                    record_refusal(
+                                        resolved,
+                                        REFUSAL_UNDECLARED_IDENTIFIER,
+                                        head_ident.source_span.span.start,
+                                        head_ident.source_span.span.end,
+                                        0u32,
+                                        0u32
+                                    );
+                                    SYMBOL_NONE
+                                },
+                                false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, resolved)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+            transition name_id == 0u32 || !is_ok(resolved) {
+                true -> SYMBOL_NONE,
+                false -> {
+                    let base_sym: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_VALUE | NS_TYPE);
+                    transition base_sym == SYMBOL_NONE {
+                        true -> {
+                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, name.source_span.span.start, name.source_span.span.end, 0u32, 0u32);
+                            SYMBOL_NONE
+                        },
+                        false -> base_sym
+                    }
+                }
+            }
+        }
+    }
+
+    machine follow_members(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        current_symbol: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> u32
+        requires offset <= count && start_slot <= tables.expressions.path_members.length && count <= tables.expressions.path_members.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let member_ident: |ids|::Identifier = tables.expressions.path_members[start_slot + offset];
+                let member_name: u32 = intern_identifier(source, @tables.expressions.path_text, member_ident, resolved);
+                transition member_name == 0u32 || !is_ok(resolved) {
+                    true -> SYMBOL_NONE,
+                    false -> {
+                        let child_sym: u32 = find_direct_child_in_namespace(resolved, current_symbol, member_name, NS_VALUE | NS_TYPE);
+                        transition child_sym == SYMBOL_NONE {
+                            true -> {
+                                record_refusal(
+                                    resolved,
+                                    REFUSAL_UNDECLARED_IDENTIFIER,
+                                    member_ident.source_span.span.start,
+                                    member_ident.source_span.span.end,
+                                    current_symbol,
+                                    0u32
+                                );
+                                SYMBOL_NONE
+                            },
+                            false -> follow_members(source, tables, start_slot, offset + 1u64, count, child_sym, resolved)
+                        }
+                    }
+                }
+            },
+            false -> current_symbol
+        }
+    }
+}
+
+machine enqueue_handle_slice(
+    handles: @[|rel|::PageHandle],
+    span: |rel|::PageHandleSpan,
+    work_kind: u8,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition span.count > 0u32 && span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition start_slot <= handles.length && count <= handles.length - start_slot {
+                true -> push_reverse(handles, start_slot, count, work_kind, scope_symbol, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine push_reverse(
+        handles: @[|rel|::PageHandle],
+        start_slot: u64,
+        remaining: u64,
+        work_kind: u8,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires start_slot <= handles.length && remaining <= handles.length - start_slot
+        terminates by remaining
+    {
+        transition remaining > 0u64 && is_ok(resolved) {
+            true -> {
+                let item_index: u64 = start_slot + (remaining - 1u64);
+                match item_index < handles.length {
+                    true -> {
+                        let handle: |rel|::PageHandle = handles[item_index];
+                        push_work(stack, work_kind, handle, scope_symbol, resolved);
+                    },
+                    false -> {}
+                };
+                push_reverse(handles, start_slot, remaining - 1u64, work_kind, scope_symbol, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine enqueue_struct_fields(
+    tables: @|trees|::SyntaxTreeTables,
+    fields_span: |rel|::PageHandleSpan,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition fields_span.count > 0u32 && fields_span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (fields_span.start.arena_index - 1u32) as u64;
+            let count: u64 = fields_span.count as u64;
+            transition start_slot <= tables.expressions.fields.length && count <= tables.expressions.fields.length - start_slot {
+                true -> push_reverse(tables, start_slot, count, scope_symbol, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine push_reverse(
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        remaining: u64,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires start_slot <= tables.expressions.fields.length && remaining <= tables.expressions.fields.length - start_slot
+        terminates by remaining
+    {
+        transition remaining > 0u64 && is_ok(resolved) {
+            true -> {
+                let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[start_slot + (remaining - 1u64)];
+                push_work(stack, WORK_EXPR, field_init.value, scope_symbol, resolved);
+                push_reverse(tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine enqueue_pattern_fields(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    fields_span: |rel|::PageHandleSpan,
+    arm_scope: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition fields_span.count > 0u32 && fields_span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (fields_span.start.arena_index - 1u32) as u64;
+            let count: u64 = fields_span.count as u64;
+            transition start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot {
+                true -> walk_fields(source, tables, start_slot, 0u64, count, arm_scope, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine walk_fields(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        arm_scope: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let field_pat: |exprs|::TableMatchField = tables.expressions.match_fields[start_slot + offset];
+                match field_pat.action {
+                    |exprs|::MatchFieldAction::Waive -> {},
+                    |exprs|::MatchFieldAction::Bind { binding } -> {
+                        let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, binding, resolved);
+                        match name_id != 0u32 && is_ok(resolved) {
+                            true -> {
+                                _ = insert_symbol_raw(
+                                    resolved,
+                                    KIND_LOCAL,
+                                    arm_scope,
+                                    name_id,
+                                    false,
+                                    (start_slot + offset) as u32,
+                                    binding.source_span.span.start,
+                                    binding.source_span.span.end
+                                );
+                            },
+                            false -> {}
+                        };
+                    },
+                    |exprs|::MatchFieldAction::Equal { value } -> {
+                        push_work(stack, WORK_EXPR, value, arm_scope, resolved);
+                    }
+                };
+                walk_fields(source, tables, start_slot, offset + 1u64, count, arm_scope, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine enqueue_match_pattern(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    entry_pattern: |exprs|::MatchPattern,
+    arm_scope: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match entry_pattern {
+        |exprs|::MatchPattern::Wildcard -> {},
+        |exprs|::MatchPattern::Value { value } -> {
+            push_work(stack, WORK_EXPR, value, arm_scope, resolved);
+        },
+        |exprs|::MatchPattern::Destructure { pattern } -> {
+            push_work(stack, WORK_EXPR, pattern.guard, arm_scope, resolved);
+            enqueue_pattern_fields(source, tables, pattern.fields, arm_scope, stack, resolved);
+            push_work(stack, WORK_EXPR, pattern.head, arm_scope, resolved);
+        }
+    };
+}
+
+machine enqueue_match_subjects_and_arms(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    subjects_span: |rel|::PageHandleSpan,
+    arms_span: |rel|::PageHandleSpan,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match arms_span.count > 0u32 && arms_span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (arms_span.start.arena_index - 1u32) as u64;
+            let count: u64 = arms_span.count as u64;
+            match start_slot <= tables.expressions.arms.length && count <= tables.expressions.arms.length - start_slot {
+                true -> push_arms(source, tables, start_slot, count, scope_symbol, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            };
+        },
+        false -> {}
+    };
+    transition subjects_span.count > 0u32 && subjects_span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (subjects_span.start.arena_index - 1u32) as u64;
+            let count: u64 = subjects_span.count as u64;
+            transition start_slot <= tables.expressions.subjects.length && count <= tables.expressions.subjects.length - start_slot {
+                true -> push_subjects(tables, start_slot, count, scope_symbol, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine push_subjects(
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        remaining: u64,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires start_slot <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - start_slot
+        terminates by remaining
+    {
+        transition remaining > 0u64 && is_ok(resolved) {
+            true -> {
+                let capture: |exprs|::MatchSubjectCapture = tables.expressions.subjects[start_slot + (remaining - 1u64)];
+                push_work(stack, WORK_EXPR, capture.subject, scope_symbol, resolved);
+                push_subjects(tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine push_arms(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        remaining: u64,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires start_slot <= tables.expressions.arms.length && remaining <= tables.expressions.arms.length - start_slot
+        terminates by remaining
+    {
+        transition remaining > 0u64 && is_ok(resolved) {
+            true -> {
+                let arm_slot: u64 = start_slot + (remaining - 1u64);
+                let arm: |exprs|::TableMatchArm = tables.expressions.arms[arm_slot];
+                let arm_scope: u32 = insert_symbol_raw(
+                    resolved,
+                    KIND_BLOCK_SCOPE,
+                    scope_symbol,
+                    0u32,
+                    false,
+                    arm_slot as u32,
+                    arm.source_span.span.start,
+                    arm.source_span.span.end
+                );
+                push_work(stack, WORK_EXPR, arm.value, arm_scope, resolved);
+                push_work(stack, WORK_EXPR, arm.guard, arm_scope, resolved);
+                enqueue_arm_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
+                push_arms(source, tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine enqueue_arm_patterns(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        patterns_span: |rel|::PageHandleSpan,
+        arm_scope: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition patterns_span.count > 0u32 && patterns_span.start.arena_index > 0u32 && is_ok(resolved) {
+            true -> {
+                let start_slot: u64 = (patterns_span.start.arena_index - 1u32) as u64;
+                let count: u64 = patterns_span.count as u64;
+                transition start_slot <= tables.expressions.patterns.length && count <= tables.expressions.patterns.length - start_slot {
+                    true -> walk_arm_patterns(source, tables, start_slot, 0u64, count, arm_scope, stack, resolved),
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine walk_arm_patterns(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        arm_scope: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.expressions.patterns.length && count <= tables.expressions.patterns.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                enqueue_match_pattern(source, tables, tables.expressions.patterns[start_slot + offset], arm_scope, stack, resolved);
+                walk_arm_patterns(source, tables, start_slot, offset + 1u64, count, arm_scope, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine enqueue_transition_target(
+    tables: @|trees|::SyntaxTreeTables,
+    target_handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition target_handle.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let slot: u64 = (target_handle.arena_index - 1u32) as u64;
+            transition slot < (tables.statements.target_count as u64) && slot < tables.statements.targets.length {
+                true -> {
+                    let target: |flow|::TransitionTargetNode = tables.statements.targets[slot];
+                    match target {
+                        |flow|::TransitionTargetNode::Terminal -> {},
+                        |flow|::TransitionTargetNode::Named { expression } -> {
+                            push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
+                        },
+                        |flow|::TransitionTargetNode::Value { expression } -> {
+                            push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
+                        }
+                    };
+                },
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+}
+
+machine enqueue_dispatch(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    dispatch_handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition dispatch_handle.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let slot: u64 = (dispatch_handle.arena_index - 1u32) as u64;
+            transition slot < (tables.statements.dispatches.used.count as u64) && slot < tables.statements.dispatches.items.length {
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let dispatch: |flow|::TableDispatch = tables.statements.dispatches.items[slot];
+                    enqueue_dispatch_arms(source, tables, dispatch.arms, scope_symbol, stack, resolved);
+                    enqueue_handle_slice(@tables.statements.dispatches.subjects[..], dispatch.subjects, WORK_EXPR, scope_symbol, stack, resolved);
+                }
+            }
+        },
+        false -> {}
+    }
+
+    machine enqueue_dispatch_arms(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        arms_span: |rel|::PageHandleSpan,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition arms_span.count > 0u32 && arms_span.start.arena_index > 0u32 && is_ok(resolved) {
+            true -> {
+                let start_slot: u64 = (arms_span.start.arena_index - 1u32) as u64;
+                let count: u64 = arms_span.count as u64;
+                transition start_slot <= tables.statements.dispatches.arms.length && count <= tables.statements.dispatches.arms.length - start_slot {
+                    true -> push_arms(source, tables, start_slot, count, scope_symbol, stack, resolved),
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine push_arms(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        remaining: u64,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires start_slot <= tables.statements.dispatches.arms.length && remaining <= tables.statements.dispatches.arms.length - start_slot
+        terminates by remaining
+    {
+        transition remaining > 0u64 && is_ok(resolved) {
+            true -> {
+                let arm_slot: u64 = start_slot + (remaining - 1u64);
+                let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[arm_slot];
+                let arm_scope: u32 = insert_symbol_raw(
+                    resolved,
+                    KIND_BLOCK_SCOPE,
+                    scope_symbol,
+                    0u32,
+                    false,
+                    arm_slot as u32,
+                    arm.source_span.span.start,
+                    arm.source_span.span.end
+                );
+                enqueue_transition_target(tables, arm.target, arm_scope, stack, resolved);
+                match arm.guard {
+                    |flow|::TransitionGuardNode::Always -> {},
+                    |flow|::TransitionGuardNode::When { condition } -> {
+                        push_work(stack, WORK_EXPR, condition, arm_scope, resolved);
+                    }
+                };
+                enqueue_dispatch_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
+                push_arms(source, tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine enqueue_dispatch_patterns(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        patterns_span: |rel|::PageHandleSpan,
+        arm_scope: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition patterns_span.count > 0u32 && patterns_span.start.arena_index > 0u32 && is_ok(resolved) {
+            true -> {
+                let start_slot: u64 = (patterns_span.start.arena_index - 1u32) as u64;
+                let count: u64 = patterns_span.count as u64;
+                transition start_slot <= tables.statements.dispatches.patterns.length && count <= tables.statements.dispatches.patterns.length - start_slot {
+                    true -> walk_patterns(source, tables, start_slot, 0u64, count, arm_scope, stack, resolved),
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine walk_patterns(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        arm_scope: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count
+            && start_slot <= tables.statements.dispatches.patterns.length
+            && count <= tables.statements.dispatches.patterns.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let entry: |flow|::DispatchPattern = tables.statements.dispatches.patterns[start_slot + offset];
+                enqueue_match_pattern(source, tables, entry.pattern, arm_scope, stack, resolved);
+                walk_patterns(source, tables, start_slot, offset + 1u64, count, arm_scope, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine enqueue_domain_constraints(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    constraints_span: |rel|::PageHandleSpan,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition constraints_span.count > 0u32 && constraints_span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (constraints_span.start.arena_index - 1u32) as u64;
+            let count: u64 = constraints_span.count as u64;
+            transition start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot {
+                true -> walk_constraints(source, tables, start_slot, 0u64, count, scope_symbol, stack, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine walk_constraints(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let constraint: |types|::DomainConstraint = tables.type_references.constraints[start_slot + offset];
+                _ = resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN | NS_TYPE, resolved);
+                enqueue_handle_slice(@tables.type_references.arguments[..], constraint.arguments, WORK_TYPE, scope_symbol, stack, resolved);
+                walk_constraints(source, tables, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Unified flat iterative worklist drainer for types, expressions, and statements.
+machine drain_worklist(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    step(source, tables, stack, WORKLIST_FUEL, resolved)
+
+    machine step(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        stack: @mutable WorkStack,
+        fuel: u64,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        terminates by fuel
+    {
+        transition fuel > 0u64 && stack.len > 0u64 && is_ok(resolved) {
+            true -> {
+                let top_index: u64 = stack.len - 1u64;
+                stack.len = top_index;
+                transition top_index < WORKLIST_CAP {
+                    true -> {
+                        let item: WorkItem = stack.items[top_index];
+                        match {
+                            item.kind == WORK_TYPE -> process_type_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_EXPR -> process_expr_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_STMT -> process_stmt_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            _ -> {}
+                        };
+                        step(source, tables, stack, fuel - 1u64, resolved)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {
+                match stack.len > 0u64 && is_ok(resolved) {
+                    true -> record_refusal(resolved, REFUSAL_DEPTH_LIMIT, 0u64, 0u64, 0u32, 0u32),
+                    false -> {}
+                };
+            }
+        }
+    }
+
+    machine process_type_item(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition handle.arena_index == 0u32 {
+            true -> {},
+            false -> {
+                let slot: u64 = (handle.arena_index - 1u32) as u64;
+                transition slot < tables.type_references.count && slot < MAX_TYPE_SYMS {
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                    true -> {
+                        let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
+                        match node {
+                            |types|::TypeReferenceNode::Unit -> {},
+                            |types|::TypeReferenceNode::Named { name } -> {
+                                resolved.type_syms[slot] = resolve_static_name(source, tables, name, scope_symbol, NS_TYPE, resolved);
+                            },
+                            |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
+                                resolved.type_syms[slot] = resolve_static_name(source, tables, base_name, scope_symbol, NS_TYPE, resolved);
+                                enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope_symbol, stack, resolved);
+                            },
+                            |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+                                push_work(stack, WORK_TYPE, referee, scope_symbol, resolved);
+                            },
+                            |types|::TypeReferenceNode::Slice { element_type } -> {
+                                push_work(stack, WORK_TYPE, element_type, scope_symbol, resolved);
+                            },
+                            |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+                                push_work(stack, WORK_TYPE, element_type, scope_symbol, resolved);
+                                match length {
+                                    |types|::FixedArrayLength::Literal { value } -> {},
+                                    |types|::FixedArrayLength::ConstParameter { name } -> {
+                                        let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
+                                        match name_id != 0u32 && is_ok(resolved) {
+                                            true -> {
+                                                let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_VALUE);
+                                                match found == SYMBOL_NONE {
+                                                    true ->
+                                                        record_refusal(
+                                                            resolved,
+                                                            REFUSAL_UNDECLARED_IDENTIFIER,
+                                                            name.source_span.span.start,
+                                                            name.source_span.span.end,
+                                                            0u32,
+                                                            0u32
+                                                        ),
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    |types|::FixedArrayLength::Expression { type_reference } -> {
+                                        push_work(stack, WORK_TYPE, type_reference, scope_symbol, resolved);
+                                    }
+                                };
+                            },
+                            |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                                enqueue_domain_constraints(source, tables, constraints, scope_symbol, stack, resolved);
+                                push_work(stack, WORK_TYPE, base_type, scope_symbol, resolved);
+                            },
+                            |types|::TypeReferenceNode::SomeOpening { name } -> {
+                                let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
+                                match name_id != 0u32 && is_ok(resolved) {
+                                    true -> {
+                                        let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_TYPE);
+                                        match found == SYMBOL_NONE {
+                                            true ->
+                                                record_refusal(
+                                                    resolved,
+                                                    REFUSAL_UNDECLARED_TYPE,
+                                                    name.source_span.span.start,
+                                                    name.source_span.span.end,
+                                                    0u32,
+                                                    0u32
+                                                ),
+                                            false -> {}
+                                        };
+                                        resolved.type_syms[slot] = found;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |types|::TypeReferenceNode::ConstExpression { expression } -> {
+                                push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
+                            },
+                            |types|::TypeReferenceNode::StaticSelection { selection } -> {}
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_expr_item(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition handle.arena_index == 0u32 {
+            true -> {},
+            false -> {
+                let slot: u64 = (handle.arena_index - 1u32) as u64;
+                transition slot < tables.expressions.count && slot < MAX_EXPR_SYMS {
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                    true -> {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                        match node {
+                            |exprs|::ExpressionNode::Integer { value, digits, spelling_end } -> {},
+                            |exprs|::ExpressionNode::Float { spelling } -> {},
+                            |exprs|::ExpressionNode::String { byte_start, byte_end } -> {},
+                            |exprs|::ExpressionNode::Boolean { value } -> {},
+                            |exprs|::ExpressionNode::SavedSubject { value } -> {},
+                            |exprs|::ExpressionNode::TypeExpression { type_reference } -> {
+                                push_work(stack, WORK_TYPE, type_reference, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::ZeroValue { type_reference } -> {
+                                push_work(stack, WORK_TYPE, type_reference, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Name { name, members, application } -> {
+                                resolved.expr_syms[slot] = resolve_name_expression(source, tables, name, members, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Call { value } -> {
+                                enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
+                                match value.receiver.arena_index != 0u32 {
+                                    true -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
+                                    false -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved)
+                                };
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                push_work(stack, WORK_EXPR, expression.right, scope_symbol, resolved);
+                                push_work(stack, WORK_EXPR, expression.left, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Unary { expression } -> {
+                                push_work(stack, WORK_EXPR, expression.operand, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Borrow { expression } -> {
+                                push_work(stack, WORK_EXPR, expression.target, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Cast { expression } -> {
+                                push_work(stack, WORK_TYPE, expression.target_type, scope_symbol, resolved);
+                                push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Indexed { expression } -> {
+                                push_work(stack, WORK_EXPR, expression.index, scope_symbol, resolved);
+                                push_work(stack, WORK_EXPR, expression.collection, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Range { expression } -> {
+                                push_work(stack, WORK_EXPR, expression.end, scope_symbol, resolved);
+                                push_work(stack, WORK_EXPR, expression.start, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::Member { value } -> {
+                                push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved);
+                            },
+                            |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                                enqueue_handle_slice(@tables.expressions.expression_handles[..], elements, WORK_EXPR, scope_symbol, stack, resolved);
+                            },
+                            |exprs|::ExpressionNode::StructLiteral { value } -> {
+                                enqueue_struct_fields(tables, value.fields, scope_symbol, stack, resolved);
+                                match value.application_type.arena_index != 0u32 {
+                                    true -> push_work(stack, WORK_TYPE, value.application_type, scope_symbol, resolved),
+                                    false -> {
+                                        let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, value.constructor_name, resolved);
+                                        match name_id != 0u32 && is_ok(resolved) {
+                                            true -> {
+                                                let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_TYPE | NS_VALUE);
+                                                match found == SYMBOL_NONE {
+                                                    true ->
+                                                        record_refusal(
+                                                            resolved,
+                                                            REFUSAL_UNDECLARED_TYPE,
+                                                            value.constructor_name.source_span.span.start,
+                                                            value.constructor_name.source_span.span.end,
+                                                            0u32,
+                                                            0u32
+                                                        ),
+                                                    false -> {}
+                                                };
+                                                resolved.expr_syms[slot] = found;
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            },
+                            |exprs|::ExpressionNode::Block { value } -> {
+                                let block_scope: u32 = insert_symbol_raw(resolved, KIND_BLOCK_SCOPE, scope_symbol, 0u32, false, slot as u32, 0u64, 0u64);
+                                push_work(stack, WORK_EXPR, value.tail, block_scope, resolved);
+                                enqueue_handle_slice(@tables.statements.block_statements[..], value.statements, WORK_STMT, block_scope, stack, resolved);
+                            },
+                            |exprs|::ExpressionNode::Match { value } -> {
+                                enqueue_match_subjects_and_arms(source, tables, value.subjects, value.arms, scope_symbol, stack, resolved);
+                            },
+                            |exprs|::ExpressionNode::Membership { expression } -> {
+                                push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
+                            }
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_stmt_item(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        stmt_handle: |rel|::PageHandle,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition stmt_handle.arena_index == 0u32 {
+            true -> {},
+            false -> {
+                let slot: u64 = (stmt_handle.arena_index - 1u32) as u64;
+                transition slot < (tables.statements.count as u64) && slot < tables.statements.statements.length {
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                    true -> {
+                        let stmt: |flow|::StatementNode = tables.statements.statements[slot];
+                        match stmt {
+                            |flow|::StatementNode::LocalData { value } -> {
+                                // LIFO order: bind local AFTER initializer and type resolve (non-recursive let).
+                                push_work(stack, WORK_BIND_LOCAL, stmt_handle, scope_symbol, resolved);
+                                push_work(stack, WORK_EXPR, value.initial_value, scope_symbol, resolved);
+                                push_work(stack, WORK_TYPE, value.type_reference, scope_symbol, resolved);
+                            },
+                            |flow|::StatementNode::Assignment { value } -> {
+                                push_work(stack, WORK_EXPR, value.value, scope_symbol, resolved);
+                                push_work(stack, WORK_EXPR, value.target, scope_symbol, resolved);
+                            },
+                            |flow|::StatementNode::Call { value } -> {
+                                push_work(stack, WORK_EXPR, value.expression, scope_symbol, resolved);
+                            },
+                            |flow|::StatementNode::Expression { expression } -> {
+                                push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
+                            },
+                            |flow|::StatementNode::Transition { value } -> {
+                                enqueue_transition_target(tables, value.target, scope_symbol, stack, resolved);
+                                match value.guard {
+                                    |flow|::TransitionGuardNode::Always -> {},
+                                    |flow|::TransitionGuardNode::When { condition } -> {
+                                        push_work(stack, WORK_EXPR, condition, scope_symbol, resolved);
+                                    }
+                                };
+                            },
+                            |flow|::StatementNode::Dispatch { handle } -> {
+                                enqueue_dispatch(source, tables, handle, scope_symbol, stack, resolved);
+                            },
+                            |flow|::StatementNode::ProofOutputBindingStatement { value } -> {
+                                push_work(stack, WORK_EXPR, value.call, scope_symbol, resolved);
+                            }
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_bind_local_item(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition handle.arena_index > 0u32 {
+            true -> {
+                let slot: u64 = (handle.arena_index - 1u32) as u64;
+                transition slot < (tables.statements.count as u64) && slot < tables.statements.statements.length {
+                    true -> {
+                        let stmt: |flow|::StatementNode = tables.statements.statements[slot];
+                        match stmt {
+                            |flow|::StatementNode::LocalData { value } -> {
+                                let name_id: u32 = intern_identifier(source, @tables.statements.generated_names, value.name, resolved);
+                                match name_id != 0u32 && is_ok(resolved) {
+                                    true -> {
+                                        _ = insert_symbol_raw(
+                                            resolved,
+                                            KIND_LOCAL,
+                                            scope_symbol,
+                                            name_id,
+                                            false,
+                                            slot as u32,
+                                            value.name.source_span.span.start,
+                                            value.name.source_span.span.end
+                                        );
+                                    },
+                                    false -> {}
+                                };
+                                enqueue_pattern_fields(source, tables, value.pattern_fields, scope_symbol, stack, resolved);
+                            },
+                            _ -> {}
+                        };
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine resolve_type_reference(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    mutable stack: WorkStack;
+    stack.len = 0u64;
+    push_work(@mutable stack, WORK_TYPE, handle, scope_symbol, resolved);
+    drain_worklist(source, tables, @mutable stack, resolved);
+    transition handle.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < MAX_TYPE_SYMS {
+                true -> resolved.type_syms[slot],
+                false -> SYMBOL_NONE
+            }
+        },
+        false -> SYMBOL_NONE
+    }
+}
+
+public machine resolve_expression(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    mutable stack: WorkStack;
+    stack.len = 0u64;
+    push_work(@mutable stack, WORK_EXPR, handle, scope_symbol, resolved);
+    drain_worklist(source, tables, @mutable stack, resolved);
+    transition handle.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < MAX_EXPR_SYMS {
+                true -> resolved.expr_syms[slot],
+                false -> SYMBOL_NONE
+            }
+        },
+        false -> SYMBOL_NONE
+    }
+}
+
+public machine resolve_data_types(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |decl|::DataDefinition,
+    data_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let members_span: |rel|::PageHandleSpan = definition.members;
+    transition members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
+        true -> {
+            let start_slot: u64 = (members_span.start.arena_index - 1u32) as u64;
+            let count: u64 = members_span.count as u64;
+            transition start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
+                true -> walk_members(source, tables, start_slot, 0u64, count, data_sym, resolved),
+                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        },
+        false -> {}
+    }
+
+    machine walk_members(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        data_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let member: |decl|::DataMember = tables.data_members[start_slot + offset];
+                match member {
+                    |decl|::DataMember::Field { value } -> {
+                        _ = resolve_type_reference(source, tables, value.type_reference, data_sym, resolved);
+                    },
+                    |decl|::DataMember::Variant { name, payload } -> {
+                        resolve_payload_fields(source, tables, payload, data_sym, resolved);
+                    }
+                };
+                walk_members(source, tables, start_slot, offset + 1u64, count, data_sym, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine resolve_payload_fields(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        payload_span: |rel|::PageHandleSpan,
+        data_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition payload_span.count > 0u32 && payload_span.start.arena_index > 0u32 && is_ok(resolved) {
+            true -> {
+                let start_slot: u64 = (payload_span.start.arena_index - 1u32) as u64;
+                let count: u64 = payload_span.count as u64;
+                transition start_slot <= tables.payload_fields.length && count <= tables.payload_fields.length - start_slot {
+                    true -> walk_payload(source, tables, start_slot, 0u64, count, data_sym, resolved),
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine walk_payload(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        data_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.payload_fields.length && count <= tables.payload_fields.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let field_decl: |decl|::DataField = tables.payload_fields[start_slot + offset];
+                _ = resolve_type_reference(source, tables, field_decl.type_reference, data_sym, resolved);
+                walk_payload(source, tables, start_slot, offset + 1u64, count, data_sym, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine resolve_type_alias_types(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |decl|::TypeAliasDefinition,
+    alias_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    _ = resolve_type_reference(source, tables, definition.expansion, alias_sym, resolved);
+}
+
+public machine resolve_const_body(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |decl|::ConstSyntax,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    _ = resolve_type_reference(source, tables, declaration.type_reference, ROOT_SYMBOL, resolved);
+    _ = resolve_expression(source, tables, declaration.initializer, ROOT_SYMBOL, resolved);
+}
+
+machine resolve_single_machine_body(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolve_and_bind_parameters(source, tables, parameters, declaration.parameters, machine_sym, resolved);
+    _ = resolve_type_reference(source, tables, declaration.return_type, machine_sym, resolved);
+    mutable stack: WorkStack;
+    stack.len = 0u64;
+    enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, @mutable stack, resolved);
+    drain_worklist(source, tables, @mutable stack, resolved);
+
+    machine resolve_and_bind_parameters(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machines|::ParameterPage,
+        param_span: |rel|::PageHandleSpan,
+        machine_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition param_span.count > 0u32 && param_span.start.arena_index > 0u32 && is_ok(resolved) {
+            true -> {
+                let start_slot: u64 = (param_span.start.arena_index - 1u32) as u64;
+                let count: u64 = param_span.count as u64;
+                transition start_slot <= parameters.items.length && count <= parameters.items.length - start_slot {
+                    true -> walk_params(source, tables, parameters, start_slot, 0u64, count, machine_sym, resolved),
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine walk_params(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machines|::ParameterPage,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        machine_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= parameters.items.length && count <= parameters.items.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let param: |machines|::StateParameterNode = parameters.items[start_slot + offset];
+                _ = resolve_type_reference(source, tables, param.type_reference, machine_sym, resolved);
+                let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, param.name, resolved);
+                transition name_id != 0u32 && is_ok(resolved) {
+                    true -> {
+                        _ = insert_unique_symbol(
+                            resolved,
+                            KIND_PARAMETER,
+                            machine_sym,
+                            name_id,
+                            NS_VALUE,
+                            false,
+                            (start_slot + offset) as u32,
+                            param.name.source_span.span.start,
+                            param.name.source_span.span.end
+                        );
+                        walk_params(source, tables, parameters, start_slot, offset + 1u64, count, machine_sym, resolved)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine resolve_machine_body(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machines|::ParameterPage,
+    members: @[|ids|::Identifier],
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolve_single_machine_body(source, tables, parameters, declaration, machine_sym, resolved);
+    mutable work: MachineWorkStack;
+    work.len = 0u64;
+    push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
+    drain_nested_bodies(source, tables, parameters, members, @mutable work, WORKLIST_FUEL, resolved);
+
+    machine drain_nested_bodies(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machines|::ParameterPage,
+        members: @[|ids|::Identifier],
+        work: @mutable MachineWorkStack,
+        fuel: u64,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        terminates by fuel
+    {
+        transition fuel > 0u64 && work.len > 0u64 && is_ok(resolved) {
+            true -> {
+                let top_index: u64 = work.len - 1u64;
+                work.len = top_index;
+                transition top_index < WORKLIST_CAP {
+                    true -> {
+                        let item: MachineWorkItem = work.items[top_index];
+                        let slot: u64 = item.machine_slot as u64;
+                        transition slot < tables.nested_machines.items.length {
+                            true -> {
+                                let nested: |machines|::Machine = tables.nested_machines.items[slot];
+                                let leaf: |ids|::Identifier = machine_leaf_identifier(nested.path, members);
+                                let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, leaf, resolved);
+                                let nested_sym: u32 = find_direct_child_in_namespace(resolved, item.parent_symbol, name_id, NS_VALUE);
+                                transition nested_sym != SYMBOL_NONE {
+                                    true -> {
+                                        resolve_single_machine_body(source, tables, parameters, nested, nested_sym, resolved);
+                                        push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
+                                        drain_nested_bodies(source, tables, parameters, members, work, fuel - 1u64, resolved)
+                                    },
+                                    false ->
+                                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.source_span.span.start, leaf.source_span.span.end, 0u32, 0u32)
+                                }
+                            },
+                            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {
+                match work.len > 0u64 && is_ok(resolved) {
+                    true -> record_refusal(resolved, REFUSAL_DEPTH_LIMIT, 0u64, 0u64, 0u32, 0u32),
+                    false -> {}
+                };
+            }
+        }
+    }
+}

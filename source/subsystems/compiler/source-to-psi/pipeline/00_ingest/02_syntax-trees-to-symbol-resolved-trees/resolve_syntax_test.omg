@@ -1,0 +1,257 @@
+use resolve_syntax.omg as resolver;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
+
+public trait ResolveSyntaxTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_ident(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: start, end: end } })
+}
+
+machine make_handle(
+    slot: u64
+) -> |rel|::PageHandle
+    requires slot < 4096u64
+{
+    |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
+}
+
+machine make_span(
+    slot: u64,
+    count: u64
+) -> |rel|::PageHandleSpan
+    requires slot < 4096u64 && count < 4096u64
+{
+    |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
+}
+
+public machine test_seed_builtins_and_domains()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
+    let bool_name: u32 = |resolver|::lookup_name_id(@resolved.names, "bool");
+    let wrap_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Wrapping");
+    require_ok(u64_name != 0u32 && bool_name != 0u32 && wrap_name != 0u32);
+
+    let u64_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_TYPE);
+    let bool_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, bool_name, |resolver|::NS_TYPE);
+    let wrap_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, wrap_name, |resolver|::NS_DOMAIN);
+    require_ok(u64_sym != |resolver|::SYMBOL_NONE);
+    require_ok(bool_sym != |resolver|::SYMBOL_NONE && bool_sym != u64_sym);
+    require_ok(wrap_sym != |resolver|::SYMBOL_NONE);
+
+    // Builtin type is not found in value namespace; domain is not found in type namespace.
+    require_ok(|resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_VALUE) == |resolver|::SYMBOL_NONE);
+    require_ok(|resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, wrap_name, |resolver|::NS_TYPE) == |resolver|::SYMBOL_NONE);
+}
+
+public machine test_index_data_and_resolve_fields_and_duplicates()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    // Source text: "Point x u64 BadType"
+    //               0..5  6 8..11 12..19
+    let source: @[u8] = "Point x u64 BadType";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Type 0: Named("u64")
+    tables.type_references.names[0] = make_ident(8u64, 11u64);
+    tables.type_references.used = 1u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.count = 1u64;
+
+    // Field 0: x: u64
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(6u64, 7u64),
+            type_reference: make_handle(0u64),
+            is_erased: false
+        }
+    };
+    tables.data_member_count = 1u64;
+
+    let point_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0u64, 5u64),
+        is_public: true,
+        members: make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    let point_sym: u32 = |resolver|::index_data_definition(source, @tables, point_def, 0u32, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && point_sym != |resolver|::SYMBOL_NONE);
+
+    |resolver|::resolve_data_types(source, @tables, point_def, point_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+    let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
+    let u64_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_TYPE);
+    require_ok(resolved.type_syms[0] == u64_sym);
+
+    // Negative twin 1: duplicate data declaration fails closed.
+    let dup_sym: u32 = |resolver|::index_data_definition(source, @tables, point_def, 1u32, @mutable resolved);
+    require_ok(dup_sym == |resolver|::SYMBOL_NONE);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_DUPLICATE_DECLARATION);
+    require_ok(resolved.refusal.existing_symbol == point_sym);
+
+    // Negative twin 2: undeclared field type fails closed.
+    mutable resolved_bad: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved_bad);
+    tables.type_references.names[1] = make_ident(12u64, 19u64);
+    tables.type_references.used = 2u64;
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(1u64, 1u64)
+        }
+    };
+    tables.type_references.count = 2u64;
+    let bad_sym: u32 = |resolver|::resolve_type_reference(source, @tables, make_handle(1u64), |resolver|::ROOT_SYMBOL, @mutable resolved_bad);
+    require_ok(bad_sym == |resolver|::SYMBOL_NONE);
+    require_ok(resolved_bad.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+    require_ok(resolved_bad.refusal.span_start == 12u64 && resolved_bad.refusal.span_end == 19u64);
+}
+
+public machine test_resolve_machine_parameters_locals_and_undeclared_identifier()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    // Source text: "add lhs u64 sum missing"
+    //               0..3 4..7 8..11 12..15 16..23
+    let source: @[u8] = "add lhs u64 sum missing";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 1u32;
+    mutable members: [|ids|::Identifier; 4];
+    members[0] = make_ident(0u64, 3u64);
+
+    // Type 0: u64
+    tables.type_references.names[0] = make_ident(8u64, 11u64);
+    tables.type_references.used = 1u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.count = 1u64;
+
+    // Param 0: lhs: u64
+    parameters.items[0] = |machines|::StateParameterNode {
+        name: make_ident(4u64, 7u64),
+        type_reference: make_handle(0u64),
+        is_const: false,
+        is_mutable: false,
+        is_erased: false
+    };
+
+    // Expr 0: Name("lhs"), Expr 1: Name("sum")
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(4u64, 7u64),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: make_ident(12u64, 15u64),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.count = 2u64;
+
+    // Stmt 0: let sum: u64 = lhs; Stmt 1: sum
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            name: make_ident(12u64, 15u64),
+            type_reference: make_handle(0u64),
+            initial_value: make_handle(0u64),
+            ..
+        }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.count = 2u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handle_count = 2u32;
+
+    let add_machine: |machines|::Machine = |machines|::Machine {
+        path: make_span(0u64, 1u64),
+        parameters: make_span(0u64, 1u64),
+        return_type: make_handle(0u64),
+        statements: make_span(0u64, 2u64),
+        is_public: true,
+        ..
+    };
+
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let add_sym: u32 = |resolver|::index_machine_declaration(
+        source,
+        @tables,
+        @members[0..1],
+        |resolver|::ROOT_SYMBOL,
+        add_machine,
+        0u32,
+        false,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && add_sym != |resolver|::SYMBOL_NONE);
+
+    |resolver|::resolve_machine_body(source, @tables, @parameters, @members[0..1], add_machine, add_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(resolved.expr_syms[0] != |resolver|::SYMBOL_NONE);
+    require_ok(resolved.expr_syms[1] != |resolver|::SYMBOL_NONE);
+    require_ok(resolved.expr_syms[0] != resolved.expr_syms[1]);
+
+    // Negative twin: undeclared identifier fails closed with exact span.
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        name: make_ident(16u64, 23u64),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.count = 3u64;
+    let missing_sym: u32 = |resolver|::resolve_expression(source, @tables, make_handle(2u64), add_sym, @mutable resolved);
+    require_ok(missing_sym == |resolver|::SYMBOL_NONE);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+    require_ok(resolved.refusal.span_start == 16u64 && resolved.refusal.span_end == 23u64);
+}

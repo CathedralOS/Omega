@@ -15,6 +15,11 @@ use {typed_trees_to_prepared_typed_trees}/typed_trees_to_prepared_typed_trees.om
 use {prepared_typed_trees_to_lowered_program}/prepared_typed_trees_to_lowered_program.omg as stp_sub_14;
 use {lowered_program_to_checked_program}/lowered_program_to_checked_program.omg as stp_sub_15;
 use {stage01_assembly_and_signatures}/assembly_contracts.omg as stp_sub_16;
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/identifiers.omg as syntax_ids;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 
 public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
 
@@ -74,3 +79,157 @@ public machine validate_source_to_psi_envelope(
         }
     }
 }
+
+public data ParseAndResolveResult [copy] {
+    case Complete;
+    case ParseFailed(result: |syntax|::ParseResult);
+    case ResolveRefused(refusal: |stage02_resolve|::ResolveRefusal);
+}
+
+public data Stage02Workspace {
+    parsed: |syntax|::ParsedText;
+    resolved: |stage02_resolve|::ResolvedSyntaxSideTable;
+}
+
+// Two-pass driver adapter connecting Stage 01 `ParsedRootItems` to Stage 02
+// `ResolvedSyntaxSideTable` without copying the AST.
+public machine resolve_parsed_file(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+) {
+    |stage02_resolve|::init_side_table(resolved);
+    let item_count: u64 = roots.count;
+    let member_count: u64 = roots.used as u64;
+    transition item_count <= roots.items.length && member_count <= roots.members.length {
+        false -> {},
+        true -> {
+            mutable root_syms: [u32; 128];
+            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, resolved);
+        }
+    }
+
+    machine index_roots(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        members: @[|syntax_ids|::Identifier],
+        root_index: u64,
+        limit: u64,
+        root_syms: @mutable [u32; 128],
+        resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+    )
+        requires root_index <= limit && limit <= 128u64
+        terminates by limit - root_index
+    {
+        transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root_index];
+                let sym: u32 = match root_entry {
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } ->
+                                |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved),
+                            |records|::DataItem::Alias { definition } ->
+                                |stage02_resolve|::index_type_alias(source, @roots.tables, definition, root_index as u32, resolved)
+                        },
+                    |parser|::Root::Constant { declaration } ->
+                        |stage02_resolve|::index_const_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |parser|::Root::Conformance { declaration } -> |stage02_resolve|::SYMBOL_NONE,
+                    |parser|::Root::Trait { declaration } ->
+                        |stage02_resolve|::index_trait_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |parser|::Root::Capability { declaration } ->
+                        |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |parser|::Root::Machine { declaration } ->
+                        |stage02_resolve|::index_machine_declaration(
+                            source,
+                            @roots.tables,
+                            members,
+                            |stage02_resolve|::ROOT_SYMBOL,
+                            declaration,
+                            root_index as u32,
+                            false,
+                            resolved
+                        ),
+                    |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
+                    |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
+                };
+                root_syms[root_index] = sym;
+                index_roots(source, roots, members, root_index + 1u64, limit, root_syms, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine resolve_roots(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        members: @[|syntax_ids|::Identifier],
+        root_syms: @[u32; 128],
+        root_index: u64,
+        limit: u64,
+        resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+    )
+        requires root_index <= limit && limit <= 128u64
+        terminates by limit - root_index
+    {
+        transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root_index];
+                let sym: u32 = root_syms[root_index];
+                match root_entry {
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } ->
+                                |stage02_resolve|::resolve_data_types(source, @roots.tables, definition, sym, resolved),
+                            |records|::DataItem::Alias { definition } ->
+                                |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, definition, sym, resolved)
+                        },
+                    |parser|::Root::Constant { declaration } -> |stage02_resolve|::resolve_const_body(source, @roots.tables, declaration, resolved),
+                    |parser|::Root::Machine { declaration } ->
+                        |stage02_resolve|::resolve_machine_body(source, @roots.tables, @roots.parameters, members, declaration, sym, resolved),
+                    _ -> {}
+                };
+                resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, resolved)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine parse_and_resolve_text(
+    source: @[u8],
+    workspace: @mutable Stage02Workspace
+) -> ParseAndResolveResult
+    crashes? Trap
+{
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    transition parse_result {
+        |syntax|::ParseResult::Complete -> {
+            resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
+            transition |stage02_resolve|::is_ok(@workspace.resolved) {
+                true -> ParseAndResolveResult::Complete,
+                false -> ParseAndResolveResult::ResolveRefused { refusal: workspace.resolved.refusal }
+            }
+        },
+        _ -> ParseAndResolveResult::ParseFailed { result: parse_result }
+    }
+}
+
+public machine resolved_lookup_symbol(
+    workspace: @Stage02Workspace,
+    scope_symbol: u32,
+    name: @[u8],
+    namespace_mask: u32
+) -> u32 {
+    let name_id: u32 = |stage02_resolve|::lookup_name_id(@workspace.resolved.names, name);
+    |stage02_resolve|::lookup_lexical(@workspace.resolved, scope_symbol, name_id, namespace_mask)
+}
+
+public const STAGE02_ROOT_SYMBOL: u32 = |stage02_resolve|::ROOT_SYMBOL;
+public const STAGE02_SYMBOL_NONE: u32 = |stage02_resolve|::SYMBOL_NONE;
+public const STAGE02_NS_TYPE: u32 = |stage02_resolve|::NS_TYPE;
+public const STAGE02_NS_VALUE: u32 = |stage02_resolve|::NS_VALUE;
+public const STAGE02_REFUSAL_DUPLICATE_DECLARATION: u8 = |stage02_resolve|::REFUSAL_DUPLICATE_DECLARATION;
+public const STAGE02_REFUSAL_UNDECLARED_TYPE: u8 = |stage02_resolve|::REFUSAL_UNDECLARED_TYPE;
+public const STAGE02_REFUSAL_UNDECLARED_IDENTIFIER: u8 = |stage02_resolve|::REFUSAL_UNDECLARED_IDENTIFIER;
