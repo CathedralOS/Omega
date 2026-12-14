@@ -216,10 +216,15 @@ fn implementation_members<'program, 'row>(
 }
 
 impl<'program> Program<'program> {
-    /// A requirement's own type and lifetime parameters have meaning inside
-    /// its signature. So does an array extent that depends on its own const
-    /// parameter. Check those requirements separately with their binders in scope.
+    /// An applied header has already substituted the trait's arguments.
     pub(in crate::read) fn checked_as_template(&self, signature: &StateSignature) -> bool {
+        self.requires_template(signature, &[])
+    }
+
+    /// An open schema has no scalar inputs. A requirement with storage
+    /// sized by a trait or method parameter needs its own check form,
+    /// which binds both sets of inputs before reading the signature.
+    fn requires_template(&self, signature: &StateSignature, trait_values: &[SymbolHandle]) -> bool {
         use crate::source_state::data::TypeParameterKind;
         use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
 
@@ -234,15 +239,10 @@ impl<'program> Program<'program> {
         }
         let binders = parameters
             .iter()
-            .filter(|parameter| {
-                matches!(
-                    parameter.kind,
-                    TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-                )
-            })
+            .filter(|parameter| parameter.kind.is_const_or_value())
             .map(|parameter| parameter.symbol)
             .collect::<Vec<_>>();
-        if binders.is_empty() {
+        if binders.is_empty() && trait_values.is_empty() {
             return false;
         }
         let types = &typed.type_reference_table;
@@ -277,7 +277,7 @@ impl<'program> Program<'program> {
                     length,
                 } => {
                     if let FixedArrayLength::ConstParameter { symbol, .. } = length
-                        && binders.contains(symbol)
+                        && (binders.contains(symbol) || trait_values.contains(symbol))
                     {
                         return true;
                     }
@@ -518,6 +518,15 @@ impl<'program> Program<'program> {
             .trait_machine_signatures
             .span(declaration.machines)
             .ok_or_else(|| foreign(context, "trait has a stale requirement span"))?;
+        let trait_values = parameters
+            .iter()
+            .filter(|parameter| parameter.kind.is_const_or_value())
+            .map(|parameter| parameter.symbol)
+            .collect::<Vec<_>>();
+        let has_const_parameters = !trait_values.is_empty();
+        let has_evidence_binders = parameters.iter().any(|parameter| {
+            parameter.kind == crate::source_state::data::TypeParameterKind::Implementation
+        });
         let mut requirements = Vec::with_capacity(signatures.len());
         let mut symbols = Vec::with_capacity(signatures.len());
         for signature in signatures {
@@ -576,16 +585,6 @@ impl<'program> Program<'program> {
             // applications. A requirement over its trait's value binders
             // checks its clauses in its own bodyless form, which also supplies
             // package review with the original, unapplied contract.
-            let has_const_parameters = parameters.iter().any(|parameter| {
-                matches!(
-                    parameter.kind,
-                    crate::source_state::data::TypeParameterKind::Const { .. }
-                        | crate::source_state::data::TypeParameterKind::Value { .. }
-                )
-            });
-            let has_evidence_binders = parameters.iter().any(|parameter| {
-                parameter.kind == crate::source_state::data::TypeParameterKind::Implementation
-            });
             let has_clauses = !signature.contracts.is_empty();
             let formal_or_result_is_rigid = !scope.source.rigid_parameters.is_empty()
                 && formals
@@ -606,14 +605,8 @@ impl<'program> Program<'program> {
             let has_own_const_parameters = typed
                 .state_signature_type_parameters(signature)
                 .iter()
-                .any(|parameter| {
-                    matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Const { .. }
-                            | crate::source_state::data::TypeParameterKind::Value { .. }
-                    )
-                });
-            let template = if self.checked_as_template(signature)
+                .any(|parameter| parameter.kind.is_const_or_value());
+            let template = if self.requires_template(signature, &trait_values)
                 || (has_own_const_parameters && has_clauses)
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
