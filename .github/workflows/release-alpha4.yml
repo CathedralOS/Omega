@@ -85,7 +85,22 @@ jobs:
           python -m pip install --only-binary=:all: blake3==1.0.8
       - name: Install the source-pinned build wrapper
         working-directory: candidate
-        run: bash tools/xtask/bootstrap-mbx.sh
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]] && ! command -v unzip >/dev/null; then
+            # Git Bash on windows-2022 lacks unzip; the bootstrap has
+            # already pinned its archive and verifies SHA-256 before extraction.
+            shim_dir="$(mktemp -d)"
+            trap 'rm -rf "$shim_dir"' EXIT
+            cat > "$shim_dir/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          set -eu
+          [[ $# == 2 && "$1" == -oq ]]
+          exec python -m zipfile -e "$2" .
+          EOF
+            chmod +x "$shim_dir/unzip"
+            export PATH="$shim_dir:$PATH"
+          fi
+          bash tools/xtask/bootstrap-mbx.sh
       - name: Build and test the relocated host bundle
         run: python tools/release/package.py --version "$RELEASE_VERSION" --output build/releases
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
