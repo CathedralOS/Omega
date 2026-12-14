@@ -729,6 +729,32 @@ def deployments():
     )
     yield 'transitive-service-ceiling-missing-outer', wire, roots, b'\0' + struct.pack('<II', 1, arena.index(b'|mid|::step()'))
 
+    # Keep the two root edges apart, with the direct, unprivileged leaf
+    # edge first. The grant to mid must still belong to its own packet row.
+    interleaved = [(0, 2, 'leaf'), (1, 2, 'leaf'), (0, 1, 'mid')]
+    for name, outer in [('granted', grant_mid), ('missing', reg_mid)]:
+        wire, roots, _, arena, _ = chain_case(
+            grant_leaf, edges=interleaved, units=t_ceil_units,
+            app_uses=b'use {leaf}/leaf.omg as perms;', app_body=outer + reg_leaf,
+            mid_uses=b'use {leaf}/leaf.omg as perms;',
+        )
+        expected = 42 if name == 'granted' else b'\0' + struct.pack('<II', 1, arena.index(b'|mid|::step()'))
+        yield 'interleaved-service-ceiling-' + name, wire, roots, expected
+
+    # The second requester may reuse "leaf" above. A repeated alias in
+    # the same requester, even across another package's row, fails before Build.
+    refused = b'\0' + struct.pack('<I', 3)
+    duplicate = [(0, 2, 'leaf'), (1, 2, 'leaf'), (0, 1, 'leaf')]
+    wire, roots, _, _, _ = chain_case(reg_leaf, edges=duplicate)
+    yield 'interleaved-duplicate-alias', wire, roots, refused
+    # Encode the valid Build entries before corrupting only the role words.
+    wire, roots, _, _, _ = chain_case(reg_leaf)
+    for name, role, packages in [('duplicate-core', 1, (1,)), ('duplicate-system', 2, (1, 2))]:
+        invalid = bytearray(wire)
+        for package in packages:
+            struct.pack_into('<I', invalid, 40 + 12 * package + 8, role)
+        yield 'transitive-' + name, bytes(invalid), roots, refused
+
     # Cycle controls: 2-cycle between dependencies, back-edge to root, and disconnected cycle.
     wire, roots, _, _, bstart = chain_case(
         reg_leaf, edges=[(0, 1, 'mid'), (1, 2, 'leaf'), (2, 1, 'mid')],
