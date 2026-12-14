@@ -167,7 +167,7 @@ machine run(
                         false -> {}
                     };
                     let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-                        true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], false, false),
+                        true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, false),
                         false -> |lookahead|::PRIMARY_DISPATCH_ERR
                     };
                     let next: Step = match head {
@@ -296,8 +296,8 @@ machine chain_operand(
     transition depth > 0 && depth <= stack.frames.length {
         true -> {
             let frame: Frame = stack.frames[depth - 1];
-            // Only a pending binary operator can reduce before another
-            // operator. Other frames wait for the complete operand.
+            // Prefixes reduce after postfixes and before any infix.
+            // Lists, groups and indexes wait for a complete operand.
             transition next.infix.precedence > 0 && !(frame in Frame::Binary) && !(frame in Frame::Prefix) {
                 true -> push_operator(stack, depth, right, rest, next),
                 false -> {

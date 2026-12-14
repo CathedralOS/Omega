@@ -238,8 +238,9 @@ public machine float_spelling_negated(
     }
 }
 
-// Unary minus in the parser operates on the current file. A folded
-// spelling owns its sign and digits so its span can point to the operator.
+// Keep a contiguous spelling in the retained file, even when the
+// literal exceeds the inline text capacity. The expression separately
+// records the operator site. Only separated signs require a text copy.
 public machine negated_in_file(
     source: @[u8],
     spelling: @FloatSpelling,
@@ -254,7 +255,15 @@ public machine negated_in_file(
             let left: u32 = location.span.start as u32;
             let right: u32 = location.span.end as u32;
             transition {
-                spelling.kind == FLOAT_KIND_SOURCE_BACKED && start < end && end <= source.length -> negate_text(@source[start..end], id, left, right),
+                spelling.kind == FLOAT_KIND_SOURCE_BACKED && start < end && end <= source.length -> {
+                    transition {
+                        source[start] == 45 && spelling.span_start < spelling.span_end ->
+                            float_spelling_source_backed(spelling.source_handle, id, spelling.span_start + 1u32, spelling.span_end),
+                        location.span.end == start && location.span.start < start && source[location.span.start] == 45 ->
+                            float_spelling_source_backed(spelling.source_handle, id, left, spelling.span_end),
+                        _ -> negate_text(@source[start..end], id, left, right)
+                    }
+                },
                 spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length ->
                     negate_text(@spelling.owned_bytes[..spelling.owned_len], id, left, right),
                 _ -> FloatSpelling { .. }

@@ -98,7 +98,7 @@ machine negate(
                 },
                 |values|::ExpressionNode::Float { spelling } -> {
                     let negative: |floats|::FloatSpelling = |floats|::negated_in_file(source, @spelling, location);
-                    transition negative.owned_len == 0 {
+                    transition negative.kind == |floats|::FLOAT_KIND_OWNED && negative.owned_len == 0 {
                         true -> |spans|::PageHandle { .. },
                         false -> |values|::insert(table, generation, location, |values|::ExpressionNode::Float { spelling: negative })
                     }
