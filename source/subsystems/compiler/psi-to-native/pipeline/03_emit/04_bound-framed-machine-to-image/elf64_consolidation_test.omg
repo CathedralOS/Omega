@@ -515,3 +515,43 @@ public machine test_stream_headers_x64_and_arm64(
     mutable a_bad: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 134u64, 0u32);
     require_ok(|elf64_a64|::write_elf64_arm64_stream_header(4096u64, 0u64, @mutable a_bad, @mutable bufs.slab_bytes[..]) == 0u64 && !a_bad.ok);
 }
+
+public machine test_linked_elf64_import_versions(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    mutable bindings: |elf64|::ElfImportBindings;
+    |elf64|::elf_link_spec_init(false, false, @mutable bindings.spec);
+    require_ok(|elf64|::bind_versioned_import(@mutable bindings, 1, "libc.so.6", "strlen", "GLIBC_2.2.5"));
+    require_ok(|elf64|::elf_link_add_needed(@mutable bindings.spec, "libextra.so"));
+    require_ok(|elf64|::bind_versioned_import(@mutable bindings, 2, "libffi.so.8", "ffi_call", "LIBFFI_BASE_8.0"));
+    require_ok(|elf64|::bind_versioned_import(@mutable bindings, 3, "libc.so.6", "dlopen", "GLIBC_2.34"));
+    require_ok(|elf64|::bind_versioned_import(@mutable bindings, 4, "libc.so.6", "dlsym", "GLIBC_2.34"));
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384, 0);
+    let code: [u8; 1] = [195u8];
+    let layout: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@bindings.spec, @code[..], 1, 0, @mutable view, @mutable bufs.slab_bytes[..]);
+    require_ok(layout.ok && view.ok && layout.has_ver);
+    let syms: u64 = layout.versym_off;
+    let needs: u64 = layout.verneed_off;
+    let bytes: @[u8] = @bufs.slab_bytes[..];
+    require_ok(rd_u16_at(bytes, syms, 2) == 2 && rd_u16_at(bytes, syms, 4) == 4 && rd_u16_at(bytes, syms, 6) == 3 && rd_u16_at(bytes, syms, 8) == 3);
+    require_ok(rd_u16_at(bytes, needs, 2) == 2 && rd_u32_at(bytes, needs, 12) == 48 && rd_u32_at(bytes, needs, 28) == 16 && rd_u32_at(bytes, needs, 44) == 0);
+    require_ok(rd_u16_at(bytes, needs, 50) == 1 && rd_u32_at(bytes, needs, 60) == 0 && rd_u16_at(bytes, needs, 70) == 4);
+    require_ok(string_at(bytes, layout, 4, "libc.so.6") && string_at(bytes, layout, 24, "GLIBC_2.2.5") && string_at(bytes, layout, 40, "GLIBC_2.34"));
+    require_ok(string_at(bytes, layout, 52, "libffi.so.8") && string_at(bytes, layout, 72, "LIBFFI_BASE_8.0"));
+    require_ok(rd_u64_at(bytes, layout.dynamic_off, 240) == |dt|::DT_VERNEEDNUM && rd_u64_at(bytes, layout.dynamic_off, 248) == 2);
+    bindings.spec.imp_needed_idx[0] = 3;
+    require_ok(!|elf64|::compute_elf64_linked_layout(@bindings.spec, 1).ok);
+
+    machine string_at(
+        bytes: @[u8],
+        layout: |elf64|::Elf64LinkedLayout,
+        field: u64,
+        expected: @[u8]
+    ) -> bool {
+        let offset: u64 = rd_u32_at(bytes, layout.verneed_off, field) as u64;
+        layout.dynstr_off <= 16384 && offset < layout.dynstr_len && bytes_eq_at(bytes, layout.dynstr_off + offset, expected)
+    }
+}

@@ -905,7 +905,130 @@ public data ElfLinkSpec {
     pool: [u8; 2048];
 }
 
+// Each distinct (needed object, version) has one auxiliary record.
+// Store its first import as the source of the version bytes. Group by
+// DT_NEEDED order so every object's auxiliaries form one contiguous range.
+public data ElfVersions [copy] {
+    first_import: [u8; 32];
+    symbol_index: [u8; 32];
+    per_object: [u8; 8];
+    pairs: u8;
+    objects: u8;
+    string_bytes: u16;
+}
+
+machine plan_versions(
+    spec: @ElfLinkSpec,
+    plan: @mutable ElfVersions
+) -> bool {
+    valid_objects(spec, 0) && objects(spec, plan, 0)
+    machine valid_objects(
+        spec: @ElfLinkSpec,
+        i: u64
+    ) -> bool
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
+    {
+        transition {
+            i >= (spec.import_count as u64) -> true,
+            i >= ELF_MAX_IMPORTS || (spec.imp_ver_len[i] != 0 && spec.imp_needed_idx[i] >= spec.needed_count) -> false,
+            _ -> valid_objects(spec, i + 1)
+        }
+    }
+    machine objects(
+        spec: @ElfLinkSpec,
+        plan: @mutable ElfVersions,
+        object: u64
+    ) -> bool
+        requires object <= ELF_MAX_NEEDED
+        terminates by ELF_MAX_NEEDED - object
+    {
+        transition object < (spec.needed_count as u64) && object < ELF_MAX_NEEDED {
+            true -> {
+                let first: u64 = plan.pairs as u64;
+                transition imports(spec, plan, object, first, 0) && (plan.pairs as u64) >= first {
+                    true -> {
+                        let count: u64 = (plan.pairs as u64) - first;
+                        plan.per_object[object] = count as u8;
+                        match count > 0 && plan.objects < 8 {
+                            true -> {
+                                plan.objects = plan.objects + 1;
+                            },
+                            _ -> {}
+                        };
+                        objects(spec, plan, object + 1)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+    machine imports(
+        spec: @ElfLinkSpec,
+        plan: @mutable ElfVersions,
+        object: u64,
+        first: u64,
+        i: u64
+    ) -> bool
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
+    {
+        transition {
+            i >= (spec.import_count as u64) || i >= ELF_MAX_IMPORTS -> true,
+            spec.imp_ver_len[i] == 0 || (spec.imp_needed_idx[i] as u64) != object -> imports(spec, plan, object, first, i + 1),
+            _ -> {
+                let start: u64 = spec.imp_ver_off[i] as u64;
+                let len: u64 = spec.imp_ver_len[i] as u64;
+                transition first <= ELF_MAX_IMPORTS && start <= ELF_POOL_CAP && len <= ELF_POOL_CAP - start && start + len <= (spec.pool_len as u64) {
+                    true -> {
+                        let pair: u64 = find_pair(spec, plan, @spec.pool[start..start + len], first);
+                        let used: u64 = plan.string_bytes as u64;
+                        transition pair < ELF_MAX_IMPORTS && used + len + 1 <= 65535 {
+                            true -> {
+                                match pair == (plan.pairs as u64) {
+                                    true -> {
+                                        plan.first_import[pair] = i as u8;
+                                        plan.pairs = (pair + 1) as u8;
+                                        plan.string_bytes = (used + len + 1) as u16;
+                                    },
+                                    _ -> {}
+                                };
+                                plan.symbol_index[i] = ((|dt|::FIRST_REQUIRED_VERSION as u64) + pair) as u8;
+                                imports(spec, plan, object, first, i + 1)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+    machine find_pair(
+        spec: @ElfLinkSpec,
+        plan: @ElfVersions,
+        version: @[u8],
+        pair: u64
+    ) -> u64
+        requires pair <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - pair
+    {
+        transition pair < (plan.pairs as u64) && pair < ELF_MAX_IMPORTS {
+            true -> {
+                let i: u64 = plan.first_import[pair] as u64;
+                transition i < ELF_MAX_IMPORTS && pool_matches(@spec.pool[..], spec.imp_ver_off[i] as u64, spec.imp_ver_len[i] as u64, version, 0) {
+                    true -> pair,
+                    _ -> find_pair(spec, plan, version, pair + 1)
+                }
+            },
+            _ -> pair
+        }
+    }
+}
+
 public data Elf64LinkedLayout [copy] {
+    versions: ElfVersions;
     base_vaddr: u64;
     entry_vaddr: u64;
     interp_off: u64;
@@ -1109,8 +1232,7 @@ public machine elf_link_add_import(
     }
 }
 
-// Imports share one version string. Each distinct object owns a version
-// requirement and the corresponding symbol version index.
+// Each native requirement selects an import in the link specification.
 public data ElfImportBindings {
     spec: ElfLinkSpec;
     decls: [u64; 32];
@@ -1123,10 +1245,28 @@ public machine bind_versioned_import(
     symbol: @[u8],
     version: @[u8]
 ) -> bool {
-    let count: u64 = bindings.spec.import_count as u64;
-    transition decl > 0 && decl < |arena|::MAX_DECLS && count < ELF_MAX_IMPORTS && object.length > 0 && symbol.length > 0 && version.length > 0
-            && literal_bytes(object, 0) && literal_bytes(symbol, 0) && literal_bytes(version, 0) {
-        true -> bind(bindings, count, decl, object, symbol, version),
+    let i: u64 = bindings.spec.import_count as u64;
+    transition decl > 0 && decl < |arena|::MAX_DECLS && i < ELF_MAX_IMPORTS && elf_link_add_versioned_import(@mutable bindings.spec, object, symbol, version) {
+        true -> {
+            bindings.decls[i] = decl;
+            true
+        },
+        _ -> false
+    }
+}
+
+// The link specification owns the locator. Its caller owns the mapping
+// from a local declaration or a project operation to the import index.
+public machine elf_link_add_versioned_import(
+    spec: @mutable ElfLinkSpec,
+    object: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> bool {
+    let count: u64 = spec.import_count as u64;
+    transition count < ELF_MAX_IMPORTS && object.length > 0 && symbol.length > 0 && version.length > 0 && literal_bytes(object, 0) && literal_bytes(symbol, 0)
+            && literal_bytes(version, 0) {
+        true -> bind(spec, count, object, symbol, version),
         _ -> false
     }
     machine literal_bytes(
@@ -1144,37 +1284,34 @@ public machine bind_versioned_import(
         }
     }
     machine bind(
-        bindings: @mutable ElfImportBindings,
+        spec: @mutable ElfLinkSpec,
         count: u64,
-        decl: u64,
         object: @[u8],
         symbol: @[u8],
         version: @[u8]
     ) -> bool
         requires count < ELF_MAX_IMPORTS
     {
-        let existing_needed: u64 = find_needed(@bindings.spec, object, 0);
-        let needed_count: u64 = bindings.spec.needed_count as u64;
+        let existing_needed: u64 = find_needed(spec, object, 0);
+        let needed_count: u64 = spec.needed_count as u64;
         let needed_index: u64 = match existing_needed < needed_count {
             true -> existing_needed,
             _ -> needed_count
-        };
-        let version_ok: bool = match count == 0 {
-            true -> true,
-            _ -> pool_matches(@bindings.spec.pool[..], bindings.spec.imp_ver_off[0] as u64, bindings.spec.imp_ver_len[0] as u64, version, 0)
         };
         let object_bytes: u64 = match existing_needed < needed_count {
             true -> 0,
             _ -> object.length
         };
-        let used: u64 = bindings.spec.pool_len as u64;
+        let used: u64 = spec.pool_len as u64;
         let fits: bool = object.length <= 255 && symbol.length <= 255 && version.length <= 255 && object_bytes <= 255 && used <= ELF_POOL_CAP
             && object_bytes + symbol.length + version.length <= ELF_POOL_CAP - used;
-        transition version_ok && fits && needed_index < ELF_MAX_NEEDED && (existing_needed < needed_count || elf_link_add_needed(@mutable bindings.spec, object))
-                && elf_link_add_import(@mutable bindings.spec, symbol, version) < 32 {
+        transition fits && needed_index < ELF_MAX_NEEDED && (existing_needed < needed_count || elf_link_add_needed(spec, object)) && elf_link_add_import(
+                spec,
+                symbol,
+                version
+            ) < 32 {
             true -> {
-                bindings.spec.imp_needed_idx[count] = needed_index as u8;
-                bindings.decls[count] = decl;
+                spec.imp_needed_idx[count] = needed_index as u8;
                 true
             },
             _ -> false
@@ -1197,22 +1334,23 @@ public machine bind_versioned_import(
             _ -> ELF_MAX_NEEDED
         }
     }
-    machine pool_matches(
-        pool: @[u8],
-        begin: u64,
-        len: u64,
-        value: @[u8],
-        i: u64
-    ) -> bool
-        requires i <= len
-        terminates by len - i
-    {
-        transition {
-            len != value.length || begin > pool.length || len > pool.length - begin -> false,
-            i >= len -> true,
-            pool[begin + i] != value[i] -> false,
-            _ -> pool_matches(pool, begin, len, value, i + 1)
-        }
+}
+
+machine pool_matches(
+    pool: @[u8],
+    begin: u64,
+    len: u64,
+    value: @[u8],
+    i: u64
+) -> bool
+    requires i <= len
+    terminates by len - i
+{
+    transition {
+        len != value.length || begin > pool.length || len > pool.length - begin -> false,
+        i >= len -> true,
+        pool[begin + i] != value[i] -> false,
+        _ -> pool_matches(pool, begin, len, value, i + 1)
     }
 }
 
@@ -1436,6 +1574,7 @@ machine elf_align4096(
 public machine elf_fail_linked_layout(
 ) -> Elf64LinkedLayout {
     Elf64LinkedLayout {
+        versions: ElfVersions { .. },
         base_vaddr: 0,
         entry_vaddr: 0,
         interp_off: 0,
@@ -1487,8 +1626,12 @@ public machine compute_elf64_linked_layout(
     let nc: u64 = spec.needed_count as u64;
     let ic: u64 = spec.import_count as u64;
     let ec: u64 = spec.export_count as u64;
-    transition code_len > 0 && code_len <= 49152 && nc <= ELF_MAX_NEEDED && ic <= ELF_MAX_IMPORTS && ec <= ELF_MAX_EXPORTS {
-        true -> calc_all(spec, code_len, nc, ic, ec),
+    mutable versions: ElfVersions;
+    transition code_len > 0 && code_len <= 49152 && nc <= ELF_MAX_NEEDED && ic <= ELF_MAX_IMPORTS && ec <= ELF_MAX_EXPORTS && plan_versions(
+            spec,
+            @mutable versions
+        ) {
+        true -> calc_all(spec, code_len, nc, ic, ec, versions),
         _ -> elf_fail_linked_layout()
     }
     machine calc_all(
@@ -1496,7 +1639,8 @@ public machine compute_elf64_linked_layout(
         code_len: u64,
         nc: u64,
         ic: u64,
-        ec: u64
+        ec: u64,
+        versions: ElfVersions
     ) -> Elf64LinkedLayout
         requires code_len <= 49152, nc <= ELF_MAX_NEEDED, ic <= ELF_MAX_IMPORTS, ec <= ELF_MAX_EXPORTS
     {
@@ -1521,9 +1665,9 @@ public machine compute_elf64_linked_layout(
         let nsyms: u64 = 1 + ic + ec;
         let ds_off: u64 = elf_align8(i_off + i_len);
         let ds_sz: u64 = nsyms * 24;
-        // .dynstr: 1B leading NUL + all needed + soname + imports + exports + optional ver string
-        let has_v: bool = has_any_ver(spec, 0);
-        let str_len: u64 = calc_dynstr_len(spec, has_v);
+        // .dynstr: 1B leading NUL + all needed + soname + imports + exports + version names
+        let has_v: bool = versions.objects > 0;
+        let str_len: u64 = calc_dynstr_len(spec, versions.string_bytes as u64);
         let dstr_off: u64 = ds_off + ds_sz;
         let dstr_end: u64 = match dstr_off <= 65536 && str_len <= 65536 {
             true -> dstr_off + str_len,
@@ -1545,10 +1689,7 @@ public machine compute_elf64_linked_layout(
             true -> elf_align8(vs_off + vs_sz),
             _ -> 0
         };
-        let vn_sz: u64 = match has_v {
-            true -> nc * 32,
-            _ -> 0
-        };
+        let vn_sz: u64 = (versions.objects as u64) * |dt|::ELF64_VERSION_NEED_SIZE + (versions.pairs as u64) * |dt|::ELF64_VERSION_AUXILIARY_SIZE;
         let rp_off: u64 = match vn_off <= 131072 {
             true -> elf_align8(vn_off + vn_sz),
             _ -> 0
@@ -1622,6 +1763,7 @@ public machine compute_elf64_linked_layout(
         };
 
         Elf64LinkedLayout {
+            versions: versions,
             base_vaddr: base_v,
             entry_vaddr: entry_v,
             interp_off: i_off,
@@ -1655,32 +1797,9 @@ public machine compute_elf64_linked_layout(
             ok: true
         }
     }
-    machine has_any_ver(
-        spec: @ElfLinkSpec,
-        i: u64
-    ) -> bool
-        requires i <= ELF_MAX_IMPORTS
-        terminates by ELF_MAX_IMPORTS - i
-    {
-        transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS {
-            true -> chk_v(spec, i),
-            _ -> false
-        }
-    }
-    machine chk_v(
-        spec: @ElfLinkSpec,
-        i: u64
-    ) -> bool
-        requires i < ELF_MAX_IMPORTS
-    {
-        transition spec.imp_ver_len[i] > 0 {
-            true -> true,
-            _ -> has_any_ver(spec, i + 1)
-        }
-    }
     machine calc_dynstr_len(
         spec: @ElfLinkSpec,
-        has_v: bool
+        vlen: u64
     ) -> u64 {
         let base_s: u64 = 1 + match spec.is_shared && spec.soname_len > 0 {
             true -> (spec.soname_len as u64) + 1,
@@ -1689,11 +1808,6 @@ public machine compute_elf64_linked_layout(
         let s1: u64 = sum_needed(spec, 0, base_s);
         let s2: u64 = sum_imp(spec, 0, s1);
         let s3: u64 = sum_exp(spec, 0, s2);
-        let fv: u64 = first_ver_len(spec, 0);
-        let vlen: u64 = match has_v && fv <= 65536 {
-            true -> fv + 1,
-            _ -> 0
-        };
         match s3 <= 65536 && vlen <= 65536 {
             true -> s3 + vlen,
             _ -> 65536
@@ -1736,29 +1850,6 @@ public machine compute_elf64_linked_layout(
         transition i < (spec.export_count as u64) && i < ELF_MAX_EXPORTS && acc <= 65536 {
             true -> sum_exp(spec, i + 1, acc + (spec.exp_name_len[i] as u64) + 1),
             _ -> acc
-        }
-    }
-    machine first_ver_len(
-        spec: @ElfLinkSpec,
-        i: u64
-    ) -> u64
-        requires i <= ELF_MAX_IMPORTS
-        terminates by ELF_MAX_IMPORTS - i
-    {
-        transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS {
-            true -> step_fv(spec, i),
-            _ -> 0
-        }
-    }
-    machine step_fv(
-        spec: @ElfLinkSpec,
-        i: u64
-    ) -> u64
-        requires i < ELF_MAX_IMPORTS
-    {
-        transition spec.imp_ver_len[i] > 0 {
-            true -> spec.imp_ver_len[i] as u64,
-            _ -> first_ver_len(spec, i + 1)
         }
     }
 }
@@ -1993,28 +2084,6 @@ public machine write_elf64_linked_metadata(
         }
     }
 
-    machine img_view_encode_verneed_one(
-        img: @mutable |slab|::ImageView,
-        b: @mutable [u8],
-        pos: u64,
-        need: |dt|::ElfVersionNeed,
-        aux: |dt|::ElfVersionNeedAuxiliary
-    ) -> bool {
-        let sz: u64 = |dt|::ELF64_VERSION_NEED_SIZE + |dt|::ELF64_VERSION_AUXILIARY_SIZE;
-        transition img.ok && pos <= |slab|::SLAB_MAX_IMAGE_BYTES && sz <= img.cap && pos <= img.cap - sz && sz <= b.length && pos <= b.length - sz {
-            true -> {
-                let end: u64 = pos + sz;
-                let needs: [|dt|::ElfVersionNeed; 1] = [need];
-                let auxs: [|dt|::ElfVersionNeedAuxiliary; 1] = [aux];
-                match |dt|::encode_verneed(@mutable b[pos..end], 0u64, @needs[..], @auxs[..]).ok {
-                    true -> true,
-                    _ -> img_view_mark_cap_err(img)
-                }
-            },
-            _ -> img_view_mark_cap_err(img)
-        }
-    }
-
     machine img_view_encode_sysv_hash(
         img: @mutable |slab|::ImageView,
         b: @mutable [u8],
@@ -2188,7 +2257,7 @@ public machine write_elf64_linked_metadata(
             _ -> 0
         };
         let ver_idx: u16 = match spec.imp_ver_len[i] > 0 {
-            true -> ((|dt|::FIRST_REQUIRED_VERSION as u64) + (spec.imp_needed_idx[i] as u64)) as u16,
+            true -> lay.versions.symbol_index[i] as u16,
             _ -> 1u16
         };
         let cur_u32: u32 = match cur <= 65536 {
@@ -2341,109 +2410,93 @@ public machine write_elf64_linked_metadata(
         b: @mutable [u8],
         dc: @mutable ElfDynCursor
     ) -> bool {
-        let vi: u64 = find_first_ver(spec, 0);
-        transition vi < ELF_MAX_IMPORTS {
-            true -> do_vn(spec, lay, img, b, dc, vi),
-            _ -> true
+        mutable needs: [|dt|::ElfVersionNeed; 8];
+        mutable aux: [|dt|::ElfVersionNeedAuxiliary; 32];
+        let n: u64 = lay.versions.objects as u64;
+        let a: u64 = lay.versions.pairs as u64;
+        let pos: u64 = lay.verneed_off;
+        let size: u64 = n * |dt|::ELF64_VERSION_NEED_SIZE + a * |dt|::ELF64_VERSION_AUXILIARY_SIZE;
+        transition img.ok && pos <= img.cap && size <= img.cap - pos && pos <= b.length && size <= b.length - pos && n <= ELF_MAX_NEEDED && a <= ELF_MAX_IMPORTS
+                && version_needs(@lay.versions, dc, @mutable needs, 0, 0, 0) && version_aux(spec, lay, img, b, dc, @mutable aux, 0) {
+            true -> |dt|::encode_verneed(b, pos, @needs[0..n], @aux[0..a]).ok,
+            _ -> img_view_mark_cap_err(img)
         }
     }
-    machine find_first_ver(
-        spec: @ElfLinkSpec,
-        i: u64
-    ) -> u64
-        requires i <= ELF_MAX_IMPORTS
-        terminates by ELF_MAX_IMPORTS - i
-    {
-        transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS {
-            true -> chk_fv(spec, i),
-            _ -> ELF_MAX_IMPORTS
-        }
-    }
-    machine chk_fv(
-        spec: @ElfLinkSpec,
-        i: u64
-    ) -> u64
-        requires i < ELF_MAX_IMPORTS
-    {
-        transition spec.imp_ver_len[i] > 0 {
-            true -> i,
-            _ -> find_first_ver(spec, i + 1)
-        }
-    }
-    machine do_vn(
-        spec: @ElfLinkSpec,
-        lay: Elf64LinkedLayout,
-        img: @mutable |slab|::ImageView,
-        b: @mutable [u8],
-        dc: @mutable ElfDynCursor,
-        vi: u64
+    machine version_needs(
+        plan: @ElfVersions,
+        dc: @ElfDynCursor,
+        needs: @mutable [|dt|::ElfVersionNeed; 8],
+        object: u64,
+        group: u64,
+        first: u64
     ) -> bool
-        requires vi < ELF_MAX_IMPORTS
+        requires object <= ELF_MAX_NEEDED
+        terminates by ELF_MAX_NEEDED - object
     {
-        let cur: u64 = dc.str_cur;
-        let cur_u32: u32 = match cur <= 65536 {
-            true -> cur as u32,
-            _ -> 0u32
-        };
-        let vh: u32 = elf_sysv_hash(@spec.pool[..], spec.imp_ver_off[vi] as u64, spec.imp_ver_len[vi] as u64);
-        let ok_str: bool = cur <= 65536 && lay.dynstr_off <= 65536 && copy_pool_to_img(
-            spec,
-            spec.imp_ver_off[vi],
-            spec.imp_ver_len[vi],
-            img,
-            b,
-            lay.dynstr_off + cur
-        );
-        let ok: bool = ok_str && write_vn_entries(spec, lay, img, b, dc, vh, cur_u32, 0);
-        dc.str_cur = match cur <= 65536 {
-            true -> cur + (spec.imp_ver_len[vi] as u64) + 1,
-            _ -> cur
-        };
-        ok
-    }
-    machine write_vn_entries(
-        spec: @ElfLinkSpec,
-        lay: Elf64LinkedLayout,
-        img: @mutable |slab|::ImageView,
-        b: @mutable [u8],
-        dc: @mutable ElfDynCursor,
-        vh: u32,
-        ver_str_off: u32,
-        needed_index: u64
-    ) -> bool
-        requires needed_index <= ELF_MAX_NEEDED
-        terminates by ELF_MAX_NEEDED - needed_index
-    {
-        let needed_count: u64 = spec.needed_count as u64;
-        transition needed_index < needed_count && needed_index < ELF_MAX_NEEDED {
-            true -> {
-                let vn: u64 = match lay.verneed_off <= 65536 {
-                    true -> lay.verneed_off + needed_index * 32,
-                    _ -> 0
-                };
-                let next_offset: u32 = match needed_index + 1 < needed_count {
-                    true -> 32u32,
-                    _ -> 0u32
-                };
-                let vna_other: u16 = ((|dt|::FIRST_REQUIRED_VERSION as u64) + needed_index) as u16;
-                let need: |dt|::ElfVersionNeed = |dt|::ElfVersionNeed {
+        transition {
+            object >= ELF_MAX_NEEDED -> group == (plan.objects as u64) && first == (plan.pairs as u64),
+            plan.per_object[object] == 0 -> version_needs(plan, dc, needs, object + 1, group, first),
+            group < ELF_MAX_NEEDED && first < ELF_MAX_IMPORTS -> {
+                let count: u64 = plan.per_object[object] as u64;
+                let size: u64 = |dt|::ELF64_VERSION_NEED_SIZE + count * |dt|::ELF64_VERSION_AUXILIARY_SIZE;
+                needs[group] = |dt|::ElfVersionNeed {
                     version: |dt|::VER_NEED_CURRENT,
-                    count: 1u16,
-                    file: dc.needed_off[needed_index],
+                    count: count as u16,
+                    file: dc.needed_off[object],
                     auxiliary_offset: |dt|::ELF64_VERSION_NEED_SIZE as u32,
-                    next_offset: next_offset,
-                    aux_start: 0u64
+                    next_offset: match group + 1 < (plan.objects as u64) {
+                        true -> size as u32,
+                        _ -> 0u32
+                    },
+                    aux_start: first
                 };
-                let aux: |dt|::ElfVersionNeedAuxiliary = |dt|::ElfVersionNeedAuxiliary {
-                    hash: vh,
-                    flags: 0u16,
-                    other: vna_other,
-                    name: ver_str_off,
-                    next_offset: 0u32
+                version_needs(plan, dc, needs, object + 1, group + 1, first + count)
+            },
+            _ -> false
+        }
+    }
+    machine version_aux(
+        spec: @ElfLinkSpec,
+        lay: Elf64LinkedLayout,
+        img: @mutable |slab|::ImageView,
+        b: @mutable [u8],
+        dc: @mutable ElfDynCursor,
+        aux: @mutable [|dt|::ElfVersionNeedAuxiliary; 32],
+        pair: u64
+    ) -> bool
+        requires pair <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - pair
+    {
+        transition pair < (lay.versions.pairs as u64) && pair < ELF_MAX_IMPORTS {
+            true -> {
+                let cur: u64 = dc.str_cur;
+                let i: u64 = lay.versions.first_import[pair] as u64;
+                let next: u64 = match pair + 1 < (lay.versions.pairs as u64) && pair + 1 < ELF_MAX_IMPORTS {
+                    true -> lay.versions.first_import[pair + 1] as u64,
+                    _ -> ELF_MAX_IMPORTS
                 };
-                let ok_one: bool = lay.verneed_off <= 65536 && img_view_encode_verneed_one(img, b, vn, need, aux);
-                transition ok_one {
-                    true -> write_vn_entries(spec, lay, img, b, dc, vh, ver_str_off, needed_index + 1),
+                transition i < ELF_MAX_IMPORTS && cur <= 65536 && lay.dynstr_off <= 65536 && copy_pool_to_img(
+                        spec,
+                        spec.imp_ver_off[i],
+                        spec.imp_ver_len[i],
+                        img,
+                        b,
+                        lay.dynstr_off + cur
+                    ) {
+                    true -> {
+                        aux[pair] = |dt|::ElfVersionNeedAuxiliary {
+                            hash: elf_sysv_hash(@spec.pool[..], spec.imp_ver_off[i] as u64, spec.imp_ver_len[i] as u64),
+                            flags: 0u16,
+                            other: ((|dt|::FIRST_REQUIRED_VERSION as u64) + pair) as u16,
+                            name: cur as u32,
+                            next_offset: match next < ELF_MAX_IMPORTS && spec.imp_needed_idx[i] == spec.imp_needed_idx[next] {
+                                true -> |dt|::ELF64_VERSION_AUXILIARY_SIZE as u32,
+                                _ -> 0u32
+                            }
+                        };
+                        dc.str_cur = cur + (spec.imp_ver_len[i] as u64) + 1;
+                        version_aux(spec, lay, img, b, dc, aux, pair + 1)
+                    },
                     _ -> false
                 }
             },
@@ -2595,7 +2648,7 @@ public machine write_elf64_linked_metadata(
                     b,
                     dc,
                     |dt|::DT_VERNEEDNUM,
-                    spec.needed_count as u64
+                    lay.versions.objects as u64
                 ),
             _ -> true
         };
