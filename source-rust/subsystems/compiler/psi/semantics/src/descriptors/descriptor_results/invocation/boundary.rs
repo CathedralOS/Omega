@@ -207,6 +207,105 @@ pub(crate) fn boundary_call_write_effect_for_row(
     if is_planned_access_lifecycle {
         return ProviderWriteEffect::None;
     }
+    // Generated `AccessView` field accessors (`read`, `write`, `swap`, `take`)
+    // may carry erased completion receipts transferring an owned linear field
+    // value (`argument_index == 1`) into external/resident storage. Check them
+    // before the general `!completion_receipts.is_empty()` cutoff while keeping
+    // service-reach and plain-carrier checks intact.
+    let types = &module.types.structural_types;
+    let mut matching_accessors = module.access.access_view_plans.iter().flat_map(|plan| {
+        plan.fields.iter().flat_map(move |field| {
+            field
+                .operations
+                .iter()
+                .filter(move |op| op.boundary == *boundary)
+                .map(move |op| (plan, op.kind))
+        })
+    });
+    if let (Some((plan, kind)), None) = (matching_accessors.next(), matching_accessors.next())
+        && declaration.published_service_ceiling.is_empty()
+    {
+        match kind {
+            terminal_psi::TerminalAccessorKind::Read => {
+                let shared_only = completion_receipts.is_empty()
+                    && structural_arguments
+                        .iter()
+                        .zip(&declaration.structural_parameters)
+                        .all(|(argument, parameter)| {
+                            argument.access == StructuralAccess::SharedBorrow
+                                && parameter.access == StructuralAccess::SharedBorrow
+                        });
+                if shared_only {
+                    return ProviderWriteEffect::None;
+                }
+            }
+            terminal_psi::TerminalAccessorKind::Write
+            | terminal_psi::TerminalAccessorKind::Swap
+            | terminal_psi::TerminalAccessorKind::Take => {
+                let receipts_ok = match kind {
+                    terminal_psi::TerminalAccessorKind::Take => completion_receipts.is_empty(),
+                    terminal_psi::TerminalAccessorKind::Write
+                    | terminal_psi::TerminalAccessorKind::Swap => completion_receipts
+                        .iter()
+                        .all(|receipt| receipt.argument_index == 1 && receipt.path.is_empty()),
+                    terminal_psi::TerminalAccessorKind::Read => false,
+                };
+                let value_arg_is_plain = match structural_arguments.as_slice() {
+                    [_] => true,
+                    [_, value] => {
+                        value.access == StructuralAccess::Owned
+                            && machine
+                                .structural_place_type(value.place)
+                                .and_then(|root| {
+                                    crate::runtime_structural_path_tip(
+                                        types.iter(),
+                                        root,
+                                        &value.path,
+                                    )
+                                })
+                                .is_some_and(|tip| plain_owned_shape(types.iter(), tip.id))
+                    }
+                    _ => false,
+                };
+                if receipts_ok
+                    && let (Some(argument), Some(parameter)) = (
+                        structural_arguments.first(),
+                        declaration.structural_parameters.first(),
+                    )
+                    && argument.access == StructuralAccess::MutableBorrow
+                    && parameter.access == StructuralAccess::MutableBorrow
+                    && value_arg_is_plain
+                    && match &declaration.result {
+                        BoundaryMachineResult::Unit => {
+                            kind == terminal_psi::TerminalAccessorKind::Write
+                        }
+                        BoundaryMachineResult::Scalar(_) => {
+                            kind != terminal_psi::TerminalAccessorKind::Write
+                        }
+                        BoundaryMachineResult::Structural(result) => {
+                            kind != terminal_psi::TerminalAccessorKind::Write
+                                && plain_owned_shape(types.iter(), result.structural_type)
+                        }
+                    }
+                    && plain_owned_shape(types.iter(), plan.carrier)
+                {
+                    return ProviderWriteEffect::AccessViewWrite;
+                }
+            }
+        }
+    }
+    if declaration.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                language_core::sealed_intrinsics::ActivationOperation::Park
+                    | language_core::sealed_intrinsics::ActivationOperation::ParkShared
+            )
+        )
+    }) && checked_park_anchor(module, machine, operation, declaration).is_some()
+    {
+        return ProviderWriteEffect::None;
+    }
     if !completion_receipts.is_empty() {
         return ProviderWriteEffect::Opaque;
     }
@@ -235,7 +334,6 @@ pub(crate) fn boundary_call_write_effect_for_row(
     }) {
         return ProviderWriteEffect::None;
     }
-    let types = &module.types.structural_types;
     let is_access_view_execution = declaration.declaration.as_ref().is_some_and(|decl| {
         matches!(
             decl.execution,
@@ -282,75 +380,6 @@ pub(crate) fn boundary_call_write_effect_for_row(
         } else {
             ProviderWriteEffect::Opaque
         };
-    }
-
-    let mut matching_accessors = module.access.access_view_plans.iter().flat_map(|plan| {
-        plan.fields.iter().flat_map(move |field| {
-            field
-                .operations
-                .iter()
-                .filter(move |op| op.boundary == *boundary)
-                .map(move |op| (plan, op.kind))
-        })
-    });
-    if let (Some((plan, kind)), None) = (matching_accessors.next(), matching_accessors.next()) {
-        match kind {
-            terminal_psi::TerminalAccessorKind::Read => {
-                let shared_only = structural_arguments
-                    .iter()
-                    .zip(&declaration.structural_parameters)
-                    .all(|(argument, parameter)| {
-                        argument.access == StructuralAccess::SharedBorrow
-                            && parameter.access == StructuralAccess::SharedBorrow
-                    });
-                if shared_only {
-                    return ProviderWriteEffect::None;
-                }
-            }
-            terminal_psi::TerminalAccessorKind::Write
-            | terminal_psi::TerminalAccessorKind::Swap
-            | terminal_psi::TerminalAccessorKind::Take => {
-                let value_arg_is_plain = match structural_arguments.as_slice() {
-                    [_] => true,
-                    [_, value] => {
-                        value.access == StructuralAccess::Owned
-                            && machine
-                                .structural_place_type(value.place)
-                                .and_then(|root| {
-                                    crate::runtime_structural_path_tip(
-                                        types.iter(),
-                                        root,
-                                        &value.path,
-                                    )
-                                })
-                                .is_some_and(|tip| plain_owned_shape(types.iter(), tip.id))
-                    }
-                    _ => false,
-                };
-                if let (Some(argument), Some(parameter)) = (
-                    structural_arguments.first(),
-                    declaration.structural_parameters.first(),
-                ) && argument.access == StructuralAccess::MutableBorrow
-                    && parameter.access == StructuralAccess::MutableBorrow
-                    && value_arg_is_plain
-                    && match &declaration.result {
-                        BoundaryMachineResult::Unit => {
-                            kind == terminal_psi::TerminalAccessorKind::Write
-                        }
-                        BoundaryMachineResult::Scalar(_) => {
-                            kind != terminal_psi::TerminalAccessorKind::Write
-                        }
-                        BoundaryMachineResult::Structural(result) => {
-                            kind != terminal_psi::TerminalAccessorKind::Write
-                                && plain_owned_shape(types.iter(), result.structural_type)
-                        }
-                    }
-                    && plain_owned_shape(types.iter(), plan.carrier)
-                {
-                    return ProviderWriteEffect::AccessViewWrite;
-                }
-            }
-        }
     }
 
     // Waiting on a copied integer hands the provider no caller storage.

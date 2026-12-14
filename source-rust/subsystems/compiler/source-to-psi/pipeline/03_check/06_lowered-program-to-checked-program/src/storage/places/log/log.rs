@@ -1227,11 +1227,11 @@ impl<'a> Storage<'a> {
                 {
                     let (upgrade, raw_write) = self.native_write_ceiling(operation, concerns)?;
                     for write in regions {
+                        let path = write.written_storage_path();
                         let region = write.region;
                         let root = region.root.ok_or_else(|| {
                             self.foreign(concerns, "a known call write region has no root")
                         })?;
-                        let path = region.written_storage_path();
                         let stored = match region.projection.captured_at {
                             Some(at) => Stored::MayChange(MutationSource::NativeAddress(at)),
                             None if write.shared_atomic && !upgrade && !raw_write => {

@@ -205,6 +205,10 @@ pub(super) struct Frame<'m> {
     pub(super) arrival: Option<Arrival<'m>>,
     visited: BranchFacts<BlockId, usize>,
     pub(super) bindings: Bindings<'m>,
+    /// Allocation identities remembered solely for post-opaque async worker
+    /// registration (`pthread_create` after an opaque call like QoS setup).
+    /// Never supplies stored values or proves waits.
+    pub(super) forgotten_places: BranchFacts<PlaceId, Location>,
     pub(super) async_shared_places: Vec<PlaceId>,
     scalar_types: Rc<OnceCell<crate::MachineScalarIndex<'m>>>,
     pub(super) return_to: Destination,
@@ -243,24 +247,40 @@ impl<'m> Frame<'m> {
             arrival: None,
             visited,
             bindings,
+            forgotten_places: BranchFacts::default(),
             async_shared_places: Vec::new(),
             return_to,
             scalar_types: Rc::default(),
         })
     }
     pub(super) fn forget_storage(&mut self, async_shared_allocations: &[usize]) {
-        if !async_shared_allocations.is_empty() {
-            for (place, loc) in self.bindings.places.entries() {
-                if loc.is_async_shared(async_shared_allocations)
-                    && !self.async_shared_places.contains(place)
-                {
-                    self.async_shared_places.push(*place);
-                }
+        for (place, loc) in self.bindings.places.entries() {
+            if !async_shared_allocations.is_empty()
+                && loc.is_async_shared(async_shared_allocations)
+                && !self.async_shared_places.contains(place)
+            {
+                self.async_shared_places.push(*place);
             }
+            self.forgotten_places.insert(*place, loc.clone());
         }
         self.bindings.places = BranchFacts::default();
         if let Some(arrival) = &mut self.arrival {
             arrival.bindings.places = BranchFacts::default();
+        }
+    }
+
+    /// Propagates newly async-shared allocations to any place identity already
+    /// moved into `forgotten_places` by an earlier opaque call.
+    pub(super) fn promote_forgotten_async_shared(&mut self, async_shared_allocations: &[usize]) {
+        if async_shared_allocations.is_empty() {
+            return;
+        }
+        for (place, loc) in self.forgotten_places.entries() {
+            if loc.is_async_shared(async_shared_allocations)
+                && !self.async_shared_places.contains(place)
+            {
+                self.async_shared_places.push(*place);
+            }
         }
     }
 
@@ -633,6 +653,9 @@ impl<'m> Frame<'m> {
                 for place in rebound_places(block) {
                     self.async_shared_places.retain(|old| *old != place);
                 }
+            }
+            for place in rebound_places(block) {
+                self.forgotten_places.remove(&place);
             }
             for op in &block.operations {
                 match &op.result {

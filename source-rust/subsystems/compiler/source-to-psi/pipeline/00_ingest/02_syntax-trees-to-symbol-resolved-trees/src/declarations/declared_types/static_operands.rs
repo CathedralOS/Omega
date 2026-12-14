@@ -274,10 +274,9 @@ impl Expansion<'_, '_> {
         let selection = self.selection;
         let payload_free = |syntax: &SyntaxTrees, name: &Identifier| {
             selection
-                .qualified_payload_free_case(syntax, name)
+                .has_qualified_payload_free_case(syntax, name)
                 .ok()
-                .flatten()
-                .is_some()
+                .unwrap_or(false)
         };
         let direct = payload_free(syntax, &name);
         if !direct {

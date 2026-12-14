@@ -50,6 +50,12 @@ impl Denotation {
         if !visited.insert(term.arena_index()) {
             return Ok(None);
         }
+        // Closed binary numerals (including wide u4096 literals) contain no
+        // reducible subterms; descending into their 4096-deep `Double`/`Odd`
+        // spines would exhaust the rewrite budget without finding any redex.
+        if self.is_closed_literal(term) {
+            return Ok(None);
+        }
         let Some(r) = rem.checked_sub(1) else {
             return Ok(None);
         };
@@ -94,7 +100,6 @@ impl Denotation {
                     .closed_math_value_ref(argument)
                     .filter(|k| !k.is_negative())
                     .and_then(BigInt::to_u64)
-                && exp <= 128
                 && closed_predicates::PredicateBudget::admits_literal_bits(exp as usize + 1)
             {
                 let int = self.integer_constant()?;
@@ -528,11 +533,12 @@ impl Denotation {
                     evidence,
                 }));
             }
-            if let Some((ord, ints)) = self
+            if let Some((left_value, right_value)) = self
                 .closed_math_value_ref(left)
                 .zip(self.closed_math_value_ref(right))
-                .map(|(lv, rv)| (lv.cmp(rv), integer_value_of(lv).zip(integer_value_of(rv))))
+                .map(|(lv, rv)| (lv.clone(), rv.clone()))
             {
+                let ord = left_value.cmp(&right_value);
                 let int = self.integer_constant()?;
                 let (expected, evidence) = if declaration == ops.int_eq_bool {
                     if ord == std::cmp::Ordering::Equal {
@@ -542,13 +548,17 @@ impl Denotation {
                             self.two_one,
                             self.arena.apply_arguments(lemma, &[left, right, eq]),
                         )
-                    } else if let Some((li, ri)) = ints {
+                    } else {
                         let (_, _, _, cmp) = self.integer_compare_laws()?;
                         let ne = if ord == std::cmp::Ordering::Less {
-                            let lt = self.literal_order(li, ri)?;
+                            let Some(lt) = self.big_lt_numeral(&left_value, &right_value)? else {
+                                return Ok(None);
+                            };
                             self.pair(self.two_zero, lt)
                         } else {
-                            let gt = self.literal_order(ri, li)?;
+                            let Some(gt) = self.big_lt_numeral(&right_value, &left_value)? else {
+                                return Ok(None);
+                            };
                             self.pair(self.two_one, gt)
                         };
                         let lemma = self.constant(cmp.int_ne_to_eq_bool_false);
@@ -556,16 +566,13 @@ impl Denotation {
                             self.two_zero,
                             self.arena.apply_arguments(lemma, &[left, right, ne]),
                         )
-                    } else {
-                        return Ok(None);
                     }
                 } else if declaration == ops.int_lt_bool {
                     let (_, _, _, cmp) = self.integer_compare_laws()?;
                     if ord == std::cmp::Ordering::Less {
-                        let Some((li, ri)) = ints else {
+                        let Some(lt) = self.big_lt_numeral(&left_value, &right_value)? else {
                             return Ok(None);
                         };
-                        let lt = self.literal_order(li, ri)?;
                         let lemma = self.constant(cmp.int_lt_to_lt_bool_true);
                         (
                             self.two_one,
@@ -575,10 +582,9 @@ impl Denotation {
                         let le = if ord == std::cmp::Ordering::Equal {
                             self.le_refl(right)?
                         } else {
-                            let Some((li, ri)) = ints else {
+                            let Some(gt) = self.big_lt_numeral(&right_value, &left_value)? else {
                                 return Ok(None);
                             };
-                            let gt = self.literal_order(ri, li)?;
                             self.le_of_lt(right, left, gt)?
                         };
                         let lemma = self.constant(cmp.int_le_to_lt_bool_false);
@@ -593,10 +599,9 @@ impl Denotation {
                         let le = if ord == std::cmp::Ordering::Equal {
                             self.le_refl(left)?
                         } else {
-                            let Some((li, ri)) = ints else {
+                            let Some(lt) = self.big_lt_numeral(&left_value, &right_value)? else {
                                 return Ok(None);
                             };
-                            let lt = self.literal_order(li, ri)?;
                             self.le_of_lt(left, right, lt)?
                         };
                         let lemma = self.constant(cmp.int_le_to_le_bool_true);
@@ -605,10 +610,9 @@ impl Denotation {
                             self.arena.apply_arguments(lemma, &[left, right, le]),
                         )
                     } else {
-                        let Some((li, ri)) = ints else {
+                        let Some(gt) = self.big_lt_numeral(&right_value, &left_value)? else {
                             return Ok(None);
                         };
-                        let gt = self.literal_order(ri, li)?;
                         let lemma = self.constant(cmp.int_lt_to_le_bool_false);
                         (
                             self.two_zero,
@@ -641,10 +645,9 @@ impl Denotation {
         if a >= b {
             return Ok(None);
         }
-        let (Some(ai), Some(bi)) = (integer_value_of(a), integer_value_of(b)) else {
+        let Some(lt) = self.big_lt_numeral(a, b)? else {
             return Ok(None);
         };
-        let lt = self.literal_order(ai, bi)?;
         Ok(Some(if strict {
             lt
         } else {
@@ -775,7 +778,7 @@ impl Denotation {
     /// whenever all three values fit within literal-bit budget and match their
     /// canonical `math_literal` definitions, falling back to
     /// `numeral_binary_equation_big` only for opaque oversized closed values.
-    pub(super) fn derive_closed_binary_eq(
+    pub(in crate::bounded_denotation) fn derive_closed_binary_eq(
         &mut self,
         op: BinaryOp,
         l: &BigInt,
@@ -795,6 +798,38 @@ impl Denotation {
             && self.math_literal(r.clone())? == rt
             && self.math_literal(res.clone())? == rest
         {
+            match op {
+                BinaryOp::Add if l.is_zero() => {
+                    let (_, order) = self.ensure_integer_order_laws()?;
+                    let head = self.constant(order.int_add_zero_left);
+                    return Ok(Some(self.app(head, rt)));
+                }
+                BinaryOp::Add if r.is_zero() => {
+                    let (_, order) = self.ensure_integer_order_laws()?;
+                    let head = self.constant(order.int_add_zero_right);
+                    return Ok(Some(self.app(head, lt)));
+                }
+                BinaryOp::Sub if r.is_zero() => {
+                    let (_, order) = self.ensure_integer_order_laws()?;
+                    let head = self.constant(order.int_sub_zero);
+                    return Ok(Some(self.app(head, lt)));
+                }
+                BinaryOp::Sub if l == r => {
+                    let (_, order) = self.ensure_integer_order_laws()?;
+                    let head = self.constant(order.int_sub_self_zero);
+                    return Ok(Some(self.app(head, lt)));
+                }
+                BinaryOp::Mul if l.to_u64() == Some(1) => {
+                    let (_, _, mul) = self.ensure_integer_mul_laws()?;
+                    let head = self.constant(mul.int_mul_one_left);
+                    return Ok(Some(self.app(head, rt)));
+                }
+                BinaryOp::Mul if l.to_u64() == Some(2) && !r.is_negative() && !r.is_zero() => {
+                    let (_, _, ev) = self.double_pow_mul_eq_applied(1, rt)?;
+                    return Ok(Some(ev));
+                }
+                _ => {}
+            }
             let ev = match op {
                 BinaryOp::Add => self.rem_eval_add_big(l, r)?,
                 BinaryOp::Sub => self.rem_eval_sub_big(l, r)?,

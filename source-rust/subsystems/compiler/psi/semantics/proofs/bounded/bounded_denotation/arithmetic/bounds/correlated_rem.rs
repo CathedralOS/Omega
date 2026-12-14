@@ -81,16 +81,12 @@ impl Denotation {
                 (em, bd, ev_v, bv)
             };
             return match lv.cmp(rv) {
-                Ordering::Less => match (integer_value_of(lv), integer_value_of(rv)) {
-                    (Some(lo), Some(hi)) => {
-                        let (s, lt, rt) = (
-                            self.literal_order(lo, hi)?,
-                            self.math_term(gl)?,
-                            self.math_term(gr)?,
-                        );
-                        self.le_of_lt(lt, rt, s).map(Some)
+                Ordering::Less => match self.big_lt_numeral(lv, rv)? {
+                    Some(strict_order) => {
+                        let (lt, rt) = (self.math_term(gl)?, self.math_term(gr)?);
+                        self.le_of_lt(lt, rt, strict_order).map(Some)
                     }
-                    _ => Ok(None),
+                    None => Ok(None),
                 },
                 Ordering::Equal => {
                     let (lt, rt, int) = (
@@ -653,7 +649,7 @@ impl Denotation {
     }
 
     /// Prove `lo < hi` for arbitrary-precision `BigInt` numerals without assumptions.
-    pub(super) fn big_lt_numeral(
+    pub(in crate::bounded_denotation) fn big_lt_numeral(
         &mut self,
         lo: &BigInt,
         hi: &BigInt,

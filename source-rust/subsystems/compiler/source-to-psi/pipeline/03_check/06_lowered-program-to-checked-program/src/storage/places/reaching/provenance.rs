@@ -43,6 +43,7 @@ impl<'a> Storage<'a> {
             used: None,
             origin_point: None,
             checking_vacancy_closure: false,
+            preserve_cross_carrier_scalar_view: false,
             #[cfg(test)]
             scanned_rows: 0,
         }

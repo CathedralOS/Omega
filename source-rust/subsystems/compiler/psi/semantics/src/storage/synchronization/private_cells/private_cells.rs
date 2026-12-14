@@ -675,6 +675,7 @@ fn advance<'m>(
                     let terminal_psi::TargetMachineCallable::Boundary(slot) = call.callee else {
                         return None;
                     };
+                    let mut marked_async = false;
                     for (_, arg_indices) in super::async_workers::async_mutating_callback_args(
                         module,
                         frame.machine.id,
@@ -684,14 +685,33 @@ fn advance<'m>(
                         boundary,
                     ) {
                         for idx in arg_indices {
-                            if let Some(arg) = call.structural_arguments.get(idx)
-                                && let Some(loc) =
-                                    memory.locate(&frame.bindings, arg.place, &arg.path)
-                            {
-                                memory.mark_async_shared(&loc);
+                            if let Some(arg) = call.structural_arguments.get(idx) {
+                                let located = memory
+                                    .locate(&frame.bindings, arg.place, &arg.path)
+                                    .or_else(|| {
+                                        arg.path
+                                            .is_empty()
+                                            .then(|| {
+                                                frame.forgotten_places.get(&arg.place).cloned()
+                                            })
+                                            .flatten()
+                                    });
+                                if let Some(loc) = located {
+                                    memory.mark_async_shared(&loc);
+                                    marked_async = true;
+                                }
                             }
                         }
                     }
+                    let frame = if marked_async {
+                        let shared_allocs = &memory.async_shared_allocations;
+                        for active in stack.iter_mut() {
+                            Rc::make_mut(active).promote_forgotten_async_shared(shared_allocs);
+                        }
+                        Rc::make_mut(stack.last_mut()?)
+                    } else {
+                        frame
+                    };
                     let row = module.boundary_machine(slot)?;
                     if row.completion != semantic_vocabulary::BoundaryCompletion::NormalReturn {
                         return Some(Advance::Terminated);

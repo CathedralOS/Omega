@@ -10,12 +10,17 @@ pub struct PredicateBudget {
 }
 
 const NODE_LIMIT: usize = 4096;
+/// Fixed-width integers up to `u4096` produce 4096-bit values, 4097-bit wrap
+/// moduli (`2^4096`), and 4098-bit step intermediates (`2 * 2^4096`) during
+/// closed wrap-range proofs.
+const MAX_LITERAL_BITS: usize = 4104;
 
 impl PredicateBudget {
-    /// Each bit of a wide computational literal consumes one unit of the
-    /// predicate budget, in addition to the literal term itself.
+    /// Returns whether a binary literal of `bits` bits fits within the bounded
+    /// denotation literal limit (covering all fixed widths up to 4096 bits plus
+    /// wrap-range modulus/quotient-step headroom).
     pub fn admits_literal_bits(bits: usize) -> bool {
-        bits < NODE_LIMIT
+        bits <= MAX_LITERAL_BITS
     }
 }
 
@@ -274,4 +279,17 @@ pub fn check_predicate_evaluation_size<'input>(
         budget.proposition(proposition, 0)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_bit_budget_admits_u4096_wrap_modulus_and_refuses_oversized_literals() {
+        assert!(PredicateBudget::admits_literal_bits(4096));
+        assert!(PredicateBudget::admits_literal_bits(4097));
+        assert!(PredicateBudget::admits_literal_bits(MAX_LITERAL_BITS));
+        assert!(!PredicateBudget::admits_literal_bits(MAX_LITERAL_BITS + 1));
+    }
 }

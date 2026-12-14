@@ -373,8 +373,10 @@ fn adapt_flow(
             .operations()
             .filter_map(|operation| {
                 let result = operation.result.structural()?;
-                matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
-                    .then(|| DescriptorLocation::whole(result.place))
+                // Every owned structural operation result (local, call return,
+                // boundary return, record construction) lives in its own inline
+                // slot until an address-exposing use removes it via `observe`.
+                Some(DescriptorLocation::whole(result.place))
             })
             // Owned parameters and block arrivals also have independent
             // inline storage. A borrowed parameter still names its lender.

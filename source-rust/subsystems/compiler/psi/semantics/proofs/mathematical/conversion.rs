@@ -62,7 +62,10 @@ macro_rules! row {
     };
 }
 
-pub const DEFAULT_CONVERSION_STEPS: u32 = 65_536;
+// Bounded step ceiling for kernel conversion. Sized to accommodate linear-in-bits
+// binary numeral proofs up to Omega's maximum 4096-bit fixed integer width while
+// still catching non-terminating reductions deterministically.
+pub const DEFAULT_CONVERSION_STEPS: u32 = 262_144;
 
 pub struct Budget {
     remaining_steps: u32,

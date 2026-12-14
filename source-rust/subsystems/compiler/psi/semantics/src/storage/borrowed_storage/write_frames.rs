@@ -136,7 +136,13 @@ fn derive_write_frames(
                 callee_values.push(callee_slot);
             }
         };
-        for (_, call) in body.known_invocations() {
+        for (position, call) in body.known_invocations() {
+            if let Some(crate::descriptor_lifetimes::ActivationAccess::Step(worker)) =
+                body.activation_access(*position, call.owner)
+            {
+                add_callee(worker);
+                continue;
+            }
             match &call.target {
                 DescriptorInvocationTarget::Machine(id) => add_callee(*id),
                 DescriptorInvocationTarget::Public {

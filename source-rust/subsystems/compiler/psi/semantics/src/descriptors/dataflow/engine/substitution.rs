@@ -373,10 +373,10 @@ impl<'a> DescriptorDataflow<'a> {
         path: &[DescriptorPathSegment],
     ) -> Option<Vec<DescriptorPathSegment>> {
         use DescriptorPathSegment::{
-            Case, Extent, Field, FixedIndex, Referent, RepresentationView, RuntimeIndex,
-            UnknownContents,
+            AnyElement, Case, Extent, Field, FixedIndex, Referent, RepresentationView,
+            RuntimeIndex, UnknownContents,
         };
-        use terminal_psi::StructuralTypeShape::{ElementView, FixedArray, Reference};
+        use terminal_psi::StructuralTypeShape::{ByteSequence, ElementView, FixedArray, Reference};
 
         let mut translated = Vec::with_capacity(path.len());
         let mut payload: Option<(
@@ -463,6 +463,23 @@ impl<'a> DescriptorDataflow<'a> {
                     translated.push(FixedIndex(*index));
                     source = *left_element;
                     destination = *right_element;
+                }
+                UnknownContents
+                    if payload.is_none() && position + 1 == path.len() && same_declaration =>
+                {
+                    translated.push(UnknownContents);
+                    return Some(translated);
+                }
+                AnyElement if payload.is_none() && position + 1 == path.len() => {
+                    match (&left.shape, &right.shape) {
+                        (FixedArray { .. }, FixedArray { .. })
+                        | (ElementView { .. }, ElementView { .. })
+                        | (ByteSequence(_), ByteSequence(_)) => {
+                            translated.push(AnyElement);
+                            return Some(translated);
+                        }
+                        _ => return None,
+                    }
                 }
                 RuntimeIndex { .. } | UnknownContents if payload.is_none() => {
                     let (left_element, right_element) = match (&left.shape, &right.shape) {

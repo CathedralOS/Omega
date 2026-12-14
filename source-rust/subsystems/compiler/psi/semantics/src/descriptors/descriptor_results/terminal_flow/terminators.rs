@@ -119,7 +119,9 @@ impl FlowAdapter<'_> {
                     .flat_map(|(_, call)| call.structural_arguments),
             )
         {
-            self.local_homes.observe(argument.place, None);
+            if argument.access != terminal_psi::StructuralAccess::Owned {
+                self.local_homes.observe(argument.place, None);
+            }
             let observed = self.location(argument.place, &argument.path, None);
             self.private_tags.observe(argument.place, observed.as_ref());
         }

@@ -767,11 +767,13 @@ impl Denotation {
                 }
                 if let (Some(av), Some(dv)) = (self.closed_math_value(a), self.closed_math_value(d))
                     && ((strict && av >= dv) || (!strict && av > dv))
-                    && let (Some(avi), Some(dvi)) = (integer_value_of(&av), integer_value_of(&dv))
                 {
                     let combined = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
-                    let absurd = self.order_contradiction(strict, a, d, avi, dvi, combined)?;
-                    return Ok((ctx, Some(self.empty_elim(goal, absurd))));
+                    if let Some(absurd) =
+                        self.order_contradiction_big(strict, a, d, &av, &dv, combined)?
+                    {
+                        return Ok((ctx, Some(self.empty_elim(goal, absurd))));
+                    }
                 }
             }
         }
@@ -1438,6 +1440,9 @@ impl Denotation {
             if !seen.insert(h.arena_index()) {
                 continue;
             }
+            if self.is_closed_literal(h) {
+                continue;
+            }
             if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(h)) {
                 for &c in &cs[..len] {
                     if overflow.is_empty() && inline_len < inline_stack.len() {
@@ -1514,6 +1519,9 @@ impl Denotation {
                 }
                 if let Ok(key_node) = from_keys.binary_search(&raw_index) {
                     dependency_edges.push((key_node, equation_index));
+                }
+                if self.is_closed_literal(handle) {
+                    continue;
                 }
                 if let Some((children, child_len, _)) =
                     Self::term_children(self.arena.get_ref(handle))
@@ -1686,6 +1694,15 @@ impl Denotation {
             };
             *remaining_budget = next_budget;
             return Ok(Some((equation.to, self.var(depth))));
+        }
+        // A closed binary numeral has no free variables and cannot strictly
+        // contain a non-literal `equation.from`, so skip walking its bit spine.
+        if self.is_closed_literal(original_term) && !self.is_closed_literal(equation.from) {
+            let Some(next_budget) = remaining_budget.checked_sub(1) else {
+                return Ok(None);
+            };
+            *remaining_budget = next_budget;
+            return Ok(Some((original_term, original_term)));
         }
         let (kind, children, child_count, binds_variable) = match *self.arena.get_ref(original_term)
         {

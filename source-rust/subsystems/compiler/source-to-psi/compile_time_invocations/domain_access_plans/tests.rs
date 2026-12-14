@@ -5465,3 +5465,47 @@ ensures result.inner.value == claim.inner.value {
     )
     .expect("contract field reads on governed parameter and result must lower and check");
 }
+
+#[test]
+fn generic_data_invariant_demands_governed_field_domain_for_bare_parameter_signature() {
+    let source = r#"
+use {omega}/language/core/collections/vec.omg as core_vec;
+public data Token [linear] { id: u64; }
+machine bad_leak(v: |core_vec|::Vec<Token>) {}
+machine main() {}
+"#;
+    let mut typed = typed_source(source);
+    let bad_leak_sym = typed.realized_machine_named("bad_leak").unwrap().symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[bad_leak_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("demand-scoped access plan evaluation should succeed");
+
+    let live_plan = typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| d.name.as_str() == "Run::Live")
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone());
+    assert!(
+        matches!(
+            live_plan,
+            Some(crate::source_state::domain::AccessPlanJudgment::Checked(_))
+        ),
+        "bad_leak parameter Vec<Token> requires_facts must evaluate Run::Live's access plan, got {live_plan:?}"
+    );
+}

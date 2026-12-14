@@ -51,7 +51,8 @@ machine sat_sub_i200(a: i200, b: i200) -> i200 {
     (a -| b)
 }
 
-machine widen_chain(x: u13) -> u257 {
+machine widen_chain(x: u13) -> u257
+ensures result == x as u257 {
     let mid: u129 = x as u129;
     mid as u257
 }

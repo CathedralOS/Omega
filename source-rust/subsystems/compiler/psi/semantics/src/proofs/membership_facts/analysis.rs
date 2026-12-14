@@ -731,7 +731,7 @@ pub(super) fn analyze_observations(
     // The descriptor builder follows calls from exactly these bodies, so a
     // callee's returned storage and writes still constrain its caller.
     let graphs = rows
-        .closure(DescriptorSlotKind::References, bodies.iter().copied())
+        .closure(DescriptorSlotKind::BorrowedStorage, bodies.iter().copied())
         .map_err(|_| {
             unavailable(
                 None,
@@ -760,7 +760,7 @@ pub(super) fn analyze_observations(
             ));
         }
     }
-    let mut storage = DescriptorAnalysis::with_reference_slots_indexed(
+    let mut storage = DescriptorAnalysis::with_borrowed_storage_slots_indexed(
         &module.types.structural_types,
         type_index,
         &graphs,
