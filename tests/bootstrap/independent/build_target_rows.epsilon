@@ -38,6 +38,17 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     assert self.compiler.bound_entry_matches(source, 13, 1, requested) == 0;
     assert self.compiler.bound_entry_matches(source, -1, 1, requested) == 0;
     assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 1;
+    // A fresh invocation must validate both the temporary Build row and
+    // the Product prefix, even when these same sources succeeded earlier.
+    assert self.compiler.parser.sources.unit_count == 3;
+    assert self.compiler.parser.defer_free_bodies == 0;
+    self.compiler.parser.sources.units[2].start = 81;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 0;
+    self.compiler.parser.sources.units[2].start = 82;
+    self.compiler.parser.sources.units[0].end = 53;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 0;
+    self.compiler.parser.sources.units[0].end = 52;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 1;
     assert self.compiler.build.entry_definition.start == 67;
     assert self.compiler.build.entry_definition.end == 78;
     assert self.compiler.check_ground_application(source, 2, 0, requested, 1, 2) == 0;
