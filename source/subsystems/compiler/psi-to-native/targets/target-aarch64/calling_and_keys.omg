@@ -15,7 +15,7 @@ public const ABI_AAPCS64: u8 = 1u8;
 public const ABI_DARWIN: u8 = 2u8;
 
 // Total required AArch64 base register constraints (`operation_keys.rs`).
-public const AARCH64_REQUIRED_CONSTRAINT_COUNT: u64 = 419u64;
+public const AARCH64_REQUIRED_CONSTRAINT_COUNT: u64 = 428u64;
 
 // Canonical AArch64 register unit IDs for clobber filtering.
 const UNIT_X0: u16 = 0u16;
@@ -77,9 +77,9 @@ public const RET_VEC128_AAPCS64: u32 = 4000u32;
 public const RET_VEC128_DARWIN: u32 = 5000u32;
 
 // Key range counts (pinned 1:1 with `calling/*.rs`).
-public const REG_CALL_KEY_COUNT: u64 = 9u64;
-public const REG_UNIT_CALL_KEY_COUNT: u64 = 9u64;
-public const REG_AGG_CALL_KEY_COUNT: u64 = 18u64;
+public const REG_CALL_KEY_COUNT: u64 = 16u64;
+public const REG_UNIT_CALL_KEY_COUNT: u64 = 16u64;
+public const REG_AGG_CALL_KEY_COUNT: u64 = 25u64;
 public const REG_AGG_RET_KEY_COUNT: u64 = 2u64;
 public const MIXED_UNIT_CALL_KEY_COUNT: u64 = 72u64;
 public const MIXED_AGG_CALL_KEY_COUNT: u64 = 144u64;
@@ -298,21 +298,29 @@ public machine register_call_key_at(
     requires idx < REG_CALL_KEY_COUNT
 {
     transition darwin {
-        true -> key_call(11u32 + (idx as u32)),
-        _ -> {
-            let v: u32 = match idx {
-                0u64 -> 3u32,
-                1u64 -> 4u32,
-                2u64 -> 2u32,
-                3u64 -> 5u32,
-                4u64 -> 6u32,
-                5u64 -> 7u32,
-                6u64 -> 8u32,
-                7u64 -> 9u32,
-                _ -> 10u32
-            };
-            key_call(v)
-        }
+        true ->
+            match idx < 9u64 {
+                true -> key_call(11u32 + (idx as u32)),
+                _ -> key_call(40000u32 + ((idx - 9u64) as u32))
+            },
+        _ ->
+            match idx < 9u64 {
+                true -> {
+                    let v: u32 = match idx {
+                        0u64 -> 3u32,
+                        1u64 -> 4u32,
+                        2u64 -> 2u32,
+                        3u64 -> 5u32,
+                        4u64 -> 6u32,
+                        5u64 -> 7u32,
+                        6u64 -> 8u32,
+                        7u64 -> 9u32,
+                        _ -> 10u32
+                    };
+                    key_call(v)
+                },
+                _ -> key_call(40007u32 + ((idx - 9u64) as u32))
+            }
     }
 }
 
@@ -335,11 +343,22 @@ public machine register_aggregate_call_key_at(
 ) -> |cc|::RegisterConstraintKey
     requires idx < REG_AGG_CALL_KEY_COUNT
 {
-    let base: u32 = match darwin {
-        true -> 1020u32,
-        _ -> 1000u32
-    };
-    key_call(base + (idx as u32))
+    match idx < 18u64 {
+        true -> {
+            let base: u32 = match darwin {
+                true -> 1020u32,
+                _ -> 1000u32
+            };
+            key_call(base + (idx as u32))
+        },
+        _ -> {
+            let pbase: u32 = match darwin {
+                true -> 40021u32,
+                _ -> 40014u32
+            };
+            key_call(pbase + ((idx - 18u64) as u32))
+        }
+    }
 }
 
 public machine register_aggregate_return_key_at(
@@ -514,6 +533,11 @@ machine fail_cur(
     }
 }
 
+data FilterClobbersResult [copy] {
+    ok: bool;
+    end_pos: u64;
+}
+
 machine copy_filtered_clobbers(
     unit_pool: @mutable [u16],
     dst_start: u64,
@@ -521,9 +545,9 @@ machine copy_filtered_clobbers(
     src_end: u64,
     drop_lo: u16,
     drop_hi: u16
-) -> u64
+) -> FilterClobbersResult
     requires src_start <= src_end && src_end <= unit_pool.length && dst_start <= unit_pool.length
-    ensures result >= dst_start && result <= unit_pool.length
+    ensures result.end_pos >= dst_start && result.end_pos <= unit_pool.length
 {
     walk(unit_pool, src_start, src_end, dst_start, drop_lo, drop_hi)
 
@@ -534,9 +558,9 @@ machine copy_filtered_clobbers(
         out_pos: u64,
         drop_lo: u16,
         drop_hi: u16
-    ) -> u64
+    ) -> FilterClobbersResult
         requires unit_index <= src_end && src_end <= unit_pool.length && out_pos <= unit_pool.length
-        ensures result >= out_pos && result <= unit_pool.length
+        ensures result.end_pos >= out_pos && result.end_pos <= unit_pool.length
         terminates by src_end - unit_index
     {
         transition unit_index < src_end {
@@ -551,12 +575,12 @@ machine copy_filtered_clobbers(
                                 unit_pool[out_pos] = u;
                                 walk(unit_pool, unit_index + 1u64, src_end, out_pos + 1u64, drop_lo, drop_hi)
                             },
-                            _ -> out_pos
+                            _ -> FilterClobbersResult { ok: false, end_pos: out_pos }
                         }
                     }
                 }
             },
-            _ -> out_pos
+            _ -> FilterClobbersResult { ok: true, end_pos: out_pos }
         }
     }
 }
@@ -906,6 +930,7 @@ public machine derive_call_row_with_extra_ops(
     ) -> CallRowPoolCursor
         requires cur.row_len < rows.length
             && cur.row_len < 65535u64
+            && cur.op_len <= op_cap
             && op_end <= op_cap
             && cs <= ce
             && ce <= unit_pool.length
@@ -914,20 +939,30 @@ public machine derive_call_row_with_extra_ops(
     {
         transition strip_clobbers {
             true -> {
-                let c_end: u64 = copy_filtered_clobbers(unit_pool, cur.unit_len, cs, ce, drop_lo, drop_hi);
-                rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
-                    id: cur.row_len as u16,
-                    key: new_key,
-                    operands: |rv|::SliceRange { start: op_start, end: op_end },
-                    implicit_uses: src_row.implicit_uses,
-                    implicit_defs: src_row.implicit_defs,
-                    clobbers: |rv|::SliceRange { start: cur.unit_len, end: c_end }
-                };
-                CallRowPoolCursor {
-                    ok: true,
-                    row_len: cur.row_len + 1u64,
-                    op_len: op_end,
-                    unit_len: c_end
+                let filtered: FilterClobbersResult = copy_filtered_clobbers(unit_pool, cur.unit_len, cs, ce, drop_lo, drop_hi);
+                transition filtered.ok {
+                    true -> {
+                        rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
+                            id: cur.row_len as u16,
+                            key: new_key,
+                            operands: |rv|::SliceRange { start: op_start, end: op_end },
+                            implicit_uses: src_row.implicit_uses,
+                            implicit_defs: src_row.implicit_defs,
+                            clobbers: |rv|::SliceRange { start: cur.unit_len, end: filtered.end_pos }
+                        };
+                        CallRowPoolCursor {
+                            ok: true,
+                            row_len: cur.row_len + 1u64,
+                            op_len: op_end,
+                            unit_len: filtered.end_pos
+                        }
+                    },
+                    _ -> CallRowPoolCursor {
+                            ok: false,
+                            row_len: cur.row_len,
+                            op_len: cur.op_len,
+                            unit_len: cur.unit_len
+                        }
                 }
             },
             _ -> {

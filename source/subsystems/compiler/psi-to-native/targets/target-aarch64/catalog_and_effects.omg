@@ -85,8 +85,8 @@ const UNIT_Q30_HI: u16 = 94u16;
 const UNIT_Q31_LO: u16 = 95u16;
 const UNIT_Q31_HI: u16 = 96u16;
 
-// Canonical AArch64 view IDs.
-public const VIEW_X30: u16 = 30u16;
+// Canonical AArch64 view IDs (`view_x(30) = 60`, matching `physical_model.omg`).
+public const VIEW_X30: u16 = 60u16;
 
 // --- Core operand-shape & implicit/clobber template tags (`constraint_catalog.rs`) ---
 
@@ -316,11 +316,12 @@ public machine check_aarch64_effect_catalog_inputs(
     }
 }
 
-// Exact total count of required AArch64 register constraints (`constraint_catalog.rs:2705-2729`).
+// Exact total count of required AArch64 register constraints (`constraint_catalog.rs:2794-2829`).
 public machine canonical_required_constraint_total(
 ) -> u64 {
-    let per_abi_dynamic: u64 = |ck|::FLOAT_SCALAR_CALL_KEY_COUNT + 2u64 + |ck|::INDIRECT_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_CALL_KEY_COUNT + |ck|::MIXED_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_RET_KEY_COUNT + |ck|::VEC128_UNIT_CALL_KEY_COUNT + |ck|::VEC128_SCALAR_CALL_KEY_COUNT + |ck|::VEC128_AGG_CALL_KEY_COUNT + 1u64;
-    |ck|::AARCH64_REQUIRED_CONSTRAINT_COUNT + |ck|::MIXED_UNIT_CALL_KEY_COUNT + |ck|::MIXED_UNIT_CALL_KEY_COUNT + per_abi_dynamic + per_abi_dynamic + 2u64 + 2u64 + |ck|::LINUX_SYSCALL_KEY_COUNT
+    let private_scalar_and_unit: u64 = 4u64 * 7u64;
+    let per_abi_dynamic: u64 = |ck|::FLOAT_SCALAR_CALL_KEY_COUNT + 1u64 + |ck|::INDIRECT_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_CALL_KEY_COUNT + |ck|::MIXED_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_RET_KEY_COUNT + |ck|::VEC128_UNIT_CALL_KEY_COUNT + |ck|::VEC128_SCALAR_CALL_KEY_COUNT + |ck|::VEC128_AGG_CALL_KEY_COUNT + 1u64;
+    |ck|::AARCH64_REQUIRED_CONSTRAINT_COUNT + private_scalar_and_unit + |ck|::MIXED_UNIT_CALL_KEY_COUNT + |ck|::MIXED_UNIT_CALL_KEY_COUNT + per_abi_dynamic + per_abi_dynamic + 2u64 + |ck|::LINUX_SYSCALL_KEY_COUNT
 }
 
 // --- Flat-pool core constraint-row builder (`constraint_catalog.rs`) ---
@@ -644,12 +645,13 @@ public machine append_core_constraint_row(
     imp: u8,
     clob: u8
 ) -> |ck|::CallRowPoolCursor {
+    let tags_valid: bool = op_shape <= OP_SHAPE_VEC_USE_USE_DEF && imp <= IMP_SP_FPCR_USE_FPCR_DEF && clob <= 9u8;
     let n_ops: u64 = op_shape_len(op_shape);
     let n_uses: u64 = imp_use_len(imp);
     let n_defs: u64 = imp_def_len(imp);
     let n_clobs: u64 = clob_len(clob);
     let n_units: u64 = n_uses + n_defs + n_clobs;
-    transition !cur.ok || cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.unit_len > 1000000000u64 {
+    transition !cur.ok || !tags_valid || cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.unit_len > 1000000000u64 {
         true -> |ck|::CallRowPoolCursor {
                 ok: false,
                 row_len: cur.row_len,
@@ -716,8 +718,7 @@ public machine append_core_constraint_row(
                 op_pool[base + operand_index] = op_shape_item(shape, operand_index);
                 write_ops(op_pool, base, shape, operand_index + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -736,8 +737,7 @@ public machine append_core_constraint_row(
                 unit_pool[base + use_index] = imp_use_unit(imp, use_index);
                 write_uses(unit_pool, base, imp, use_index + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -753,8 +753,7 @@ public machine append_core_constraint_row(
             true -> {
                 unit_pool[base] = imp_def_unit(imp);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -773,8 +772,7 @@ public machine append_core_constraint_row(
                 unit_pool[base + clobber_index] = clob_unit(clob, clobber_index);
                 write_clobs(unit_pool, base, clob, clobber_index + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
