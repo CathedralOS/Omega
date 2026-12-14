@@ -3137,6 +3137,11 @@ public machine compute_nll_uses(
             49 -> bump_val_use(uses, ins.arg0, idx),
             50 -> bump_val_use(uses, ins.arg0, idx),
             58 -> bump_val_use(uses, ins.arg0, idx),
+            59 -> {
+                bump_val_use(uses, ins.arg0, idx);
+                bump_val_use(uses, ins.arg1, idx);
+            },
+            60 -> bump_val_use(uses, ins.arg0, idx),
             25 -> {
                 bump_val_use(uses, ins.arg0, idx);
                 bump_val_use(uses, ins.arg1, idx);
@@ -3267,7 +3272,7 @@ public machine compute_nll_uses(
             op == |psi|::OP_INDEX_WRITE && ins.dst < |psi|::MAX_PLACES && ins.arg1 < |psi|::MAX_VALS -> prop_store(ins.dst, ins.arg1, uses),
             op == |psi|::OP_MAKE_CASE && ins.dst < |psi|::MAX_PLACES -> prop_make_case(ir, ins.arg0, ins.arg1, uses.place_last_use[ins.dst] as u64, uses),
             is_sl_src && ins.arg0 < |psi|::MAX_PLACES && ins.dst < |psi|::MAX_VALS -> prop_src(ins.arg0, ins.dst, uses),
-            (op == |psi|::OP_RECAST || (op == |psi|::OP_CAST && |psi|::is_borrow_type(ins.type_id))) && ins.arg0 < |psi|::MAX_VALS && ins.dst < |psi|::MAX_VALS ->
+            (op == |psi|::OP_RECAST || op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN || (op == |psi|::OP_CAST && |psi|::is_borrow_type(ins.type_id))) && ins.arg0 < |psi|::MAX_VALS && ins.dst < |psi|::MAX_VALS ->
                 prop_val(ins.arg0, ins.dst, uses),
             _ -> {}
         }

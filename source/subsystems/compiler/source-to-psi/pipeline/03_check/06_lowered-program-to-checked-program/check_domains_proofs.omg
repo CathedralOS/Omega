@@ -4988,13 +4988,19 @@ public machine check_assert_inst(
                     let prev_index: u64 = cursor - 1;
                     let inst: |psi|::Inst = ir.insts[prev_index];
                     let is_ctrl: bool = inst.op == |psi|::OP_BRANCH || inst.op == |psi|::OP_JUMP || inst.op == |psi|::OP_RETURN;
-                    let is_mut_place: bool = place_id < |psi|::MAX_PLACES && (ir.places[place_id].mutable_flag != 0 || |psi|::strip_domains(
-                        prog,
-                        ir.places[place_id].type_id
-                    ) == |psi|::TY_BORROW_MUT);
+                    let place_base_ty: u16 = match place_id < |psi|::MAX_PLACES {
+                        true -> |psi|::strip_domains(prog, ir.places[place_id].type_id),
+                        _ -> 0
+                    };
+                    let is_mut_place: bool = place_id < |psi|::MAX_PLACES && (ir.places[place_id].mutable_flag != 0 || place_base_ty == |psi|::TY_BORROW_MUT
+                        || place_base_ty == |psi|::TY_BORROW_WRITE);
                     let is_mut_call: bool = is_mut_place && (inst.op == |psi|::OP_CALL || inst.op == |psi|::OP_IO_CALL);
-                    let matches_write: bool = is_mut_call || (inst.op == |psi|::OP_STORE && inst.dst == place_id) || (inst.op == |psi|::OP_FIELD_WRITE
-                        && inst.dst == place_id && (inst.arg1 == leaf_slot || (inst.arg1 < leaf_slot && |psi|::is_data_type(|psi|::strip_domains(
+                    let is_indirect_write: bool = is_mut_place && (inst.op == |psi|::OP_DEREF_WRITE || inst.op == |psi|::OP_DEREF_FIELD_WRITE
+                        || inst.op == |psi|::OP_SLICE_WRITE);
+                    let is_mem_write: bool = inst.op == |psi|::OP_ATOMIC_STORE || inst.op == |psi|::OP_ATOMIC_SWAP || inst.op == |psi|::OP_ATOMIC_CAS
+                        || inst.op == |psi|::OP_ATOMIC_RMW || inst.op == |psi|::OP_WIRE_STORE || (inst.op == |psi|::OP_INDEX_WRITE && inst.dst == place_id);
+                    let matches_write: bool = is_mut_call || is_indirect_write || is_mem_write || (inst.op == |psi|::OP_STORE && inst.dst == place_id)
+                        || (inst.op == |psi|::OP_FIELD_WRITE && inst.dst == place_id && (inst.arg1 == leaf_slot || (inst.arg1 < leaf_slot && |psi|::is_data_type(|psi|::strip_domains(
                         prog,
                         inst.type_id
                     )))));
@@ -6782,8 +6788,19 @@ public machine check_runtime_erased_flow(
     transition {
         cs.blk_dead != 0 || (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 -> true,
         cs.any_erased == 0 && op != 3 && op != 64 && op != 70 -> true,
-        reads_place(op) && erased_place(ir, ins.arg0) -> |cint|::reject(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
+        reads_place(op) && erased_place(ir, ins.arg0) && !feeds_runtime_squash_elim(ir, ins, idx) ->
+            |cint|::reject(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
         _ -> chk_rt(prog, ir, ins, idx, cs)
+    }
+    machine feeds_runtime_squash_elim(
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64
+    ) -> bool
+        requires idx < |psi|::MAX_INSTS
+    {
+        ins.dst > 0 && idx + 1 <= ir.inst_count && idx + 1 < |psi|::MAX_INSTS && ir.insts[idx + 1].op == |psi|::OP_SQUASH_ELIM && ir.insts[idx + 1].arg0 == ins.dst
+            && (ir.inst_flags[idx + 1] & |psi|::INST_ERASED) == 0
     }
     machine reads_place(
         op: u8
