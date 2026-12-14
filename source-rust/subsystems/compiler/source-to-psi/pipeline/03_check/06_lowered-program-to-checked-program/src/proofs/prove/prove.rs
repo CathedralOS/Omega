@@ -784,6 +784,12 @@ pub(crate) struct Prover<'a> {
     scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
+    /// Active recursive depth inside `settle_bound_slot`, used to defer
+    /// iterative chain prewarming until bound recursion actually gets deep.
+    bound_search_depth: u16,
+    /// Guard preventing `prewarm_deep_bounds` from re-entering itself while
+    /// settling bottom-up dependencies.
+    prewarming_bounds: bool,
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
@@ -1459,6 +1465,8 @@ impl<'a> Prover<'a> {
             bounds: None,
             scoped_bounds: CandidateMap::default(),
             bound_facts,
+            bound_search_depth: 0,
+            prewarming_bounds: false,
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations: std::cell::OnceCell::new(),
             facts_bounding: std::array::from_fn(|_| CandidateMap::default()),

@@ -500,6 +500,15 @@ impl BoundFacts {
         self.family.contains_in_namespace(value)
     }
 
+    pub(in crate::proofs::prove) fn has_any_for(&self, value: ValueId) -> bool {
+        !self.fallback.is_empty()
+            || !self.by_value.get(&self.family, value).is_empty()
+            || !self
+                .disjunctions_by_value
+                .get(&self.family, value)
+                .is_empty()
+    }
+
     pub(in crate::proofs::prove) fn exact_cast_definitions(&self) -> &[usize] {
         &self.exact_cast_definitions
     }

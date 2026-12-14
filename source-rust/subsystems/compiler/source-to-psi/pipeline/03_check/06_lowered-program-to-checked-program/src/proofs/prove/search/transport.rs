@@ -102,20 +102,51 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         closed_only: bool,
     ) -> Option<(Proposition, Vec<Arc<ProofNode>>)> {
+        enum LandedInput {
+            Fact(usize),
+            Landed(ProofNode),
+        }
         let mut pending = Vec::new();
         collect_proposition_values(goal, &mut pending);
         if pending.is_empty() {
             return None;
         }
-        let mut visited = self.definitions.like(false);
-        let mut equalities: Vec<Arc<ProofNode>> = Vec::new();
+        const INLINE_VISITED: usize = 16;
+        let mut visited_inline: [Option<ValueId>; INLINE_VISITED] = [None; INLINE_VISITED];
+        let mut visited_inline_len = 0usize;
+        let mut visited_rows: Option<ValueRows<bool>> = None;
+        let mut inputs: Vec<LandedInput> = Vec::new();
         let mut landed = false;
         while let Some(value) = pending.pop() {
-            let Some(seen) = visited.get_mut(value) else {
-                continue;
-            };
-            if std::mem::replace(seen, true) {
-                continue;
+            if let Some(rows) = &mut visited_rows {
+                let Some(seen) = rows.get_mut(value) else {
+                    continue;
+                };
+                if std::mem::replace(seen, true) {
+                    continue;
+                }
+            } else {
+                if self.definitions.get(value).is_none() {
+                    continue;
+                }
+                if visited_inline[..visited_inline_len].contains(&Some(value)) {
+                    continue;
+                }
+                if visited_inline_len < INLINE_VISITED {
+                    visited_inline[visited_inline_len] = Some(value);
+                    visited_inline_len += 1;
+                } else {
+                    let mut rows = self.definitions.like(false);
+                    for seen in visited_inline.into_iter().flatten() {
+                        if let Some(slot) = rows.get_mut(seen) {
+                            *slot = true;
+                        }
+                    }
+                    if let Some(slot) = rows.get_mut(value) {
+                        *slot = true;
+                    }
+                    visited_rows = Some(rows);
+                }
             }
             let definition = self
                 .definitions
@@ -140,7 +171,7 @@ impl<'a> Prover<'a> {
                 && let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
                 && let Some(equality) = self.landing_equality(value, integer)
             {
-                equalities.push(Arc::new(equality));
+                inputs.push(LandedInput::Landed(equality));
                 landed = true;
                 continue;
             }
@@ -155,20 +186,30 @@ impl<'a> Prover<'a> {
                 continue;
             }
             collect_term_values(term, &mut pending);
-            equalities.push(fact.proof_arc(&self.facts));
+            inputs.push(LandedInput::Fact(definition));
         }
-        if (!landed && !closed_only) || equalities.is_empty() {
+        if (!landed && !closed_only) || inputs.is_empty() {
             return None;
         }
         let target = check_value_equality_denotation(
             self.context,
             goal,
-            equalities.iter().map(|equality| &equality.conclusion),
+            inputs.iter().map(|entry| match entry {
+                LandedInput::Fact(index) => self.facts[*index].proposition(),
+                LandedInput::Landed(node) => &node.conclusion,
+            }),
         )
         .ok()?;
         if target == *goal {
             return None;
         }
+        let equalities = inputs
+            .into_iter()
+            .map(|entry| match entry {
+                LandedInput::Fact(index) => self.facts[index].proof_arc(&self.facts),
+                LandedInput::Landed(node) => Arc::new(node),
+            })
+            .collect();
         Some((target, equalities))
     }
 
@@ -321,18 +362,21 @@ impl<'a> Prover<'a> {
         } else {
             &self.equations
         };
+        let denoted = check_value_equality_denotation(
+            self.context,
+            goal,
+            self.transport
+                .selected
+                .iter()
+                .map(|&index| self.facts[equations[index]].proposition()),
+        )
+        .ok()?;
         let inputs: Vec<_> = self
             .transport
             .selected
             .iter()
             .map(|&index| equations[index])
             .collect();
-        let denoted = check_value_equality_denotation(
-            self.context,
-            goal,
-            inputs.iter().map(|&index| self.facts[index].proposition()),
-        )
-        .ok()?;
         Some((denoted, inputs))
     }
 
