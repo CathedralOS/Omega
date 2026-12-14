@@ -113,6 +113,11 @@ public machine test_custody_verification_and_review_set_lookup(
     assert_true(|rs|::review_set_count_for(@bufs.review_set, 20u32) == 0u64);
     let occ: |rs|::OptReviewIndex = |rs|::review_set_occurrence(@bufs.review_set, 10u32, |rs|::PURPOSE_BUILD);
     assert_true(occ.found && occ.index == 1u64);
+
+    // Oversized review_set.count fails closed instead of clamping to MAX_REVIEWS.
+    bufs.review_set.count = |rs|::MAX_REVIEWS + 1u64;
+    assert_true(|rs|::review_set_count_for(@bufs.review_set, 10u32) == 0u64);
+    assert_true(!|rs|::review_set_occurrence(@bufs.review_set, 10u32, |rs|::PURPOSE_BUILD).found);
 }
 
 public machine test_semantic_bindings_by_consumer_validation_and_grouping(
@@ -213,7 +218,7 @@ public machine test_semantic_bindings_by_consumer_validation_and_grouping(
     assert_true(bufs.table.groups[1u64].binding_count == 1u64);
     assert_true(bufs.table.groups[2u64].consumer == 20u32 && bufs.table.groups[2u64].purpose == |rs|::PURPOSE_PRODUCT);
 
-    // Duplicate (consumer, purpose, role) must be rejected.
+    // Duplicate (consumer, purpose, role) must be rejected without leaking partial groups.
     bufs.inputs[4u64] = |sb|::ConsumerScopedSemanticBindingReviewInput {
         consumer: 10u32,
         checked_context: prod_ctx,
@@ -234,6 +239,7 @@ public machine test_semantic_bindings_by_consumer_validation_and_grouping(
         @mutable bufs.table
     );
     assert_true(dup_res.status == |sb|::BIND_ERR_DUPLICATE_ROLE && dup_res.consumer == 10u32 && dup_res.role == |rs|::ROLE_CONSOLE);
+    assert_true(bufs.table.group_count == 0u64);
 
     // Absent consumer must fail with BIND_ERR_CONSUMER_ABSENT.
     bufs.inputs[0u64].consumer = 77u32;
@@ -404,6 +410,17 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
     let bad: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
     assert_true(bad.status == |sb|::BIND_ERR_INVALID_CANDIDATE && bad.consumer == 10u32 && bad.role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE);
 
+    // Unknown candidate role or review purpose fails closed with BIND_ERR_INVALID_CANDIDATE.
+    bufs.review_set.reviews[0u64].candidates[0u64].has_settled_permissions = true;
+    bufs.review_set.reviews[0u64].candidates[0u64].binding.role = 99u8;
+    let bad_cand_role: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
+    assert_true(bad_cand_role.status == |sb|::BIND_ERR_INVALID_CANDIDATE && bad_cand_role.role == 99u8);
+    bufs.review_set.reviews[0u64].candidates[0u64].binding.role = |rs|::ROLE_FILESYSTEM_HOST_SERVICE;
+    bufs.review_set.reviews[0u64].context.purpose = 99u8;
+    let bad_cand_purp: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
+    assert_true(bad_cand_purp.status == |sb|::BIND_ERR_INVALID_CANDIDATE);
+    bufs.review_set.reviews[0u64].context = prod_ctx;
+
     // Exceeding MAX_REVIEWS fails closed with BIND_ERR_CAPACITY.
     bufs.review_set.count = |rs|::MAX_REVIEWS + 1u64;
     let ov_rev: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
@@ -445,6 +462,15 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
     };
     assert_true(ok_handoff);
 
+    // Unknown required_purpose fails closed even when bundle_purpose matches it.
+    handoff.bundle_purpose = 99u8;
+    let bad_purpose_handoff: bool = match |occ|::validate_dependency_build_handoff(42u64, 99u8, 7u64, handoff) {
+        |occ|::HandoffCheckVerdict::BuildHandoffCustodyMismatch -> true,
+        _ -> false
+    };
+    assert_true(bad_purpose_handoff);
+    handoff.bundle_purpose = |occ|::OCC_PURPOSE_PRODUCT;
+
     // Component description identity mismatch on matching Product target refused
     handoff.component_description_package = 99u64;
     let bad_desc: bool = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
@@ -462,8 +488,8 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
     };
     assert_true(missing_handoff);
 
-    // 3. Service audit propagation: no-op fast path, update path, and budget exceeded refusal
-    mutable summaries: [|occ|::RetainedReviewSummary; 2] = [
+    // 3. Service audit propagation: no-op fast path, update path, and atomic budget exceeded refusal
+    mutable summaries: [|occ|::RetainedReviewSummary; 3] = [
         |occ|::RetainedReviewSummary {
             package_id: 1u32,
             purpose: |occ|::OCC_PURPOSE_PRODUCT,
@@ -477,32 +503,43 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
             service_audit_digest: 55u64,
             policy_canonical_bytes: 200u64,
             reencoded_policy_bytes: 250u64
+        },
+        |occ|::RetainedReviewSummary {
+            package_id: 3u32,
+            purpose: |occ|::OCC_PURPOSE_PRODUCT,
+            service_audit_digest: 55u64,
+            policy_canonical_bytes: 150u64,
+            reencoded_policy_bytes: 150u64
         }
     ];
-    let noop_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 2u64, 1u32, 300u64);
+    let noop_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 3u64, 1u32, 450u64);
     let noop_ok: bool = match noop_outcome.verdict {
         |occ|::ServiceAuditPropagationVerdict::Ok -> true,
         _ -> false
     };
-    assert_true(noop_ok && noop_outcome.updated_count == 0u64 && noop_outcome.total_policy_bytes == 300u64);
+    assert_true(noop_ok && noop_outcome.updated_count == 0u64 && noop_outcome.total_policy_bytes == 450u64);
 
     // Divergent dependency audit digest propagates root digest & updates canonical bytes
     summaries[1u64].service_audit_digest = 99u64;
-    let updated_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 2u64, 1u32, 300u64);
+    let updated_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 3u64, 1u32, 450u64);
     let updated_ok: bool = match updated_outcome.verdict {
         |occ|::ServiceAuditPropagationVerdict::Ok -> true,
         _ -> false
     };
-    assert_true(updated_ok && updated_outcome.updated_count == 1u64 && updated_outcome.total_policy_bytes == 350u64);
+    assert_true(updated_ok && updated_outcome.updated_count == 1u64 && updated_outcome.total_policy_bytes == 500u64);
     assert_true(summaries[1u64].service_audit_digest == 55u64 && summaries[1u64].policy_canonical_bytes == 250u64);
 
-    // Exceeding retained policy byte budget after re-encoding is refused
-    summaries[1u64].service_audit_digest = 99u64;
-    summaries[1u64].reencoded_policy_bytes = |occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES;
-    let budget_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 2u64, 1u32, 300u64);
+    // Exceeding retained policy byte budget on a later entry refuses atomically without mutating earlier entries
+    summaries[1u64].service_audit_digest = 88u64;
+    summaries[1u64].policy_canonical_bytes = 200u64;
+    summaries[2u64].service_audit_digest = 99u64;
+    summaries[2u64].reencoded_policy_bytes = |occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES;
+    let budget_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 3u64, 1u32, 450u64);
     let budget_err: bool = match budget_outcome.verdict {
         |occ|::ServiceAuditPropagationVerdict::RetainedPolicyBudgetExceeded -> true,
         _ -> false
     };
-    assert_true(budget_err);
+    assert_true(budget_err && budget_outcome.updated_count == 0u64 && budget_outcome.total_policy_bytes == 450u64);
+    assert_true(summaries[1u64].service_audit_digest == 88u64 && summaries[1u64].policy_canonical_bytes == 200u64);
+    assert_true(summaries[2u64].service_audit_digest == 99u64 && summaries[2u64].policy_canonical_bytes == 150u64);
 }

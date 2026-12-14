@@ -84,20 +84,19 @@ machine clear_slots(
             slots[i] = SourceBindingSlot { bound: false, binding_id: 0u64 };
             clear_slots(slots, count, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
 public machine source_bindings_for_count(
     package_count: u64
 ) -> PackageSourceBindings {
-    let clamped: u64 = match package_count <= MAX_BINDING_SLOTS {
-        true -> package_count,
-        _ -> MAX_BINDING_SLOTS
-    };
     mutable slots: [SourceBindingSlot; 64];
-    PackageSourceBindings { collect_timings: false, slot_count: clamped, slots: slots }
+    PackageSourceBindings {
+        collect_timings: false,
+        slot_count: package_count,
+        slots: slots
+    }
 }
 
 // Mirrors `bindings.rs::size_for`: preserves existing slots when `package_count`
@@ -114,8 +113,7 @@ public machine source_bindings_size_for(
                     clear_slots(@mutable bindings.slots[..], package_count, 0u64);
                     bindings.slot_count = package_count;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -127,7 +125,7 @@ public machine source_bindings_set(
     position: u64,
     binding_id: u64
 ) -> bool {
-    match position < bindings.slot_count && position < MAX_BINDING_SLOTS {
+    match bindings.slot_count <= MAX_BINDING_SLOTS && position < bindings.slot_count {
         true -> {
             bindings.slots[position] = SourceBindingSlot { bound: true, binding_id: binding_id };
             true
@@ -140,7 +138,7 @@ public machine source_bindings_get(
     bindings: @PackageSourceBindings,
     position: u64
 ) -> SourceBindingSlot {
-    match position < bindings.slot_count && position < MAX_BINDING_SLOTS {
+    match bindings.slot_count <= MAX_BINDING_SLOTS && position < bindings.slot_count {
         true -> bindings.slots[position],
         _ -> SourceBindingSlot { bound: false, binding_id: 0u64 }
     }

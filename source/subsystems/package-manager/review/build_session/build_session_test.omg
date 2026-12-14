@@ -111,6 +111,14 @@ public machine test_package_source_bindings_size_for_and_slot_lookup(
     assert_true(|ses|::source_bindings_size_for(@mutable bufs.bindings, 4u64));
     let cleared: |ses|::SourceBindingSlot = |ses|::source_bindings_get(@bufs.bindings, 1u64);
     assert_true(!cleared.bound && cleared.binding_id == 0u64);
+
+    // Oversized package_count is not silently clamped to MAX_BINDING_SLOTS, and set/get fail closed.
+    assert_true(!|ses|::source_bindings_size_for(@mutable bufs.bindings, |ses|::MAX_BINDING_SLOTS + 1u64));
+    assert_true(bufs.bindings.slot_count == 4u64);
+    bufs.bindings = |ses|::source_bindings_for_count(|ses|::MAX_BINDING_SLOTS + 1u64);
+    assert_true(bufs.bindings.slot_count == |ses|::MAX_BINDING_SLOTS + 1u64);
+    assert_true(!|ses|::source_bindings_set(@mutable bufs.bindings, 0u64, 7u64));
+    assert_true(!|ses|::source_bindings_get(@bufs.bindings, 0u64).bound);
 }
 
 public machine test_package_build_session_lifecycle_ceilings_and_dispose(
