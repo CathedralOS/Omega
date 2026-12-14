@@ -100,13 +100,10 @@ pub(crate) fn copy_compound_assignment_target(
             ExpressionNode::Name {
                 members,
                 application: None,
-            } => {
-                let path = *members;
-                ExpressionNode::Name {
-                    members: expressions.copy_identifier_path_prefix(path, path.len()),
-                    application: None,
-                }
-            }
+            } => ExpressionNode::Name {
+                members: *members,
+                application: None,
+            },
             ExpressionNode::Boolean(value) if copying_index => ExpressionNode::Boolean(*value),
             ExpressionNode::Integer(value) if copying_index => {
                 ExpressionNode::Integer(value.clone())
@@ -250,6 +247,13 @@ mod tests {
         let ExpressionNode::Indexed(copy) = expressions.expression(read) else {
             panic!()
         };
+        let name_path = |handle| {
+            let ExpressionNode::Name { members, .. } = expressions.expression(handle) else {
+                panic!("expected collection name");
+            };
+            *members
+        };
+        assert_eq!(name_path(original.collection), name_path(copy.collection));
         for (before, after) in [
             (target, read),
             (original.collection, copy.collection),
