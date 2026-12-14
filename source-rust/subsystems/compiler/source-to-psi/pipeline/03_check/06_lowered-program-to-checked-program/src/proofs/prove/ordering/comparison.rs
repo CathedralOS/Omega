@@ -66,7 +66,18 @@ impl<'a> Prover<'a> {
             return if strict { Ok(proof) } else { weaken(proof) };
         }
         if !self.floor_only()
-            && let Some(proof) = self.saturating_subtract_order(left, right, strict)
+            && let Some(proof) = self
+                .saturating_subtract_order(left, right, strict)
+                .or_else(|| {
+                    (!strict)
+                        .then(|| {
+                            self.guarded_saturating_cancellation(&Proposition::LessOrEqual(
+                                left.clone(),
+                                right.clone(),
+                            ))
+                        })
+                        .flatten()
+                })
         {
             return Ok(proof);
         }

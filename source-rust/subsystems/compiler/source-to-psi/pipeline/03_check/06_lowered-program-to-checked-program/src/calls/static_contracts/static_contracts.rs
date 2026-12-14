@@ -1609,7 +1609,11 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
             ));
         }
         let declaration = source.declaration.identity();
-        let application = identities.intern(&question.application);
+        let application = if boundary.kind == terminal_psi::BoundaryRequirementKind::Trait {
+            identities.intern(&question.application)
+        } else {
+            terminal_psi::TerminalIdentityIndex::ABSENT
+        };
         candidates.push(terminal_psi::ProviderCandidateConformance {
             boundary: source.boundary,
             requirement_identity: boundary.identity,

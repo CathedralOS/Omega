@@ -288,3 +288,31 @@ fn wrapping_polynomial_expansion_and_depth_exhaustion_establish_nothing() {
         Err(super::ClosedIntegerEvaluationError::ResourceLimitExceeded)
     );
 }
+
+#[test]
+fn accepts_exact_inner_under_wrapping_outer_and_refuses_exact_outer() {
+    let carrier = carrier(IntegerSign::Unsigned, 8);
+    let left = value(carrier, 1);
+    let right = value(carrier, 2);
+    let exact_add = ScalarTerm::ExactIntegerAdd {
+        scalar_type: carrier,
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let wrapping_sub_exact_add = subtract(carrier, exact_add.clone(), right.clone());
+    assert_eq!(super::equal(&wrapping_sub_exact_add, &left), Ok(true));
+
+    let proof = proof_evidence(Proposition::Equal(wrapping_sub_exact_add, left.clone()));
+    check_proof_evidence(&context(carrier, 2), &proof.conclusion, &[], &[], &proof).unwrap();
+
+    // Unsound exact-outer or exact-vs-wrapping equalities must be refused.
+    let exact_sub_wrapping_add = ScalarTerm::ExactIntegerSubtract {
+        scalar_type: carrier,
+        left: Box::new(add(carrier, left.clone(), right.clone())),
+        right: Box::new(right.clone()),
+    };
+    assert_eq!(super::equal(&exact_sub_wrapping_add, &left), Ok(false));
+
+    let wrapping_add = add(carrier, left, right);
+    assert_eq!(super::equal(&exact_add, &wrapping_add), Ok(false));
+}

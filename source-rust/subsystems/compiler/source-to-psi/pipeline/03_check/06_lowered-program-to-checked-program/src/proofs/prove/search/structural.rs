@@ -528,6 +528,7 @@ impl<'a> Prover<'a> {
                     && let Some(proof) = self
                         .equal_through_equations(goal)
                         .or_else(|| self.linear_equality(goal))
+                        .or_else(|| self.guarded_saturating_cancellation(goal))
                 {
                     return Ok(proof);
                 }

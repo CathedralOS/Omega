@@ -69,6 +69,16 @@ fn project(
     remaining: &mut usize,
     depth: usize,
 ) -> Result<Option<IntegerMathTerm>, ClosedIntegerEvaluationError> {
+    project_with_context(term, carrier, remaining, depth, false)
+}
+
+fn project_with_context(
+    term: &ScalarTerm,
+    carrier: IntegerType,
+    remaining: &mut usize,
+    depth: usize,
+    under_wrapping: bool,
+) -> Result<Option<IntegerMathTerm>, ClosedIntegerEvaluationError> {
     if depth >= MAXIMUM_DEPTH || *remaining == 0 {
         return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
     }
@@ -90,32 +100,67 @@ fn project(
             // Complement flips every bit, so x + ~x is the all-ones
             // residue for both signed and unsigned interpretations.
             return Ok(
-                project(operand, carrier, remaining, depth + 1)?.map(|operand| {
-                    IntegerMathTerm::Subtract(
-                        Box::new(IntegerMathTerm::literal(
-                            semantic_vocabulary::IntegerValue::Signed(-1),
-                        )),
-                        Box::new(operand),
-                    )
-                }),
+                project_with_context(operand, carrier, remaining, depth + 1, false)?.map(
+                    |operand| {
+                        IntegerMathTerm::Subtract(
+                            Box::new(IntegerMathTerm::literal(
+                                semantic_vocabulary::IntegerValue::Signed(-1),
+                            )),
+                            Box::new(operand),
+                        )
+                    },
+                ),
             );
         }
-        ScalarTerm::WrappingIntegerAdd { left, right, .. }
-        | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
-        | ScalarTerm::WrappingIntegerMultiply { left, right, .. } => (left, right),
+        ScalarTerm::WrappingIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        } if *scalar_type == carrier => (left, right),
+        ScalarTerm::ExactIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        } if under_wrapping && *scalar_type == carrier => (left, right),
         _ => return Ok(None),
     };
-    let Some(left) = project(left, carrier, remaining, depth + 1)? else {
+    let Some(left) = project_with_context(left, carrier, remaining, depth + 1, true)? else {
         return Ok(None);
     };
-    let Some(right) = project(right, carrier, remaining, depth + 1)? else {
+    let Some(right) = project_with_context(right, carrier, remaining, depth + 1, true)? else {
         return Ok(None);
     };
     let (left, right) = (Box::new(left), Box::new(right));
     Ok(Some(match term {
-        ScalarTerm::WrappingIntegerAdd { .. } => IntegerMathTerm::Add(left, right),
-        ScalarTerm::WrappingIntegerSubtract { .. } => IntegerMathTerm::Subtract(left, right),
-        ScalarTerm::WrappingIntegerMultiply { .. } => IntegerMathTerm::Multiply(left, right),
+        ScalarTerm::WrappingIntegerAdd { .. } | ScalarTerm::ExactIntegerAdd { .. } => {
+            IntegerMathTerm::Add(left, right)
+        }
+        ScalarTerm::WrappingIntegerSubtract { .. } | ScalarTerm::ExactIntegerSubtract { .. } => {
+            IntegerMathTerm::Subtract(left, right)
+        }
+        ScalarTerm::WrappingIntegerMultiply { .. } | ScalarTerm::ExactIntegerMultiply { .. } => {
+            IntegerMathTerm::Multiply(left, right)
+        }
         _ => unreachable!("projected wrapping ring operation"),
     }))
 }
