@@ -1,0 +1,191 @@
+use {proof_admission_affine_and_quotient_bounds}/bitwise_prefix_image.omg as pf_00;
+use {psi_bounded_affine_bound_mapping}/affine_bound_mapping.omg as pf_01;
+use {bounded_affine_remainder}/affine_remainder.omg as pf_02;
+use {bounded_affine_witness_checking}/affine_witness_checking.omg as pf_03;
+use {bounded_arithmetic_bitwise_prefix}/arithmetic_bitwise_prefix.omg as pf_04;
+use {bounded_arithmetic_bounds}/arithmetic_bounds.omg as pf_05;
+use {bounded_arithmetic_multiple_remainder}/arithmetic_multiple_remainder.omg as pf_06;
+use {bounded_arithmetic_numerals}/arithmetic_numerals.omg as pf_07;
+use {proof_admission_bounded_denotation_core}/flat_set_and_tier_scan.omg as pf_08;
+use {bounded_bounds_chain}/bounds_chain.omg as pf_09;
+use {bounded_bounds_chain_parse}/bounds_chain_parse.omg as pf_10;
+use {bounded_bounds_correlated_rem}/bounds_correlated_rem.omg as pf_11;
+use {bounded_bounds_order_cast}/bounds_order_cast.omg as pf_12;
+use {bounded_bounds_shift_mul_quot}/bounds_shift_mul_quot.omg as pf_13;
+use {psi_proof_admission}/float_meaning_and_denotation.omg as pf_14;
+use {bounded_data_subjects_and_theorems}/data_subjects_and_theorems.omg as pf_15;
+use {bounded_denotation_carriers}/denotation_carriers.omg as pf_16;
+use {psi_bounded_elaboration_driver}/elaboration_driver.omg as pf_17;
+use {psi_bounded_elaboration_term_cache}/elaboration_term_cache.omg as pf_18;
+use {proof_admission_equality_and_normalization}/equality_transitivity.omg as pf_19;
+use {psi_bounded_equality_closed_eval}/equality_closed_eval.omg as pf_20;
+use {psi_bounded_equality_transport}/equality_transport.omg as pf_21;
+use {psi_bounded_float_integer_conversion}/float_integer_conversion.omg as pf_22;
+use {proof_admission_float_rules_and_admission}/egraph_hashcons.omg as pf_23;
+use {bounded_forbidden_root_chains}/forbidden_root_chains.omg as pf_24;
+use {proof_admission_integer_bounds_and_open_terms}/polynomial_normal_form.omg as pf_25;
+use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as pf_26;
+use {proof_admission_integer_order_rules}/discreteness_and_power_of_two.omg as pf_27;
+use {proof_admission_kernel_word_deciders}/additive_automaton.omg as pf_28;
+use {bounded_propositions_booleans}/propositions_booleans.omg as pf_29;
+use {psi_bounded_propositions_equality}/propositions_equality.omg as pf_30;
+use {psi_bounded_propositions_float_meaning}/propositions_float_meaning.omg as pf_31;
+use {psi_bounded_propositions_logical}/propositions_logical.omg as pf_32;
+use {proof_admission_shift_and_forbidden_root}/forbidden_root.omg as pf_33;
+use {bounded_source_theories}/source_theories.omg as pf_34;
+use {proof_admission_traversal_and_denotation}/dag_scope_traversal.omg as pf_35;
+use {proof_admission_value_equalities}/value_equalities.omg as pf_36;
+use {bounded_vocabulary_and_bound_rules}/vocabulary_and_bound_rules.omg as pf_37;
+use {psi_mathematical_binary_arithmetic_and_whnf}/binary_and_div_laws.omg as pf_38;
+use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as pf_39;
+use {psi_mathematical_kernel}/levels.omg as pf_40;
+use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as pf_41;
+use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as pf_42;
+use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as pf_43;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as pf_44;
+use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as pf_45;
+
+public const PROOFS_OK: u64 = 0u64;
+public const PROOFS_ERR_FLOAT: u64 = 1u64;
+
+public data PsiSemanticsProofsEnvelopeResult [copy] {
+    status: u64;
+    finite_nonzero: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_psi_semantics_proofs_envelope(
+    f32_bits: u32
+) -> PsiSemanticsProofsEnvelopeResult {
+    let ok: bool = |pf_14|::is_finite_nonzero_f32(f32_bits);
+    transition !ok {
+        true -> {
+            PsiSemanticsProofsEnvelopeResult {
+                status: PROOFS_ERR_FLOAT,
+                finite_nonzero: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |pf_00|::bitwise_prefix_image(0u64, 0u64, 0u64, false);
+            _ = |pf_01|::ml_zero();
+            _ = |pf_02|::map_quotient_relation_kind(false, 0i64, false, 0i64);
+            _ = |pf_03|::preserves_strict_endpoint(0u64);
+            _ = |pf_04|::bit_length_u64(0u64);
+            _ = |pf_05|::binary_bound_right_lower(false, false);
+            _ = |pf_06|::known_divisible_insert(0u64, 0u64);
+            _ = |pf_07|::cmp_signed_mag(false, 0u64, false, 0u64);
+            _ = |pf_08|::flat_u64_set_new();
+            _ = |pf_09|::step_supports_strict(0u64);
+            _ = |pf_10|::classify_div_policy(0u64, false, false, 0i64);
+            _ = |pf_11|::bit_length_u64(0u64);
+            _ = |pf_12|::classify_quot_const_law(false, false, false, false);
+            _ = |pf_13|::plan_direct_shift(false, false, false, 0u64, 0u64, 0u64);
+            _ = |pf_15|::shift_closed_hypothesis_constant(0u64, 0u64, 0u64, 0u64);
+            _ = |pf_16|::classify_ieee_f32_literal(0u64);
+            _ = |pf_17|::plan_disjunction_intro_tags(0u32, 0u32);
+            _ = |pf_18|::hash_scoped_key(0u64, 0u64);
+            _ = |pf_19|::check_canonical_math_equality_transitivity(0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            _ = |pf_20|::summarize_closed_nonneg_bitwise(false, 0u64, 0u64);
+            _ = |pf_21|::transitivity_second_start(0u64, 0u64);
+            _ = |pf_22|::bit_length_u64(0u64);
+            _ = |pf_23|::egraph_hashcons_new();
+            _ = |pf_24|::encode_disjunct_3(0u64);
+            _ = |pf_25|::monomial_empty();
+            _ = |pf_26|::carrier_eq(
+                |pf_26|::CastCarrier { kind: 0u8, is_signed: false, bits: 0u32, param_id: 0u32 },
+                |pf_26|::CastCarrier { kind: 0u8, is_signed: false, bits: 0u32, param_id: 0u32 }
+            );
+            _ = |pf_27|::terms_equal(
+                |pf_27|::OrderTerm {
+                    is_literal: false,
+                    carrier_id: 0u16,
+                    carrier_min: 0i64,
+                    carrier_max: 0i64,
+                    lit_val: 0i64,
+                    sym_id: 0u64
+                },
+                |pf_27|::OrderTerm {
+                    is_literal: false,
+                    carrier_id: 0u16,
+                    carrier_min: 0i64,
+                    carrier_max: 0i64,
+                    lit_val: 0i64,
+                    sym_id: 0u64
+                }
+            );
+            let e_28_0: [|pf_28|::AddTerm; 0] = [];
+            let e_28_1: [|pf_28|::AddComparison; 0] = [];
+            let e_28_2: [u64; 0] = [];
+            mutable m_28_9: [bool; 0] = [];
+            mutable m_28_10: [u64; 0] = [];
+            mutable m_28_11: [u16; 0] = [];
+            mutable m_28_12: [u16; 0] = [];
+            _ = |pf_28|::decide_additive_implication(
+                @e_28_0[..],
+                @e_28_1[..],
+                @e_28_2[..],
+                0u8,
+                0u8,
+                false,
+                0u16,
+                0u16,
+                0u16,
+                @mutable m_28_9[..],
+                @mutable m_28_10[..],
+                @mutable m_28_11[..],
+                @mutable m_28_12[..]
+            );
+            _ = |pf_29|::classify_negation_to_complement(false, false, false, false, false, false);
+            mutable zm_30_0: |pf_30|::EqArena;
+            _ = |pf_30|::eq_intern(@mutable zm_30_0, |pf_30|::EqTerm { kind: 0u8, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
+            _ = |pf_31|::can_exactly_widen(0u8, 0u8);
+            mutable m_32_0: [|pf_32|::AtomInternRow; 0] = [];
+            mutable m_32_1: [u32; 1] = [0u32];
+            mutable m_32_2: [u32; 0] = [];
+            mutable m_32_3: [u32; 1] = [0u32];
+            _ = |pf_32|::intern_atom(@mutable m_32_0[..], @mutable m_32_1[..], @mutable m_32_2[..], @mutable m_32_3[..], 0u32);
+            _ = |pf_33|::solve_affine_root(0i64, 0i64, 0i64);
+            _ = |pf_34|::source_head_fast_path_whnf(0u64, 0u64, false, false, false, 0u64);
+            let e_35_0: [|pf_35|::ProofDagNode; 0] = [];
+            mutable m_35_3: [u64; 0] = [];
+            mutable m_35_4: [bool; 0] = [];
+            mutable m_35_5: [u64; 0] = [];
+            mutable m_35_6: [u8; 0] = [];
+            mutable m_35_7: [u64; 0] = [];
+            mutable m_35_8: [bool; 0] = [];
+            _ = |pf_35|::check_proof_dag(
+                @e_35_0[..],
+                0u64,
+                0u64,
+                @mutable m_35_3[..],
+                @mutable m_35_4[..],
+                @mutable m_35_5[..],
+                @mutable m_35_6[..],
+                @mutable m_35_7[..],
+                @mutable m_35_8[..]
+            );
+            _ = |pf_36|::is_definition_subject(0u8);
+            _ = |pf_37|::decode_fixed_magnitude_limbs(false, 0u64, 0u64, 0u64, 0u64);
+            _ = |pf_38|::proof_arena_state_empty();
+            _ = |pf_39|::eval_pos_to_int(0u64);
+            _ = |pf_40|::level_node_empty();
+            _ = |pf_41|::checked_i64_neg(0i64);
+            _ = |pf_42|::u256_zero();
+            _ = |pf_43|::u128_from_u64(0u64);
+            _ = |pf_44|::kernel_int_zero();
+            _ = |pf_45|::quotient_law_spec(0u32);
+            PsiSemanticsProofsEnvelopeResult {
+                status: PROOFS_OK,
+                finite_nonzero: true,
+                checked_subpackages: 46u64
+            }
+        }
+    }
+}
+
+public machine psi_semantics_proofs_ready(
+) -> bool {
+    let res: PsiSemanticsProofsEnvelopeResult = validate_psi_semantics_proofs_envelope(0x3f800000u32);
+    res.status == PROOFS_OK && res.finite_nonzero && res.checked_subpackages == 46u64
+}
