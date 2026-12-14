@@ -1,0 +1,70 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/identifiers.omg as ids;
+
+public trait MachineTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_machine_paths_visibility_and_body_presence()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let result: |syntax|::ParseResult = |syntax|::parse_text("package app; public machine Box::run() { /* empty */ } machine done; use lib.omg;", @mutable text);
+    check(result in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 4 && text.roots.used == 5u32 && text.roots.import_count == 1);
+    match text.roots.items[1] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.is_public && !declaration.bodyless);
+            check(declaration.path.count == 2 && declaration.path.start.arena_index == 2);
+            check(declaration.entry_name.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+            check(declaration.entry_name.source_span.span.start == 33 && declaration.entry_name.source_span.span.end == 36);
+            check(declaration.span.span.start == 28 && declaration.span.span.end == 54);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.items[2] {
+        |parser|::Root::Machine { declaration } -> {
+            check(!declaration.is_public && declaration.bodyless);
+            check(declaration.path.count == 1 && declaration.path.start.arena_index == 4);
+            check(declaration.entry_name.kind == |ids|::IDENT_KIND_MISSING);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.imports[0].components.start.arena_index == 5);
+}
+
+public machine test_machine_sequence_and_unparsed_input()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine first {} machine second() {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 2 && text.roots.used == 2);
+    check(|syntax|::parse_text("machine self() {}", @mutable text) in |syntax|::ParseResult::Parse);
+    check(text.roots.count == 0 && text.roots.used == 0);
+    check(|syntax|::parse_text("machine f() {} machine g(x: u8) {}", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(text.roots.count == 0 && text.roots.used == 0);
+    check(|syntax|::parse_text("machine f() { bad; }", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() {", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() {} use a.omg; use a.omg;", @mutable text) in |syntax|::ParseResult::Parse);
+}

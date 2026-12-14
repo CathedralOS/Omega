@@ -1,0 +1,141 @@
+// declarations/machines.rs and machine_bodies.rs. The caller consumes
+// visibility and the machine keyword. Only commit the path once a whole
+// declaration has been parsed.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as declarations;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data MachineResult [copy] {
+    case Parsed(declaration: |declarations|::Machine, rest: |input|::ParserCursor);
+    case Refused(refusal: |input|::ParseRefusal);
+    case Incomplete;
+}
+
+public machine parse_machine(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    is_public: bool,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32
+) -> MachineResult
+    crashes? Trap
+{
+    let head: u8 = |input|::cursor_code(stream, cursor);
+    // Operators and file-qualified heads need their own spelling parser.
+    transition |tokens|::compact_is_punctuation(head) && head != |input|::PUNCT_SEMICOLON {
+        true -> MachineResult::Incomplete,
+        false -> parse_machine_path(stream, cursor, cursor, is_public, generation, members, used, used)
+    }
+}
+
+machine parse_machine_path(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    is_public: bool,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    first: u32,
+    index: u32
+) -> MachineResult
+    requires first <= index
+    terminates by 4294967295u32 - index
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> MachineResult::Refused { refusal: refusal },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            transition index < 4294967295u32 && (index as u64) < members.length {
+                false -> MachineResult::Incomplete,
+                true -> {
+                    members[index as u64] = member;
+                    let code: u8 = |input|::cursor_code(stream, rest);
+                    transition code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON {
+                        true -> {
+                            let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                            transition |input|::cursor_code(stream, next) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
+                                true -> MachineResult::Incomplete,
+                                false -> parse_machine_path(stream, start, next, is_public, generation, members, first, index + 1u32)
+                            }
+                        },
+                        false -> {
+                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
+                                count: (index - first) + 1u32
+                            };
+                            let entry: |ids|::Identifier = match index > first {
+                                true -> member,
+                                false -> |ids|::ident_missing()
+                            };
+                            let declaration: |declarations|::Machine = |declarations|::Machine { path: path, is_public: is_public, entry_name: entry, .. };
+                            parse_optional_parameters(stream, start, rest, declaration)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_optional_parameters(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    declaration: |declarations|::Machine
+) -> MachineResult
+    crashes? Trap
+{
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN {
+        false -> parse_body(stream, start, cursor, declaration),
+        true -> {
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN {
+                true -> parse_body(stream, start, |input|::cursor_advance(stream, next), declaration),
+                false -> MachineResult::Incomplete
+            }
+        }
+    }
+}
+
+// A semicolon declares a bodyless machine. An empty body has an entry
+// state with an empty statement range. Never skip a nonempty body.
+machine parse_body(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    declaration: |declarations|::Machine
+) -> MachineResult
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition {
+        code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, true),
+        code == |input|::PUNCT_LEFT_BRACE && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_BRACE ->
+            finish(stream, start, |input|::cursor_advance(stream, next), declaration, false),
+        _ -> MachineResult::Incomplete
+    }
+}
+
+machine finish(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    rest: |input|::ParserCursor,
+    declaration: |declarations|::Machine,
+    bodyless: bool
+) -> MachineResult
+    crashes? Trap
+{
+    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
+    mutable item: |declarations|::Machine = declaration;
+    item.bodyless = bodyless;
+    item.span = |spans|::SyntaxSourceSpan {
+        source_id: span.source_id as u64,
+        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+    };
+    MachineResult::Parsed { declaration: item, rest: rest }
+}
