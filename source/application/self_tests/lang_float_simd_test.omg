@@ -322,17 +322,20 @@ machine test_g1_float_lex_parse(
     let rng_ok: bool = |lex|::lex_slice(@sr[..], ts) && ts.count == 3 && ts.tokens[1].kind == |lex|::TOK_INT && ts.tokens[2].kind == |lex|::TOK_DOT2
         && ts.tokens[3].kind == |lex|::TOK_INT;
 
-    // Negative twin A: malformed float literals fail closed
-    let bad1: [u8; 2] = "1e";
-    let bad2: [u8; 3] = "1e+";
-    let bad3: [u8; 5] = "1.2.3";
-    let neg_lex: bool = !|lex|::lex_slice(@bad1[..], ts) && !|lex|::lex_slice(@bad2[..], ts) && !|lex|::lex_slice(@bad3[..], ts);
+    // A missing exponent is a lexical error. A second decimal point can
+    // start another literal, so the expression must reject the adjacency.
+    let neg_lex: bool = !|lex|::lex_slice("1e", ts) && ts.err_kind == |lex|::ERR_FLOAT && !|lex|::lex_slice("1e+", ts) && ts.err_kind == |lex|::ERR_FLOAT;
+    let adjacent: bool = |lex|::lex_slice("1.2.3", ts) && ts.count == 2 && ts.tokens[1].kind == |lex|::TOK_FLOAT && ts.tokens[1].len == 3 && ts.tokens[2].kind == |lex|::TOK_FLOAT
+        && ts.tokens[2].start == 3 && ts.tokens[2].len == 2;
+    let leading: bool = compile_and_check("machine main() -> f32 { let x:f32=1.2; x }", ts, prog, mono, ir, cs, 1);
+    let trailing: bool = compile_and_check("machine main() -> f32 { let x:f32=.3; x }", ts, prog, mono, ir, cs, 1);
+    let missing_op: bool = !compile_and_check("machine main() -> f32 { let x:f32=1.2.3; x }", ts, prog, mono, ir, cs, 1);
 
-    // Negative twin B: suffix mismatch (`let x: f32 = 3.14f64;`) fails with CHK_FLOAT_TYPE_MISMATCH
+    // A suffix mismatch (`let x: f32 = 3.14f64;`) fails with CHK_FLOAT_TYPE_MISMATCH
     let bad_suf: [u8; 49] = "machine main() -> f32 { let x: f32 = 3.14f64; x }";
     let neg_suf: bool = !compile_and_check(@bad_suf[..], ts, prog, mono, ir, cs, 1) && ir.err_kind == |arena|::CHK_FLOAT_TYPE_MISMATCH;
 
-    parse_ok && rng_ok && neg_lex && neg_suf
+    parse_ok && rng_ok && neg_lex && adjacent && leading && trailing && missing_op && neg_suf
 }
 
 // --- Group 2: Scalar f32/f64 Arithmetic, Unfused vs Explicit FMA, .psi Round-Trip & Mixed-Type Refusal ---
