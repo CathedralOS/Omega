@@ -10,3 +10,4 @@ pub(crate) mod integer_conversion;
 pub(crate) mod saturation;
 pub(crate) mod scoped_ranges;
 pub(crate) mod shift_count;
+mod value_slots;
