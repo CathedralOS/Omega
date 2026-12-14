@@ -240,7 +240,7 @@ public machine field_needs_opening(
         _ -> {
             let s: PackageSchemaSpec = schemas[sidx];
             match s.witnesses_start <= witness_pool.length && s.witnesses_len <= witness_pool.length - s.witnesses_start {
-                false -> false,
+                false -> true,
                 _ -> {
                     let wslice: @[u64] = witness_pool[s.witnesses_start..s.witnesses_start + s.witnesses_len];
                     match field.kind == FIELD_CALLABLE {
@@ -553,6 +553,11 @@ machine push_deps(
     }
 }
 
+data PushWorkResult [copy] {
+    ok: bool;
+    sp: u64;
+}
+
 machine witness_dfs(
     types: @[TypeSpec],
     fields_pool: @[FieldSpec],
@@ -569,96 +574,69 @@ machine witness_dfs(
     requires sp <= MAX_WORK && st_len <= MAX_WORK && sc_len <= MAX_WORK
     terminates by 33u64 * ((MAX_WORK - st_len) + (MAX_WORK - sc_len)) + sp
 {
-    match sp == 0u64 || stack.length < MAX_WORK || seen_types.length < MAX_WORK || seen_calls.length < MAX_WORK {
+    match sp == 0u64 {
         true -> false,
-        _ -> {
-            let item: WorkItem = stack[sp - 1u64];
-            let next_sp: u64 = sp - 1u64;
-            match item.is_callable {
-                true ->
-                    match contains_u64(seen_calls, sc_len, item.id, 0u64) {
-                        true -> witness_dfs(types, fields_pool, callables, callable_params, witnesses, stack, next_sp, seen_types, st_len, seen_calls, sc_len),
-                        _ ->
-                            match sc_len < MAX_WORK {
-                                false -> false,
-                                true -> {
-                                    seen_calls[sc_len] = item.id;
-                                    let new_sc: u64 = sc_len + 1u64;
-                                    let cidx: u64 = find_callable(callables, item.id, 0u64);
-                                    let pushed_sp: u64 = match cidx < callables.length {
+        false ->
+            match stack.length < MAX_WORK || seen_types.length < MAX_WORK || seen_calls.length < MAX_WORK {
+                true -> true,
+                false -> {
+                    let item: WorkItem = stack[sp - 1u64];
+                    let next_sp: u64 = sp - 1u64;
+                    match item.is_callable {
+                        true ->
+                            match contains_u64(seen_calls, sc_len, item.id, 0u64) {
+                                true ->
+                                    witness_dfs(
+                                        types,
+                                        fields_pool,
+                                        callables,
+                                        callable_params,
+                                        witnesses,
+                                        stack,
+                                        next_sp,
+                                        seen_types,
+                                        st_len,
+                                        seen_calls,
+                                        sc_len
+                                    ),
+                                _ ->
+                                    match sc_len < MAX_WORK {
+                                        false -> true,
                                         true -> {
-                                            let c: CallableSpec = callables[cidx];
-                                            let sp1: u64 = push_callable_params(callable_params, c.params_start, c.params_len, stack, next_sp, 0u64);
-                                            match c.has_struct_result && sp1 < MAX_WORK {
+                                            seen_calls[sc_len] = item.id;
+                                            let new_sc: u64 = sc_len + 1u64;
+                                            let cidx: u64 = find_callable(callables, item.id, 0u64);
+                                            let pushed: PushWorkResult = match cidx < callables.length {
                                                 true -> {
-                                                    stack[sp1] = WorkItem { is_callable: false, id: c.result_type };
-                                                    sp1 + 1u64
-                                                },
-                                                _ -> sp1
-                                            }
-                                        },
-                                        _ -> next_sp
-                                    };
-                                    match pushed_sp <= MAX_WORK && 33u64 * ((MAX_WORK - st_len) + (MAX_WORK - new_sc)) + pushed_sp < 33u64 * ((MAX_WORK - st_len) + (MAX_WORK - sc_len)) + sp {
-                                        false -> false,
-                                        true ->
-                                            witness_dfs(
-                                                types,
-                                                fields_pool,
-                                                callables,
-                                                callable_params,
-                                                witnesses,
-                                                stack,
-                                                pushed_sp,
-                                                seen_types,
-                                                st_len,
-                                                seen_calls,
-                                                new_sc
-                                            )
-                                    }
-                                }
-                            }
-                    },
-                _ ->
-                    match contains_u64(seen_types, st_len, item.id, 0u64) {
-                        true -> witness_dfs(types, fields_pool, callables, callable_params, witnesses, stack, next_sp, seen_types, st_len, seen_calls, sc_len),
-                        _ ->
-                            match st_len < MAX_WORK {
-                                false -> false,
-                                true -> {
-                                    seen_types[st_len] = item.id;
-                                    let new_st: u64 = st_len + 1u64;
-                                    let tidx: u64 = find_type(types, item.id, 0u64);
-                                    let nominal_w: u64 = match tidx < types.length {
-                                        true -> types[tidx].nominal_uses_witness,
-                                        _ -> 0u64
-                                    };
-                                    match contains_u64(witnesses, witnesses.length, item.id, 0u64) || (nominal_w != 0u64 && contains_u64(
-                                            witnesses,
-                                            witnesses.length,
-                                            nominal_w,
-                                            0u64
-                                        )) {
-                                        true -> true,
-                                        _ -> {
-                                            let pushed_sp: u64 = match tidx < types.length {
-                                                true -> {
-                                                    let row: TypeSpec = types[tidx];
-                                                    match row.shape == SHAPE_REFERENCE || row.shape == SHAPE_FIXED_ARRAY {
-                                                        true -> {
-                                                            stack[next_sp] = WorkItem { is_callable: false, id: row.child_type };
-                                                            next_sp + 1u64
-                                                        },
-                                                        _ -> {
-                                                            let flen: u64 = row.fields_len;
-                                                            push_record_fields(fields_pool, row.fields_start, flen, stack, next_sp, 0u64)
-                                                        }
+                                                    let c: CallableSpec = callables[cidx];
+                                                    let res1: PushWorkResult = push_callable_params(
+                                                        callable_params,
+                                                        c.params_start,
+                                                        c.params_len,
+                                                        stack,
+                                                        next_sp,
+                                                        0u64
+                                                    );
+                                                    match !res1.ok {
+                                                        true -> res1,
+                                                        false ->
+                                                            match c.has_struct_result {
+                                                                false -> res1,
+                                                                true ->
+                                                                    match res1.sp < MAX_WORK {
+                                                                        true -> {
+                                                                            stack[res1.sp] = WorkItem { is_callable: false, id: c.result_type };
+                                                                            PushWorkResult { ok: true, sp: res1.sp + 1u64 }
+                                                                        },
+                                                                        false -> PushWorkResult { ok: false, sp: res1.sp }
+                                                                    }
+                                                            }
                                                     }
                                                 },
-                                                _ -> next_sp
+                                                _ -> PushWorkResult { ok: true, sp: next_sp }
                                             };
-                                            match pushed_sp <= MAX_WORK && 33u64 * ((MAX_WORK - new_st) + (MAX_WORK - sc_len)) + pushed_sp < 33u64 * ((MAX_WORK - st_len) + (MAX_WORK - sc_len)) + sp {
-                                                false -> false,
+                                            match pushed.ok && pushed.sp <= MAX_WORK && 33u64 * ((MAX_WORK - st_len) + (MAX_WORK - new_sc)) + pushed.sp < 33u64 * ((MAX_WORK - st_len) + (MAX_WORK - sc_len)) + sp {
+                                                false -> true,
                                                 true ->
                                                     witness_dfs(
                                                         types,
@@ -667,20 +645,93 @@ machine witness_dfs(
                                                         callable_params,
                                                         witnesses,
                                                         stack,
-                                                        pushed_sp,
+                                                        pushed.sp,
                                                         seen_types,
-                                                        new_st,
+                                                        st_len,
                                                         seen_calls,
-                                                        sc_len
+                                                        new_sc
                                                     )
                                             }
                                         }
                                     }
-                                }
+                            },
+                        _ ->
+                            match contains_u64(seen_types, st_len, item.id, 0u64) {
+                                true ->
+                                    witness_dfs(
+                                        types,
+                                        fields_pool,
+                                        callables,
+                                        callable_params,
+                                        witnesses,
+                                        stack,
+                                        next_sp,
+                                        seen_types,
+                                        st_len,
+                                        seen_calls,
+                                        sc_len
+                                    ),
+                                _ ->
+                                    match st_len < MAX_WORK {
+                                        false -> true,
+                                        true -> {
+                                            seen_types[st_len] = item.id;
+                                            let new_st: u64 = st_len + 1u64;
+                                            let tidx: u64 = find_type(types, item.id, 0u64);
+                                            let nominal_w: u64 = match tidx < types.length {
+                                                true -> types[tidx].nominal_uses_witness,
+                                                _ -> 0u64
+                                            };
+                                            match contains_u64(witnesses, witnesses.length, item.id, 0u64) || (nominal_w != 0u64 && contains_u64(
+                                                    witnesses,
+                                                    witnesses.length,
+                                                    nominal_w,
+                                                    0u64
+                                                )) {
+                                                true -> true,
+                                                _ -> {
+                                                    let pushed: PushWorkResult = match tidx < types.length {
+                                                        true -> {
+                                                            let row: TypeSpec = types[tidx];
+                                                            match row.shape == SHAPE_REFERENCE || row.shape == SHAPE_FIXED_ARRAY {
+                                                                true ->
+                                                                    match next_sp < MAX_WORK {
+                                                                        true -> {
+                                                                            stack[next_sp] = WorkItem { is_callable: false, id: row.child_type };
+                                                                            PushWorkResult { ok: true, sp: next_sp + 1u64 }
+                                                                        },
+                                                                        false -> PushWorkResult { ok: false, sp: next_sp }
+                                                                    },
+                                                                _ -> push_record_fields(fields_pool, row.fields_start, row.fields_len, stack, next_sp, 0u64)
+                                                            }
+                                                        },
+                                                        _ -> PushWorkResult { ok: true, sp: next_sp }
+                                                    };
+                                                    match pushed.ok && pushed.sp <= MAX_WORK && 33u64 * ((MAX_WORK - new_st) + (MAX_WORK - sc_len)) + pushed.sp < 33u64 * ((MAX_WORK - st_len) + (MAX_WORK - sc_len)) + sp {
+                                                        false -> true,
+                                                        true ->
+                                                            witness_dfs(
+                                                                types,
+                                                                fields_pool,
+                                                                callables,
+                                                                callable_params,
+                                                                witnesses,
+                                                                stack,
+                                                                pushed.sp,
+                                                                seen_types,
+                                                                new_st,
+                                                                seen_calls,
+                                                                sc_len
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                             }
                     }
+                }
             }
-        }
     }
 }
 
@@ -691,19 +742,23 @@ machine push_callable_params(
     stack: @mutable [WorkItem],
     sp: u64,
     off: u64
-) -> u64
+) -> PushWorkResult
     requires off <= len
     terminates by len - off
 {
-    match off >= len || stack.length < MAX_WORK || sp >= MAX_WORK {
-        true -> sp,
+    match off >= len {
+        true -> PushWorkResult { ok: true, sp: sp },
         _ ->
-            match start <= params.length && off < params.length - start {
-                false -> sp,
-                _ -> {
-                    stack[sp] = WorkItem { is_callable: false, id: params[start + off] };
-                    push_callable_params(params, start, len, stack, sp + 1u64, off + 1u64)
-                }
+            match stack.length < MAX_WORK || sp >= MAX_WORK {
+                true -> PushWorkResult { ok: false, sp: sp },
+                _ ->
+                    match start <= params.length && off < params.length - start {
+                        false -> PushWorkResult { ok: false, sp: sp },
+                        _ -> {
+                            stack[sp] = WorkItem { is_callable: false, id: params[start + off] };
+                            push_callable_params(params, start, len, stack, sp + 1u64, off + 1u64)
+                        }
+                    }
             }
     }
 }
@@ -715,25 +770,33 @@ machine push_record_fields(
     stack: @mutable [WorkItem],
     sp: u64,
     off: u64
-) -> u64
+) -> PushWorkResult
     requires off <= len
     terminates by len - off
 {
-    match off >= len || stack.length < MAX_WORK || sp >= MAX_WORK {
-        true -> sp,
+    match off >= len {
+        true -> PushWorkResult { ok: true, sp: sp },
         _ ->
-            match start <= fields_pool.length && off < fields_pool.length - start {
-                false -> sp,
-                _ -> {
-                    let f: FieldSpec = fields_pool[start + off];
-                    match f.kind == FIELD_PRIMITIVE {
-                        true -> push_record_fields(fields_pool, start, len, stack, sp, off + 1u64),
+            match stack.length < MAX_WORK {
+                true -> PushWorkResult { ok: false, sp: sp },
+                _ ->
+                    match start <= fields_pool.length && off < fields_pool.length - start {
+                        false -> PushWorkResult { ok: false, sp: sp },
                         _ -> {
-                            stack[sp] = WorkItem { is_callable: f.kind == FIELD_CALLABLE, id: f.target_id };
-                            push_record_fields(fields_pool, start, len, stack, sp + 1u64, off + 1u64)
+                            let f: FieldSpec = fields_pool[start + off];
+                            match f.kind == FIELD_PRIMITIVE {
+                                true -> push_record_fields(fields_pool, start, len, stack, sp, off + 1u64),
+                                _ ->
+                                    match sp >= MAX_WORK {
+                                        true -> PushWorkResult { ok: false, sp: sp },
+                                        _ -> {
+                                            stack[sp] = WorkItem { is_callable: f.kind == FIELD_CALLABLE, id: f.target_id };
+                                            push_record_fields(fields_pool, start, len, stack, sp + 1u64, off + 1u64)
+                                        }
+                                    }
+                            }
                         }
                     }
-                }
             }
     }
 }

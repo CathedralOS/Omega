@@ -193,6 +193,23 @@ public machine test_call_fences_and_propagation()
     require_true(fences_out[3u64] == |pafp|::FENCE_CALLBACK);
     require_true(fences_out[4u64] == |pafp|::FENCE_NONE);
     require_true(fences_out[5u64] == |pafp|::FENCE_NONE);
+
+    // Negative twin 1: formal_types exceeding pending length fails closed (true).
+    let two_formals: [u64; 2] = [3u64, 4u64];
+    mutable tiny_pending: [u64; 1] = [0u64];
+    require_true(|pafp|::any_structural_formal_may_hold_callable(
+        @nodes[..],
+        @fields[..],
+        @two_formals[..],
+        @mutable visited[..],
+        @mutable tiny_pending[..],
+        32u64
+    ));
+
+    // Negative twin 2: truncated fuel on 0 -> 1 -> 2 conservatively fences caller 0 instead of leaving FENCE_NONE.
+    mutable fences_low_fuel: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    |pafp|::propagate_machine_fences(@local_fences[..], @edges[..], @mutable fences_low_fuel[..], @mutable pending[..], 1u64);
+    require_true(fences_low_fuel[0u64] != |pafp|::FENCE_NONE && fences_low_fuel[2u64] == |pafp|::FENCE_SERVICE_REACH);
 }
 
 public machine test_permissions_and_disposition()
@@ -284,4 +301,9 @@ public machine test_propagate_machine_fences_csr()
     require_true(fences_out[3u64] == |pafp|::FENCE_CALLBACK);
     require_true(fences_out[4u64] == |pafp|::FENCE_NONE);
     require_true(fences_out[5u64] == |pafp|::FENCE_NONE);
+
+    // Negative twin: undersized pending (length 1 for 2 locally fenced machines) conservatively fences caller 0.
+    mutable tiny_pending: [u64; 1] = [0u64];
+    |pafp|::propagate_machine_fences_csr(6u64, @local_fences[..], @caller_offsets[..], @caller_slots[..], @mutable fences_out[..], @mutable tiny_pending[..]);
+    require_true(fences_out[0u64] == |pafp|::FENCE_UNKNOWN_ACCESS && fences_out[2u64] == |pafp|::FENCE_SERVICE_REACH);
 }

@@ -235,6 +235,11 @@ public machine validate_run_parts_record(
 // =========================================================================
 
 // Explicit stack frame with enter/exit flag to mirror exact DFS active/verified sets.
+data PushZeroFieldsResult [copy] {
+    ok: bool;
+    stack_len: u64;
+}
+
 machine validate_zero_init_fields_loop(
     fields: @[RunFieldRow],
     start: u64,
@@ -243,26 +248,30 @@ machine validate_zero_init_fields_loop(
     stack_ty: @mutable [u64],
     stack_exit: @mutable [bool],
     stack_len: u64
-) -> u64
+) -> PushZeroFieldsResult
     requires off <= len && stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
-    ensures result <= stack_ty.length
+    ensures result.stack_len <= stack_ty.length
     terminates by len - off
 {
     match off == len {
-        true -> stack_len,
+        true -> PushZeroFieldsResult { ok: true, stack_len: stack_len },
         false -> {
             let idx: u64 = start +% off;
             match idx < fields.length {
-                false -> stack_len,
+                false -> PushZeroFieldsResult { ok: false, stack_len: stack_len },
                 true -> {
                     let f: RunFieldRow = fields[idx];
-                    match !f.is_erased && f.kind == FIELD_STRUCTURAL && stack_len < stack_ty.length {
+                    match !f.is_erased && f.kind == FIELD_STRUCTURAL {
                         false -> validate_zero_init_fields_loop(fields, start, len, off + 1u64, stack_ty, stack_exit, stack_len),
-                        true -> {
-                            stack_ty[stack_len] = f.child_type;
-                            stack_exit[stack_len] = false;
-                            validate_zero_init_fields_loop(fields, start, len, off + 1u64, stack_ty, stack_exit, stack_len + 1u64)
-                        }
+                        true ->
+                            match stack_len < stack_ty.length {
+                                false -> PushZeroFieldsResult { ok: false, stack_len: stack_len },
+                                true -> {
+                                    stack_ty[stack_len] = f.child_type;
+                                    stack_exit[stack_len] = false;
+                                    validate_zero_init_fields_loop(fields, start, len, off + 1u64, stack_ty, stack_exit, stack_len + 1u64)
+                                }
+                            }
                     }
                 }
             }
@@ -394,7 +403,7 @@ machine zero_init_dfs_loop(
                                                                                             match sc != ERR_OK {
                                                                                                 true -> sc,
                                                                                                 false -> {
-                                                                                                    let next_len: u64 = validate_zero_init_fields_loop(
+                                                                                                    let pushed: PushZeroFieldsResult = validate_zero_init_fields_loop(
                                                                                                         fields,
                                                                                                         d.field_start,
                                                                                                         d.field_len,
@@ -403,7 +412,7 @@ machine zero_init_dfs_loop(
                                                                                                         stack_exit,
                                                                                                         base_len
                                                                                                     );
-                                                                                                    match 4097u64 * next_rem + next_len < 4097u64 * rem_unvisited + stack_len {
+                                                                                                    match pushed.ok && 4097u64 * next_rem + pushed.stack_len < 4097u64 * rem_unvisited + stack_len {
                                                                                                         false -> ERR_ZERO_CYCLE,
                                                                                                         true ->
                                                                                                             zero_init_dfs_loop(
@@ -411,7 +420,7 @@ machine zero_init_dfs_loop(
                                                                                                                 fields,
                                                                                                                 stack_ty,
                                                                                                                 stack_exit,
-                                                                                                                next_len,
+                                                                                                                pushed.stack_len,
                                                                                                                 active,
                                                                                                                 verified,
                                                                                                                 next_rem
@@ -436,7 +445,7 @@ machine zero_init_dfs_loop(
                                                                                                             match sc != ERR_OK {
                                                                                                                 true -> sc,
                                                                                                                 false -> {
-                                                                                                                    let next_len: u64 = validate_zero_init_fields_loop(
+                                                                                                                    let pushed: PushZeroFieldsResult = validate_zero_init_fields_loop(
                                                                                                                         fields,
                                                                                                                         d.first_case_field_start,
                                                                                                                         d.first_case_field_len,
@@ -445,7 +454,7 @@ machine zero_init_dfs_loop(
                                                                                                                         stack_exit,
                                                                                                                         base_len
                                                                                                                     );
-                                                                                                                    match 4097u64 * next_rem + next_len < 4097u64 * rem_unvisited + stack_len {
+                                                                                                                    match pushed.ok && 4097u64 * next_rem + pushed.stack_len < 4097u64 * rem_unvisited + stack_len {
                                                                                                                         false -> ERR_ZERO_CYCLE,
                                                                                                                         true ->
                                                                                                                             zero_init_dfs_loop(
@@ -453,7 +462,7 @@ machine zero_init_dfs_loop(
                                                                                                                                 fields,
                                                                                                                                 stack_ty,
                                                                                                                                 stack_exit,
-                                                                                                                                next_len,
+                                                                                                                                pushed.stack_len,
                                                                                                                                 active,
                                                                                                                                 verified,
                                                                                                                                 next_rem
@@ -493,7 +502,7 @@ public machine validate_zero_initializable_type(
     requires stack_ty.length > 0u64 && stack_ty.length == stack_exit.length
 {
     match fuel == 0u64 {
-        true -> ERR_OK,
+        true -> ERR_ZERO_CYCLE,
         false ->
             match stack_ty.length <= 4096u64 {
                 false -> ERR_ZERO_CYCLE,
