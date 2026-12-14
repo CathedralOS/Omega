@@ -28,7 +28,6 @@ use source_compiler::{ParsedStageSources, StageSource};
 use source_provenance::DependencyScope;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use target::TargetProfile;
@@ -693,6 +692,7 @@ pub fn compile_project_to_psi_only(build_manifest_path: &Path) -> (PublishedPsi,
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub fn run_native_executable(native_bytes: &[u8]) -> (i32, Vec<u8>, Vec<u8>) {
     use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
 
     let run_directory =
         TemporaryDirectory::create("fact-transport-native-run", false).expect("create run dir");

@@ -1,11 +1,13 @@
 //! Tier 3 (`mut_1_*`..`mut_6_*`, `tier3_*`): Full 6-category mutation suite and
 //! pairwise cross-boundary end-to-end pipeline verification.
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use crate::harness::run_native_executable;
 use crate::harness::{
     FactTransportReportRow, compile_fixture_expect_rejected, compile_fixture_to_psi,
     compile_project_to_psi_and_native, duplicate_first_seal_in_psioevd,
     emit_retained_native_body_for_audit, fixture_rejected_at_checking_stage, fixtures_root,
-    flip_bit_in_psioevd, is_strict_mode, machine_has_name, run_native_executable, run_psi_artifact,
+    flip_bit_in_psioevd, is_strict_mode, machine_has_name, run_psi_artifact,
     saved_scalar_route_psi_bytes, strip_psioevd_section, transplant_psioevd, truncate_psioevd,
 };
 use abstract_operations::{AbstractOperationPlan, StructuralTypeCatalog};
@@ -360,6 +362,8 @@ fn mut_2_same_cost_constants_14762_native_and_psi_parity() {
         );
         assert_eq!(native_stdout, psi_stdout);
     }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = psi_stdout;
 }
 
 #[test]
@@ -384,6 +388,8 @@ fn mut_2_duplicate_exact_defs_14987_native_psi_parity_and_exact_token_gate() {
         assert_eq!(native_exit, psi_exit);
         assert_eq!(native_stdout, psi_stdout);
     }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = psi_stdout;
 
     // Verify independent exact-token mutation gate for #14987 (duplicate add + x - 1023):
     let machine_id = MachineId::new(1).unwrap();
@@ -525,6 +531,8 @@ fn mut_3_mutating_write_and_call_native_psi_execution_reflects_mutation() {
         );
         assert_eq!(native_stdout, psi_stdout);
     }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = psi_stdout;
 }
 
 // ---------------------------------------------------------------------------
