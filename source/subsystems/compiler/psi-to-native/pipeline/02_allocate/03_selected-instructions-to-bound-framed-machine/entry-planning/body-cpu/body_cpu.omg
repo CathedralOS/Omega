@@ -50,6 +50,7 @@ public const CPU_STATUS_CALLBACK_CLOSURE_UNSUPPORTED: u64 = 4u64;
 public const CPU_STATUS_UNMASKED_FOREIGN_CALLEE: u64 = 5u64;
 public const CPU_STATUS_MSR_REQUIRES_X86_64: u64 = 6u64;
 public const CPU_STATUS_WORKLIST_OVERFLOW: u64 = 7u64;
+public const CPU_STATUS_INVALID_INPUT: u64 = 8u64;
 
 public data StateEffectsMask [copy] {
     reg_reads: u64;
@@ -363,6 +364,7 @@ machine apply_alternative_family_footprint(
     footprint: StateEffectsMask
 ) -> FamilyEffectResult {
     match family {
+        0u64 -> FamilyEffectResult { status: CPU_STATUS_OK, footprint: footprint },
         1u64 -> FamilyEffectResult {
                 status: CPU_STATUS_OK,
                 footprint: add_state_footprint(footprint, STATE_CONTROL | STATE_SEGMENT, STATE_SEGMENT)
@@ -415,7 +417,7 @@ machine apply_alternative_family_footprint(
                     }
             }
         },
-        _ -> FamilyEffectResult { status: CPU_STATUS_OK, footprint: footprint }
+        _ -> FamilyEffectResult { status: CPU_STATUS_INVALID_INPUT, footprint: footprint }
     }
 }
 
@@ -623,7 +625,7 @@ machine scan_function_instrs_step(
                         }
                     }
                 },
-                _ -> {
+                0u64 -> {
                     let next_fp: StateEffectsMask = compose_effects(footprint, row.decoded_effects);
                     let fam_res: FamilyEffectResult = apply_alternative_family_footprint(
                         arch,
@@ -657,7 +659,15 @@ machine scan_function_instrs_step(
                                 worklist_len
                             )
                     }
-                }
+                },
+                _ ->
+                    ScanInstrsResult {
+                        status: CPU_STATUS_INVALID_INPUT,
+                        footprint: footprint,
+                        generated: generated,
+                        opaque_control: opaque_control,
+                        worklist_len: worklist_len
+                    }
             }
         }
     }
@@ -713,56 +723,55 @@ machine plan_worklist_step(
                 false -> {
                     let popped_len: u64 = worklist_len - 1u64;
                     let machine_id: u64 = worklist[popped_len];
-                    let mark: BitsetMarkResult = mark_machine_visited(visited, machine_id);
-                    match mark.inserted {
-                        false ->
-                            plan_worklist_step(
-                                arch,
-                                preemption,
-                                physical_hash,
-                                frame_plan_hash,
-                                entry_machine,
-                                call_effects,
-                                positions,
-                                functions,
-                                instrs,
-                                callable_targets,
-                                worklist,
-                                popped_len,
-                                mark.bitset,
-                                visited_count,
-                                budget - 1u64,
-                                footprint,
-                                generated,
-                                frame_floating_control,
-                                opaque_control
-                            ),
+                    let pos: PosLookupResult = find_function_pos_step(positions, 0u64, positions.length, machine_id);
+                    match pos.found && pos.roster_index < functions.length {
+                        false -> PlanBodyCpuResult {
+                                status: CPU_STATUS_MISSING_CALLEE,
+                                state: empty_planned_state(),
+                                visited_machines: visited_count
+                            },
                         true -> {
-                            let pos: PosLookupResult = find_function_pos_step(positions, 0u64, positions.length, machine_id);
-                            match pos.found {
+                            let func: FunctionCpuRow = functions[pos.roster_index];
+                            match func.machine_id == machine_id {
                                 false -> PlanBodyCpuResult {
                                         status: CPU_STATUS_MISSING_CALLEE,
                                         state: empty_planned_state(),
                                         visited_machines: visited_count
                                     },
-                                true -> {
-                                    match pos.roster_index < functions.length {
+                                true ->
+                                    match pos.roster_index < 256u64 {
                                         false ->
                                             PlanBodyCpuResult {
-                                                status: CPU_STATUS_MISSING_CALLEE,
+                                                status: CPU_STATUS_WORKLIST_OVERFLOW,
                                                 state: empty_planned_state(),
                                                 visited_machines: visited_count
                                             },
                                         true -> {
-                                            let func: FunctionCpuRow = functions[pos.roster_index];
-                                            match func.machine_id == machine_id {
+                                            let mark: BitsetMarkResult = mark_machine_visited(visited, pos.roster_index);
+                                            match mark.inserted {
                                                 false ->
-                                                    PlanBodyCpuResult {
-                                                        status: CPU_STATUS_MISSING_CALLEE,
-                                                        state: empty_planned_state(),
-                                                        visited_machines: visited_count
-                                                    },
-                                                true -> {
+                                                    plan_worklist_step(
+                                                        arch,
+                                                        preemption,
+                                                        physical_hash,
+                                                        frame_plan_hash,
+                                                        entry_machine,
+                                                        call_effects,
+                                                        positions,
+                                                        functions,
+                                                        instrs,
+                                                        callable_targets,
+                                                        worklist,
+                                                        popped_len,
+                                                        mark.bitset,
+                                                        visited_count,
+                                                        budget - 1u64,
+                                                        footprint,
+                                                        generated,
+                                                        frame_floating_control,
+                                                        opaque_control
+                                                    ),
+                                                true ->
                                                     match preemption == PREEMPTION_MASKED && func.forbids_masked_op {
                                                         true ->
                                                             PlanBodyCpuResult {
@@ -770,7 +779,7 @@ machine plan_worklist_step(
                                                                 state: empty_planned_state(),
                                                                 visited_machines: visited_count
                                                             },
-                                                        false -> {
+                                                        false ->
                                                             match func.instr_start <= instrs.length {
                                                                 false ->
                                                                     PlanBodyCpuResult {
@@ -778,7 +787,7 @@ machine plan_worklist_step(
                                                                         state: empty_planned_state(),
                                                                         visited_machines: visited_count
                                                                     },
-                                                                true -> {
+                                                                true ->
                                                                     match func.instr_count <= instrs.length - func.instr_start {
                                                                         false ->
                                                                             PlanBodyCpuResult {
@@ -810,7 +819,7 @@ machine plan_worklist_step(
                                                                                         state: empty_planned_state(),
                                                                                         visited_machines: visited_count
                                                                                     },
-                                                                                true -> {
+                                                                                true ->
                                                                                     match scanned.worklist_len <= worklist.length {
                                                                                         false ->
                                                                                             PlanBodyCpuResult {
@@ -846,19 +855,14 @@ machine plan_worklist_step(
                                                                                             )
                                                                                         }
                                                                                     }
-                                                                                }
                                                                             }
                                                                         }
                                                                     }
-                                                                }
                                                             }
-                                                        }
                                                     }
-                                                }
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -884,53 +888,61 @@ public machine plan_body_cpu(
     worklist: @mutable [u64],
     step_budget: u64
 ) -> PlanBodyCpuResult {
-    match 0u64 < worklist.length {
+    match arch <= ARCH_WASM64 && preemption <= PREEMPTION_MASKED {
         false -> PlanBodyCpuResult {
-                status: CPU_STATUS_WORKLIST_OVERFLOW,
+                status: CPU_STATUS_INVALID_INPUT,
                 state: empty_planned_state(),
                 visited_machines: 0u64
             },
-        true -> {
-            worklist[0u64] = entry_machine;
-            let seeded: PushTargetsResult = push_u64_slice_step(callable_roots, 0u64, callable_roots.length, worklist, 1u64);
-            match seeded.ok {
+        true ->
+            match 0u64 < worklist.length {
                 false -> PlanBodyCpuResult {
                         status: CPU_STATUS_WORKLIST_OVERFLOW,
                         state: empty_planned_state(),
                         visited_machines: 0u64
                     },
                 true -> {
-                    match seeded.new_len <= worklist.length {
+                    worklist[0u64] = entry_machine;
+                    let seeded: PushTargetsResult = push_u64_slice_step(callable_roots, 0u64, callable_roots.length, worklist, 1u64);
+                    match seeded.ok {
                         false -> PlanBodyCpuResult {
                                 status: CPU_STATUS_WORKLIST_OVERFLOW,
                                 state: empty_planned_state(),
                                 visited_machines: 0u64
                             },
-                        true ->
-                            plan_worklist_step(
-                                arch,
-                                preemption,
-                                physical_hash,
-                                frame_plan_hash,
-                                entry_machine,
-                                planned_call_effects(arch),
-                                positions,
-                                functions,
-                                instrs,
-                                callable_targets,
-                                worklist,
-                                seeded.new_len,
-                                empty_machine_bitset(),
-                                0u64,
-                                step_budget,
-                                empty_effects(),
-                                empty_effects(),
-                                false,
-                                false
-                            )
+                        true -> {
+                            match seeded.new_len <= worklist.length {
+                                false -> PlanBodyCpuResult {
+                                        status: CPU_STATUS_WORKLIST_OVERFLOW,
+                                        state: empty_planned_state(),
+                                        visited_machines: 0u64
+                                    },
+                                true ->
+                                    plan_worklist_step(
+                                        arch,
+                                        preemption,
+                                        physical_hash,
+                                        frame_plan_hash,
+                                        entry_machine,
+                                        planned_call_effects(arch),
+                                        positions,
+                                        functions,
+                                        instrs,
+                                        callable_targets,
+                                        worklist,
+                                        seeded.new_len,
+                                        empty_machine_bitset(),
+                                        0u64,
+                                        step_budget,
+                                        empty_effects(),
+                                        empty_effects(),
+                                        false,
+                                        false
+                                    )
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
