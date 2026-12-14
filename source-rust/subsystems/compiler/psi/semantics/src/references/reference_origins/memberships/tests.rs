@@ -253,6 +253,45 @@ fn unknown_result_packets_match_each_array_carrier_once_in_any_order() {
 }
 
 #[test]
+fn unresolved_view_paths_match_exact_array_slots_in_any_order() {
+    use crate::descriptor_lifetimes::DescriptorPathSegment::{Field, FixedIndex};
+    use crate::descriptor_results::DescriptorResultContents;
+
+    let shared = StructuralAccess::SharedBorrow;
+    let (mut types, _, declaration) = declarations(shared);
+    types[0].shape =
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(shared),
+        });
+    types[1].shape = StructuralTypeShape::FixedArray {
+        element: types[0].id,
+        length: terminal_psi::ArrayExtent::Literal(4),
+    };
+    let check = |unresolved_slots| {
+        let contents = DescriptorResultContents {
+            slots: Vec::new(),
+            unknown_contents: Vec::new(),
+            unresolved_slots,
+            package_referents: Default::default(),
+            case_facts: Default::default(),
+        };
+        crate::reference_result_contents(&types, &[], &declaration, &contents)
+    };
+    let index = |position| vec![FixedIndex(position)];
+    assert_eq!(
+        check(vec![index(0), index(2), index(2), index(3)]),
+        Ok(Vec::new())
+    );
+    assert_eq!(check(vec![index(3), index(0), index(2)]), Ok(Vec::new()));
+    let missing = Err("reference result retains an unresolved spatial origin");
+    assert_eq!(check(vec![index(0), index(4)]), missing);
+    assert_eq!(check(vec![index(4), index(0)]), missing);
+    assert_eq!(check(vec![vec![FixedIndex(0), FixedIndex(1)]]), missing);
+    let field = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+    assert_eq!(check(vec![vec![Field(field)]]), missing);
+}
+
+#[test]
 fn unresolved_views_keep_loans_without_becoming_reference_authority() {
     let (mut types, _, declaration) = declarations(StructuralAccess::SharedBorrow);
     let contents = crate::descriptor_results::DescriptorResultContents {
