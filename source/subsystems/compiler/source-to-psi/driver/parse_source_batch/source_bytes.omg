@@ -1,0 +1,47 @@
+public data Ordering [copy] {
+    case Less;
+    case Equal;
+    case Greater;
+}
+
+public machine compare_bytes(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> Ordering
+    reaches none
+    requires left.length == right.length, index <= left.length
+    terminates by left.length - index
+{
+    transition index < left.length {
+        false -> Ordering::Equal,
+        true ->
+            match left[index] == right[index] {
+                true -> compare_bytes(left, right, index + 1),
+                false ->
+                    match left[index] < right[index] {
+                        true -> Ordering::Less,
+                        false -> Ordering::Greater
+                    }
+            }
+    }
+}
+
+public machine matches_source(
+    sources: @[u8],
+    start: u64,
+    source: @[u8]
+) -> bool
+    reaches none
+{
+    match start <= sources.length {
+        false -> false,
+        true -> {
+            let tail: @[u8] = @sources[start..sources.length];
+            match source.length <= tail.length {
+                false -> false,
+                true -> compare_bytes(@tail[0..source.length], source, 0) in Ordering::Equal
+            }
+        }
+    }
+}

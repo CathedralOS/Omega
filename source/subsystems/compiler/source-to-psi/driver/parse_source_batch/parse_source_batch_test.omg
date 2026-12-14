@@ -1,6 +1,7 @@
 use {omega_diagnostics}/diagnostic.omg;
 use batch_paging.omg as paging_mod;
 use toolchain_store.omg;
+use parsed_unit_table.omg as units;
 use import_advisories.omg as imports;
 use {compiler_driver_advisories}/advisories.omg;
 
@@ -142,6 +143,66 @@ public machine test_page_error_priority_and_stage_attribution()
     diagnostics[5].stage = |diagnostic|::STAGE_CHECKING;
     require_true(|paging_mod|::attribute_page_error(reuse, @mutable diagnostics[..]));
     require_true(diagnostics[5].stage == |diagnostic|::STAGE_CHECKING);
+}
+
+public machine test_parsed_units_check_full_identity_after_collisions_and_growth()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable table: |units|::ParsedUnitTable;
+    mutable entries: [|units|::RetainedUnitEntry; 33];
+    mutable buckets: [u32; 128];
+    let first: |units|::RetainedUnitEntry = |units|::RetainedUnitEntry {
+        key: |units|::RetainedUnitKey { hash: 31, path_id: 1, byte_length: 4, .. },
+        unit_id: 501,
+        source_start: 1
+    };
+    mutable second: |units|::RetainedUnitEntry = first;
+    second.key.digest[31] = 1;
+    second.source_start = 5;
+    second.unit_id = 502;
+    let captured: @[u8] = "-ItemElse";
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @first.key, captured, "Item") == 0);
+    require_true(|units|::prepare_batch(@mutable table, @entries[..], @mutable buckets[0..32], 2));
+    require_true(|units|::insert_retained(@mutable table, @mutable entries[..], @mutable buckets[..], first));
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @second.key, captured, "Item") == 0);
+    require_true(|units|::insert_retained(@mutable table, @mutable entries[..], @mutable buckets[..], second));
+    require_true(table.entry_count == 2 && buckets[31] == 1 && buckets[0] == 2);
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @first.key, captured, "Item") == 501);
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @first.key, captured, "Else") == 0);
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @second.key, captured, "Else") == 502);
+    mutable changed: |units|::RetainedUnitKey = first.key;
+    changed.origin_tag = 1;
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @changed, captured, "Item") == 0);
+    changed = first.key;
+    changed.path_id = 2;
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @changed, captured, "Item") == 0);
+
+    // Short backing storage leaves the existing probe chain intact.
+    require_true(!|units|::prepare_batch(@mutable table, @entries[..], @mutable buckets[0..32], 31));
+    require_true(table.bucket_count == 32 && buckets[0] == 2);
+    require_true(|units|::prepare_batch(@mutable table, @entries[..], @mutable buckets[..], 31));
+    require_true(table.bucket_count == 128 && buckets[0] == 0 && buckets[32] == 2);
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @second.key, captured, "Else") == 502);
+    second.unit_id = 0;
+    require_true(!|units|::insert_retained(@mutable table, @mutable entries[..], @mutable buckets[..], second));
+    second.unit_id = 503;
+    require_true(|units|::insert_retained(@mutable table, @mutable entries[..], @mutable buckets[..], second));
+    require_true(table.entry_count == 2);
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @second.key, captured, "Else") == 503);
+    require_true(!|units|::reset_for_batch(2, 16382));
+    require_true(|units|::reset_for_batch(2, 16383));
+    require_true(!|units|::reset_for_batch(16385, 0));
+
+    // At the reset threshold the previous storage may be replaced by a
+    // smaller arena. No previous handle may survive in the reused buckets.
+    table.entry_count = |units|::MAX_RETAINED_UNITS;
+    require_true(|units|::prepare_batch(@mutable table, @entries[..], @mutable buckets[..], 1));
+    require_true(table.entry_count == 0 && buckets[31] == 0 && buckets[32] == 0);
+    require_true(|units|::insert_retained(@mutable table, @mutable entries[..], @mutable buckets[..], second));
+    require_true(table.entry_count == 1 && buckets[31] == 1);
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @first.key, captured, "Item") == 0);
+    require_true(|units|::cached_parse(table, @entries[..], @buckets[..], @second.key, captured, "Else") == 503);
 }
 
 machine slot(

@@ -1,3 +1,5 @@
+use source_bytes.omg;
+
 // In-process portion of parse_source_batch/toolchain_store.rs. Callers
 // supply the full parse key and keep source spans in one captured byte arena.
 public const MAX_IN_PROCESS_UNITS: u64 = 512;
@@ -24,35 +26,6 @@ public machine clear_in_process_parses(
     store.count = 0;
 }
 
-data Ordering [copy] {
-    case Less;
-    case Equal;
-    case Greater;
-}
-
-machine compare_bytes(
-    left: @[u8],
-    right: @[u8],
-    index: u64
-) -> Ordering
-    reaches none
-    requires left.length == right.length, index <= left.length
-    terminates by left.length - index
-{
-    transition index < left.length {
-        false -> Ordering::Equal,
-        true ->
-            match left[index] == right[index] {
-                true -> compare_bytes(left, right, index + 1),
-                false ->
-                    match left[index] < right[index] {
-                        true -> Ordering::Less,
-                        false -> Ordering::Greater
-                    }
-            }
-    }
-}
-
 // On a miss, index is the insertion point and unit_id stays zero.
 data StorePosition [copy] {
     index: u64;
@@ -74,17 +47,17 @@ machine find_position(
         true -> StorePosition { index: low, .. },
         false -> {
             let middle: u64 = low + (high - low) / 2;
-            let order: Ordering = compare_bytes(@entries[middle].key[..], @key[..], 0);
+            let order: |source_bytes|::Ordering = |source_bytes|::compare_bytes(@entries[middle].key[..], @key[..], 0);
             match order {
-                Ordering::Equal -> StorePosition { index: middle, unit_id: entries[middle].unit_id },
-                Ordering::Less -> {
+                |source_bytes|::Ordering::Equal -> StorePosition { index: middle, unit_id: entries[middle].unit_id },
+                |source_bytes|::Ordering::Less -> {
                     let next: u64 = middle + 1;
                     match high - next < high - low {
                         true -> find_position(entries, key, next, high),
                         false -> StorePosition { index: next, .. }
                     }
                 },
-                Ordering::Greater ->
+                |source_bytes|::Ordering::Greater ->
                     match middle - low < high - low {
                         true -> find_position(entries, key, low, middle),
                         false -> StorePosition { index: middle, .. }
@@ -110,7 +83,7 @@ public machine lookup_retained_parse(
         true -> {
             let start: u64 = store.entries[position.index].source_start;
             let end: u64 = store.entries[position.index].source_end;
-            match start <= end && end <= sources.length && end - start == source.length && compare_bytes(@sources[start..end], source, 0) in Ordering::Equal {
+            match start <= end && end - start == source.length && |source_bytes|::matches_source(sources, start, source) {
                 true -> position.unit_id,
                 false -> 0
             }
