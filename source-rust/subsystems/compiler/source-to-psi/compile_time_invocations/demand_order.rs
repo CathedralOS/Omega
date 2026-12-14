@@ -4,7 +4,8 @@
 //! written in `main` is held by `main` and reads `width` and everything
 //! `width` reaches. A constant is held by its own declaration. Value A waits
 //! for value B when A reads a declaration that holds B: A's computation would
-//! be refused there until B has its result.
+//! be refused there until B has its result. A value may also read a
+//! particular value directly, without reading the rest of its declaration.
 //!
 //! The values are numbered by position, and every table here is a flat row
 //! indexed by that position.
@@ -56,14 +57,14 @@ impl DemandOrder {
         reads: &[Vec<SymbolHandle>],
         waits_for_itself: &[bool],
     ) -> Self {
-        Self::with_dependencies(holders, reads, waits_for_itself, |_, _, _| true)
+        Self::with_dependencies(holders, reads, waits_for_itself, &mut [])
     }
 
     pub(super) fn with_dependencies(
         holders: &[&[SymbolHandle]],
         reads: &[Vec<SymbolHandle>],
         waits_for_itself: &[bool],
-        waits_on_holder: impl Fn(usize, usize, SymbolHandle) -> bool,
+        direct: &mut [(usize, usize)],
     ) -> Self {
         let count = holders.len();
         assert_eq!(count, reads.len(), "every value has holders and reads");
@@ -73,7 +74,7 @@ impl DemandOrder {
             "every value says whether it waits for itself"
         );
         let held_count: usize = holders.iter().map(|entries| entries.len()).sum();
-        if held_count == 0 {
+        if held_count == 0 && direct.is_empty() {
             return Self {
                 waiting_for: vec![0; count],
                 need_starts: vec![0; count + 1],
@@ -93,12 +94,17 @@ impl DemandOrder {
         }
         held.sort_unstable();
         held.dedup();
+        direct.sort_unstable();
+        let mut direct = direct.iter().copied().peekable();
         let mut need_starts = Vec::with_capacity(count + 1);
         let mut needs = Vec::new();
         let mut reader_counts = vec![0u32; count];
         for (reader, read) in reads.iter().enumerate() {
             need_starts.push(needs.len() as u32);
             let first = needs.len();
+            while let Some((_, needed)) = direct.next_if(|&(value, _)| value == reader) {
+                needs.push(needed as u32);
+            }
             for declarations in read.chunk_by(|a, b| a == b) {
                 let holder = key(declarations[0]);
                 let start = held.partition_point(|&(candidate, _)| candidate < holder);
@@ -106,9 +112,7 @@ impl DemandOrder {
                     .iter()
                     .take_while(|&&(candidate, _)| candidate == holder)
                 {
-                    if (value as usize != reader || waits_for_itself[reader])
-                        && waits_on_holder(reader, value as usize, declarations[0])
-                    {
+                    if value as usize != reader || waits_for_itself[reader] {
                         needs.push(value);
                     }
                 }
@@ -287,6 +291,25 @@ mod tests {
         let (seen, end) = rounds(&mut order);
         assert_eq!(seen, [vec![2, 3], vec![1], vec![0]]);
         assert_eq!(end, Round::Finished);
+    }
+
+    #[test]
+    fn direct_reads_wait_only_for_the_selected_value() {
+        let d = declarations(1);
+        let holders: [&[SymbolHandle]; 3] = [&[], &d, &d];
+        // Value 0 needs 1 only. Waiting on every value in the declaration
+        // would make a cycle with 2. A repeated read is one dependency.
+        let mut order = DemandOrder::with_dependencies(
+            &holders,
+            &[vec![], vec![], vec![]],
+            &[true; 3],
+            &mut [(2, 0), (0, 1), (0, 1)],
+        );
+        assert_eq!(order.needs(0).collect::<Vec<_>>(), [1]);
+        assert_eq!(
+            rounds(&mut order),
+            (vec![vec![1], vec![0], vec![2]], Round::Finished)
+        );
     }
 
     #[test]

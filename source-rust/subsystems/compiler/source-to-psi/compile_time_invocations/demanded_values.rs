@@ -65,6 +65,10 @@ pub(super) trait DemandedValues {
     /// The declarations the computation of `value` starts from.
     fn roots(&self, value: usize) -> &[SymbolHandle];
 
+    /// Report (reader, prerequisite) pairs within this kind. These reads
+    /// select a particular value without executing its holding declaration.
+    fn direct_dependencies(&self, _program: &TypedTrees, _add: &mut dyn FnMut(usize, usize)) {}
+
     /// Tells the kind every declaration `value` reaches from its roots,
     /// sorted. Called once, before any evaluation.
     fn reaches(&mut self, _program: &TypedTrees, _value: usize, _reached: &[SymbolHandle]) {}
@@ -340,7 +344,13 @@ pub(super) fn settle_in_demand_order(
         return Ok(());
     }
     let mut places = Vec::with_capacity(total_places);
+    let mut direct = Vec::new();
     for (kind, values) in kinds.iter().enumerate() {
+        let start = places.len();
+        values.direct_dependencies(program, &mut |reader, needed| {
+            assert!(reader < values.len() && needed < values.len());
+            direct.push((start + reader, start + needed));
+        });
         for value in 0..values.len() {
             places.push((kind, value));
         }
@@ -379,8 +389,9 @@ pub(super) fn settle_in_demand_order(
             .iter()
             .map(|&(kind, _)| kinds[kind].waits_for_itself())
             .collect::<Vec<_>>();
-        DemandOrder::with_dependencies(&holders, &reads, &waits_for_itself, |_, _, _| true)
+        DemandOrder::with_dependencies(&holders, &reads, &waits_for_itself, &mut direct)
     };
+    drop(direct);
     drop(reads);
     // Every round holds at least one value and settles each value it holds,
     // and a round with no value refuses the request. So the loop takes at

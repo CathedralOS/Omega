@@ -1184,6 +1184,41 @@ impl DemandedValues for Arguments<'_> {
         &self.jobs[value].roots
     }
 
+    fn direct_dependencies(&self, program: &TypedTrees, add: &mut dyn FnMut(usize, usize)) {
+        // Even a length with a known numeric value (such as 1 + 1) can
+        // still need checked evaluation before it appears in the argument's
+        // return type. Only link expressions demanded in this request.
+        let types = &program.type_reference_table;
+        let key = |handle: TypeReferenceHandle| (handle.arena_index(), handle.generation());
+        let mut positions = None;
+        for (reader, job) in self.jobs.iter().enumerate() {
+            let mut carrier = job.carrier;
+            while let TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } = types.type_reference(types.unconstrained_type_reference(carrier))
+            {
+                carrier = *element_type;
+                let FixedArrayLength::Expression(argument) = length else {
+                    continue;
+                };
+                let positions = positions.get_or_insert_with(|| {
+                    let mut rows: Vec<_> = self
+                        .jobs
+                        .iter()
+                        .enumerate()
+                        .map(|(position, job)| (key(job.argument), position))
+                        .collect();
+                    rows.sort_unstable();
+                    rows
+                });
+                if let Ok(index) = positions.binary_search_by_key(&key(*argument), |row| row.0) {
+                    add(reader, positions[index].1);
+                }
+            }
+        }
+    }
+
     /// Adds every argument of the round to one copy of its program and
     /// freezes their callers together there. The calls are not judged in
     /// the round's own program, so this kind names none to it.
