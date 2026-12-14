@@ -27,6 +27,19 @@ fn reads_from_a_returned_reference_check_every_possible_element() {
 }
 
 #[test]
+fn a_returned_element_reference_preserves_the_arrays_reader_policy() {
+    let fixture = support::repository_root()
+        .join("source-rust/application/tests/fixtures/ownership/fail/returned_reference_reader");
+    let (output, report) = program::check_fixture(&fixture);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("this function is not allowed to read this value")
+            && report.contains("indexed_count"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_returned_runtime_element_reference_keeps_its_array_borrowed() {
     let fixture =
         "source-rust/application/tests/fixtures/ownership/fail/runtime_element_reference_overlap";
