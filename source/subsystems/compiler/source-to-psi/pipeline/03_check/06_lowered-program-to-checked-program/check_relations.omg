@@ -2722,39 +2722,20 @@ public machine same_val_source(
     }
 }
 
-machine leaf_reads_place(
+// A loan can change every element of a slice without replacing the
+// parameter's descriptor. Only a replacement can change its length.
+data RelationWrite [copy] {
+    place: u64;
+    one_field: bool;
+    field: u64;
+    keeps_length: bool;
+}
+
+machine slice_parameter(
     ir: @|psi|::TerminalMachine,
-    vid: u64,
     pid: u64
 ) -> bool {
-    transition vid > 0 && vid < |psi|::MAX_VALS {
-        true -> check_def(ir, vid, pid),
-        _ -> false
-    }
-    machine check_def(
-        ir: @|psi|::TerminalMachine,
-        vid: u64,
-        pid: u64
-    ) -> bool
-        requires vid < |psi|::MAX_VALS
-    {
-        let d: u64 = ir.vals[vid].def_inst;
-        transition d > 0 && d < 1024 {
-            true -> check_op(ir, d, pid),
-            _ -> false
-        }
-    }
-    machine check_op(
-        ir: @|psi|::TerminalMachine,
-        d: u64,
-        pid: u64
-    ) -> bool
-        requires d < 1024
-    {
-        let ins: |psi|::Inst = ir.insts[d];
-        (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_SLICE_LEN || ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ)
-            && ins.arg0 == pid
-    }
+    pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].type_id == |psi|::TY_SLICE
 }
 
 public machine val_reads_place(
@@ -2762,33 +2743,55 @@ public machine val_reads_place(
     vid: u64,
     pid: u64
 ) -> bool {
-    transition {
-        leaf_reads_place(ir, vid, pid) -> true,
-        vid > 0 && vid < |psi|::MAX_VALS -> check_def(ir, vid, pid),
+    invalidated_operand(ir, vid, RelationWrite { place: pid, one_field: false, field: 0, keeps_length: false })
+}
+
+machine invalidated_operand(
+    ir: @|psi|::TerminalMachine,
+    vid: u64,
+    effect: RelationWrite
+) -> bool {
+    let index: u64 = definition(ir, vid);
+    transition index > 0 && index < |psi|::MAX_INSTS {
+        true -> {
+            let ins: |psi|::Inst = ir.insts[index];
+            transition ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP {
+                true -> reads(ir, ins.arg0, effect) || reads(ir, ins.arg1, effect),
+                _ -> affected(ins, effect)
+            }
+        },
         _ -> false
     }
-    machine check_def(
+
+    machine definition(
         ir: @|psi|::TerminalMachine,
-        vid: u64,
-        pid: u64
-    ) -> bool
-        requires vid < |psi|::MAX_VALS
-    {
-        let d: u64 = ir.vals[vid].def_inst;
-        transition d > 0 && d < 1024 {
-            true -> check_op(ir, d, pid),
-            _ -> false
+        vid: u64
+    ) -> u64 {
+        match vid > 0 && vid < |psi|::MAX_VALS {
+            true -> ir.vals[vid].def_inst,
+            _ -> 0
         }
     }
-    machine check_op(
+
+    machine reads(
         ir: @|psi|::TerminalMachine,
-        d: u64,
-        pid: u64
-    ) -> bool
-        requires d < 1024
-    {
-        let ins: |psi|::Inst = ir.insts[d];
-        (ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP) && (leaf_reads_place(ir, ins.arg0, pid) || leaf_reads_place(ir, ins.arg1, pid))
+        vid: u64,
+        effect: RelationWrite
+    ) -> bool {
+        let index: u64 = definition(ir, vid);
+        index > 0 && index < |psi|::MAX_INSTS && affected(ir.insts[index], effect)
+    }
+
+    machine affected(
+        ins: |psi|::Inst,
+        effect: RelationWrite
+    ) -> bool {
+        ins.arg0 == effect.place && match {
+            ins.op == |psi|::OP_READ -> true,
+            ins.op == |psi|::OP_SLICE_LEN -> !effect.keeps_length,
+            ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ -> !effect.one_field || ins.arg1 == effect.field,
+            _ -> false
+        }
     }
 }
 
@@ -3613,11 +3616,10 @@ public machine record_match_nz_cg(
 public machine invalidate_rel_place(
     ir: @|psi|::TerminalMachine,
     pid: u64,
+    through_loan: bool,
     cs: @mutable |cst|::CheckState
 ) {
-    walk(ir, pid, 0, cs);
-    walk_le(ir, pid, 0, cs);
-    walk_ple(ir, pid, 1, cs);
+    invalidate_relations(ir, RelationWrite { place: pid, one_field: false, field: 0, keeps_length: through_loan && slice_parameter(ir, pid) }, cs);
     match cs.cg_cnt > 0 && pid > 0 && pid < |psi|::MAX_PLACES {
         true -> {
             let base: u64 = |cint|::place_slot(ir, pid);
@@ -3634,130 +3636,6 @@ public machine invalidate_rel_place(
         },
         _ -> {}
     };
-    machine walk_ple(
-        ir: @|psi|::TerminalMachine,
-        pid: u64,
-        s: u64,
-        cs: @mutable |cst|::CheckState
-    )
-        requires s <= 128
-        terminates by 128u64 - s
-    {
-        transition s <= ir.place_count && s < 128 {
-            true -> {
-                let rhs: u64 = (cs.place_le_val[s] & 32767) as u64;
-                match rhs > 0 && val_reads_place(ir, rhs, pid) {
-                    true -> {
-                        cs.place_le_val[s] = 0;
-                    },
-                    _ -> {}
-                };
-                let lhs: u64 = (cs.place_ge_val[s] & 32767) as u64;
-                match lhs > 0 && val_reads_place(ir, lhs, pid) {
-                    true -> {
-                        cs.place_ge_val[s] = 0;
-                    },
-                    _ -> {}
-                };
-                walk_ple(ir, pid, s + 1, cs)
-            },
-            _ -> {}
-        }
-    }
-    machine walk(
-        ir: @|psi|::TerminalMachine,
-        pid: u64,
-        k: u64,
-        cs: @mutable |cst|::CheckState
-    )
-        requires k <= 32
-        terminates by 32u64 - k
-    {
-        transition k < cs.rel_count && k < 32 {
-            true -> {
-                let drop: bool = val_reads_place(ir, cs.rel_lhs[k], pid) || val_reads_place(ir, cs.rel_rhs[k], pid);
-                cs.rel_lhs[k] = match drop {
-                    true -> 0,
-                    _ -> cs.rel_lhs[k]
-                };
-                cs.rel_rhs[k] = match drop {
-                    true -> 0,
-                    _ -> cs.rel_rhs[k]
-                };
-                walk(ir, pid, k + 1, cs)
-            },
-            _ -> {}
-        }
-    }
-    machine walk_le(
-        ir: @|psi|::TerminalMachine,
-        pid: u64,
-        k: u64,
-        cs: @mutable |cst|::CheckState
-    )
-        requires k <= 32
-        terminates by 32u64 - k
-    {
-        transition k < cs.rel_le_count && k < 32 {
-            true -> {
-                let drop: bool = val_reads_place(ir, cs.rel_le_lhs[k], pid) || val_reads_place(ir, cs.rel_le_rhs[k], pid);
-                cs.rel_le_lhs[k] = match drop {
-                    true -> 0,
-                    _ -> cs.rel_le_lhs[k]
-                };
-                cs.rel_le_rhs[k] = match drop {
-                    true -> 0,
-                    _ -> cs.rel_le_rhs[k]
-                };
-                walk_le(ir, pid, k + 1, cs)
-            },
-            _ -> {}
-        }
-    }
-}
-
-machine val_reads_place_field(
-    ir: @|psi|::TerminalMachine,
-    vid: u64,
-    pid: u64,
-    f_idx: u64
-) -> bool {
-    transition vid > 0 && vid < |psi|::MAX_VALS {
-        true -> chk_d(ir, vid, pid, f_idx),
-        _ -> false
-    }
-    machine chk_d(
-        ir: @|psi|::TerminalMachine,
-        vid: u64,
-        pid: u64,
-        f_idx: u64
-    ) -> bool
-        requires vid < |psi|::MAX_VALS
-    {
-        let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di < |psi|::MAX_INSTS {
-            true -> chk_i(ir, di, pid, f_idx),
-            _ -> false
-        }
-    }
-    machine chk_i(
-        ir: @|psi|::TerminalMachine,
-        di: u64,
-        pid: u64,
-        f_idx: u64
-    ) -> bool
-        requires di < |psi|::MAX_INSTS
-    {
-        let ins: |psi|::Inst = ir.insts[di];
-        // A projected element write affects a slice's contents but cannot
-        // rebind the parameter's descriptor. A whole-place replacement
-        // still invalidates length observations in val_reads_place.
-        let length: bool = ins.op == |psi|::OP_SLICE_LEN && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM
-            && ir.places[pid].type_id == |psi|::TY_SLICE;
-        let is_whole: bool = (ins.op == |psi|::OP_READ || (ins.op == |psi|::OP_SLICE_LEN && !length)) && ins.arg0 == pid;
-        let is_same_f: bool = (ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ) && ins.arg0 == pid && ins.arg1 == f_idx;
-        is_whole || is_same_f
-    }
 }
 
 public machine invalidate_rel_place_field(
@@ -3766,8 +3644,7 @@ public machine invalidate_rel_place_field(
     f_idx: u64,
     cs: @mutable |cst|::CheckState
 ) {
-    walk(ir, pid, f_idx, 0, cs);
-    walk_le(ir, pid, f_idx, 0, cs);
+    invalidate_relations(ir, RelationWrite { place: pid, one_field: true, field: f_idx, keeps_length: slice_parameter(ir, pid) }, cs);
     match cs.cg_cnt > 0 && pid > 0 && pid < |psi|::MAX_PLACES && f_idx < 16 {
         true -> {
             let base: u64 = |cint|::place_slot(ir, pid);
@@ -3778,10 +3655,49 @@ public machine invalidate_rel_place_field(
         },
         _ -> {}
     };
+}
+
+machine invalidate_relations(
+    ir: @|psi|::TerminalMachine,
+    effect: RelationWrite,
+    cs: @mutable |cst|::CheckState
+) {
+    walk(ir, effect, 0, cs);
+    walk_le(ir, effect, 0, cs);
+    walk_ple(ir, effect, 1, cs);
+    machine walk_ple(
+        ir: @|psi|::TerminalMachine,
+        effect: RelationWrite,
+        s: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires s <= 128
+        terminates by 128u64 - s
+    {
+        transition s <= ir.place_count && s < 128 {
+            true -> {
+                let rhs: u64 = (cs.place_le_val[s] & 32767) as u64;
+                match rhs > 0 && invalidated_operand(ir, rhs, effect) {
+                    true -> {
+                        cs.place_le_val[s] = 0;
+                    },
+                    _ -> {}
+                };
+                let lhs: u64 = (cs.place_ge_val[s] & 32767) as u64;
+                match lhs > 0 && invalidated_operand(ir, lhs, effect) {
+                    true -> {
+                        cs.place_ge_val[s] = 0;
+                    },
+                    _ -> {}
+                };
+                walk_ple(ir, effect, s + 1, cs)
+            },
+            _ -> {}
+        }
+    }
     machine walk(
         ir: @|psi|::TerminalMachine,
-        pid: u64,
-        f_idx: u64,
+        effect: RelationWrite,
         k: u64,
         cs: @mutable |cst|::CheckState
     )
@@ -3790,7 +3706,7 @@ public machine invalidate_rel_place_field(
     {
         transition k < cs.rel_count && k < 32 {
             true -> {
-                let drop: bool = val_reads_place_field(ir, cs.rel_lhs[k], pid, f_idx) || val_reads_place_field(ir, cs.rel_rhs[k], pid, f_idx);
+                let drop: bool = invalidated_operand(ir, cs.rel_lhs[k], effect) || invalidated_operand(ir, cs.rel_rhs[k], effect);
                 cs.rel_lhs[k] = match drop {
                     true -> 0,
                     _ -> cs.rel_lhs[k]
@@ -3799,15 +3715,14 @@ public machine invalidate_rel_place_field(
                     true -> 0,
                     _ -> cs.rel_rhs[k]
                 };
-                walk(ir, pid, f_idx, k + 1, cs)
+                walk(ir, effect, k + 1, cs)
             },
             _ -> {}
         }
     }
     machine walk_le(
         ir: @|psi|::TerminalMachine,
-        pid: u64,
-        f_idx: u64,
+        effect: RelationWrite,
         k: u64,
         cs: @mutable |cst|::CheckState
     )
@@ -3816,7 +3731,7 @@ public machine invalidate_rel_place_field(
     {
         transition k < cs.rel_le_count && k < 32 {
             true -> {
-                let drop: bool = val_reads_place_field(ir, cs.rel_le_lhs[k], pid, f_idx) || val_reads_place_field(ir, cs.rel_le_rhs[k], pid, f_idx);
+                let drop: bool = invalidated_operand(ir, cs.rel_le_lhs[k], effect) || invalidated_operand(ir, cs.rel_le_rhs[k], effect);
                 cs.rel_le_lhs[k] = match drop {
                     true -> 0,
                     _ -> cs.rel_le_lhs[k]
@@ -3825,7 +3740,7 @@ public machine invalidate_rel_place_field(
                     true -> 0,
                     _ -> cs.rel_le_rhs[k]
                 };
-                walk_le(ir, pid, f_idx, k + 1, cs)
+                walk_le(ir, effect, k + 1, cs)
             },
             _ -> {}
         }

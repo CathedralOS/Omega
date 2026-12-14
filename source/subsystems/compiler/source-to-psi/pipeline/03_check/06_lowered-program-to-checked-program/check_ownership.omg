@@ -2002,7 +2002,7 @@ public machine invalidate_call_root_facts(
         requires pid < 128
     {
         |cint|::forget_borrowed_case_views(pid, keep_case, cs);
-        |crel|::invalidate_rel_place(ir, pid, cs);
+        |crel|::invalidate_rel_place(ir, pid, true, cs);
         cs.place_agg_key[pid] = fresh_val_key(cs);
         match cs.place_ver[pid] < 65535 {
             true -> {

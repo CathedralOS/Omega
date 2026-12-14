@@ -1664,7 +1664,7 @@ public machine check_store_inst(
         };
         propagate_act_claim_store(ir, pid, vid, cs);
         match cs.rel_count > 0 || cs.rel_le_count > 0 || cs.cg_cnt > 0 {
-            true -> |crel|::invalidate_rel_place(ir, pid, cs),
+            true -> |crel|::invalidate_rel_place(ir, pid, false, cs),
             _ -> {}
         };
         match cs.cg_cnt > 0 {
