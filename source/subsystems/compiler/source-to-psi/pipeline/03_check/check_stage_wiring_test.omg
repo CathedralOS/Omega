@@ -1,0 +1,124 @@
+// Consolidated stage wiring test for `compiler_source_to_psi_check`.
+
+use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as pkg_0;
+use {stage06_calls_and_storage_check}/generic_storage.omg as pkg_1;
+use {stage06_control_flow_check}/arrivals.omg as pkg_2;
+use {stage06_joins_scope}/inference.omg as pkg_3;
+use {stage06_discharge_knowledge_index}/knowledge_index.omg as pkg_4;
+use {stage06_effects}/ceilings.omg as pkg_5;
+use {stage06_effects_check}/ceilings_and_crashes.omg as pkg_6;
+use {stage06_formation}/clause_applications.omg as pkg_7;
+use {stage06_obligations}/batch_and_inputs.omg as pkg_8;
+use {stage06_proof_reuse_and_oracle}/specialization_and_transport.omg as pkg_9;
+use {stage06_proof_arithmetic}/bounds_and_images.omg as pkg_10;
+use {stage06_proof_counterexample}/known_bits.omg as pkg_11;
+use {stage06_proof_equality}/abstraction.omg as pkg_12;
+use {stage06_proof_floats}/float_integer.omg as pkg_13;
+use {stage06_proof_known}/normalization.omg as pkg_14;
+use {stage06_proof_laws}/citations.omg as pkg_15;
+use {stage06_proof_ordering}/counterexample.omg as pkg_16;
+use {stage06_proof_search}/fact_tables.omg as pkg_17;
+use {stage06_publication}/publication.omg as pkg_18;
+use {stage06_reports}/branch_warnings.omg as pkg_19;
+use {stage06_storage}/generic_storage.omg as pkg_20;
+use {stage06_storage_backing}/backing_regions.omg as pkg_21;
+use {stage06_storage_bindings}/bindings_and_entry.omg as pkg_22;
+use {stage06_storage_places}/leaves.omg as pkg_23;
+use {stage06_storage_establishment}/entry_cells.omg as pkg_24;
+use {stage06_storage_lifecycle}/cleanup.omg as pkg_25;
+use {stage06_storage_loans}/ancestry.omg as pkg_26;
+use {stage06_storage_log}/interning_and_index.omg as pkg_27;
+use {stage06_storage_omission}/omission.omg as pkg_28;
+use {stage06_storage_reaching}/lattice_and_solver.omg as pkg_29;
+use {stage06_storage_reads}/observations.omg as pkg_30;
+use {stage06_storage_structure}/contents.omg as pkg_31;
+use {stage06_storage_views}/alignment_and_arrivals.omg as pkg_32;
+use {stage06_verdict}/verdict_planning.omg as pkg_33;
+use {checked_build_request_sites}/source_binding.omg as pkg_35;
+use {stage07_build_bindings}/bindings.omg as pkg_36;
+use {stage07_build_companions}/build_companions.omg as pkg_37;
+use {stage07_build_custody}/custody.omg as pkg_38;
+use {stage07_package_review}/package_review.omg as pkg_40;
+use {stage07_production_and_build}/build_custody.omg as pkg_41;
+use {stage07_provider_supply}/supply_resolution.omg as pkg_42;
+use {stage07_publication_build_companions}/locator_shapes.omg as pkg_43;
+use {stage07_publication_package_review}/package_review.omg as pkg_44;
+use {stage07_publication_provider_supply}/supply_resolution.omg as pkg_45;
+use {stage07_publication_selection_questions}/declarations.omg as pkg_46;
+use {stage07_selection_publication}/selection_publication.omg as pkg_47;
+use {stage07_selection_declarations}/selection_declarations.omg as pkg_48;
+use {stage07_source}/entry.omg as pkg_50;
+use {stage07_source_selections}/source_publication.omg as pkg_51;
+
+public trait CheckStageWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage_packages_wired()
+    satisfies CheckStageWiringTests::run
+    crashes? Trap
+{
+    _ = |pkg_0|::empty_witness();
+    require_ok(|pkg_1|::GENERIC_OK == |pkg_1|::GENERIC_OK);
+    require_ok(|pkg_2|::ORIGIN_MACHINE_PARAM == |pkg_2|::ORIGIN_MACHINE_PARAM);
+    require_ok(|pkg_3|::VIEW_ROOT_UNKNOWN == |pkg_3|::VIEW_ROOT_UNKNOWN);
+    require_ok(|pkg_4|::JUST_OTHER == |pkg_4|::JUST_OTHER);
+    require_ok(|pkg_5|::SERVICE_ROW_OK == |pkg_5|::SERVICE_ROW_OK);
+    require_ok(|pkg_6|::REFUSAL_OK == |pkg_6|::REFUSAL_OK);
+    require_ok(|pkg_7|::COMPLETION_ONLY_PREMISE_MIN == |pkg_7|::COMPLETION_ONLY_PREMISE_MIN);
+    require_ok(|pkg_8|::STATUS_OK == |pkg_8|::STATUS_OK);
+    require_ok(|pkg_9|::INVALID_INDEX == |pkg_9|::INVALID_INDEX);
+    require_ok(|pkg_10|::U64_MAX_VALUE == |pkg_10|::U64_MAX_VALUE);
+    require_ok(|pkg_11|::MAX_U64 == |pkg_11|::MAX_U64);
+    require_ok(|pkg_12|::TERM_CONST == |pkg_12|::TERM_CONST);
+    require_ok(|pkg_13|::GOAL_EXACT == |pkg_13|::GOAL_EXACT);
+    require_ok(|pkg_14|::INVALID_FACT == |pkg_14|::INVALID_FACT);
+    require_ok(|pkg_15|::OPERAND_LAW_COMMUTES == |pkg_15|::OPERAND_LAW_COMMUTES);
+    require_ok(|pkg_16|::ATOM_LESS_THAN == |pkg_16|::ATOM_LESS_THAN);
+    require_ok(|pkg_17|::INVALID_U64 == |pkg_17|::INVALID_U64);
+    require_ok(|pkg_18|::VERDICT_ACCEPTED == |pkg_18|::VERDICT_ACCEPTED);
+    require_ok(|pkg_19|::POINT_BLOCK_ENTRY == |pkg_19|::POINT_BLOCK_ENTRY);
+    require_ok(|pkg_20|::GENERIC_STORAGE_OK == |pkg_20|::GENERIC_STORAGE_OK);
+    require_ok(|pkg_21|::NOT_FOUND == |pkg_21|::NOT_FOUND);
+    require_ok(|pkg_22|::NOT_FOUND == |pkg_22|::NOT_FOUND);
+    require_ok(|pkg_23|::FIELD_LEAF == |pkg_23|::FIELD_LEAF);
+    require_ok(|pkg_24|::ENTRY_CONTENTS_ANY == |pkg_24|::ENTRY_CONTENTS_ANY);
+    require_ok(|pkg_25|::ABSENT_U64 == |pkg_25|::ABSENT_U64);
+    require_ok(|pkg_26|::ANC_OK_FALSE == |pkg_26|::ANC_OK_FALSE);
+    require_ok(|pkg_27|::NOT_FOUND == |pkg_27|::NOT_FOUND);
+    require_ok(|pkg_28|::STATUS_OK == |pkg_28|::STATUS_OK);
+    require_ok(|pkg_29|::REACHED_INPUT == |pkg_29|::REACHED_INPUT);
+    require_ok(|pkg_30|::READ_SRC_NONE == |pkg_30|::READ_SRC_NONE);
+    require_ok(|pkg_31|::ACCESS_OWNED == |pkg_31|::ACCESS_OWNED);
+    require_ok(|pkg_32|::X86_FXSAVE_ALIGNMENT == |pkg_32|::X86_FXSAVE_ALIGNMENT);
+    require_ok(|pkg_33|::REASON_UNSUPPORTED == |pkg_33|::REASON_UNSUPPORTED);
+    require_ok(|pkg_35|::PATH_DEPENDENCY == |pkg_35|::PATH_DEPENDENCY);
+    require_ok(|pkg_36|::ORDER_LESS == |pkg_36|::ORDER_LESS);
+    require_ok(|pkg_37|::PROTOCOL_DESCRIBE_PARAMETER == |pkg_37|::PROTOCOL_DESCRIBE_PARAMETER);
+    require_ok(|pkg_38|::CUSTODY_OK == |pkg_38|::CUSTODY_OK);
+    require_ok(|pkg_40|::REVIEW_OK == |pkg_40|::REVIEW_OK);
+    require_ok(|pkg_41|::BUILD_CUSTODY_OK == |pkg_41|::BUILD_CUSTODY_OK);
+    require_ok(|pkg_42|::CHOICE_UNSUPPLIED == |pkg_42|::CHOICE_UNSUPPLIED);
+    require_ok(|pkg_43|::SHAPE_OK == |pkg_43|::SHAPE_OK);
+    require_ok(|pkg_44|::REVIEW_OK == |pkg_44|::REVIEW_OK);
+    require_ok(|pkg_45|::AUTHORITY_TARGET_DEFAULT == |pkg_45|::AUTHORITY_TARGET_DEFAULT);
+    require_ok(|pkg_46|::ABSENT_SLOT == |pkg_46|::ABSENT_SLOT);
+    require_ok(|pkg_47|::SP_OK == |pkg_47|::SP_OK);
+    require_ok(|pkg_48|::DECL_TABLE_INLINE_LIMIT == |pkg_48|::DECL_TABLE_INLINE_LIMIT);
+    require_ok(|pkg_50|::OWNERS_NONE == |pkg_50|::OWNERS_NONE);
+    require_ok(|pkg_51|::NO_VALUE == |pkg_51|::NO_VALUE);
+}

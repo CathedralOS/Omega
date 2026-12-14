@@ -1,0 +1,64 @@
+use {omega}/build/dependency.omg;
+use check_stage_wiring_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_source_to_psi_check" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/arrivals_and_captured_contracts" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/calls" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/control_flow" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/control_flow/joins" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/discharge" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/effects" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/effects_check" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/formation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/obligation_checks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proof_reuse_and_oracle" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/arithmetic" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/counterexample" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/equality" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/floats" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/known" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/laws" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/ordering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/proofs/search" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/reports" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/backing" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/establishment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/lifecycle" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/loans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/log" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/omission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/reaching" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/reads" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/structure" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/storage_places/views" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "06_lowered-program-to-checked-program/verdict" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/accepted_production" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/build-requests" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/build_bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/build_companions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/build_custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/package_callables" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/package_review" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/production_and_build" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/provider_supply" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/publication/build_companions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/publication/package_review" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/publication/provider_supply" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/publication/selection_questions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/selection-publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/selection_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/selection_questions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "07_checked-program-to-psi/source_selections" }));
+    _ = builder.tests.group::<|check_stage_wiring_test|::CheckStageWiringTests::run>();
+}

@@ -1,0 +1,209 @@
+// Consolidated stage wiring test for `compiler_source_to_psi_lower`.
+
+use {lowered_program_names}/bindings.omg as pkg_0;
+use {lowered_program_call_closure_and_providers}/call_closure_and_providers.omg as pkg_1;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg as pkg_2;
+use {lowered_program_width_inventory}/width_inventory.omg as pkg_3;
+use {stage05_access_views}/access_views.omg as pkg_4;
+use {stage05_array_storage}/argument_types.omg as pkg_5;
+use {stage05_assembly_and_rejections}/assembly.omg as pkg_6;
+use {stage05_lowering_body}/inhabitation.omg as pkg_7;
+use {stage05_body_and_signatures}/body.omg as pkg_8;
+use {stage05_body_expressions}/read.omg as pkg_9;
+use {stage05_byte_observations_and_fixed_bytes}/byte_observations.omg as pkg_10;
+use {stage05_bytes_comparisons_and_identity_type}/bytes_and_comparisons.omg as pkg_11;
+use {stage05_call_callback_bindings_and_clause_calls}/callback_bindings.omg as pkg_12;
+use {stage05_call_primitives}/collections.omg as pkg_13;
+use {stage05_call_rigid_and_signatures}/rigid.omg as pkg_14;
+use {stage05_call_statements_and_selection}/selection.omg as pkg_15;
+use {stage05_callables}/callable_namespace.omg as pkg_16;
+use {stage05_callables_and_abis}/callables.omg as pkg_17;
+use {stage05_calling_and_operators}/calling.omg as pkg_18;
+use {stage05_canonical_packages_and_views}/packages.omg as pkg_19;
+use {stage05_clause_operands_and_logical_inputs}/inputs.omg as pkg_20;
+use {stage05_clause_terms_helpers_and_applied}/applied_operations.omg as pkg_21;
+use {stage05_clauses_stratum_and_content}/content_contracts.omg as pkg_22;
+use {stage05_compilation}/identity_tables.omg as pkg_23;
+use {stage05_lowering_components}/constant_inputs.omg as pkg_24;
+use {stage05_components_rankings_and_finish}/rankings.omg as pkg_25;
+use {stage05_content_projections}/content_projections.omg as pkg_26;
+use {stage05_contract_reading}/contracts.omg as pkg_27;
+use {stage05_lowering_core}/canonical_forms.omg as pkg_28;
+use {stage05_declare}/installed_interrupts.omg as pkg_29;
+use {stage05_domain_predicates_and_numeric_contracts}/domain_predicate_forms.omg as pkg_30;
+use {stage05_elaboration}/program.omg as pkg_31;
+use {stage05_expression_binary_and_erased}/binary.omg as pkg_32;
+use {stage05_family_proofs}/evidence_body.omg as pkg_33;
+use {stage05_float_and_reflection}/float_meaning.omg as pkg_34;
+use {stage05_frame_types_and_join_reads}/frame_type_mapping.omg as pkg_35;
+use {stage05_inhabitation_places_and_observations}/inhabitation.omg as pkg_36;
+use {stage05_interrupts_quotients_and_math_callees}/installed_interrupts.omg as pkg_37;
+use {stage05_logical_clauses_and_declarations}/declare.omg as pkg_38;
+use {stage05_lower_calls_and_places}/reads.omg as pkg_40;
+use {stage05_lowering_control}/assembly_graph.omg as pkg_42;
+use {stage05_lower_machine_order_and_ranking}/machine_order.omg as pkg_43;
+use {stage05_machine_conformers}/conformers.omg as pkg_44;
+use {stage05_machine_contracts}/contracts.omg as pkg_45;
+use {stage05_machine_rows_and_witnesses}/rows.omg as pkg_46;
+use {stage05_machine_shape_and_components}/shape.omg as pkg_47;
+use {stage05_machine_signatures}/callable_signatures.omg as pkg_48;
+use {stage05_mathematics_and_predicates}/mathematics.omg as pkg_49;
+use {stage05_place_overlap_and_waves}/place_overlap.omg as pkg_50;
+use {stage05_projections_and_identity}/identity.omg as pkg_51;
+use {stage05_publication}/proof_scope.omg as pkg_52;
+use {stage05_qualifications}/catalog.omg as pkg_53;
+use {stage05_rankings_and_theorems}/rankings.omg as pkg_54;
+use {stage05_references}/default_obligations.omg as pkg_55;
+use {stage05_requirement_applications_and_policy}/policy.omg as pkg_56;
+use {stage05_resident_and_activation_primitives}/activation_claims.omg as pkg_57;
+use {stage05_result_lifetimes_and_views}/result_lifetimes.omg as pkg_58;
+use {stage05_selection_questions}/capture.omg as pkg_59;
+use {stage05_signature_data_definitions}/data_types.omg as pkg_60;
+use {stage05_signature_expressions_and_place_records}/expressions.omg as pkg_61;
+use {stage05_signature_families_and_functions}/functions.omg as pkg_62;
+use {stage05_signature_fuel_and_lifted}/lifted_operations.omg as pkg_63;
+use {stage05_source_layouts}/correspondence.omg as pkg_64;
+use {stage05_source_record_realization}/realization.omg as pkg_65;
+use {stage05_source_records}/application_regions.omg as pkg_66;
+use {stage05_statements_and_transitions}/statements.omg as pkg_67;
+use {stage05_storage_patterns_and_record_params}/patterns.omg as pkg_68;
+use {stage05_storage_places_members_and_indices}/members.omg as pkg_69;
+use {stage05_storage_views_and_paths}/field_openings_and_views.omg as pkg_71;
+use {stage05_sum_disposal_and_selections}/provider_selection_validation.omg as pkg_72;
+use {stage05_supply_authority_and_boundaries}/authority.omg as pkg_73;
+use {stage05_supply_packages_and_providers}/packages.omg as pkg_74;
+use {stage05_supply_services}/policies.omg as pkg_75;
+use {stage05_supply_subjects_and_families}/domain_declarations.omg as pkg_76;
+use {stage05_typing_carriers}/carriers.omg as pkg_77;
+use {stage05_typing_conversions}/casts.omg as pkg_78;
+use {stage05_typing_domains}/domains.omg as pkg_79;
+use {stage05_typing_families}/declarations.omg as pkg_80;
+use {stage05_typing_generics}/static_contexts.omg as pkg_81;
+use {stage05_typing_laws}/named_laws.omg as pkg_82;
+use {stage05_typing_quotients}/quotients.omg as pkg_83;
+use {stage05_typing_types}/literals.omg as pkg_84;
+use {stage05_typing_values_and_order}/natural_order.omg as pkg_85;
+
+public trait LowerStageWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage_packages_wired()
+    satisfies LowerStageWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::BINDINGS_MAX_PLACES == |pkg_0|::BINDINGS_MAX_PLACES);
+    require_ok(|pkg_1|::EDGE_DECLARED_MACHINE == |pkg_1|::EDGE_DECLARED_MACHINE);
+    require_ok(|pkg_2|::NO_VALUE_ID == |pkg_2|::NO_VALUE_ID);
+    require_ok(|pkg_3|::LOOKUP_MISSING == |pkg_3|::LOOKUP_MISSING);
+    require_ok(|pkg_4|::AV_OK == |pkg_4|::AV_OK);
+    require_ok(|pkg_5|::SHAPE_OTHER == |pkg_5|::SHAPE_OTHER);
+    require_ok(|pkg_6|::ASM_OK == |pkg_6|::ASM_OK);
+    require_ok(|pkg_7|::SHAPE_RECORD == |pkg_7|::SHAPE_RECORD);
+    let val_8: u64 = |pkg_8|::cmp_eq();
+    require_ok(val_8 == val_8);
+    require_ok(|pkg_9|::FULL_CASE_INLINE_LIMIT == |pkg_9|::FULL_CASE_INLINE_LIMIT);
+    require_ok(|pkg_10|::PREDICATE_VALID_UTF8 == |pkg_10|::PREDICATE_VALID_UTF8);
+    require_ok(|pkg_11|::STATUS_OK == |pkg_11|::STATUS_OK);
+    let val_12: u64 = |pkg_12|::invalid_handle();
+    require_ok(val_12 == val_12);
+    require_ok(|pkg_13|::PRIM_OK == |pkg_13|::PRIM_OK);
+    let val_14: u64 = |pkg_14|::invalid_handle();
+    require_ok(val_14 == val_14);
+    require_ok(|pkg_15|::BSEL_PROVIDER_READINESS == |pkg_15|::BSEL_PROVIDER_READINESS);
+    require_ok(|pkg_16|::STATUS_OK == |pkg_16|::STATUS_OK);
+    require_ok(|pkg_17|::CB_OK == |pkg_17|::CB_OK);
+    require_ok(|pkg_18|::CALL_OK == |pkg_18|::CALL_OK);
+    require_ok(|pkg_19|::FIELD_OPENING_INLINE_LIMIT == |pkg_19|::FIELD_OPENING_INLINE_LIMIT);
+    let val_20: u64 = |pkg_20|::invalid_handle();
+    require_ok(val_20 == val_20);
+    let val_21: u64 = |pkg_21|::ao_ok();
+    require_ok(val_21 == val_21);
+    require_ok(|pkg_22|::CC_OK == |pkg_22|::CC_OK);
+    require_ok(|pkg_23|::CARRIER_ABSTRACT == |pkg_23|::CARRIER_ABSTRACT);
+    require_ok(|pkg_24|::UNSELECTED_SLOT == |pkg_24|::UNSELECTED_SLOT);
+    let val_25: u64 = |pkg_25|::vt_none();
+    require_ok(val_25 == val_25);
+    require_ok(|pkg_26|::VOCAB_NONE == |pkg_26|::VOCAB_NONE);
+    require_ok(|pkg_27|::STATUS_OK == |pkg_27|::STATUS_OK);
+    require_ok(|pkg_28|::REPEATED_DEDUP == |pkg_28|::REPEATED_DEDUP);
+    require_ok(|pkg_29|::EXEC_ORDINARY == |pkg_29|::EXEC_ORDINARY);
+    require_ok(|pkg_30|::STATUS_OK == |pkg_30|::STATUS_OK);
+    require_ok(|pkg_31|::REQ_OK == |pkg_31|::REQ_OK);
+    require_ok(|pkg_32|::BIN_OK == |pkg_32|::BIN_OK);
+    require_ok(|pkg_33|::STATUS_OK == |pkg_33|::STATUS_OK);
+    require_ok(|pkg_34|::FM_OK == |pkg_34|::FM_OK);
+    require_ok(|pkg_35|::PATH_SEGMENT_FIELD == |pkg_35|::PATH_SEGMENT_FIELD);
+    _ = |pkg_36|::empty_contract_type();
+    _ = |pkg_37|::empty_callback_spec();
+    let val_38: u64 = |pkg_38|::bounds_ok();
+    require_ok(val_38 == val_38);
+    require_ok(|pkg_40|::ERASED_FIELD_INLINE_LIMIT == |pkg_40|::ERASED_FIELD_INLINE_LIMIT);
+    require_ok(|pkg_42|::EXIT_FALLTHROUGH == |pkg_42|::EXIT_FALLTHROUGH);
+    let val_43: u64 = |pkg_43|::outcome_unchanged();
+    require_ok(val_43 == val_43);
+    require_ok(|pkg_44|::MC_OK == |pkg_44|::MC_OK);
+    require_ok(|pkg_45|::MC_OK == |pkg_45|::MC_OK);
+    require_ok(|pkg_46|::STATUS_OK == |pkg_46|::STATUS_OK);
+    require_ok(|pkg_47|::STATUS_OK == |pkg_47|::STATUS_OK);
+    require_ok(|pkg_48|::SIG_OK == |pkg_48|::SIG_OK);
+    require_ok(|pkg_49|::UNIVERSAL_BINDER_PLACE == |pkg_49|::UNIVERSAL_BINDER_PLACE);
+    require_ok(|pkg_50|::PLACE_ABSENT == |pkg_50|::PLACE_ABSENT);
+    require_ok(|pkg_51|::TYPE_ARG_NAMED == |pkg_51|::TYPE_ARG_NAMED);
+    require_ok(|pkg_52|::SCOPE_CALLABLE == |pkg_52|::SCOPE_CALLABLE);
+    require_ok(|pkg_53|::QUAL_OK == |pkg_53|::QUAL_OK);
+    require_ok(|pkg_54|::RANK_OK == |pkg_54|::RANK_OK);
+    require_ok(|pkg_55|::READ_OP_OTHER == |pkg_55|::READ_OP_OTHER);
+    let val_56: u64 = |pkg_56|::classify_suffix(0u64);
+    require_ok(val_56 == val_56);
+    _ = |pkg_57|::empty_backing_cache();
+    let val_58: u64 = |pkg_58|::reg_parameter();
+    require_ok(val_58 == val_58);
+    require_ok(|pkg_59|::TARGET_DECLARATION == |pkg_59|::TARGET_DECLARATION);
+    let val_60: u64 = |pkg_60|::dt_ok();
+    require_ok(val_60 == val_60);
+    let val_61: u64 = |pkg_61|::sig_ok();
+    require_ok(val_61 == val_61);
+    let val_62: u64 = |pkg_62|::ranking_none();
+    require_ok(val_62 == val_62);
+    let val_63: u64 = |pkg_63|::lift_ok();
+    require_ok(val_63 == val_63);
+    require_ok(|pkg_64|::STATUS_OK == |pkg_64|::STATUS_OK);
+    require_ok(|pkg_65|::RL_OK == |pkg_65|::RL_OK);
+    require_ok(|pkg_66|::REG_OK == |pkg_66|::REG_OK);
+    require_ok(|pkg_67|::STMT_OK == |pkg_67|::STMT_OK);
+    let val_68: u64 = |pkg_68|::pat_ok();
+    require_ok(val_68 == val_68);
+    let val_69: u64 = |pkg_69|::mem_ok();
+    require_ok(val_69 == val_69);
+    require_ok(|pkg_71|::STATUS_OK == |pkg_71|::STATUS_OK);
+    require_ok(|pkg_72|::SELECTION_ABSENT == |pkg_72|::SELECTION_ABSENT);
+    let val_73: u64 = |pkg_73|::access_read();
+    require_ok(val_73 == val_73);
+    require_ok(|pkg_74|::REQ_TABLE_INLINE_LIMIT == |pkg_74|::REQ_TABLE_INLINE_LIMIT);
+    _ = |pkg_75|::axes_all();
+    _ = |pkg_76|::empty_domain_def();
+    require_ok(|pkg_77|::TRISTATE_UNKNOWN == |pkg_77|::TRISTATE_UNKNOWN);
+    require_ok(|pkg_78|::STATUS_OK == |pkg_78|::STATUS_OK);
+    require_ok(|pkg_79|::STATUS_OK == |pkg_79|::STATUS_OK);
+    require_ok(|pkg_80|::FAM_OK == |pkg_80|::FAM_OK);
+    require_ok(|pkg_81|::STATIC_OK == |pkg_81|::STATIC_OK);
+    require_ok(|pkg_82|::STATUS_OK == |pkg_82|::STATUS_OK);
+    require_ok(|pkg_83|::STATUS_OK == |pkg_83|::STATUS_OK);
+    require_ok(|pkg_84|::EXPR_ANON_INT == |pkg_84|::EXPR_ANON_INT);
+    require_ok(|pkg_85|::ORDER_OK == |pkg_85|::ORDER_OK);
+}

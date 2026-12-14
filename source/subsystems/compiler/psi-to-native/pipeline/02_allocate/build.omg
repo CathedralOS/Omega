@@ -1,0 +1,84 @@
+use {omega}/build/dependency.omg;
+use allocate_stage_wiring_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_psi_to_native_allocate" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/call-plans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/cold-call-split" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/body-cpu" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/bridges" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/entry-dispatch" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/fixed-activation" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/hosted" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/installation-binding" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/native-entry-bridge" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/entry-planning/physical-entry" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/fixed-occurrences" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/fixed-view-copy-recovery" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/frame-layout" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/frame-protocol" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/home-assignment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/ipra" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/origins-and-returns" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/post-allocation-manifest" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/post-allocation-opt" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/preservation-compute" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/pressure-rematerialization" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/runtime-rematerialization" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/runtime-spill-recovery" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/runtime-spill-selection" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/runtime-spill-slots" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/runtime-spill-spans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/runtime-spill-uses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "03_selected-instructions-to-bound-framed-machine/runtime-split" }));
+    _ = builder.tests.group::<|allocate_stage_wiring_test|::AllocateStageWiringTests::run>();
+}

@@ -1,0 +1,51 @@
+use {omega}/build/dependency.omg;
+use admit_stage_wiring_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_psi_to_native_admit" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/abstract-lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/callback-storage-and-signatures" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/calling-policy-plans" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/calling-policy-selection" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/execution-scope" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/folded-entry-and-settlements" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/machine-and-scalar-lowering" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/native-execution-and-exports" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/program-entry" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/provider-rows-and-review" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/scalar-completion-and-custody" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/selected-input-and-loop-lengths" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/storage-lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "00_admitted-native-inputs-to-abstract-operations/target-supply" }));
+    _ = builder.tests.group::<|admit_stage_wiring_test|::AdmitStageWiringTests::run>();
+}

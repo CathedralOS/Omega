@@ -9,6 +9,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations/im
 use representations/binding_relevance.omg as relevance;
 
 use pipeline/00_ingest/01_tokens-to-syntax-trees/integer_constants.omg as integers;
+use {stage01_declarations}/item_dispatch.omg;
 
 public machine scan_one_paren_field(
     src: @[u8],
@@ -5275,6 +5276,21 @@ public machine check_dup_file_imports(
     }
 }
 
+machine classify_ident_word_at(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    idx: u64
+) -> u32
+    requires idx < 4093
+{
+    let start: u64 = ts.tokens[idx].start;
+    let len: u64 = ts.tokens[idx].len;
+    match |icor|::tok_kind(ts, idx) == |lex|::TOK_IDENT && start <= src.length && len <= src.length - start {
+        true -> |item_dispatch|::classify_top_level_item_word(@src[start..start + len]),
+        _ -> |item_dispatch|::ITEM_WORD_OTHER
+    }
+}
+
 public machine is_module_header_at(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -5282,11 +5298,7 @@ public machine is_module_header_at(
 ) -> bool
     requires idx < 4093
 {
-    let k_mod: [u8; 6] = "module";
-    |icor|::tok_kind(ts, idx) == |lex|::TOK_IDENT && |icor|::span_eq_lit(src, |icor|::tok_start(ts, idx), ts.tokens[idx].len, @k_mod[..]) && |icor|::tok_kind(
-        ts,
-        idx + 1
-    ) == |lex|::TOK_IDENT
+    classify_ident_word_at(src, ts, idx) == |item_dispatch|::ITEM_WORD_RETIRED_MODULE && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_IDENT
 }
 
 public machine is_measure_kw_at(
@@ -5296,8 +5308,7 @@ public machine is_measure_kw_at(
 ) -> bool
     requires idx < 4093
 {
-    let k_m: [u8; 7] = "measure";
-    |icor|::tok_kind(ts, idx) == |lex|::TOK_IDENT && |icor|::span_eq_lit(src, ts.tokens[idx].start, ts.tokens[idx].len, @k_m[..])
+    classify_ident_word_at(src, ts, idx) == |item_dispatch|::ITEM_WORD_MEASURE
 }
 
 public machine is_proposition_kw_at(
@@ -5307,8 +5318,7 @@ public machine is_proposition_kw_at(
 ) -> bool
     requires idx < 4093
 {
-    let k_p: [u8; 11] = "proposition";
-    |icor|::tok_kind(ts, idx) == |lex|::TOK_IDENT && |icor|::span_eq_lit(src, ts.tokens[idx].start, ts.tokens[idx].len, @k_p[..])
+    classify_ident_word_at(src, ts, idx) == |item_dispatch|::ITEM_WORD_PROPOSITION
 }
 
 // Top-level `proposition Name(...) = <expr>;` header scan.

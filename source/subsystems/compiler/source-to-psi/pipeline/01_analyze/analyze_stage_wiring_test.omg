@@ -1,0 +1,98 @@
+// Consolidated stage wiring test for `compiler_source_to_psi_analyze`.
+
+use {stage03_access_borrow_factory}/access_borrow_factory.omg as pkg_0;
+use {stage03_applied_callable_signatures}/applied_callable_signatures.omg as pkg_1;
+use {stage03_constructor_applications}/call_selection.omg as pkg_2;
+use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as pkg_3;
+use {stage03_declarations_and_progress}/cohort_dispatch_and_const_lookup.omg as pkg_4;
+use {domain_casts_and_queries}/cast_operand_and_view_accounting.omg as pkg_5;
+use {domain_constraints_and_aliases}/carrier_qualifications.omg as pkg_6;
+use {exhaustiveness}/subjects_and_stability.omg as pkg_7;
+use {stage03_items_and_atomics}/machine_and_data_lowering.omg as pkg_8;
+use {stage03_local_types}/local_types.omg as pkg_9;
+use {stage03_lowered_expression_index}/lowered_expression_index.omg as pkg_10;
+use {stage03_package_fields}/package_fields.omg as pkg_12;
+use {stage03_package_openings}/copy_history_and_invalidation.omg as pkg_13;
+use {stage03_patterns}/data_patterns.omg as pkg_14;
+use {stage03_selections}/call_results_and_build_selections.omg as pkg_15;
+use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as pkg_16;
+use {stage03_typing_queries}/call_and_field_queries.omg as pkg_17;
+use {stage03_undeclared_type_names}/undeclared_type_names.omg as pkg_18;
+use {stage04_applied_conformances}/applied_conformances.omg as pkg_19;
+use {stage04_applied_implementation_args}/applied_implementation_args.omg as pkg_20;
+use {stage04_call_sites}/call_sites.omg as pkg_21;
+use {stage04_callable_binder}/callable_binder.omg as pkg_22;
+use {stage04_const_value_substitution}/const_value_substitution.omg as pkg_23;
+use {stage04_defaults_interrupts_and_math}/default_arguments.omg as pkg_24;
+use {stage04_domain_applications}/domain_applications.omg as pkg_25;
+use {stage04_finite_families}/dispatch_and_lowering.omg as pkg_26;
+use {stage04_mathematical_definitions}/mathematical_definitions.omg as pkg_27;
+use {stage04_preparation_passes}/active_cases.omg as pkg_28;
+use {stage04_provider_methods}/provider_methods.omg as pkg_29;
+use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg as pkg_30;
+use {stage04_reflection_targets}/reflection_targets.omg as pkg_31;
+use {stage04_requirement_applications}/requirement_applications.omg as pkg_32;
+use {stage04_specialization_applications}/application_dispatch.omg as pkg_33;
+use {stage04_specialization_index}/specialization_index.omg as pkg_34;
+use {stage04_template_copy_validation}/template_copy_validation.omg as pkg_35;
+use {stage04_type_expression_sites}/type_expression_sites.omg as pkg_36;
+
+public trait AnalyzeStageWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage_packages_wired()
+    satisfies AnalyzeStageWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::SYMBOL_KIND_OTHER == |pkg_0|::SYMBOL_KIND_OTHER);
+    require_ok(|pkg_1|::BINDING_KIND_TYPE == |pkg_1|::BINDING_KIND_TYPE);
+    require_ok(|pkg_2|::CALL_SEL_ABSENT == |pkg_2|::CALL_SEL_ABSENT);
+    require_ok(|pkg_3|::CONTRACT_ABSENT == |pkg_3|::CONTRACT_ABSENT);
+    require_ok(|pkg_4|::SHADOW_ALLOW == |pkg_4|::SHADOW_ALLOW);
+    require_ok(|pkg_5|::CAST_NODE_OTHER == |pkg_5|::CAST_NODE_OTHER);
+    require_ok(|pkg_6|::QUAL_ABSENT == |pkg_6|::QUAL_ABSENT);
+    require_ok(|pkg_7|::SUBJ_ABSENT == |pkg_7|::SUBJ_ABSENT);
+    require_ok(|pkg_8|::DERIVATION_NONE == |pkg_8|::DERIVATION_NONE);
+    require_ok(|pkg_9|::LT_OK == |pkg_9|::LT_OK);
+    require_ok(|pkg_10|::INLINE_LOWERED_EXPRESSION_LIMIT == |pkg_10|::INLINE_LOWERED_EXPRESSION_LIMIT);
+    require_ok(|pkg_12|::STORAGE_INDEPENDENT == |pkg_12|::STORAGE_INDEPENDENT);
+    require_ok(|pkg_13|::HISTORY_ABSENT == |pkg_13|::HISTORY_ABSENT);
+    require_ok(|pkg_14|::SEL_NAME == |pkg_14|::SEL_NAME);
+    require_ok(|pkg_15|::SYM_KIND_OTHER == |pkg_15|::SYM_KIND_OTHER);
+    require_ok(|pkg_16|::UNIFICATION_ABSENT == |pkg_16|::UNIFICATION_ABSENT);
+    require_ok(|pkg_17|::QUERY_ABSENT == |pkg_17|::QUERY_ABSENT);
+    require_ok(|pkg_18|::TYPE_REF_NAMED == |pkg_18|::TYPE_REF_NAMED);
+    require_ok(|pkg_19|::TYPE_REF_NAMED == |pkg_19|::TYPE_REF_NAMED);
+    require_ok(|pkg_20|::PARAMETER_KIND_TYPE == |pkg_20|::PARAMETER_KIND_TYPE);
+    require_ok(|pkg_21|::SITE_KIND_EXPRESSION == |pkg_21|::SITE_KIND_EXPRESSION);
+    require_ok(|pkg_22|::BOUND_KIND_TYPE == |pkg_22|::BOUND_KIND_TYPE);
+    require_ok(|pkg_23|::EXPR_KIND_OTHER == |pkg_23|::EXPR_KIND_OTHER);
+    require_ok(|pkg_24|::DEFAULT_ABSENT == |pkg_24|::DEFAULT_ABSENT);
+    require_ok(|pkg_25|::TYPE_REF_NAMED == |pkg_25|::TYPE_REF_NAMED);
+    require_ok(|pkg_26|::REWRITE_STATIC_ROW == |pkg_26|::REWRITE_STATIC_ROW);
+    require_ok(|pkg_27|::ORDER_LESS == |pkg_27|::ORDER_LESS);
+    require_ok(|pkg_28|::AC_ERR_NONE == |pkg_28|::AC_ERR_NONE);
+    require_ok(|pkg_29|::INLINE_PREPARED_PAIR_LIMIT == |pkg_29|::INLINE_PREPARED_PAIR_LIMIT);
+    require_ok(|pkg_30|::TYPE_REF_NAMED == |pkg_30|::TYPE_REF_NAMED);
+    require_ok(|pkg_31|::OPERATION_NONE == |pkg_31|::OPERATION_NONE);
+    require_ok(|pkg_32|::PARAMETER_KIND_TYPE == |pkg_32|::PARAMETER_KIND_TYPE);
+    require_ok(|pkg_33|::ROUTE_SKIP == |pkg_33|::ROUTE_SKIP);
+    require_ok(|pkg_34|::FLAG_BODYLESS_MACHINE == |pkg_34|::FLAG_BODYLESS_MACHINE);
+    require_ok(|pkg_35|::PARAMETER_KIND_TYPE == |pkg_35|::PARAMETER_KIND_TYPE);
+    require_ok(|pkg_36|::TYPE_REF_OTHER == |pkg_36|::TYPE_REF_OTHER);
+}

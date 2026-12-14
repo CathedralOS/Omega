@@ -1,0 +1,86 @@
+// Consolidated stage wiring test for `compiler_psi_to_native_allocate`.
+
+use {selected_instructions_to_bound_framed_machine}/invariants.omg as pkg_0;
+use {native03_call_plans}/descriptor_input.omg as pkg_1;
+use {cold_call_split}/cold_call_split.omg as pkg_2;
+use {entry_planning_body_cpu}/body_cpu.omg as pkg_3;
+use {entry_planning_bridges}/bridge_values.omg as pkg_4;
+use {native_entry_planning}/activation_and_imports.omg as pkg_5;
+use {entry_planning_entry_dispatch}/hosted_program.omg as pkg_6;
+use {entry_planning_fixed_activation}/fixed_activation.omg as pkg_7;
+use {entry_planning_hosted}/hosted_entry.omg as pkg_8;
+use {stage03_installation_binding}/installation_binding.omg as pkg_9;
+use {entry_planning_native_entry_bridge}/protocol.omg as pkg_10;
+use {stage03_physical_entry}/physical_entry_plan.omg as pkg_11;
+use {native03_fixed_occurrences}/fixed_occurrences.omg as pkg_12;
+use {fixed_view_copy_recovery}/fixed_view_copy.omg as pkg_13;
+use {native_stage03_frame_layout}/callee_save_storage.omg as pkg_14;
+use {native_stage03_frame_protocol}/frame_protocol.omg as pkg_15;
+use {home_assignment}/chordal_structure.omg as pkg_16;
+use {allocate_ipra}/ipra.omg as pkg_17;
+use {native03_origins_and_returns}/assembly_returns.omg as pkg_18;
+use {post_allocation_manifest}/post_allocation_manifest.omg as pkg_19;
+use {post_allocation_opt}/optimization.omg as pkg_20;
+use {preservation_compute}/preservation_compute.omg as pkg_21;
+use {stage03_pressure_rematerialization}/application.omg as pkg_22;
+use {stage03_runtime_rematerialization}/admission.omg as pkg_23;
+use {runtime_spill_recovery}/candidates.omg as pkg_24;
+use {runtime_spill_selection}/runtime_spill_selection.omg as pkg_25;
+use {runtime_spill_slots}/runtime_spill_slots.omg as pkg_26;
+use {runtime_spill_spans}/runtime_spill_spans.omg as pkg_27;
+use {runtime_spill_uses}/dominance.omg as pkg_28;
+use {stage03_runtime_split}/admission.omg as pkg_29;
+
+public trait AllocateStageWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage_packages_wired()
+    satisfies AllocateStageWiringTests::run
+    crashes? Trap
+{
+    require_ok(|pkg_0|::INV_OK == |pkg_0|::INV_OK);
+    require_ok(|pkg_1|::DI_OK == |pkg_1|::DI_OK);
+    require_ok(|pkg_2|::INTERVAL_OK == |pkg_2|::INTERVAL_OK);
+    require_ok(|pkg_3|::ARCH_X86_64 == |pkg_3|::ARCH_X86_64);
+    require_ok(|pkg_4|::BR_ARCH_X86_64 == |pkg_4|::BR_ARCH_X86_64);
+    require_ok(|pkg_5|::FMT_ELF == |pkg_5|::FMT_ELF);
+    require_ok(|pkg_6|::MODE_OWNED_STACK == |pkg_6|::MODE_OWNED_STACK);
+    require_ok(|pkg_7|::WORD_BYTES == |pkg_7|::WORD_BYTES);
+    require_ok(|pkg_8|::STATUS_OK == |pkg_8|::STATUS_OK);
+    require_ok(|pkg_9|::BIND_OK == |pkg_9|::BIND_OK);
+    require_ok(|pkg_10|::NEB_OK == |pkg_10|::NEB_OK);
+    require_ok(|pkg_11|::PLAN_OK == |pkg_11|::PLAN_OK);
+    require_ok(|pkg_12|::ACCESS_USE == |pkg_12|::ACCESS_USE);
+    require_ok(|pkg_13|::OPENING_SOURCE_RANGE_START == |pkg_13|::OPENING_SOURCE_RANGE_START);
+    require_ok(|pkg_14|::STORAGE_OK == |pkg_14|::STORAGE_OK);
+    require_ok(|pkg_15|::POLICY_CANONICAL_FIXED_FRAME_V1 == |pkg_15|::POLICY_CANONICAL_FIXED_FRAME_V1);
+    require_ok(|pkg_16|::MAX_GRAPH_VERTICES == |pkg_16|::MAX_GRAPH_VERTICES);
+    require_ok(|pkg_17|::NO_CALLEE == |pkg_17|::NO_CALLEE);
+    require_ok(|pkg_18|::ARCH_X86_64 == |pkg_18|::ARCH_X86_64);
+    require_ok(|pkg_19|::MANIFEST_OK == |pkg_19|::MANIFEST_OK);
+    require_ok(|pkg_20|::MAX_FUNCTIONS == |pkg_20|::MAX_FUNCTIONS);
+    require_ok(|pkg_21|::PRES_OK == |pkg_21|::PRES_OK);
+    require_ok(|pkg_22|::APPLY_OK == |pkg_22|::APPLY_OK);
+    require_ok(|pkg_23|::REMAT_OK == |pkg_23|::REMAT_OK);
+    require_ok(|pkg_24|::ORIGIN_INSTRUCTION_RESULT == |pkg_24|::ORIGIN_INSTRUCTION_RESULT);
+    require_ok(|pkg_25|::MAX_RELIEF_SPAN == |pkg_25|::MAX_RELIEF_SPAN);
+    require_ok(|pkg_26|::NO_DEF == |pkg_26|::NO_DEF);
+    require_ok(|pkg_27|::POLICY_PER_USE == |pkg_27|::POLICY_PER_USE);
+    require_ok(|pkg_28|::DOM_MAX_BLOCKS == |pkg_28|::DOM_MAX_BLOCKS);
+    require_ok(|pkg_29|::SPLIT_OK == |pkg_29|::SPLIT_OK);
+}
