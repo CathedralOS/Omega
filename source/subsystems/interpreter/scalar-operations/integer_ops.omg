@@ -171,18 +171,26 @@ public machine host_address_ordering_check(
     }
 }
 
-// Mirrors `TerminalExecution::unrepresentable_result` (`integer.rs:700-720`):
-// proof-bearing operations report `ScalarObligationViolated { obligation }`;
-// non-proof-bearing operations report `VerifiedOperationMalformed`.
+machine is_division_or_remainder(
+    operation_kind: u8
+) -> bool {
+    operation_kind == INT_OP_EXACT_DIVIDE || operation_kind == INT_OP_WRAPPING_DIVIDE || operation_kind == INT_OP_SATURATING_DIVIDE || operation_kind == INT_OP_EXACT_REMAINDER
+        || operation_kind == INT_OP_WRAPPING_REMAINDER || operation_kind == INT_OP_SATURATING_REMAINDER
+}
+
+machine arithmetic_requires_obligation(
+    operation_kind: u8
+) -> bool {
+    operation_kind == INT_OP_EXACT_ADD || operation_kind == INT_OP_EXACT_SUBTRACT || operation_kind == INT_OP_EXACT_MULTIPLY || is_division_or_remainder(operation_kind)
+}
+
 public machine unrepresentable_result_error(
     operation_kind: u8,
     obligation_id: u64
 ) -> ScalarOpOutcome {
-    let is_obligation_bearing: bool = operation_kind == INT_OP_EXACT_CAST || operation_kind == INT_OP_EXACT_SHIFT_LEFT || operation_kind == INT_OP_EXACT_SHIFT_RIGHT
-        || operation_kind == INT_OP_EXACT_ADD || operation_kind == INT_OP_EXACT_SUBTRACT || operation_kind == INT_OP_EXACT_MULTIPLY || operation_kind == INT_OP_EXACT_DIVIDE
-        || operation_kind == INT_OP_EXACT_REMAINDER || operation_kind == INT_OP_WRAPPING_DIVIDE || operation_kind == INT_OP_WRAPPING_REMAINDER
-        || operation_kind == INT_OP_SATURATING_DIVIDE || operation_kind == INT_OP_SATURATING_REMAINDER;
-    match is_obligation_bearing {
+    let requires_obligation: bool = arithmetic_requires_obligation(operation_kind) || operation_kind == INT_OP_EXACT_CAST || operation_kind == INT_OP_EXACT_SHIFT_LEFT
+        || operation_kind == INT_OP_EXACT_SHIFT_RIGHT;
+    match requires_obligation && obligation_id != 0u64 {
         true -> scalar_outcome_error(SCALAR_ERR_OBLIGATION_VIOLATED, obligation_id),
         false -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
     }
@@ -334,7 +342,8 @@ machine execute_integer_unary_cast(
 ) -> ScalarOpOutcome {
     match {
         operand.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-        operand.cell_kind != SCALAR_CELL_INTEGER -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        operand.cell_kind != SCALAR_CELL_INTEGER || (operation_kind == INT_OP_EXACT_CAST && obligation_id == 0u64) ->
+            scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
         _ -> {
             let converted: |types|::OptIntegerVal = match operation_kind == INT_OP_WIDEN {
                 true -> |types|::int_type_widen_val(operand.integer_type, target_type, operand.integer_value),
@@ -445,13 +454,11 @@ machine compute_saturating_mul(
     }
 }
 
-machine compute_policy_div_rem(
+machine compute_division_or_remainder(
+    operation_kind: u8,
     scalar_type: |types|::IntegerType,
     left_value: |types|::IntegerVal,
-    right_value: |types|::IntegerVal,
-    is_remainder: bool,
-    is_wrapping: bool,
-    is_saturating: bool
+    right_value: |types|::IntegerVal
 ) -> |types|::OptIntegerVal {
     let divisor_is_zero: bool = match right_value.is_signed {
         true -> right_value.signed_val == 0i64,
@@ -460,19 +467,20 @@ machine compute_policy_div_rem(
     match divisor_is_zero || !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(scalar_type, right_value) {
         true -> |types|::OptIntegerVal { some: false, value: |types|::int_val_u(0u64) },
         false -> {
+            let is_remainder: bool = operation_kind == INT_OP_EXACT_REMAINDER || operation_kind == INT_OP_WRAPPING_REMAINDER || operation_kind == INT_OP_SATURATING_REMAINDER;
             let exact: |types|::OptIntegerVal = |types|::int_type_exact_div_rem(scalar_type, left_value, right_value, is_remainder);
             match {
                 exact.some -> exact,
-                is_remainder && (is_wrapping || is_saturating) -> |types|::int_type_from_bits(scalar_type, 0u64),
-                is_wrapping -> |types|::int_type_minimum_value(scalar_type),
-                is_saturating -> |types|::int_type_maximum_value(scalar_type),
+                operation_kind == INT_OP_WRAPPING_REMAINDER || operation_kind == INT_OP_SATURATING_REMAINDER -> |types|::int_type_from_bits(scalar_type, 0u64),
+                operation_kind == INT_OP_WRAPPING_DIVIDE -> |types|::int_type_minimum_value(scalar_type),
+                operation_kind == INT_OP_SATURATING_DIVIDE -> |types|::int_type_maximum_value(scalar_type),
                 _ -> exact
             }
         }
     }
 }
 
-machine compute_add_or_sub(
+machine compute_arithmetic(
     operation_kind: u8,
     scalar_type: |types|::IntegerType,
     left_value: |types|::IntegerVal,
@@ -484,30 +492,15 @@ machine compute_add_or_sub(
         operation_kind == INT_OP_SATURATING_ADD -> |types|::int_type_saturating_add(scalar_type, left_value, right_value),
         operation_kind == INT_OP_EXACT_SUBTRACT -> |types|::int_type_exact_sub(scalar_type, left_value, right_value),
         operation_kind == INT_OP_WRAPPING_SUBTRACT -> |types|::int_type_wrapping_sub(scalar_type, left_value, right_value),
-        _ -> |types|::int_type_saturating_sub(scalar_type, left_value, right_value)
-    }
-}
-
-machine compute_mul_div_or_rem(
-    operation_kind: u8,
-    scalar_type: |types|::IntegerType,
-    left_value: |types|::IntegerVal,
-    right_value: |types|::IntegerVal
-) -> |types|::OptIntegerVal {
-    match {
+        operation_kind == INT_OP_SATURATING_SUBTRACT -> |types|::int_type_saturating_sub(scalar_type, left_value, right_value),
         operation_kind == INT_OP_EXACT_MULTIPLY -> |types|::int_type_exact_mul(scalar_type, left_value, right_value),
         operation_kind == INT_OP_WRAPPING_MULTIPLY -> compute_wrapping_mul(scalar_type, left_value, right_value),
         operation_kind == INT_OP_SATURATING_MULTIPLY -> compute_saturating_mul(scalar_type, left_value, right_value),
-        operation_kind == INT_OP_EXACT_DIVIDE -> compute_policy_div_rem(scalar_type, left_value, right_value, false, false, false),
-        operation_kind == INT_OP_WRAPPING_DIVIDE -> compute_policy_div_rem(scalar_type, left_value, right_value, false, true, false),
-        operation_kind == INT_OP_SATURATING_DIVIDE -> compute_policy_div_rem(scalar_type, left_value, right_value, false, false, true),
-        operation_kind == INT_OP_EXACT_REMAINDER -> compute_policy_div_rem(scalar_type, left_value, right_value, true, false, false),
-        operation_kind == INT_OP_WRAPPING_REMAINDER -> compute_policy_div_rem(scalar_type, left_value, right_value, true, true, false),
-        _ -> compute_policy_div_rem(scalar_type, left_value, right_value, true, false, true)
+        is_division_or_remainder(operation_kind) -> compute_division_or_remainder(operation_kind, scalar_type, left_value, right_value),
+        _ -> |types|::OptIntegerVal { some: false, value: |types|::int_val_u(0u64) }
     }
 }
 
-// Mirrors `execute_exact_integer_add` + `saturating_integer_op!` (`integer.rs:540-682`).
 public machine execute_integer_arithmetic(
     operation_kind: u8,
     scalar_type: |types|::IntegerType,
@@ -515,27 +508,20 @@ public machine execute_integer_arithmetic(
     right: TerminalScalarCell,
     obligation_id: u64
 ) -> ScalarOpOutcome {
+    let operands_match: bool = match {
+        operation_kind == INT_OP_EXACT_ADD -> |types|::int_type_admits_exact_add_operands(scalar_type, left.integer_type, right.integer_type),
+        operation_kind == INT_OP_EXACT_SUBTRACT -> |types|::int_type_admits_exact_subtract_operands(scalar_type, left.integer_type, right.integer_type),
+        _ -> |types|::int_type_eq(left.integer_type, scalar_type) && |types|::int_type_eq(right.integer_type, scalar_type)
+    };
     match {
         left.cell_kind == SCALAR_CELL_HOST_ADDRESS || right.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-        left.cell_kind != SCALAR_CELL_INTEGER || right.cell_kind != SCALAR_CELL_INTEGER -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        left.cell_kind != SCALAR_CELL_INTEGER || right.cell_kind != SCALAR_CELL_INTEGER || !operands_match -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        arithmetic_requires_obligation(operation_kind) != (obligation_id != 0u64) -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
         _ -> {
-            let operands_match: bool = match {
-                operation_kind == INT_OP_EXACT_ADD -> |types|::int_type_admits_exact_add_operands(scalar_type, left.integer_type, right.integer_type),
-                operation_kind == INT_OP_EXACT_SUBTRACT -> |types|::int_type_admits_exact_subtract_operands(scalar_type, left.integer_type, right.integer_type),
-                _ -> |types|::int_type_eq(left.integer_type, scalar_type) && |types|::int_type_eq(right.integer_type, scalar_type)
-            };
-            match operands_match {
-                false -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-                true -> {
-                    let computed: |types|::OptIntegerVal = match operation_kind <= INT_OP_SATURATING_SUBTRACT {
-                        true -> compute_add_or_sub(operation_kind, scalar_type, left.integer_value, right.integer_value),
-                        false -> compute_mul_div_or_rem(operation_kind, scalar_type, left.integer_value, right.integer_value)
-                    };
-                    match computed.some {
-                        true -> scalar_outcome_ok(make_integer_cell(scalar_type, computed.value)),
-                        false -> unrepresentable_result_error(operation_kind, obligation_id)
-                    }
-                }
+            let computed: |types|::OptIntegerVal = compute_arithmetic(operation_kind, scalar_type, left.integer_value, right.integer_value);
+            match computed.some {
+                true -> scalar_outcome_ok(make_integer_cell(scalar_type, computed.value)),
+                false -> unrepresentable_result_error(operation_kind, obligation_id)
             }
         }
     }
