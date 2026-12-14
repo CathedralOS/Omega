@@ -22,6 +22,8 @@ use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64_simd.omg as a64
 use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64_ops.omg as a64o;
 use pipeline/03_emit/04_bound-framed-machine-to-image/post_alloc_sched.omg as pas;
 use {encoding_and_layout}/aarch64_ldpstp.omg as pairs;
+use {backend_target_aarch64}/frame_protocol.omg as a64_fp;
+use {backend_isa_aarch64}/frame_protocol.omg as a64_isa_fp;
 
 // --- ABI & Fixup Constants ---
 
@@ -1011,7 +1013,7 @@ public machine emit_callee_saved_a64(
         terminates by ((10u64 - i) * 5u64 + 2u64)
     {
         let off64: u64 = base + slot * 8;
-        let can_pair: bool = i < 9 && slot < 11 && off64 <= 504 && (off64 & 7) == 0 && r1 >= 19 && r1 <= 27;
+        let can_pair: bool = i < 9 && slot < 11 && off64 <= |a64_fp|::MAX_DIRECT_SAVE_OFFSET_BYTES && (off64 & 7) == 0 && r1 >= 19 && r1 <= 27;
         transition can_pair {
             true -> try_pair_gpr(plan, base, is_r, i, slot, r1, off64 as u32, out),
             _ -> emit_single_gpr(plan, base, is_r, i, slot, r1, off64 as u32, out)
@@ -1031,7 +1033,7 @@ public machine emit_callee_saved_a64(
         terminates by ((10u64 - i) * 5u64 + 1u64)
     {
         let r2: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i + 1);
-        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_mask & |ra|::bit_u32(r2)) != 0;
+        let u2: bool = |a64_isa_fp|::pairable_registers(|a64_fp|::REG_KIND_X, r1, |a64_fp|::REG_KIND_X, r2) && (plan.callee_saved_mask & |ra|::bit_u32(r2)) != 0;
         transition u2 {
             true -> emit_pair_gpr(plan, base, is_r, i, slot, r1, r2, off, out),
             _ -> emit_single_gpr(plan, base, is_r, i, slot, r1, off, out)
@@ -1129,7 +1131,7 @@ public machine emit_callee_saved_a64(
         terminates by ((8u64 - i) * 5u64 + 2u64)
     {
         let off64: u64 = base + slot * 8;
-        let can_pair: bool = i < 7 && slot < 7 && off64 <= 504 && (off64 & 7) == 0 && r1 >= 8 && r1 <= 14;
+        let can_pair: bool = i < 7 && slot < 7 && off64 <= |a64_fp|::MAX_DIRECT_SAVE_OFFSET_BYTES && (off64 & 7) == 0 && r1 >= 8 && r1 <= 14;
         transition can_pair {
             true -> try_pair_fp(plan, base, is_r, i, slot, r1, off64 as u32, out),
             _ -> emit_single_fp(plan, base, is_r, i, slot, r1, off64 as u32, out)
@@ -1149,7 +1151,7 @@ public machine emit_callee_saved_a64(
         terminates by ((8u64 - i) * 5u64 + 1u64)
     {
         let r2: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i + 1);
-        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_fp_mask & |ra|::bit_u32(r2)) != 0;
+        let u2: bool = |a64_isa_fp|::pairable_registers(|a64_fp|::REG_KIND_D, r1, |a64_fp|::REG_KIND_D, r2) && (plan.callee_saved_fp_mask & |ra|::bit_u32(r2)) != 0;
         transition u2 {
             true -> emit_pair_fp(plan, base, is_r, i, slot, r1, r2, off, out),
             _ -> emit_single_fp(plan, base, is_r, i, slot, r1, off, out)

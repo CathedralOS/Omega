@@ -21,9 +21,8 @@ Allocates zero heap memory and tiny fixed-size local range arrays (< 512 B).
 */
 
 use {compiler_foundation}/check_state.omg as chk;
-use representations/verify_install.omg as vinst;
-use representations/verify_provider.omg as vprov;
-use representations/verify_corresp.omg as vcorr;
+use {backend_target}/target_profile.omg as btp;
+use representations/target_program.omg as tp;
 
 const OV_MAX_IMG: u64 = 1000000000;
 
@@ -1223,14 +1222,6 @@ public const VAL_FIXED_FRAME_CORRESPONDENCE: u64 = 32; // bit 5: FixedFrameCorre
 public const VAL_STAGE_ROSTER_ALL: u64 = 48; // Bits 4..=5 (`--every-validator` stage roster)
 public const VAL_ALL_BACKEND: u64 = 63; // Bits 0..=5 (all backend validators)
 
-public data BackendValidateReport [copy] {
-    ok: bool;
-    err_code: u8;
-    passed_mask: u64;
-    failed_mask: u64;
-    inapplicable_mask: u64;
-}
-
 machine val_span_eq(
     buf: @[u8],
     start: u64,
@@ -1309,31 +1300,46 @@ public machine verify_object_for_target(
     img: @[u8],
     img_len: u64
 ) -> ObjVerifyResult {
-    let expected_arch: u16 = match target {
-        1 -> 62, // ELF EM_X86_64
-        2 -> 183, // ELF EM_AARCH64
-        3 -> 12, // Mach-O CPU_TYPE_ARM64 (low 16)
-        4 -> 34404, // PE IMAGE_FILE_MACHINE_AMD64 (0x8664)
-        5 -> 43620, // PE IMAGE_FILE_MACHINE_ARM64 (0xAA64)
-        6 -> 7, // Mach-O CPU_TYPE_X86_64 (low 16)
-        _ -> 0
+    let profile: u8 = |tp|::target_id_to_profile(target);
+    let native: |btp|::NativeTarget = |tp|::target_id_to_native_target(target);
+    let expected_arch: u16 = match profile == |btp|::PROFILE_NONE {
+        true -> 0u16,
+        _ ->
+            match native.object_format {
+                |btp|::FMT_ELF ->
+                    match native.architecture {
+                        |btp|::ARCH_X86_64 -> 62u16, // ELF EM_X86_64
+                        |btp|::ARCH_AARCH64 -> 183u16, // ELF EM_AARCH64
+                        _ -> 0u16
+                    },
+                |btp|::FMT_MACHO ->
+                    match native.architecture {
+                        |btp|::ARCH_AARCH64 -> 12u16, // Mach-O CPU_TYPE_ARM64 (low 16)
+                        |btp|::ARCH_X86_64 -> 7u16, // Mach-O CPU_TYPE_X86_64 (low 16)
+                        _ -> 0u16
+                    },
+                |btp|::FMT_COFF ->
+                    match native.architecture {
+                        |btp|::ARCH_X86_64 -> 34404u16, // PE IMAGE_FILE_MACHINE_AMD64 (0x8664)
+                        |btp|::ARCH_AARCH64 -> 43620u16, // PE IMAGE_FILE_MACHINE_ARM64 (0xAA64)
+                        _ -> 0u16
+                    },
+                _ -> 0u16
+            }
     };
     transition expected_arch == 0 {
         true -> ov_fail(|chk|::CHK_OBJ_HEADER),
-        _ -> dispatch(target, expected_arch, img, img_len)
+        _ -> dispatch(native.object_format, expected_arch, img, img_len)
     }
     machine dispatch(
-        target: u8,
+        object_format: u8,
         expected_arch: u16,
         img: @[u8],
         img_len: u64
     ) -> ObjVerifyResult {
-        let r: ObjVerifyResult = match target {
-            1 -> verify_elf64_image(img, img_len),
-            2 -> verify_elf64_image(img, img_len),
-            3 -> verify_macho64_image(img, img_len),
-            4 -> verify_pe64_image(img, img_len),
-            5 -> verify_pe64_image(img, img_len),
+        let r: ObjVerifyResult = match object_format {
+            |btp|::FMT_ELF -> verify_elf64_image(img, img_len),
+            |btp|::FMT_COFF -> verify_pe64_image(img, img_len),
             _ -> verify_macho64_image(img, img_len)
         };
         transition r.ok && r.machine_arch != expected_arch {
@@ -1355,151 +1361,5 @@ public machine run_backend_validators(
         unknown_bits != 0 -> |chk|::CHK_OBJ_HEADER,
         obj_bits != 0 -> verify_object_for_target(target, image_bytes, image_bytes.length).err_code,
         _ -> |chk|::CHK_OK
-    }
-}
-
-public machine run_backend_validators_full(
-    target: u8,
-    image_bytes: @[u8],
-    image_len: u64,
-    has_install: bool,
-    install_tbl: @|vinst|::InstallHandlerTable,
-    has_provider: bool,
-    provider_req: @|vprov|::ProviderAdmissionReq,
-    has_corresp: bool,
-    corresp_tbl: @|vcorr|::CorrespTable,
-    mask: u64
-) -> BackendValidateReport {
-    let unknown_bits: u64 = mask & (~VAL_ALL_BACKEND);
-    transition unknown_bits != 0 {
-        true -> BackendValidateReport {
-                ok: false,
-                err_code: |chk|::CHK_OBJ_HEADER,
-                passed_mask: 0,
-                failed_mask: unknown_bits,
-                inapplicable_mask: 0
-            },
-        _ -> run_all(target, image_bytes, image_len, has_install, install_tbl, has_provider, provider_req, has_corresp, corresp_tbl, mask)
-    }
-
-    machine run_all(
-        target: u8,
-        image_bytes: @[u8],
-        image_len: u64,
-        has_install: bool,
-        install_tbl: @|vinst|::InstallHandlerTable,
-        has_provider: bool,
-        provider_req: @|vprov|::ProviderAdmissionReq,
-        has_corresp: bool,
-        corresp_tbl: @|vcorr|::CorrespTable,
-        mask: u64
-    ) -> BackendValidateReport {
-        mutable passed: u64 = 0;
-        mutable failed: u64 = 0;
-        mutable inapp: u64 = 0;
-        mutable first_err: u8 = |chk|::CHK_OK;
-
-        let obj_req: u64 = mask & (VAL_PUBLISHED_OBJECT | VAL_STAGE_ROSTER_ALL);
-        match obj_req != 0 {
-            true -> {
-                let ov: ObjVerifyResult = verify_object_for_target(target, image_bytes, image_len);
-                match ov.ok {
-                    true -> {
-                        passed = passed | obj_req;
-                    },
-                    _ -> {
-                        failed = failed | obj_req;
-                        first_err = match first_err == |chk|::CHK_OK {
-                            true -> ov.err_code,
-                            _ -> first_err
-                        };
-                    }
-                };
-            },
-            _ -> {}
-        };
-
-        match (mask & VAL_INSTALLATION_ADMISSION) != 0 {
-            true ->
-                match has_install {
-                    true -> {
-                        let rc: u8 = |vinst|::verify_installation_admission_code(install_tbl);
-                        match rc == |chk|::CHK_OK {
-                            true -> {
-                                passed = passed | VAL_INSTALLATION_ADMISSION;
-                            },
-                            _ -> {
-                                failed = failed | VAL_INSTALLATION_ADMISSION;
-                                first_err = match first_err == |chk|::CHK_OK {
-                                    true -> rc,
-                                    _ -> first_err
-                                };
-                            }
-                        };
-                    },
-                    _ -> {
-                        inapp = inapp | VAL_INSTALLATION_ADMISSION;
-                    }
-                },
-            _ -> {}
-        };
-
-        match (mask & VAL_PROVIDER_ADMISSION) != 0 {
-            true ->
-                match has_provider {
-                    true -> {
-                        let rc: u8 = |vprov|::verify_provider_admission_code(provider_req);
-                        match rc == |chk|::CHK_OK {
-                            true -> {
-                                passed = passed | VAL_PROVIDER_ADMISSION;
-                            },
-                            _ -> {
-                                failed = failed | VAL_PROVIDER_ADMISSION;
-                                first_err = match first_err == |chk|::CHK_OK {
-                                    true -> rc,
-                                    _ -> first_err
-                                };
-                            }
-                        };
-                    },
-                    _ -> {
-                        inapp = inapp | VAL_PROVIDER_ADMISSION;
-                    }
-                },
-            _ -> {}
-        };
-
-        match (mask & VAL_PROVIDER_CORRESPONDENCE) != 0 {
-            true ->
-                match has_corresp {
-                    true -> {
-                        let rc: u8 = |vcorr|::verify_provider_correspondence_code(corresp_tbl);
-                        match rc == |chk|::CHK_OK {
-                            true -> {
-                                passed = passed | VAL_PROVIDER_CORRESPONDENCE;
-                            },
-                            _ -> {
-                                failed = failed | VAL_PROVIDER_CORRESPONDENCE;
-                                first_err = match first_err == |chk|::CHK_OK {
-                                    true -> rc,
-                                    _ -> first_err
-                                };
-                            }
-                        };
-                    },
-                    _ -> {
-                        inapp = inapp | VAL_PROVIDER_CORRESPONDENCE;
-                    }
-                },
-            _ -> {}
-        };
-
-        BackendValidateReport {
-            ok: failed == 0,
-            err_code: first_err,
-            passed_mask: passed,
-            failed_mask: failed,
-            inapplicable_mask: inapp
-        }
     }
 }

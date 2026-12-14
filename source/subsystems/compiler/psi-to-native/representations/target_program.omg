@@ -5,6 +5,7 @@ Stages exchange these copy-value headers and summaries without importing
 one another directly; `driver/driver.omg` orchestrates the pipeline.
 */
 use {compiler_foundation}/check_state.omg as chk;
+use {backend_target}/target_profile.omg as btp;
 // Hosted target IDs matching `source/application/cli.omg` BuildConfig:
 public const TARGET_LINUX_X86_64: u8 = 1;
 public const TARGET_LINUX_ARM64: u8 = 2;
@@ -184,54 +185,84 @@ public data VerifiedImageSummary [copy] {
     image_bytes: u64;
 }
 
+public machine target_id_to_profile(
+    target_id: u8
+) -> u8 {
+    match target_id {
+        1 -> |btp|::PROFILE_LINUX_X64,
+        2 -> |btp|::PROFILE_LINUX_ARM64,
+        3 -> |btp|::PROFILE_MACOS_ARM64,
+        4 -> |btp|::PROFILE_WINDOWS_X64,
+        5 -> |btp|::PROFILE_WINDOWS_ARM64,
+        6 -> |btp|::PROFILE_MACOS_X64,
+        7 -> |btp|::PROFILE_WASM32_WASI,
+        8 -> |btp|::PROFILE_WASM32_FREESTANDING,
+        9 -> |btp|::PROFILE_WASM32_WASI_P2,
+        10 -> |btp|::PROFILE_WASM64_WASI,
+        11 -> |btp|::PROFILE_WASM64_FREESTANDING,
+        _ -> |btp|::PROFILE_NONE
+    }
+}
+
+public machine target_id_to_native_target(
+    target_id: u8
+) -> |btp|::NativeTarget {
+    |btp|::profile_native_target(target_id_to_profile(target_id), |btp|::target_linux_x64())
+}
+
 public machine target_is_arm64(
     target_id: u8
 ) -> bool {
-    target_id == TARGET_LINUX_ARM64 || target_id == TARGET_MACOS_ARM64 || target_id == TARGET_WINDOWS_ARM64
+    let profile: u8 = target_id_to_profile(target_id);
+    profile != |btp|::PROFILE_NONE && |btp|::profile_native_target(profile, |btp|::target_linux_x64()).architecture == |btp|::ARCH_AARCH64
 }
 
 public machine target_is_x64(
     target_id: u8
 ) -> bool {
-    target_id == TARGET_LINUX_X86_64 || target_id == TARGET_WINDOWS_X86_64 || target_id == TARGET_MACOS_X86_64
+    let profile: u8 = target_id_to_profile(target_id);
+    profile != |btp|::PROFILE_NONE && |btp|::profile_native_target(profile, |btp|::target_linux_arm64()).architecture == |btp|::ARCH_X86_64
 }
 
 public machine target_is_wasm(
     target_id: u8
 ) -> bool {
-    target_id >= TARGET_WASM32_WASI && target_id <= TARGET_WASM64_FREESTANDING
+    |btp|::profile_is_wasm(target_id_to_profile(target_id))
 }
 
 public machine target_is_wasm32(
     target_id: u8
 ) -> bool {
-    target_id == TARGET_WASM32_WASI || target_id == TARGET_WASM32_FREESTANDING || target_id == TARGET_WASM32_WASI_P2
+    let profile: u8 = target_id_to_profile(target_id);
+    |btp|::profile_is_wasm(profile) && !|btp|::profile_is_64bit_wasm(profile)
 }
 
 public machine target_is_wasm64(
     target_id: u8
 ) -> bool {
-    target_id == TARGET_WASM64_WASI || target_id == TARGET_WASM64_FREESTANDING
+    |btp|::profile_is_64bit_wasm(target_id_to_profile(target_id))
 }
 
 public machine target_is_wasm_freestanding(
     target_id: u8
 ) -> bool {
-    target_id == TARGET_WASM32_FREESTANDING || target_id == TARGET_WASM64_FREESTANDING
+    let profile: u8 = target_id_to_profile(target_id);
+    profile == |btp|::PROFILE_WASM32_FREESTANDING || profile == |btp|::PROFILE_WASM64_FREESTANDING
 }
 
 public machine target_is_wasm_p2(
     target_id: u8
 ) -> bool {
-    target_id == TARGET_WASM32_WASI_P2
+    target_id_to_profile(target_id) == |btp|::PROFILE_WASM32_WASI_P2
 }
 
 public machine target_addr_bytes(
     target_id: u8
 ) -> u8 {
-    transition target_is_wasm32(target_id) {
-        true -> 4,
-        _ -> 8
+    let bits: |btp|::OptU32 = |btp|::profile_address_bits(target_id_to_profile(target_id));
+    match bits.some && bits.value == 32u32 {
+        true -> 4u8,
+        _ -> 8u8
     }
 }
 
