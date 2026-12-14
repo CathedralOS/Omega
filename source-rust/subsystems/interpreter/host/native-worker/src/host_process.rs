@@ -74,6 +74,38 @@ fn unsupported() -> io::Error {
     )
 }
 
+/// Query raw `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` records from `kernel32.dll`
+/// on Windows, returning `None` on non-Windows hosts or when the caller's
+/// buffer is too small.
+pub fn windows_logical_processor_information(capacity: usize) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetLogicalProcessorInformation(buffer: *mut u8, returned_length: *mut u32) -> i32;
+        }
+        let mut length = u32::try_from(capacity).ok()?;
+        let mut bytes = vec![0u8; capacity];
+        // SAFETY: `bytes` is a valid writable allocation of `length` bytes and
+        // `length` is a valid aligned `u32` in-out parameter.
+        let ok = unsafe { GetLogicalProcessorInformation(bytes.as_mut_ptr(), &mut length) };
+        if ok == 0 {
+            return None;
+        }
+        let returned_length = usize::try_from(length).ok()?;
+        if returned_length > bytes.len() {
+            return None;
+        }
+        bytes.truncate(returned_length);
+        Some(bytes)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = capacity;
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

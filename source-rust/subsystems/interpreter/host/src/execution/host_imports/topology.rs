@@ -2,12 +2,14 @@
 //! thread scheduling hints across hosted targets:
 //! - Darwin (`/usr/lib/libSystem.B.dylib`): `_sysctlbyname`, `_sysconf`,
 //!   `_pthread_set_qos_class_self_np`.
-//! - Linux (`libc.so.6`): `sysconf`.
+//! - Linux (`libc.so.6`): `sysconf`, and `LinuxCpuTopologyIo::{open_topology, read, close}`
+//!   restricted to read-only `/sys/devices/system/cpu/...` topology files.
 //! - Windows (`kernel32.dll`): `GetSystemInfo`, `GetLogicalProcessorInformation`.
 
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
+use std::sync::{Arc, Mutex};
 use target::{ForeignLocatorCandidate, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -22,18 +24,99 @@ use terminal_psi::{
 use super::TerminalRuntimeError;
 use super::borrowed_storage::{CapturedStorage, StorageTransfer};
 
+const LINUX_O_RDONLY_CLOEXEC: i128 = 524_288;
+const LINUX_TOPOLOGY_PATH_BYTES: usize = 80;
+const LINUX_TOPOLOGY_READ_BYTES: usize = 4096;
+const FIRST_LINUX_TOPOLOGY_FD: i32 = 0x4001_0000;
+
+struct LinuxTopologyFile {
+    bytes: Vec<u8>,
+    offset: usize,
+}
+
+/// Synthetic read-only file table shared across `LinuxCpuTopologyIo`
+/// `open_topology`, `read`, and `close` calls in one Psi instance.
+#[derive(Default)]
+pub(super) struct LinuxTopologyFiles {
+    entries: Vec<Option<LinuxTopologyFile>>,
+}
+
+impl LinuxTopologyFiles {
+    fn open(&mut self, bytes: Vec<u8>) -> Option<i32> {
+        let slot = self
+            .entries
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(self.entries.len());
+        let fd = FIRST_LINUX_TOPOLOGY_FD.checked_add(i32::try_from(slot).ok()?)?;
+        let file = LinuxTopologyFile { bytes, offset: 0 };
+        if slot == self.entries.len() {
+            self.entries.push(Some(file));
+        } else {
+            self.entries[slot] = Some(file);
+        }
+        Some(fd)
+    }
+
+    fn slot(&mut self, fd: i128) -> Option<&mut Option<LinuxTopologyFile>> {
+        let slot = fd.checked_sub(i128::from(FIRST_LINUX_TOPOLOGY_FD))?;
+        self.entries.get_mut(usize::try_from(slot).ok()?)
+    }
+}
+
+fn is_allowed_linux_cpu_topology_path(path: &str) -> bool {
+    if path == "/sys/devices/system/cpu/online" {
+        return true;
+    }
+    let Some(rest) = path.strip_prefix("/sys/devices/system/cpu/cpu") else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix("/topology/thread_siblings_list") else {
+        return false;
+    };
+    !digits.is_empty() && digits.len() <= 5 && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn read_host_linux_cpu_topology_file(path: &str) -> Option<Vec<u8>> {
+    if !is_allowed_linux_cpu_topology_path(path) {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Read;
+
+        let file = std::fs::File::open(path).ok()?;
+        let mut bytes = Vec::new();
+        file.take(LINUX_TOPOLOGY_READ_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        Some(bytes)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TopologyOperation {
     DarwinSysctlByName,
     DarwinSysconf,
     DarwinSetQosClassSelf,
     LinuxSysconf,
+    LinuxTopologyOpen,
+    LinuxTopologyRead,
+    LinuxTopologyClose,
     WindowsGetSystemInfo,
     WindowsGetLogicalProcessorInfo,
 }
 
 impl TopologyOperation {
-    fn from_binding(binding: &NormalizedForeignCallBinding) -> Option<Self> {
+    fn from_binding(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+    ) -> Option<Self> {
         let locator = binding.foreign_import_locator()?;
         let target = locator.target();
         match target {
@@ -56,21 +139,45 @@ impl TopologyOperation {
                 }
             }
             TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
-                let expected_version: &[u8] = match target {
+                let expected_base_version: &[u8] = match target {
                     TargetProfile::LinuxX64 => b"GLIBC_2.2.5",
                     TargetProfile::LinuxArm64 => b"GLIBC_2.17",
                     _ => unreachable!(),
                 };
-                match locator.locator() {
-                    ForeignLocatorCandidate::ElfVersioned {
-                        object,
-                        symbol,
-                        version,
-                    } if object.as_slice() == b"libc.so.6"
-                        && symbol.as_slice() == b"sysconf"
-                        && version.as_slice() == expected_version =>
-                    {
-                        Some(Self::LinuxSysconf)
+                let expected_open2_version: &[u8] = match target {
+                    TargetProfile::LinuxX64 => b"GLIBC_2.7",
+                    TargetProfile::LinuxArm64 => b"GLIBC_2.17",
+                    _ => unreachable!(),
+                };
+                let ForeignLocatorCandidate::ElfVersioned {
+                    object,
+                    symbol,
+                    version,
+                } = locator.locator()
+                else {
+                    return None;
+                };
+                if object.as_slice() != b"libc.so.6" {
+                    return None;
+                }
+                if symbol.as_slice() == b"sysconf" && version.as_slice() == expected_base_version {
+                    return Some(Self::LinuxSysconf);
+                }
+                let is_linux_topology_trait = program
+                    .module()
+                    .identities
+                    .text(declaration.identity)
+                    .is_some_and(|identity| identity.contains("LinuxCpuTopologyIo::"));
+                if !is_linux_topology_trait {
+                    return None;
+                }
+                match (symbol.as_slice(), version.as_slice()) {
+                    (b"__open_2", ver) if ver == expected_open2_version => {
+                        Some(Self::LinuxTopologyOpen)
+                    }
+                    (b"read", ver) if ver == expected_base_version => Some(Self::LinuxTopologyRead),
+                    (b"close", ver) if ver == expected_base_version => {
+                        Some(Self::LinuxTopologyClose)
                     }
                     _ => None,
                 }
@@ -101,16 +208,18 @@ pub(super) struct SystemTopologyImport {
     i32_type: IntegerType,
     i64_type: IntegerType,
     primary_layout: Option<NativeBorrowedStorageLayout>,
+    linux_topology_files: Arc<Mutex<LinuxTopologyFiles>>,
 }
 
 impl SystemTopologyImport {
     pub(super) fn admit(
-        _program: &TerminalProgram,
+        program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
+        linux_topology_files: Arc<Mutex<LinuxTopologyFiles>>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
-        let Some(operation) = TopologyOperation::from_binding(binding) else {
+        let Some(operation) = TopologyOperation::from_binding(program, declaration, binding) else {
             return Ok(None);
         };
         let invalid = super::unprovisioned(
@@ -181,6 +290,87 @@ impl SystemTopologyImport {
                     CallSignature {
                         parameters: vec![ValueShape::integer(4, 4)],
                         result: Some(ValueShape::integer(8, 8)),
+                    },
+                    None,
+                )
+            }
+            TopologyOperation::LinuxTopologyOpen => {
+                let [path_formal] = declaration.structural_parameters.as_slice() else {
+                    return Err(invalid());
+                };
+                if declaration.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || declaration.scalar_parameters != [i32_scalar]
+                    || declaration.parameter_order
+                        != [
+                            BoundaryParameterKind::Structural,
+                            BoundaryParameterKind::Scalar,
+                        ]
+                    || path_formal.access != StructuralAccess::SharedBorrow
+                {
+                    return Err(invalid());
+                }
+                let path_layout = storage_layouts
+                    .iter()
+                    .find(|layout| layout.structural_type == path_formal.structural_type)
+                    .ok_or_else(invalid)?;
+                if path_layout.byte_size != LINUX_TOPOLOGY_PATH_BYTES as u32 {
+                    return Err(invalid());
+                }
+                (
+                    CallSignature {
+                        parameters: vec![ValueShape::integer(8, 8), ValueShape::integer(4, 4)],
+                        result: Some(ValueShape::integer(4, 4)),
+                    },
+                    Some(path_layout.clone()),
+                )
+            }
+            TopologyOperation::LinuxTopologyRead => {
+                let [output_formal] = declaration.structural_parameters.as_slice() else {
+                    return Err(invalid());
+                };
+                if declaration.result != BoundaryMachineResult::Scalar(i64_scalar.into())
+                    || declaration.scalar_parameters != [i32_scalar, u64_scalar]
+                    || declaration.parameter_order
+                        != [
+                            BoundaryParameterKind::Scalar,
+                            BoundaryParameterKind::Structural,
+                            BoundaryParameterKind::Scalar,
+                        ]
+                    || output_formal.access != StructuralAccess::MutableBorrow
+                {
+                    return Err(invalid());
+                }
+                let output_layout = storage_layouts
+                    .iter()
+                    .find(|layout| layout.structural_type == output_formal.structural_type)
+                    .ok_or_else(invalid)?;
+                if output_layout.byte_size != LINUX_TOPOLOGY_READ_BYTES as u32 {
+                    return Err(invalid());
+                }
+                (
+                    CallSignature {
+                        parameters: vec![
+                            ValueShape::integer(4, 4),
+                            ValueShape::integer(8, 8),
+                            ValueShape::integer(8, 8),
+                        ],
+                        result: Some(ValueShape::integer(8, 8)),
+                    },
+                    Some(output_layout.clone()),
+                )
+            }
+            TopologyOperation::LinuxTopologyClose => {
+                if declaration.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || declaration.scalar_parameters != [i32_scalar]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.parameter_order != [BoundaryParameterKind::Scalar]
+                {
+                    return Err(invalid());
+                }
+                (
+                    CallSignature {
+                        parameters: vec![ValueShape::integer(4, 4)],
+                        result: Some(ValueShape::integer(4, 4)),
                     },
                     None,
                 )
@@ -273,6 +463,7 @@ impl SystemTopologyImport {
             i32_type,
             i64_type,
             primary_layout,
+            linux_topology_files,
         }))
     }
 
@@ -338,10 +529,13 @@ impl TerminalEffectHandler for SystemTopologyImport {
             original: false,
             arguments: match self.operation {
                 TopologyOperation::DarwinSysctlByName
+                | TopologyOperation::LinuxTopologyOpen
+                | TopologyOperation::LinuxTopologyRead
                 | TopologyOperation::WindowsGetSystemInfo
                 | TopologyOperation::WindowsGetLogicalProcessorInfo => &[0],
                 TopologyOperation::DarwinSysconf
                 | TopologyOperation::LinuxSysconf
+                | TopologyOperation::LinuxTopologyClose
                 | TopologyOperation::DarwinSetQosClassSelf => &[],
             },
         }
@@ -482,6 +676,113 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 };
                 self.i64_result(value)
             }
+            TopologyOperation::LinuxTopologyOpen => {
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(flags),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                if *flags != LINUX_O_RDONLY_CLOEXEC {
+                    return self.i32_result(-1);
+                }
+                let path_slot = slot_for(0)?;
+                let path_layout = self.primary_layout.as_ref().ok_or_else(invalid)?;
+                let path_bytes = CapturedStorage::capture(
+                    0,
+                    &storage_buffers[path_slot..=path_slot],
+                    StructuralAccess::SharedBorrow,
+                    Some(path_layout),
+                    LINUX_TOPOLOGY_PATH_BYTES,
+                    StorageTransfer::Observe,
+                )?;
+                let nul_position = path_bytes
+                    .bytes
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .unwrap_or(path_bytes.bytes.len());
+                let Ok(path_text) = std::str::from_utf8(&path_bytes.bytes[..nul_position]) else {
+                    return self.i32_result(-1);
+                };
+                let Some(contents) = read_host_linux_cpu_topology_file(path_text) else {
+                    return self.i32_result(-1);
+                };
+                let mut files = self.linux_topology_files.lock().map_err(|_| {
+                    TerminalEffectRejection::new("Linux topology file table poisoned")
+                })?;
+                self.i32_result(files.open(contents).unwrap_or(-1))
+            }
+            TopologyOperation::LinuxTopologyRead => {
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(fd),
+                        ..
+                    },
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(requested_count),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                let output_slot = slot_for(0)?;
+                let output_layout = self.primary_layout.as_ref().ok_or_else(invalid)?;
+                let requested = usize::try_from(*requested_count)
+                    .unwrap_or(LINUX_TOPOLOGY_READ_BYTES)
+                    .min(LINUX_TOPOLOGY_READ_BYTES);
+                let chunk: Vec<u8> = {
+                    let mut files = self.linux_topology_files.lock().map_err(|_| {
+                        TerminalEffectRejection::new("Linux topology file table poisoned")
+                    })?;
+                    let Some(file) = files.slot(*fd).and_then(Option::as_mut) else {
+                        return self.i64_result(-1);
+                    };
+                    let remaining = file.bytes.get(file.offset..).unwrap_or(&[]);
+                    let copy_len = remaining.len().min(requested);
+                    let slice = remaining[..copy_len].to_vec();
+                    file.offset += copy_len;
+                    slice
+                };
+                if !chunk.is_empty() {
+                    let mut output = CapturedStorage::capture(
+                        0,
+                        &storage_buffers[output_slot..=output_slot],
+                        StructuralAccess::MutableBorrow,
+                        Some(output_layout),
+                        chunk.len(),
+                        StorageTransfer::ReplacePrefix,
+                    )?;
+                    output.bytes[..chunk.len()].copy_from_slice(&chunk);
+                    output.stage(&mut storage_buffers[output_slot..=output_slot], chunk.len())?;
+                }
+                self.i64_result(i64::try_from(chunk.len()).unwrap_or(-1))
+            }
+            TopologyOperation::LinuxTopologyClose => {
+                if !storage_buffers.is_empty() {
+                    return Err(invalid());
+                }
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(fd),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                let mut files = self.linux_topology_files.lock().map_err(|_| {
+                    TerminalEffectRejection::new("Linux topology file table poisoned")
+                })?;
+                self.i32_result(if files.slot(*fd).and_then(Option::take).is_some() {
+                    0
+                } else {
+                    -1
+                })
+            }
             TopologyOperation::DarwinSetQosClassSelf => {
                 let [
                     TerminalScalarValue::Integer {
@@ -519,9 +820,112 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 Ok(TerminalEffectResult::Unit)
             }
             TopologyOperation::WindowsGetLogicalProcessorInfo => {
-                // Return 0 so `WindowsCpuTopologyHost` cleanly uses its `GetSystemInfo` fallback.
-                self.i32_result(0)
+                let buffer_slot = slot_for(0)?;
+                let length_slot = slot_for(1)?;
+                let buffer_layout = self.primary_layout.as_ref().ok_or_else(invalid)?;
+                let mut returned_length = CapturedStorage::capture(
+                    1,
+                    &storage_buffers[length_slot..=length_slot],
+                    StructuralAccess::MutableBorrow,
+                    None,
+                    4,
+                    StorageTransfer::Observe,
+                )?;
+                let requested =
+                    u32::from_le_bytes(returned_length.bytes[0..4].try_into().unwrap()) as usize;
+                let capacity = requested.min(buffer_layout.byte_size as usize);
+                let Some(records) =
+                    native_provider_runtime::windows_logical_processor_information(capacity)
+                else {
+                    return self.i32_result(0);
+                };
+                if !records.is_empty() {
+                    let mut output = CapturedStorage::capture(
+                        0,
+                        &storage_buffers[buffer_slot..=buffer_slot],
+                        StructuralAccess::MutableBorrow,
+                        Some(buffer_layout),
+                        records.len(),
+                        StorageTransfer::ReplacePrefix,
+                    )?;
+                    output.bytes[..records.len()].copy_from_slice(&records);
+                    output.stage(
+                        &mut storage_buffers[buffer_slot..=buffer_slot],
+                        records.len(),
+                    )?;
+                }
+                let actual_length = u32::try_from(records.len()).map_err(|_| invalid())?;
+                returned_length.bytes[0..4].copy_from_slice(&actual_length.to_le_bytes());
+                returned_length.stage(&mut storage_buffers[length_slot..=length_slot], 4)?;
+                self.i32_result(1)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LinuxTopologyFiles, is_allowed_linux_cpu_topology_path};
+
+    #[test]
+    fn linux_topology_path_allowlist_accepts_only_sysfs_cpu_topology_files() {
+        assert!(is_allowed_linux_cpu_topology_path(
+            "/sys/devices/system/cpu/online"
+        ));
+        assert!(is_allowed_linux_cpu_topology_path(
+            "/sys/devices/system/cpu/cpu0/topology/thread_siblings_list"
+        ));
+        assert!(is_allowed_linux_cpu_topology_path(
+            "/sys/devices/system/cpu/cpu65535/topology/thread_siblings_list"
+        ));
+
+        for rejected in [
+            "",
+            "/etc/passwd",
+            "/proc/self/environ",
+            "/sys/devices/system/cpu/offline",
+            "/sys/devices/system/cpu/online/extra",
+            "/sys/devices/system/cpu/cpu/topology/thread_siblings_list",
+            "/sys/devices/system/cpu/cpu-1/topology/thread_siblings_list",
+            "/sys/devices/system/cpu/cpu1a/topology/thread_siblings_list",
+            "/sys/devices/system/cpu/cpu123456/topology/thread_siblings_list",
+            "/sys/devices/system/cpu/cpu0/../cpu1/topology/thread_siblings_list",
+            "/sys/devices/system/cpu/cpu0/topology/core_siblings_list",
+        ] {
+            assert!(
+                !is_allowed_linux_cpu_topology_path(rejected),
+                "unexpectedly allowed {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn linux_topology_file_table_tracks_open_read_and_close_slots() {
+        let mut table = LinuxTopologyFiles::default();
+        let first_fd = table.open(b"0-15\n".to_vec()).unwrap();
+        let second_fd = table.open(b"0,8\n".to_vec()).unwrap();
+        assert_ne!(first_fd, second_fd);
+        assert!(
+            table
+                .slot(i128::from(first_fd))
+                .and_then(Option::as_mut)
+                .is_some()
+        );
+        assert!(
+            table
+                .slot(i128::from(first_fd))
+                .and_then(Option::take)
+                .is_some()
+        );
+        assert!(
+            table
+                .slot(i128::from(first_fd))
+                .and_then(Option::as_mut)
+                .is_none()
+        );
+        let reused_fd = table.open(b"1,9\n".to_vec()).unwrap();
+        assert_eq!(reused_fd, first_fd);
+        assert!(table.slot(0).is_none());
+        assert!(table.slot(-1).is_none());
     }
 }
