@@ -4,6 +4,9 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as chk;
+use {backend_isa_x86_64}/selected_form_encoding.omg as sfe;
+use {backend_isa_x86_64}/scalar_and_float_forms.omg as sff;
+use {backend_isa_x86_64}/memory_and_byte_loops.omg as mbl;
 use representations/regalloc_plan.omg as ra;
 use representations/regalloc_peephole.omg as peep;
 use representations/verify_plan.omg as vplan;
@@ -100,24 +103,16 @@ machine emit_deref_field_write(
         f_off: u32,
         ty: u16
     ) -> bool
-        requires vb <= 16777216, src_v <= |psi|::MAX_VALS, borrow_p < |psi|::MAX_PLACES
+        requires vb <= 16777216, src_v <= |psi|::MAX_VALS, borrow_p < |psi|::MAX_PLACES, f_off <= 33554432
     {
         let sz: u64 = |psi|::scalar_byte_size(ty);
+        let width: u8 = match sz == 1 || sz == 2 || sz == 4 {
+            true -> sz as u8,
+            _ -> 8u8
+        };
         let ok_p: bool = |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::place_off(ir, borrow_p)) // mov rcx, [borrow_p]
             && |xpln|::x64_load_val_gpr(ir, plan, out, vb, src_v, 0); // mov rax, src_v (reg/imm/stack)
-        let ok_st: bool = match sz == 1 {
-            true -> (|xops|::push_u8(out, 136) && |xops|::emit_modrm_pos_off(out, 1, f_off)),
-            _ ->
-                match sz == 2 {
-                    true -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 137) && |xops|::emit_modrm_pos_off(out, 1, f_off)),
-                    _ ->
-                        match sz == 4 {
-                            true -> (|xops|::push_u8(out, 137) && |xops|::emit_modrm_pos_off(out, 1, f_off)),
-                            _ -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 137) && |xops|::emit_modrm_pos_off(out, 1, f_off))
-                        }
-                }
-        };
-        ok_p && ok_st
+        ok_p && |xops|::x64_emit_ordinary_mem(out, |mbl|::MEM_STORE, width, 1u8, 0u8, f_off as i32)
     }
 }
 
@@ -315,197 +310,6 @@ machine emit_make_case(
                 }
             },
             _ -> 0
-        }
-    }
-}
-
-// Spill incoming parameter regs/stack slots into Place[1..=param_count] (2-state loop).
-machine emit_param_spills(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    abi: u8,
-    sret_save_off: u64,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    let ok_sret: bool = match sret_save_off > 0 {
-        true -> |xops|::emit_param_spill_typed(out, sret_save_off, abi, 0, |psi|::TY_U64),
-        _ -> true
-    };
-    let start_rk: u64 = match sret_save_off > 0 {
-        true -> 1,
-        _ -> 0
-    };
-    transition ok_sret {
-        true -> walk(prog, ir, 1, abi, start_rk, 0, out),
-        _ -> false
-    }
-    machine walk(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        pid: u64,
-        abi: u8,
-        reg_k: u64,
-        stk_k: u64,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        requires pid <= |psi|::MAX_PLACES
-        terminates by |psi|::MAX_PLACES - pid
-    {
-        transition {
-            pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && reg_k <= 64 && stk_k <= |xops|::X64_STACK_WORDS ->
-                step(prog, ir, pid, abi, reg_k, stk_k, out),
-            pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM -> false,
-            _ -> true
-        }
-    }
-    machine step(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        pid: u64,
-        abi: u8,
-        reg_k: u64,
-        stk_k: u64,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        requires pid < |psi|::MAX_PLACES, reg_k <= 64, stk_k <= |xops|::X64_STACK_WORDS
-    {
-        let is_er: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || |psi|::is_erased_type(prog, ir.places[pid].type_id);
-        let cur: |xops|::ArgCursor = match is_er {
-            true -> |xops|::ArgCursor { ok: true, reg_k: reg_k, stk_k: stk_k },
-            _ -> |xpln|::spill_one_param(prog, ir, pid, abi, reg_k, stk_k, out)
-        };
-        transition cur.ok {
-            true -> walk(prog, ir, pid + 1, abi, cur.reg_k, cur.stk_k, out),
-            _ -> false
-        }
-    }
-}
-
-// Direct call: load args per Win64/SysV64 ABI (regs + stack + sret); E8 rel32 (FIXUP_CALL); store result to dst.
-machine emit_call(
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    plan: @|ra|::RegAllocPlan,
-    vb: u64,
-    ins: |psi|::Inst,
-    abi: u8,
-    call_sret_off: u64,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    let first_a: u64 = ins.arg1;
-    let argc: u64 = ins.imm;
-    let ret_sz: u64 = |xops|::aggregate_result_size(prog, ins.arg0, ins.type_id);
-    let use_sret: bool = |xops|::needs_sret(abi, ret_sz);
-    let ok_sret: bool = match use_sret {
-        true -> (call_sret_off > 0 && |xops|::emit_rbp_rex_byte(out, |xops|::arg_reg_rex(abi, 0), 141, |xops|::arg_reg_modrm(abi, 0), call_sret_off)),
-        _ -> true
-    };
-    let start_rk: u64 = match use_sret {
-        true -> 1,
-        _ -> 0
-    };
-    transition ok_sret && vb <= 16777216 && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && first_a <= 512 && argc <= 512 && first_a + argc <= 512 {
-        true -> walk(prog, ir, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, 0, argc, start_rk, 0, out),
-        _ -> false
-    }
-    machine walk(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        plan: @|ra|::RegAllocPlan,
-        vb: u64,
-        ins: |psi|::Inst,
-        abi: u8,
-        call_sret_off: u64,
-        ret_sz: u64,
-        use_sret: bool,
-        first_a: u64,
-        k: u64,
-        argc: u64,
-        reg_k: u64,
-        stk_k: u64,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k <= argc
-        terminates by argc - k
-    {
-        transition {
-            k < argc && first_a + k < 512 && reg_k <= 64 && stk_k <= |xops|::X64_STACK_WORDS ->
-                step(prog, ir, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k, first_a + k, argc, reg_k, stk_k, out),
-            k < argc && first_a + k < 512 -> false,
-            _ -> do_call(prog, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
-        }
-    }
-    machine step(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        plan: @|ra|::RegAllocPlan,
-        vb: u64,
-        ins: |psi|::Inst,
-        abi: u8,
-        call_sret_off: u64,
-        ret_sz: u64,
-        use_sret: bool,
-        first_a: u64,
-        k: u64,
-        slot: u64,
-        argc: u64,
-        reg_k: u64,
-        stk_k: u64,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < argc, slot < 512, reg_k <= 64, stk_k <= |xops|::X64_STACK_WORDS
-    {
-        let vid: u64 = ir.call_args[slot];
-        let is_er: bool = (ins.op == |psi|::OP_CALL && |xops|::is_callee_param_erased(prog, ins.arg0, k)) || (vid > 0 && vid < |psi|::MAX_VALS
-            && |psi|::is_erased_type(prog, ir.vals[vid].type_id));
-        let cur: |xops|::ArgCursor = match is_er {
-            true -> |xops|::ArgCursor { ok: true, reg_k: reg_k, stk_k: stk_k },
-            _ ->
-                match vid > 0 && vid < |psi|::MAX_VALS {
-                    true -> |xpln|::emit_one_call_arg(prog, ir, plan, vb, vid, abi, reg_k, stk_k, out),
-                    _ -> |xops|::ArgCursor { ok: false, reg_k: reg_k, stk_k: stk_k }
-                }
-        };
-        transition cur.ok {
-            true -> walk(prog, ir, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k + 1, argc, cur.reg_k, cur.stk_k, out),
-            _ -> false
-        }
-    }
-    machine do_call(
-        prog: @|pops|::ProgramArena,
-        plan: @|ra|::RegAllocPlan,
-        vb: u64,
-        ins: |psi|::Inst,
-        abi: u8,
-        call_sret_off: u64,
-        ret_sz: u64,
-        use_sret: bool,
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        requires vb <= 16777216
-    {
-        let ok_op: bool = |xops|::push_u8(out, 232); // 0xE8: call rel32
-        let p_call: u64 = out.len;
-        let ok_call: bool = ok_op && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, p_call, ins.arg0);
-        let is_agg_ret: bool = |xops|::aggregate_carrier(|psi|::strip_domains(prog, ins.type_id));
-        transition {
-            !ok_call -> false,
-            ins.dst == 0 -> true,
-            ins.dst > |psi|::MAX_VALS -> false,
-            is_agg_ret && use_sret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),
-            is_agg_ret && ret_sz <= 8 && call_sret_off > 0 ->
-                (|xops|::emit_rbp_byte(out, 137, call_sret_off) && |xops|::emit_rbp_byte(out, 141, call_sret_off) && |xops|::emit_rbp_byte(
-                    out,
-                    137,
-                    |xops|::val_off(plan, vb, ins.dst)
-                )),
-            is_agg_ret && |xops|::is_sysv_abi(abi) && ret_sz <= 16 && call_sret_off > 8 ->
-                (
-                    |xops|::emit_rbp_byte(out, 137, call_sret_off) && |xops|::emit_rbp_reg_byte(out, 137, 149, call_sret_off - 8) // mov [rbp - call_sret_off + 8], rdx
-                        && |xops|::emit_rbp_byte(out, 141, call_sret_off) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
-                ),
-            !is_agg_ret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),
-            _ -> false
         }
     }
 }
@@ -1652,32 +1456,37 @@ machine emit_bit_not_plan(
     let w: u64 = |psi|::int_bit_width(ty);
     let needs_mask: bool = ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U32_WRAP || (w >= 1 && w < 64 && w != 8
         && w != 16 && w != 32);
+    mutable buf: [u8; 8];
     transition needs_mask {
-        true ->
-            (
-                |xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, 0) && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 247) && |xops|::push_u8(out, 208) // 48 F7 D0: not rax
-                    && |xops|::emit_mask_width(out, ty) && match dr != |ra|::REG_NONE {
-                    true -> |xpln|::x64_mov_rr(out, dr, 0),
-                    _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
-                }
-            ),
+        true -> {
+            let encoded: |sfe|::AppendResult = |sff|::encode_bitwise_not(0u8, 0u8, @mutable buf[..]);
+            |xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, 0) && |xops|::push_isa_result(out, @buf[..], encoded) && |xops|::emit_mask_width(out, ty)
+                && match dr != |ra|::REG_NONE {
+                true -> |xpln|::x64_mov_rr(out, dr, 0),
+                _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
+            }
+        },
         _ -> {
             let target: u8 = match dr != |ra|::REG_NONE {
                 true -> dr,
-                _ -> 0
+                _ -> 0u8
             };
-            |xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, target) && |xops|::push_u8(out, |xops|::x64_rex_w(0, target)) && |xops|::push_u8(out, 247)
-                && |xops|::push_u8(out, |xops|::x64_modrm_rr(2, target)) // not target
-                && match dr != |ra|::REG_NONE {
-                true -> true,
-                _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
+            transition target < 16u8 {
+                true -> {
+                    let encoded: |sfe|::AppendResult = |sff|::encode_bitwise_not(target, target, @mutable buf[..]);
+                    |xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, target) && |xops|::push_isa_result(out, @buf[..], encoded) && match dr != |ra|::REG_NONE {
+                        true -> true,
+                        _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
+                    }
+                },
+                _ -> false
             }
         }
     }
 }
 
 // Register-aware scalar bit-count, byte-swap, and immediate rotate (OP_INT_BIT_OP: 0=ctz, 1=clz, 2=bswap, 3=ror_imm) on u64/u32.
-// Baseline x86-64 ISA (`bsf` / `bsr` / `bswap` / `ror`), zero scratch GPRs, safe for `dst == src` and zero inputs.
+// Routed onto canonical `{backend_isa_x86_64}/scalar_and_float_forms.omg`.
 machine emit_int_bit_op_plan(
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
@@ -1693,34 +1502,6 @@ machine emit_int_bit_op_plan(
         true -> do_emit(ir, plan, out, vb, dst_v, a0, is_64, bop),
         _ -> false
     }
-    machine rex32(
-        reg_f: u8,
-        rm_f: u8
-    ) -> u8 {
-        64 | (((reg_f >> 3) & 1) << 2) | ((rm_f >> 3) & 1)
-    }
-    machine emit_rex32_opt(
-        out: @mutable |obuf|::OutputBuffer,
-        reg_f: u8,
-        rm_f: u8
-    ) -> bool {
-        let r: u8 = rex32(reg_f, rm_f);
-        match r != 64 {
-            true -> |xops|::push_u8(out, r),
-            _ -> true
-        }
-    }
-    machine emit_mov_r32_imm(
-        out: @mutable |obuf|::OutputBuffer,
-        dst: u8,
-        imm32: u32
-    ) -> bool {
-        match dst >= 8 {
-            true -> |xops|::push_u8(out, 65),
-            _ -> true
-        }
-        && |xops|::push_u8(out, 184 + (dst & 7)) && |xops|::push_u32_le(out, imm32)
-    }
     machine do_emit(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
@@ -1735,112 +1516,37 @@ machine emit_int_bit_op_plan(
         let r0: u8 = |ra|::get_val_reg(plan, a0);
         let dst_r: u8 = match dr != |ra|::REG_NONE {
             true -> dr,
-            _ -> 0
+            _ -> 0u8
         };
         let src_r: u8 = match r0 != |ra|::REG_NONE {
             true -> r0,
-            _ -> 0
+            _ -> 0u8
         };
-        let ok0: bool = match r0 != |ra|::REG_NONE {
-            true -> true,
-            _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, 0)
-        };
-        let mov_len: u8 = match dst_r >= 8 {
-            true -> 6,
-            _ -> 5
-        };
-        let kind: u64 = bop & 255;
-        let sh: u8 = ((bop >> 8) & 63) as u8;
-        let ok_op: bool = ok0 && match kind {
-            0 -> {
-                // bsf dst, src; jnz +mov_len; mov dst32, 64/32
-                let ok_p: bool = match is_64 {
-                    true -> |xops|::push_u8(out, |xops|::x64_rex_w(dst_r, src_r)),
-                    _ -> emit_rex32_opt(out, dst_r, src_r)
-                };
-                ok_p && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 188) && |xops|::push_u8(out, |xops|::x64_modrm_rr(dst_r, src_r)) && |xops|::push_u8(
-                    out,
-                    117
-                ) && |xops|::push_u8(out, mov_len) && emit_mov_r32_imm(
-                    out,
-                    dst_r,
-                    match is_64 {
-                        true -> 64u32,
-                        _ -> 32u32
-                    }
-                )
-            },
-            1 -> {
-                // bsr dst, src; jnz +mov_len; mov dst32, 127/63; xor dst32, 63/31
-                let ok_p: bool = match is_64 {
-                    true -> |xops|::push_u8(out, |xops|::x64_rex_w(dst_r, src_r)),
-                    _ -> emit_rex32_opt(out, dst_r, src_r)
-                };
-                ok_p && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 189) && |xops|::push_u8(out, |xops|::x64_modrm_rr(dst_r, src_r)) && |xops|::push_u8(
-                    out,
-                    117
-                ) && |xops|::push_u8(out, mov_len) && emit_mov_r32_imm(
-                    out,
-                    dst_r,
-                    match is_64 {
-                        true -> 127u32,
-                        _ -> 63u32
-                    }
-                ) && match dst_r >= 8 {
-                    true -> |xops|::push_u8(out, 65),
-                    _ -> true
-                } && |xops|::push_u8(out, 131) && |xops|::push_u8(out, |xops|::x64_modrm_rr(6, dst_r)) && |xops|::push_u8(
-                    out,
-                    match is_64 {
-                        true -> 63,
-                        _ -> 31
-                    }
-                )
-            },
-            3 -> {
-                // [mov dst, src]; ror dst, sh (C1 /1 imm8)
-                let ok_m: bool = match dst_r == src_r {
+        transition dst_r < 16u8 && src_r < 16u8 {
+            true -> {
+                let ok0: bool = match r0 != |ra|::REG_NONE {
                     true -> true,
-                    _ ->
+                    _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, 0)
+                };
+                let kind: u64 = bop & 255;
+                let sh: u8 = ((bop >> 8) & 63) as u8;
+                mutable buf: [u8; 32];
+                let encoded: |sfe|::AppendResult = match kind {
+                    0 -> |sff|::encode_trailing_zeros(is_64, src_r, dst_r, @mutable buf[..]),
+                    1 -> |sff|::encode_leading_zeros(is_64, src_r, dst_r, @mutable buf[..]),
+                    3 ->
                         match is_64 {
-                            true -> |xpln|::x64_mov_rr(out, dst_r, src_r),
-                            _ -> (emit_rex32_opt(out, src_r, dst_r) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, |xops|::x64_modrm_rr(src_r, dst_r)))
-                        }
+                            true -> |sff|::encode_shift_rotate_imm64(|sff|::SH_ROR, src_r, dst_r, sh, @mutable buf[..]),
+                            _ -> |sff|::encode_rotate_right_i32_imm(src_r, dst_r, sh, @mutable buf[..])
+                        },
+                    _ -> |sff|::encode_swap_bytes(is_64, src_r, dst_r, @mutable buf[..])
                 };
-                let ok_r: bool = match is_64 {
-                    true -> |xops|::push_u8(out, |xops|::x64_rex_w(0, dst_r)),
-                    _ ->
-                        match dst_r >= 8 {
-                            true -> |xops|::push_u8(out, 65),
-                            _ -> true
-                        }
-                };
-                ok_m && ok_r && |xops|::push_u8(out, 193) && |xops|::push_u8(out, |xops|::x64_modrm_rr(1, dst_r)) && |xops|::push_u8(out, sh)
-            },
-            _ -> {
-                // [mov dst, src]; bswap dst (64-bit REX.W or 32-bit zero-extending)
-                let ok_m: bool = match dst_r == src_r {
+                ok0 && |xops|::push_isa_result(out, @buf[..], encoded) && match dr != |ra|::REG_NONE {
                     true -> true,
-                    _ ->
-                        match is_64 {
-                            true -> |xpln|::x64_mov_rr(out, dst_r, src_r),
-                            _ -> (emit_rex32_opt(out, src_r, dst_r) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, |xops|::x64_modrm_rr(src_r, dst_r)))
-                        }
-                };
-                let ok_b: bool = match is_64 {
-                    true -> |xops|::push_u8(out, |xops|::x64_rex_w(0, dst_r)),
-                    _ ->
-                        match dst_r >= 8 {
-                            true -> |xops|::push_u8(out, 65),
-                            _ -> true
-                        }
-                };
-                ok_m && ok_b && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 200 + (dst_r & 7))
-            }
-        };
-        ok_op && match dr != |ra|::REG_NONE {
-            true -> true,
-            _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
+                    _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
+                }
+            },
+            _ -> false
         }
     }
 }
@@ -1957,50 +1663,37 @@ machine emit_select_plan(
         let rc: u8 = |ra|::get_val_reg(plan, cond_v);
         let r1: u8 = |ra|::get_val_reg(plan, v1);
         let ok_v2: bool = |xpln|::x64_load_val_gpr(ir, plan, out, vb, v2, 0); // rax is never allocated
-        let ok_sel: bool = ok_v2 && match rc != |ra|::REG_NONE && r1 != |ra|::REG_NONE {
-            // Both cond and v1 are in registers: test rc, rc; cmovne rax, r1 (zero scratch copies).
-            true ->
-                (|xops|::push_u8(out, |xops|::x64_rex_w(rc, rc)) && |xops|::push_u8(out, 133) && |xops|::push_u8(out, |xops|::x64_modrm_rr(rc, rc))
-                    && |xops|::push_u8(out, |xops|::x64_rex_w(0, r1)) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 69) && |xops|::push_u8(
-                    out,
-                    |xops|::x64_modrm_rr(0, r1)
-                )),
+        let cond_r: u8 = match {
+            rc != |ra|::REG_NONE && r1 != |ra|::REG_NONE -> rc,
+            rc == 1 -> 2u8,
+            rc != |ra|::REG_NONE -> rc,
+            _ -> 2u8
+        };
+        let r1_r: u8 = match r1 != |ra|::REG_NONE {
+            true -> r1,
+            _ -> 1u8
+        };
+        let ok_prep: bool = ok_v2 && match {
+            rc != |ra|::REG_NONE && r1 != |ra|::REG_NONE -> true,
+            rc == 1 -> (|xpln|::x64_mov_rr(out, 2, 1) && |xpln|::x64_load_val_gpr(ir, plan, out, vb, v1, 1)),
             _ ->
-                match rc == 1 {
-                    // cond in rcx(1), v1 spilled: save cond to rdx, load v1 to rcx, test rdx, rdx; cmovne rax, rcx
-                    true ->
-                        (|xpln|::x64_mov_rr(out, 2, 1) && |xpln|::x64_load_val_gpr(ir, plan, out, vb, v1, 1) && |xops|::push_u8(out, 72) && |xops|::push_u8(
-                            out,
-                            133
-                        ) && |xops|::push_u8(out, 210) && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 69) && |xops|::push_u8(
-                            out,
-                            193
-                        )),
-                    _ -> {
-                        let r1_r: u8 = match r1 != |ra|::REG_NONE {
-                            true -> r1,
-                            _ -> 1
-                        };
-                        let cond_r: u8 = match rc != |ra|::REG_NONE {
-                            true -> rc,
-                            _ -> 2
-                        };
-                        match r1 != |ra|::REG_NONE {
-                            true -> true,
-                            _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, v1, 1)
-                        }
-                        && match rc != |ra|::REG_NONE {
-                            true -> true,
-                            _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, cond_v, 2)
-                        } && |xops|::push_u8(out, |xops|::x64_rex_w(cond_r, cond_r)) && |xops|::push_u8(out, 133) && |xops|::push_u8(
-                            out,
-                            |xops|::x64_modrm_rr(cond_r, cond_r)
-                        ) && |xops|::push_u8(out, |xops|::x64_rex_w(0, r1_r)) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 69) && |xops|::push_u8(
-                            out,
-                            |xops|::x64_modrm_rr(0, r1_r)
-                        )
+                (
+                    match r1 != |ra|::REG_NONE {
+                        true -> true,
+                        _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, v1, 1)
+                    } && match rc != |ra|::REG_NONE {
+                        true -> true,
+                        _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, cond_v, 2)
                     }
-                }
+                )
+        };
+        mutable buf: [u8; 8];
+        let ok_sel: bool = match ok_prep && r1_r < 16u8 {
+            true -> {
+                let encoded: |sfe|::AppendResult = |sff|::encode_select_i64(|sfe|::CC_NONZERO, r1_r, 0u8, 0u8, @mutable buf[..]);
+                |xops|::x64_emit_self_test(out, cond_r) && |xops|::push_isa_result(out, @buf[..], encoded)
+            },
+            _ -> false
         };
         ok_sel && match dr != |ra|::REG_NONE {
             true -> |xpln|::x64_mov_rr(out, dr, 0),
@@ -2077,11 +1770,7 @@ machine x64_emit_cmp_pair(
         ok_lhs && match a1_imm {
             true ->
                 match eq_or_neq && imm_bits == 0 {
-                    true ->
-                        (|xops|::push_u8(out, |xops|::x64_rex_w(lhs_r, lhs_r)) && |xops|::push_u8(out, 133) && |xops|::push_u8(
-                            out,
-                            |xops|::x64_modrm_rr(lhs_r, lhs_r)
-                        )), // test lhs, lhs
+                    true -> |xops|::x64_emit_self_test(out, lhs_r), // test lhs, lhs
                     _ -> |xpln|::x64_alu_ri(out, 7, lhs_r, imm_bits)
                 },
             _ ->
@@ -2144,9 +1833,13 @@ machine emit_cmp_plan(
             true -> |xops|::x64_swap_setcc(setcc_op),
             _ -> setcc_op
         };
-        x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_or_neq) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, eff_setcc) && |xops|::push_u8(out, 192) // setcc al
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
-            && |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
+        x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_or_neq) && |xops|::x64_emit_boolean(out, 0u8, eff_setcc & 15u8) && |xpln|::x64_store_gpr_val(
+            plan,
+            out,
+            vb,
+            0,
+            dst_v
+        )
     }
 }
 
@@ -2294,7 +1987,7 @@ machine emit_branch_plan(
             true -> true,
             _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, cond_v, 0)
         };
-        ok_l && |xops|::push_u8(out, |xops|::x64_rex_w(r, r)) && |xops|::push_u8(out, 133) && |xops|::push_u8(out, |xops|::x64_modrm_rr(r, r)) // test r, r
+        ok_l && |xops|::x64_emit_self_test(out, r) // test r, r
             && emit_jcc_targets(out, cur_blk, 133, t_blk, f_blk, elide) // jne t_blk
     }
     machine emit_jcc_targets(
@@ -2316,9 +2009,9 @@ machine emit_branch_plan(
         jcc: u8,
         tgt: u64
     ) -> bool {
-        let ok0: bool = |xops|::push_u8(out, 15) && |xops|::push_u8(out, jcc);
-        let pos: u64 = out.len;
-        ok0 && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_BLOCK, pos, tgt)
+        let start: u64 = out.len;
+        jcc >= 128u8 && jcc <= 143u8 && |xops|::push_small_form(out, |sfe|::encode_branch(jcc - 128u8, true, 0i64)) && start <= |obuf|::X64_CODE_CAP - 2u64
+            && |xops|::push_fixup(out, |obuf|::FIXUP_BLOCK, start + 2u64, tgt)
     }
 }
 

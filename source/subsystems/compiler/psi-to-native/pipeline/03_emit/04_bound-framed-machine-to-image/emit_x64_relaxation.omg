@@ -1,6 +1,7 @@
 // Translate the current body's local branch relocations into the shared
 // layout planner. Keep other code opaque, including local instruction
 // sequences whose internal jumps have already been patched.
+use {backend_isa_x86_64}/selected_form_encoding.omg as sfe;
 use {encoding_and_layout}/x86_branch_relaxation.omg as br;
 use representations/output_buffer.omg as obuf;
 
@@ -220,13 +221,18 @@ machine compact(
                     let op: u8 = out.bytes[pos - 1];
                     let dst: u64 = pos - 2 - saved;
                     transition {
-                        dst >= |obuf|::X64_CODE_CAP - 1 || op < 128 || op > 143 || disp < -128i64 || disp > 127i64 -> false,
+                        dst >= |obuf|::X64_CODE_CAP - 1 || op < 128 || op > 143 -> false,
                         _ -> {
-                            let byte: u8 = encode_disp(disp);
-                            shift(out, src, pos - 2, saved);
-                            out.bytes[dst] = op - 16;
-                            out.bytes[dst + 1] = byte;
-                            compact(out, rows, branches, read + 1, write, pos + 4, saved + 4)
+                            let short_form: |sfe|::SmallForm = |sfe|::encode_branch(op - 128u8, false, disp);
+                            transition short_form.ok && short_form.len == 2u8 {
+                                true -> {
+                                    shift(out, src, pos - 2, saved);
+                                    out.bytes[dst] = short_form.bytes[0u64];
+                                    out.bytes[dst + 1] = short_form.bytes[1u64];
+                                    compact(out, rows, branches, read + 1, write, pos + 4, saved + 4)
+                                },
+                                _ -> false
+                            }
                         }
                     }
                 }
@@ -250,16 +256,5 @@ machine shift(
             out.bytes[src - saved] = out.bytes[src];
             shift(out, src + 1, end, saved)
         }
-    }
-}
-
-machine encode_disp(
-    disp: i64
-) -> u8
-    requires disp >= -128i64, disp <= 127i64
-{
-    transition {
-        disp < 0i64 -> (disp + 256i64) as u8,
-        _ -> disp as u8
     }
 }
