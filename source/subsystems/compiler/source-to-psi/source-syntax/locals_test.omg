@@ -154,7 +154,7 @@ public machine test_failed_sequence_preserves_earlier_type_and_expression_handle
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
     let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, @mutable file.roots.tables) in |sequence|::Result::Refused);
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
     check(file.roots.tables.statements.count == 1 && file.roots.tables.expressions.count == 1);
     check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.used == 1);
     check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.expressions.path_count == 0);
@@ -213,11 +213,11 @@ public machine test_failed_proof_output_sequence_restores_selector_page()
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
     let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, @mutable file.roots.tables) in |sequence|::Result::Refused);
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
     check(file.roots.tables.statements.count == 1 && file.roots.tables.expressions.count == before);
     check(file.roots.tables.statements.selector_count == 1 && file.roots.tables.statements.generated_names.owned_len == 5);
     file.roots.tables.statements.selector_count = 127u32;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
     check(file.roots.tables.statements.selector_count == 127 && file.roots.tables.statements.generated_names.owned_len == 5);
 }
 
@@ -319,13 +319,13 @@ public machine test_pattern_refusal_rewinds_only_the_new_sequence()
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
     let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, @mutable file.roots.tables) in |sequence|::Result::Refused);
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
     check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.generated_names.owned_len == bytes);
     check(file.roots.tables.expressions.match_field_count == 1 && file.roots.tables.expressions.count == 2);
     check(file.roots.tables.expressions.path_count == 1 && file.roots.tables.expressions.path_text.owned_len == 0);
     check(file.roots.tables.type_references.count == 0);
     file.roots.tables.statements.count = 127u32;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
     check(file.roots.tables.statements.count == 127 && file.roots.tables.expressions.match_field_count == 1);
     check(file.roots.tables.statements.generated_names.owned_len == bytes && file.roots.tables.expressions.path_text.owned_len == 0);
 }

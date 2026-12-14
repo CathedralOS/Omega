@@ -42,8 +42,19 @@ public data TraitError [copy] {
     case ExpectedMember;
 }
 
+public data MemberError [copy] {
+    case Export;
+    case Resumed;
+    case State;
+    case Entry;
+    case Invariant;
+    case Expected;
+    case ExpectedTrait;
+}
+
 data Reason [copy] {
     case Generic(issue: |generics|::Issue);
+    case Member(issue: MemberError);
     case Trait(issue: TraitError);
     case MutableInput;
     case RetiredSelf;
@@ -121,6 +132,14 @@ public machine generic_error(
         |generics|::Error::Property { issue } -> data_error(stream, cursor, DataError::Property { property_error: issue }),
         |generics|::Error::Binder { issue } -> here(stream, cursor, Reason::Generic { issue: issue })
     }
+}
+
+public machine member_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: MemberError
+) -> ParseError {
+    here(stream, cursor, Reason::Member { issue: issue })
 }
 
 public machine trait_error(
@@ -390,6 +409,11 @@ machine expected_name(
 ) -> @[u8] {
     match reason {
         Reason::Identifier -> "identifier",
+        Reason::Member { issue } ->
+            match issue {
+                MemberError::ExpectedTrait -> "`trait`",
+                _ -> "one of nested `machine` declaration, `}`"
+            },
         Reason::Import { status } -> {
             match status {
                 |imports|::ImportStatus::ExpectedRoot -> "identifier",
@@ -684,6 +708,23 @@ public machine error_message(
 {
     transition error.reason {
         Reason::Token { code } -> expected_token(source, error, out),
+        Reason::Member { issue } -> {
+            transition issue {
+                MemberError::Export -> |src|::append_bytes(out, 0, "nested machines are lexical declarations and cannot be package-exported"),
+                MemberError::Resumed -> |src|::append_bytes(out, 0, "executable statements cannot follow nested machine declarations"),
+                MemberError::State ->
+                    |src|::append_bytes(out, 0, "nested `state` declarations are retired; declare a nested `machine` with its own signature and contract"),
+                MemberError::Entry ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "nested `entry` blocks were removed; put the signature on `machine` (or `public machine`) and statements directly in its body"
+                    ),
+                MemberError::Invariant ->
+                    |src|::append_bytes(out, 0, "machine `invariant` members were removed; use `requires` for state entry facts and `ensures` for result facts"),
+                _ -> expected_token(source, error, out)
+            }
+        },
         Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, |refs|::error_message(issue)),
         Reason::Generic { issue } -> generic_message(source, issue, out),
         Reason::Data { issue } -> data_message(source, issue, out),

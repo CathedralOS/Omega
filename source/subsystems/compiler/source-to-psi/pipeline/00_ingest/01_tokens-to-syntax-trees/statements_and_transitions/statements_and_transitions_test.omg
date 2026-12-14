@@ -654,7 +654,7 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    match |sequence|::parse_statements(source, @stream, cursor, 9u32, @mutable tables) {
+    match |sequence|::parse_statements(source, @stream, cursor, 9u32, false, @mutable tables) {
         |sequence|::Result::Parsed { handles, rest } -> {
             assert_true(handles.count == 1 && rest.pos == 8 && tables.statements.dispatches.used.arms == 1);
             assert_true(tables.statements.targets[0] in |control_flow|::TransitionTargetNode::Terminal);

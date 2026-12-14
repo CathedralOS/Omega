@@ -171,20 +171,6 @@ machine refuse_retired_boundary(
     }
 }
 
-// parse_item applies visibility to the declaration after all public prefixes.
-machine skip_public(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    remaining: u64
-) -> |input|::ParserCursor
-    terminates by remaining
-{
-    transition remaining > 0 && |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
-        true -> skip_public(stream, |input|::cursor_advance(stream, cursor), remaining - 1),
-        false -> cursor
-    }
-}
-
 data DefinitionResult [copy] {
     case Parsed(root: Root, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
@@ -237,7 +223,7 @@ machine parse_input_items(
 {
     let slot: u64 = roots.count;
     let used: u32 = roots.used;
-    let keyword: |input|::ParserCursor = skip_public(stream, cursor, |tokens|::COMPACT_MAX_TOKENS);
+    let keyword: |input|::ParserCursor = |input|::skip_public(stream, cursor, |tokens|::COMPACT_MAX_TOKENS);
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
     let spelling: @[u8] = |text|::spelling(source, span);
     transition {

@@ -32,7 +32,7 @@ machine at_contextual(
 }
 
 // A boundary prefix only starts a member if the modifiers lead to machine.
-machine starts_machine_declaration(
+public machine starts_machine_declaration(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     kinds: @[u8],

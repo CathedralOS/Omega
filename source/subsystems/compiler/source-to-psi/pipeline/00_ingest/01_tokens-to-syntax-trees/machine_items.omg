@@ -2,6 +2,8 @@
 // shares the ordinary signature, clause and body parser.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
 use {stage01_machines_and_math_bindings}/machines.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
@@ -33,8 +35,58 @@ public machine parse(
 ) -> Result
     crashes? Trap
 {
+    let root: Result = parse_prefix(source, stream, head, visible, boundary, trait_name, generation, members, used, clauses, parameters, tables, pending);
+    transition root {
+        Result::Parsed { declaration, rest, next_member } -> {
+            transition declaration.bodyless {
+                true -> root,
+                false -> {
+                    mutable stack: Stack;
+                    stack.frames[0] = Frame { item: declaration, parent: 0, site: head };
+                    parse_children(
+                        source,
+                        stream,
+                        rest,
+                        generation,
+                        members,
+                        next_member,
+                        clauses,
+                        parameters,
+                        tables,
+                        pending,
+                        @mutable stack,
+                        0,
+                        1,
+                        |tokens|::COMPACT_MAX_TOKENS
+                    )
+                }
+            }
+        },
+        _ -> root
+    }
+}
+
+// Close qualifier ownership before descending. No child has appended
+// types or expressions to the enclosing machine's interval yet.
+machine parse_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    head: |input|::ParserCursor,
+    visible: bool,
+    boundary: bool,
+    trait_name: |ids|::Identifier,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32,
+    clauses: @mutable |declarations|::ClausePage,
+    parameters: @mutable |declarations|::ParameterPage,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |qualifiers|::Pending
+) -> Result
+    crashes? Trap
+{
     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
-    transition |machines|::parse_machine(source, clauses, parameters, tables, stream, head, visible, boundary, trait_name, generation, members, used) {
+    transition |machines|::parse_machine_prefix(source, clauses, parameters, tables, stream, head, visible, boundary, trait_name, generation, members, used) {
         |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
             let n: u32 = declaration.path.count;
             transition n > 0 && n <= 4294967295u32 - used && (used as u64) < members.length && ((used + n - 1u32) as u64) < members.length && rest.pos > head.pos {
@@ -74,5 +126,196 @@ public machine parse(
         |machines|::MachineResult::InvalidClause { issue, site } -> Result::Refused { error: |expected|::machine_clause(issue, site) },
         |machines|::MachineResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |machines|::MachineResult::Incomplete -> Result::Incomplete
+    }
+}
+
+// The open machine and its completed children share one stack. Closing
+// a body commits just those children and leaves one slot for their parent.
+data Frame [copy] {
+    item: |declarations|::Machine;
+    parent: u64;
+    site: |input|::ParserCursor;
+}
+
+data Stack {
+    frames: [Frame; 129];
+}
+
+machine parse_children(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32,
+    clauses: @mutable |declarations|::ClausePage,
+    parameters: @mutable |declarations|::ParameterPage,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |qualifiers|::Pending,
+    stack: @mutable Stack,
+    current: u64,
+    limit: u64,
+    remaining: u64
+) -> Result
+    terminates by remaining
+    crashes? Trap
+{
+    transition {
+        remaining == 0 || current >= limit || limit > stack.frames.length || !stream.finished || cursor.pos > cursor.end || cursor.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS ->
+            Result::Incomplete,
+        |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE -> {
+            let frame: Frame = stack.frames[current];
+            let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            mutable item: |declarations|::Machine = frame.item;
+            item.span.span.end = |tokens|::stream_span(stream, cursor.pos).end as u64;
+            transition {
+                current > 0 && item.is_public -> refuse(stream, frame.site, |expected|::MemberError::Export),
+                !publish(@mutable tables.nested_machines, @stack.frames[current + 1..limit], @mutable item) -> Result::Incomplete,
+                current == 0 -> Result::Parsed { declaration: item, rest: rest, next_member: used },
+                rest.pos > cursor.pos && frame.parent < current -> {
+                    stack.frames[current].item = item;
+                    parse_children(
+                        source,
+                        stream,
+                        rest,
+                        generation,
+                        members,
+                        used,
+                        clauses,
+                        parameters,
+                        tables,
+                        pending,
+                        stack,
+                        frame.parent,
+                        current + 1,
+                        remaining - 1
+                    )
+                },
+                _ -> Result::Incomplete
+            }
+        },
+        !|bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], cursor.pos) -> {
+            let kind: u8 = |bodies|::classify_machine_body_member_start(source, stream, cursor.pos, cursor.end);
+            let issue: |expected|::MemberError = match {
+                kind == |bodies|::BODY_MEMBER_REFUSE_RETIRED_STATE -> |expected|::MemberError::State,
+                current + 1 < limit -> |expected|::MemberError::Resumed,
+                kind == |bodies|::BODY_MEMBER_REFUSE_RETIRED_ENTRY -> |expected|::MemberError::Entry,
+                kind == |bodies|::BODY_MEMBER_REFUSE_RETIRED_INVARIANT -> |expected|::MemberError::Invariant,
+                _ -> |expected|::MemberError::Expected
+            };
+            refuse(stream, cursor, issue)
+        },
+        limit >= stack.frames.length -> Result::Incomplete,
+        _ -> {
+            let keyword: |input|::ParserCursor = |input|::skip_public(stream, cursor, |tokens|::COMPACT_MAX_TOKENS);
+            let visible: bool = keyword.pos != cursor.pos;
+            let boundary: bool = |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
+            let introducer: |input|::ParserCursor = match boundary {
+                true -> |input|::cursor_advance(stream, keyword),
+                false -> keyword
+            };
+            transition |input|::cursor_code(stream, introducer) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE {
+                true -> refuse(stream, introducer, |expected|::MemberError::ExpectedTrait),
+                false -> {
+                    let head: |input|::ParserCursor = |input|::cursor_advance(stream, introducer);
+                    let child: Result = parse_prefix(
+                        source,
+                        stream,
+                        head,
+                        visible,
+                        boundary,
+                        |ids|::ident_missing(),
+                        generation,
+                        members,
+                        used,
+                        clauses,
+                        parameters,
+                        tables,
+                        pending
+                    );
+                    transition child {
+                        Result::Parsed { declaration, rest, next_member } -> {
+                            transition {
+                                rest.pos <= cursor.pos -> Result::Incomplete,
+                                visible && declaration.bodyless -> refuse(stream, cursor, |expected|::MemberError::Export),
+                                _ -> {
+                                    stack.frames[limit] = Frame { item: declaration, parent: current, site: cursor };
+                                    let open: u64 = match declaration.bodyless {
+                                        true -> current,
+                                        false -> limit
+                                    };
+                                    parse_children(
+                                        source,
+                                        stream,
+                                        rest,
+                                        generation,
+                                        members,
+                                        next_member,
+                                        clauses,
+                                        parameters,
+                                        tables,
+                                        pending,
+                                        stack,
+                                        open,
+                                        limit + 1,
+                                        remaining - 1
+                                    )
+                                }
+                            }
+                        },
+                        _ -> child
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refuse(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: |expected|::MemberError
+) -> Result {
+    Result::Refused { error: |expected|::member_error(stream, cursor, issue) }
+}
+
+machine publish(
+    page: @mutable |declarations|::MachinePage,
+    children: @[Frame],
+    item: @mutable |declarations|::Machine
+) -> bool {
+    let start: u64 = page.used as u64;
+    transition {
+        children.length == 0 -> true,
+        start >= page.items.length || children.length > page.items.length - start -> false,
+        _ -> {
+            copy_children(@mutable page.items[start..start + children.length], children, 0);
+            item.nested_machines = |spans|::PageHandleSpan {
+                start: |spans|::PageHandle {
+                    arena_index: (start + 1) as u32,
+                    generation: item.path.start.generation
+                },
+                count: children.length as u32
+            };
+            page.used = (start + children.length) as u32;
+            true
+        }
+    }
+
+    machine copy_children(
+        items: @mutable [|declarations|::Machine],
+        children: @[Frame],
+        index: u64
+    )
+        requires items.length == children.length, index <= children.length
+        terminates by children.length - index
+    {
+        transition index == children.length {
+            true -> {},
+            false -> {
+                items[index] = children[index].item;
+                copy_children(items, children, index + 1)
+            }
+        }
     }
 }
