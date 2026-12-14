@@ -272,6 +272,50 @@ machine entry() crashes? Trap {
 }
 
 #[test]
+fn moving_a_scalar_reference_preserves_its_view_and_live_loans() {
+    let program = |body: &str| {
+        format!(
+            r#"
+machine initialize() -> u8 {{
+    mutable byte: u8 = 0u8;
+    let parent: @mutable u8 = @mutable byte;
+    {body}
+    $saved
+}}
+"#
+        )
+    };
+    let transfer = "let saved: @mutable u8 = move parent;";
+    let view = "let view: @mutable i8 = parent as @mutable i8;";
+    let saved_view = "let view: @mutable i8 = saved as @mutable i8;";
+    let write = "$view = -1i8;";
+    let before = program(&format!("{transfer} {saved_view} {write}"));
+    let during = program(&format!("{view} {transfer} {write}"));
+    let after = program(&format!("{view} {write} {transfer}"));
+    let twice = program(&format!(
+        "let first: @mutable u8 = move parent; let saved: @mutable u8 = move first; {saved_view} {write}"
+    ));
+    let implicit = before.replace("move parent", "parent");
+    for valid in [&before, &implicit, &twice, &during, &after] {
+        assert_eq!(verdict(valid), "accepted", "{valid}");
+    }
+    for program in [&before, &during] {
+        for conflict in ["let old: u8 = $saved;", "$saved = 1u8;"] {
+            let invalid = program.replace("$view =", &format!("{conflict} $view ="));
+            assert_eq!(verdict(&invalid), "rejected", "{invalid}");
+        }
+    }
+    assert_eq!(
+        verdict(&before.replace("saved as", "parent as")),
+        "rejected"
+    );
+    refused(
+        &before.replace("i8", "i16"),
+        "source and target types are not representation-compatible",
+    );
+}
+
+#[test]
 fn a_record_view_of_a_scalar_field_needs_no_other_scalar_loan() {
     let source = r#"
 data Back { before: u8; item: u8; after: u8; }
