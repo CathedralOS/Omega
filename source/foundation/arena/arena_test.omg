@@ -1197,4 +1197,123 @@ public machine test_rooted_arena_and_rows(
         @mutable cmp_count
     ));
     require_true(cmp_count == 4u64);
+
+    // Zero page_id must NOT be treated as a shared page (must compare elements and detect mismatch).
+    let zero_pages: [u64; 1] = [0u64];
+    cmp_count = 0u64;
+    require_true(!|rt|::rows_eq_shared(
+        rng4,
+        @parent_batches[..],
+        1u64,
+        @zero_pages[..],
+        @vals_a[..],
+        rng4,
+        @child_batches[..],
+        2u64,
+        @zero_pages[..],
+        @vals_b[..],
+        @mutable cmp_count
+    ));
+    require_true(cmp_count == 4u64);
+
+    // Equal slices at different start_slot offsets must compare equal element-by-element.
+    let vals_off: [u64; 5] = [0u64, 10u64, 20u64, 30u64, 40u64];
+    let rng_off: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 1u64, len: 3u64 };
+    cmp_count = 0u64;
+    require_true(|rt|::rows_eq_shared(
+        rng3,
+        @parent_batches[..],
+        1u64,
+        @shared_pages[..],
+        @vals_a[..],
+        rng_off,
+        @parent_batches[..],
+        1u64,
+        @shared_pages[..],
+        @vals_off[..],
+        @mutable cmp_count
+    ));
+    require_true(cmp_count == 3u64);
+
+    // Text index rejects slot >= u32::MAX, zero sentinel word, and non-power-of-two table sizes.
+    require_true(|itxt|::index_word(0u32, 0xFFFF_FFFFu64) == 0u64);
+    mutable bad_pow2: [u64; 3];
+    require_true(!|itxt|::text_index_insert(@mutable bad_pow2[..], |itxt|::index_word(1u32, 0u64)));
+    require_true(!|itxt|::text_index_probe(@bad_pow2[..], 1u32, 0u64).found);
+    mutable good_pow2: [u64; 4];
+    require_true(!|itxt|::text_index_insert(@mutable good_pow2[..], 0u64));
+
+    // roster_retain_excluding retires excluded entries and updates len even when removed_out is empty.
+    mutable r_recs: [|rrows|::RowEntry; 2] = [
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(1u32, 1u32),
+            value: 10u64,
+            cell_identity: 1u64,
+            live: true
+        },
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(2u32, 1u32),
+            value: 20u64,
+            cell_identity: 2u64,
+            live: true
+        }
+    ];
+    mutable r_order: [|h|::Handle; 2] = [
+        |h|::handle_from_parts(1u32, 1u32),
+        |h|::handle_from_parts(2u32, 1u32)
+    ];
+    mutable r_len: u64 = 2u64;
+    mutable empty_removed: [|h|::Handle; 1];
+    let r_empty: |rrows|::RetainResult = |rrows|::roster_retain_excluding(
+        @mutable r_recs[..],
+        @mutable r_order[..],
+        @mutable r_len,
+        10u64,
+        @mutable empty_removed[0u64..0u64]
+    );
+    require_true(r_empty.kept_count == 1u64 && r_empty.removed_count == 1u64 && r_len == 1u64 && !r_recs[0u64].live && r_recs[1u64].live);
+
+    // Paged insert_page_sorted and take_pages_from fail atomically without mutating count when positions buffer is too small.
+    mutable p_pages: [|pg|::PageEntry; 4];
+    mutable p_count: u64 = 0u64;
+    mutable p_pos: [u32; 2];
+    mutable p_pos_len: u64 = 0u64;
+    mutable p_base: u32 = 0u32;
+    require_true(|pg|::insert_page_sorted(
+        @mutable p_pages[..],
+        @mutable p_count,
+        @mutable p_pos[..],
+        @mutable p_pos_len,
+        @mutable p_base,
+        1u32,
+        |pg|::PageEntry { generation: 2u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(!|pg|::insert_page_sorted(
+        @mutable p_pages[..],
+        @mutable p_count,
+        @mutable p_pos[..],
+        @mutable p_pos_len,
+        @mutable p_base,
+        1u32,
+        |pg|::PageEntry { generation: 10u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(p_count == 1u64);
+    mutable t_pages: [|pg|::PageEntry; 4];
+    mutable t_pos: [u32; 1];
+    mutable t_pos_len: u64 = 0u64;
+    mutable t_base: u32 = 0u32;
+    let t_fail: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable p_pages[..],
+        @mutable p_count,
+        @mutable p_pos[..],
+        @mutable p_pos_len,
+        @mutable p_base,
+        1u32,
+        2u32,
+        @mutable t_pages[..],
+        @mutable t_pos[0u64..0u64],
+        @mutable t_pos_len,
+        @mutable t_base
+    );
+    require_true(!t_fail.ok && p_count == 1u64);
 }
