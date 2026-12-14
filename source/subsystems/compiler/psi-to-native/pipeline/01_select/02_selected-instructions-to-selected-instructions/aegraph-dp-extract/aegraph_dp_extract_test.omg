@@ -2411,6 +2411,40 @@ public machine test_dag_oracle_and_cost_calibrator(
         0u64
     );
     require_true(huge_op.quantized.latency == 32u32 && huge_op.quantized.recip_throughput_q4 == 32u16);
+
+    // Extreme >= 2^62 picosecond timings must saturate to max cost instead of wrapping modulo 2^64.
+    let wrap_spill: |doc|::SpillCalibration = |doc|::quantize_spill_roundtrip(4611686018427387904u64, 250u64);
+    require_true(wrap_spill.gpr_spill_penalty_per_reg == 16u32 && wrap_spill.vec_spill_penalty_per_reg == 17u32);
+    let wrap_op: |doc|::QuantizedOpMeasurement = |doc|::quantize_op_measurement(
+        |doc|::RawOpTiming {
+            dep_min_ps_per_op: 4611686018427387904u64,
+            dep_avg_ps_per_op: 4611686018427387904u64,
+            tput_min_ps_per_op: 18446744073709551615u64
+        },
+        250u64,
+        0u64
+    );
+    require_true(wrap_op.quantized.latency == 32u32 && wrap_op.quantized.recip_throughput_q4 == 32u16);
+
+    // forest_score_lt must saturate cycles + spill instead of wrapping near u64::MAX.
+    let huge_score: |dp|::ForestScore = |dp|::ForestScore {
+        bytes: 8u64,
+        cycles: 18446744073709551614u64,
+        throughput: 1u64,
+        exact_losses: 0u64,
+        spill: 10u32,
+        ok: true
+    };
+    let small_score: |dp|::ForestScore = |dp|::ForestScore {
+        bytes: 8u64,
+        cycles: 20u64,
+        throughput: 1u64,
+        exact_losses: 0u64,
+        spill: 0u32,
+        ok: true
+    };
+    require_true(|dp|::forest_score_lt(small_score, huge_score));
+    require_true(!|dp|::forest_score_lt(huge_score, small_score));
 }
 
 public machine test_exact_preference_beats_equal_cost_wrapping_alternative(

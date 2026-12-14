@@ -1321,7 +1321,14 @@ public machine solve_exact_homes(
                     mutable best_broken: u64 = 0u64;
                     mutable trials: u64 = 0u64;
                     mutable budget_hit: bool = false;
-                    let step_budget: u64 = (max_trials *% 4u64) +% 256u64;
+                    let scaled_trials: u64 = match max_trials > 4611686018427387903u64 {
+                        true -> 18446744073709551615u64,
+                        false -> max_trials * 4u64
+                    };
+                    let step_budget: u64 = match scaled_trials > 18446744073709551359u64 {
+                        true -> 18446744073709551615u64,
+                        false -> scaled_trials + 256u64
+                    };
                     _ = branch_and_bound_loop(
                         problem,
                         max_trials,

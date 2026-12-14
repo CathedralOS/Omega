@@ -123,6 +123,11 @@ public machine test_coverage_and_external_requirements()
         @missing_ops,
         2u64
     ) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
+    require_true(|aeai|::is_valid_evidence_scope_tag(|aeai|::SCOPE_UNAVAILABLE));
+    require_true(|aeai|::is_valid_evidence_scope_tag(|aeai|::SCOPE_VALIDATED_OPTIMIZED));
+    require_true(!|aeai|::is_valid_evidence_scope_tag(3u8));
+    require_true(|aeai|::validate_boundary_application_coverage(true, false, 3u8, true, true, @ref_targets, 0u64, @good_ops, 5u64) == |aeai|::ERR_MISSING_COVERAGE);
+    require_true(|aeai|::validate_boundary_application_coverage(false, true, 99u8, true, true, @ref_targets, 3u64, @good_ops, 5u64) == |aeai|::ERR_MISSING_COVERAGE);
 
     // Selected provider plan external requirement validation.
     let empty_ext: |aeai|::ExternalRequirementRow = |aeai|::ExternalRequirementRow {
