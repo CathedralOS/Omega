@@ -2,47 +2,21 @@ use crate::SyntaxTrees;
 use crate::expression::{ExpressionHandle, ExpressionNode};
 use crate::identifier::Identifier;
 
-/// A validated receiver path. The base is already contiguous in the syntax
-/// table. Each member points back to its receiver, from leaf to root.
-#[derive(Clone, Copy)]
-pub struct ExpressionIdentifierPath<'syntax> {
-    trees: &'syntax SyntaxTrees,
-    base: &'syntax [Identifier],
-    leaf: ExpressionHandle,
-    member_count: usize,
-}
-
-impl<'syntax> ExpressionIdentifierPath<'syntax> {
-    pub fn is_empty(&self) -> bool {
-        self.member_count == 0 && self.base.is_empty()
-    }
-
-    pub fn first(self) -> Option<&'syntax Identifier> {
-        self.base.first().or_else(|| self.reversed().last())
-    }
-
-    /// Walk directly into the destination span, which can then be reversed
-    /// in place. The immutable borrow keeps the validated chain intact.
-    pub fn reversed(self) -> impl Iterator<Item = &'syntax Identifier> {
-        let mut receiver = self.leaf;
-        (0..self.member_count)
-            .map(move |_| {
-                let ExpressionNode::Member(member) = self.trees.expressions.expression(receiver)
-                else {
-                    unreachable!("validated receiver member")
-                };
-                receiver = member.receiver;
-                &member.member
-            })
-            .chain(self.base.iter().rev())
-    }
-}
-
 impl SyntaxTrees {
+    /// Named transition targets have no receiver. A member always adds
+    /// at least one segment, so classification need not walk its receiver.
+    pub fn has_empty_receiver_path(&self, receiver: ExpressionHandle) -> bool {
+        !receiver.is_valid()
+            || (self.expressions.contains_expression(receiver)
+                && matches!(self.expressions.expression(receiver), ExpressionNode::Name { members, application: None } if members.is_empty()))
+    }
+
+    /// Borrow the base in written order and walk its member suffix from
+    /// leaf to root. Validate the chain before exposing either part.
     pub fn expression_identifier_path(
         &self,
         expression: ExpressionHandle,
-    ) -> Option<ExpressionIdentifierPath<'_>> {
+    ) -> Option<(&[Identifier], impl ExactSizeIterator<Item = &Identifier>)> {
         let mut receiver = expression;
         let mut member_count = 0;
         let base = loop {
@@ -68,12 +42,15 @@ impl SyntaxTrees {
                 _ => return None,
             }
         };
-        Some(ExpressionIdentifierPath {
-            trees: self,
-            base,
-            leaf: expression,
-            member_count,
-        })
+        let mut receiver = expression;
+        let suffix_rev = (0..member_count).map(move |_| {
+            let ExpressionNode::Member(member) = self.expressions.expression(receiver) else {
+                unreachable!("validated receiver member")
+            };
+            receiver = member.receiver;
+            &member.member
+        });
+        Some((base, suffix_rev))
     }
 }
 
@@ -111,29 +88,25 @@ mod tests {
         });
         let field = member(&mut trees, base, "field");
         let leaf = member(&mut trees, field, "leaf");
-        let path = trees.expression_identifier_path(leaf).unwrap();
-        assert_eq!(path.first().unwrap().as_str(&trees), "module");
+        assert!(trees.has_empty_receiver_path(ExpressionHandle::invalid()));
+        assert!(!trees.has_empty_receiver_path(base));
+        assert!(!trees.has_empty_receiver_path(leaf));
+        let (prefix, suffix_rev) = trees.expression_identifier_path(leaf).unwrap();
         assert!(
-            path.reversed()
+            prefix
+                .iter()
                 .map(|name| name.as_str(&trees))
-                .eq(["leaf", "field", "owner", "module"])
+                .eq(["module", "owner"])
         );
         assert!(
-            trees
-                .expression_identifier_path(ExpressionHandle::invalid())
-                .unwrap()
-                .is_empty()
+            suffix_rev
+                .map(|name| name.as_str(&trees))
+                .eq(["leaf", "field"])
         );
         let field = member(&mut trees, ExpressionHandle::invalid(), "field");
-        assert_eq!(
-            trees
-                .expression_identifier_path(field)
-                .unwrap()
-                .first()
-                .unwrap()
-                .as_str(&trees),
-            "field"
-        );
+        let (prefix, mut suffix_rev) = trees.expression_identifier_path(field).unwrap();
+        assert!(prefix.is_empty());
+        assert_eq!(suffix_rev.next().unwrap().as_str(&trees), "field");
     }
 
     #[test]
@@ -147,6 +120,7 @@ mod tests {
                 arguments: Box::default(),
             })),
         });
+        assert!(!trees.has_empty_receiver_path(applied));
         let leaf = member(&mut trees, applied, "leaf");
         assert!(trees.expression_identifier_path(leaf).is_none());
         let stale = ExpressionHandle::from_parts(leaf.arena_index(), leaf.generation() + 1);
