@@ -16,6 +16,12 @@ use pipeline/03_emit/04_bound-framed-machine-to-image/a64_enc.omg as enc;
 
 // --- AArch64 Array Index, Wire Load/Store, and Bitfield Extract/Insert Emitters ---
 
+machine is_aggregate_type(
+    bty: u16
+) -> bool {
+    |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty) || bty == |psi|::TY_ARRAY || bty == |psi|::TY_SLICE
+}
+
 machine a64_load_place_ptr(
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
@@ -42,7 +48,7 @@ machine a64_emit_index_base(
     requires arr_p > 0, arr_p < 128
 {
     let pb: u16 = |psi|::strip_domains(prog, ir.places[arr_p].type_id);
-    let is_borrow: bool = pb == |psi|::TY_BORROW || pb == |psi|::TY_BORROW_MUT || pb == |psi|::TY_BORROW_WRITE;
+    let is_borrow: bool = |psi|::is_borrow_type(pb);
     let span: u64 = |enc|::a64_place_span(ir, arr_p);
     let local_ok: bool = !is_borrow && plan.place_reg[arr_p] == |ra|::REG_NONE && span > 0;
     transition {
@@ -80,7 +86,7 @@ public machine emit_index_read_a64(
         requires arr_p > 0, arr_p < 128
     {
         let bty: u16 = |psi|::strip_domains(prog, raw_ty);
-        let is_agg: bool = |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty) || bty == |psi|::TY_ARRAY || bty == |psi|::TY_SLICE;
+        let is_agg: bool = is_aggregate_type(bty);
         let sz: u64 = |psi|::scalar_byte_size(bty);
         let f_off: u64 = imm & 16777215;
         let raw_stride: u64 = (imm >> 24) & 65535;
@@ -151,7 +157,7 @@ public machine emit_index_write_a64(
         requires arr_p > 0, arr_p < 128
     {
         let bty: u16 = |psi|::strip_domains(prog, raw_ty);
-        let is_agg: bool = |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty) || bty == |psi|::TY_ARRAY || bty == |psi|::TY_SLICE;
+        let is_agg: bool = is_aggregate_type(bty);
         let sz: u64 = |psi|::scalar_byte_size(bty);
         let f_off: u64 = imm & 16777215;
         let raw_stride: u64 = (imm >> 24) & 65535;
@@ -614,7 +620,7 @@ public machine emit_make_case_a64(
         requires poff <= 24576, pspan <= 24576, vid < 1024, f_off <= pspan
     {
         let bty: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
-        let is_agg: bool = |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty) || bty == |psi|::TY_ARRAY || bty == |psi|::TY_SLICE;
+        let is_agg: bool = is_aggregate_type(bty);
         let sz: u64 = |psi|::scalar_byte_size(bty);
         let agg_sz: u64 = match is_agg && bty != |psi|::TY_ARRAY {
             true -> |peep|::type_byte_size(prog, bty),
@@ -848,8 +854,8 @@ public machine emit_case_payload_a64(
     {
         let pb: u16 = |psi|::strip_domains(prog, ir.places[pid].type_id);
         let bty: u16 = |psi|::strip_domains(prog, raw_ty);
-        let is_borrow: bool = pb == |psi|::TY_BORROW || pb == |psi|::TY_BORROW_MUT || pb == |psi|::TY_BORROW_WRITE;
-        let is_agg: bool = |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty) || bty == |psi|::TY_ARRAY || bty == |psi|::TY_SLICE;
+        let is_borrow: bool = |psi|::is_borrow_type(pb);
+        let is_agg: bool = is_aggregate_type(bty);
         let sz: u64 = |psi|::scalar_byte_size(bty);
         let pr: u8 = plan.place_reg[pid];
         let poff: u64 = |enc|::a64_place_off(ir, pid) as u64;
