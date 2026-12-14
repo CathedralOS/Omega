@@ -265,7 +265,7 @@ data OmegaSourceUnit {
 }
 
 data OmegaSourceSet {
-    packages: [OmegaSourcePackage; 64];
+    packages: [OmegaSourcePackage; 128];
     dependencies: [OmegaSourceDependency; 256];
     units: [OmegaSourceUnit; 2048];
     package_count: i32;

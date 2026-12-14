@@ -50,7 +50,7 @@ data ConstructionBuildResult {
     services: [GroundServiceReference; 16384];
     // Only registrations of the preceding preparing Build supply Build-purpose files.
     has_preparing_scope: i32;
-    stage_inputs: [i32; 64];
+    stage_inputs: [i32; 128];
     service_count: i32;
     // Indexed by parsed local declaration. Resolution searches only earlier
     // statements in this particular Build machine.

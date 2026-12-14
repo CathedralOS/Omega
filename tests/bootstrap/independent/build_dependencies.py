@@ -18,6 +18,7 @@ def registration(binding, location):
 
 def deployments():
     yield from staged_hosted_inputs()
+    yield from deep_packages()
     left = registration('first', '../left')
     right = registration('second', '../right')
     main = (b'use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { '
@@ -769,6 +770,34 @@ def deployments():
                            build_entries=[(i, i) for i in range(len(disc_pkgs))])
     size, = struct.unpack_from('<I', wire, 32)
     yield 'transitive-disconnected-cycle-refused', wire, disc_roots, b'\0' + struct.pack('<II', 2, wire[-size:].index(prelude))
+
+
+def deep_packages():
+    # Traverse all 128 packages before following the direct edge from the
+    # application to its last supplier. Both Build stages use that supplier.
+    packages = [('app', 0)] + [(f'p{i}', 0) for i in range(1, 127)] + [('system', 2)]
+    last = len(packages) - 1
+    roots = b''.join(f'pkg/{name}\0'.encode() for name, _ in packages)
+    edges = [(i - 1, i, packages[i][0]) for i in range(1, len(packages))]
+    edges.append((0, last, 'system'))
+    files = [(0, 'build.omg', (ROOT / 'source/application/build.omg').read_bytes())]
+    for i, (name, _) in enumerate(packages[1:], 1):
+        dependency = registration('child', '../' + packages[i + 1][0]) if i < last else b''
+        files.append((i, 'build.omg', b'use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){'
+                      b'builder.product=BuildProduct::Package{name:"' + name.encode() + b'"};' + dependency + b'}'))
+    files.append((0, 'product.omg',
+                  b'use {omega}/build/dependency.omg; use main.omg as app; use {system}/clock.omg; '
+                  b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:"app"};'
+                  + registration('first', '../p1') + registration('clock_source', '../system') +
+                  b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}'))
+    main = b'use {system}/clock.omg; public machine entry_start()->u8 { |clock|::value() }'
+    for name, value in [('deep-packages', b'42'), ('deep-packages-invalid', b'true')]:
+        leaf = b'public machine value()->u8 {' + value + b'}'
+        wire, _, _, rows = encode(packages, edges, [(0, main), (last, leaf)], 0, b'entry_start',
+                                  paths=['main.omg', 'clock.omg'], build_sources=files,
+                                  build_entries=[(i, i) for i in range(len(packages))])
+        expected = 42 if value == b'42' else b'\0' + struct.pack('<II', 1, rows[1][1] + leaf.index(value))
+        yield name, wire, roots, expected
 
 
 def staged_hosted_inputs():
