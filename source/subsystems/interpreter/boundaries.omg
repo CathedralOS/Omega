@@ -1,0 +1,201 @@
+// Hosted boundary classification and checked provider export resolution for
+// `BoundaryCall` (op tag 35) in the Terminal Psi interpreter.
+
+use {psi_artifact_codec}/module_inspection.omg as mi;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/provider_and_schema_catalog.omg as provider_schema;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+
+public const HOST_BOUNDARY_NONE: u8 = 0u8;
+public const HOST_BOUNDARY_STDOUT_WRITE: u8 = 1u8;
+public const HOST_BOUNDARY_STDOUT_WRITE_LINE: u8 = 2u8;
+public const HOST_BOUNDARY_STDOUT_WRITE_BYTE: u8 = 3u8;
+public const HOST_BOUNDARY_STDERR_WRITE: u8 = 4u8;
+public const HOST_BOUNDARY_STDERR_WRITE_LINE: u8 = 5u8;
+public const HOST_BOUNDARY_STDERR_WRITE_BYTE: u8 = 6u8;
+public const HOST_BOUNDARY_POSIX_WRITE_FD: u8 = 7u8;
+public const HOST_BOUNDARY_POSIX_WRITE_SLICE_FD: u8 = 8u8;
+public const HOST_BOUNDARY_STDIN_READ_LINE: u8 = 9u8;
+
+public data BoundaryLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data ProviderMachineLookup [copy] {
+    found: bool;
+    machine_id: u64;
+}
+
+machine find_boundary_loop(
+    boundaries: @[|access_calling|::BoundaryMachineRow],
+    boundary_id: u64,
+    idx: u64
+) -> BoundaryLookup
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition idx >= boundaries.length {
+        true -> BoundaryLookup { found: false, index: 0u64 },
+        false ->
+            match boundaries[idx].boundary_id == boundary_id {
+                true -> BoundaryLookup { found: true, index: idx },
+                false -> find_boundary_loop(boundaries, boundary_id, idx + 1u64)
+            }
+    }
+}
+
+public machine find_boundary_row(
+    boundaries: @[|access_calling|::BoundaryMachineRow],
+    boundary_id: u64
+) -> BoundaryLookup {
+    find_boundary_loop(boundaries, boundary_id, 0u64)
+}
+
+machine slice_matches_at(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64,
+    i: u64
+) -> bool
+    requires start <= haystack.length, needle.length <= haystack.length - start, i <= needle.length
+    terminates by needle.length - i
+{
+    transition i >= needle.length {
+        true -> true,
+        false ->
+            match haystack[start + i] == needle[i] {
+                false -> false,
+                true -> slice_matches_at(haystack, needle, start, i + 1u64)
+            }
+    }
+}
+
+machine contains_subslice_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    pos: u64
+) -> bool
+    requires needle.length <= haystack.length, pos <= haystack.length
+    terminates by haystack.length - pos
+{
+    transition pos > haystack.length - needle.length {
+        true -> false,
+        false ->
+            match slice_matches_at(haystack, needle, pos, 0u64) {
+                true -> true,
+                false -> {
+                    transition pos < haystack.length {
+                        true -> contains_subslice_loop(haystack, needle, pos + 1u64),
+                        false -> false
+                    }
+                }
+            }
+    }
+}
+
+machine contains_subslice(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool {
+    transition needle.length <= haystack.length {
+        false -> false,
+        true -> contains_subslice_loop(haystack, needle, 0u64)
+    }
+}
+
+// Classify a boundary identity string against the built-in hosted console
+// primitives. Checked before native syscall providers so saved `.psi` programs
+// using `{system}/console.omg` and `{system}/stderr.omg` run cleanly in the
+// hosted interpreter.
+public machine classify_host_boundary(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity_count: u64,
+    identity_index: u32
+) -> u8 {
+    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
+    transition slot.start < slot.end && slot.end <= semantic.length {
+        false -> HOST_BOUNDARY_NONE,
+        true -> {
+            let text: @[u8] = @semantic[slot.start..slot.end];
+            transition {
+                contains_subslice(text, "ErrorConsole::write_line") -> HOST_BOUNDARY_STDERR_WRITE_LINE,
+                contains_subslice(text, "ErrorConsole::write_byte") -> HOST_BOUNDARY_STDERR_WRITE_BYTE,
+                contains_subslice(text, "ErrorConsole::write") -> HOST_BOUNDARY_STDERR_WRITE,
+                contains_subslice(text, "Console::write_line") -> HOST_BOUNDARY_STDOUT_WRITE_LINE,
+                contains_subslice(text, "Console::write_byte") -> HOST_BOUNDARY_STDOUT_WRITE_BYTE,
+                contains_subslice(text, "Console::write_stdout_bytes") -> HOST_BOUNDARY_STDOUT_WRITE,
+                contains_subslice(text, "Console::write") || contains_subslice(text, "SandboxOutput::write") -> HOST_BOUNDARY_STDOUT_WRITE,
+                contains_subslice(text, "Console::read_line") -> HOST_BOUNDARY_STDIN_READ_LINE,
+                contains_subslice(text, "ConsoleIo::write_slice") || contains_subslice(text, "ErrorIo::write_slice") -> HOST_BOUNDARY_POSIX_WRITE_SLICE_FD,
+                contains_subslice(text, "ConsoleIo::write") || contains_subslice(text, "ErrorIo::write") -> HOST_BOUNDARY_POSIX_WRITE_FD,
+                _ -> HOST_BOUNDARY_NONE
+            }
+        }
+    }
+}
+
+// Scan one `ProviderExportRow`'s `(boundary_id, machine_id)` member pairs.
+machine scan_export_members(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    boundary_id: u64,
+    remaining: u64
+) -> ProviderMachineLookup
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> ProviderMachineLookup { found: false, machine_id: 0u64 },
+        false -> {
+            let bid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let mid: |wire|::ReadU64Result = match bid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: bid.status, value: 0u64 }
+            };
+            transition {
+                mid.status != |codec|::CODEC_OK -> ProviderMachineLookup { found: false, machine_id: 0u64 },
+                bid.value == boundary_id -> ProviderMachineLookup { found: true, machine_id: mid.value },
+                _ -> scan_export_members(reader, semantic, boundary_id, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine scan_provider_exports(
+    semantic: @[u8],
+    exports: @[|provider_schema|::ProviderExportRow],
+    boundary_id: u64,
+    idx: u64
+) -> ProviderMachineLookup
+    requires idx <= exports.length
+    terminates by exports.length - idx
+{
+    transition idx >= exports.length {
+        true -> ProviderMachineLookup { found: false, machine_id: 0u64 },
+        false -> {
+            let row: |provider_schema|::ProviderExportRow = exports[idx];
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.members_start };
+            let found: ProviderMachineLookup = scan_export_members(@mutable r, semantic, boundary_id, row.member_count);
+            transition found.found {
+                true -> found,
+                false -> scan_provider_exports(semantic, exports, boundary_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine lookup_exported_provider_machine(
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    boundary_id: u64
+) -> ProviderMachineLookup {
+    transition counts.provider_export_count <= tables.provider_exports.length {
+        false -> ProviderMachineLookup { found: false, machine_id: 0u64 },
+        true -> scan_provider_exports(semantic, @tables.provider_exports[..counts.provider_export_count], boundary_id, 0u64)
+    }
+}

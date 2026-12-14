@@ -45,6 +45,15 @@ public machine psi_inspect(
     write_usage(text, error)
 }
 
+public machine run(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]\n--psi-work-budget sets the work limit for interpreted execution.\nFor saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest.\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch and --run-program* grant program launch exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.";
+    write_usage(text, error)
+}
+
 machine write_usage(
     text: @[u8],
     error: bool

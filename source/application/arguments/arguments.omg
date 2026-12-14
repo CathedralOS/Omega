@@ -30,6 +30,24 @@ public data ProfileActionKind [copy] {
     case Verify;
 }
 
+public data RunUsageReason [copy] {
+    case DuplicateHelp;
+    case DuplicateMaxBytes;
+    case DuplicateWorkBudget;
+    case DuplicateTrustedArtifact;
+    case DuplicateTarget;
+    case MissingValue;
+    case InvalidMaxBytes;
+    case InvalidWorkBudget;
+    case InvalidTrustedArtifact;
+    case OfflineUnsupported;
+    case UnknownFlag;
+    case UnexpectedPositional;
+    case MissingRootPath;
+    case MaxBytesRequiresPsi;
+    case TrustedArtifactRequiresPsi;
+}
+
 public data Invocation [copy] {
     case Help;
     case SourceHelp;
@@ -47,6 +65,17 @@ public data Invocation [copy] {
     case InspectHelp;
     case InspectUsage(reason: InspectUsageReason);
     case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
+    case RunHelp;
+    case RunUsage(reason: RunUsageReason);
+    case RunArtifact(
+        length: u64,
+        has_max_bytes: bool,
+        max_bytes: u64,
+        has_work_budget: bool,
+        work_budget: u64,
+        has_trusted_artifact: bool,
+        trusted_arg_index: u64
+    );
     case ReadError;
     case Unavailable;
 }
@@ -70,6 +99,20 @@ data InspectParseState {
     profile_arg_index: u64;
     has_max_bytes: bool;
     max_bytes: u64;
+}
+
+data RunParseState {
+    help: bool;
+    has_root: bool;
+    root_len: u64;
+    root_is_psi_ext: bool;
+    has_max_bytes: bool;
+    max_bytes: u64;
+    has_work_budget: bool;
+    work_budget: u64;
+    has_trusted_artifact: bool;
+    trusted_arg_index: u64;
+    has_target: bool;
 }
 
 machine parse_u64_decimal_loop(
@@ -582,6 +625,216 @@ machine psi_command(
     }
 }
 
+machine copy_bytes_loop(
+    src: @[u8],
+    dst: @mutable [u8],
+    idx: u64
+)
+    requires src.length <= dst.length, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx >= src.length {
+        true -> {},
+        false -> {
+            dst[idx] = src[idx];
+            copy_bytes_loop(src, dst, idx + 1u64)
+        }
+    }
+}
+
+machine finalize_run(
+    state: @RunParseState
+) -> Invocation {
+    transition {
+        state.help -> Invocation::RunHelp,
+        !state.has_root -> Invocation::RunUsage { reason: RunUsageReason::MissingRootPath },
+        state.has_max_bytes && !state.root_is_psi_ext -> Invocation::RunUsage { reason: RunUsageReason::MaxBytesRequiresPsi },
+        state.has_trusted_artifact && !state.root_is_psi_ext -> Invocation::RunUsage { reason: RunUsageReason::TrustedArtifactRequiresPsi },
+        !state.root_is_psi_ext -> Invocation::Unavailable,
+        _ ->
+            Invocation::RunArtifact {
+                length: state.root_len,
+                has_max_bytes: state.has_max_bytes,
+                max_bytes: state.max_bytes,
+                has_work_budget: state.has_work_budget,
+                work_budget: state.work_budget,
+                has_trusted_artifact: state.has_trusted_artifact,
+                trusted_arg_index: state.trusted_arg_index
+            }
+    }
+}
+
+machine parse_run_loop(
+    args: @mutable Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    state: @mutable RunParseState
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let next: |argv|::ArgumentRead = next_argument(args, scratch, false);
+    transition next {
+        |argv|::ArgumentRead::End -> finalize_run(state),
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                false -> Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @scratch[0u64..length];
+                    transition {
+                        |tokens|::bytes_equal(token, "--") -> finalize_run(state),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
+                            match state.help {
+                                true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateHelp },
+                                false -> {
+                                    state.help = true;
+                                    parse_run_loop(args, output, scratch, state)
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--offline") -> Invocation::RunUsage { reason: RunUsageReason::OfflineUnsupported },
+                        |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> {
+                            match state.has_max_bytes {
+                                true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateMaxBytes },
+                                false ->
+                                    match take_inspect_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                            transition val_len <= scratch.length {
+                                                false -> Invocation::ReadError,
+                                                true -> {
+                                                    let parsed: |policies|::OptionalU64 = parse_u64_decimal(@scratch[0u64..val_len]);
+                                                    match parsed.found {
+                                                        false -> Invocation::RunUsage { reason: RunUsageReason::InvalidMaxBytes },
+                                                        true -> {
+                                                            state.has_max_bytes = true;
+                                                            state.max_bytes = parsed.value;
+                                                            parse_run_loop(args, output, scratch, state)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End -> Invocation::RunUsage { reason: RunUsageReason::MissingValue },
+                                        _ -> Invocation::ReadError
+                                    }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--psi-work-budget") -> {
+                            match state.has_work_budget {
+                                true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateWorkBudget },
+                                false ->
+                                    match take_inspect_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                            transition val_len <= scratch.length {
+                                                false -> Invocation::ReadError,
+                                                true -> {
+                                                    let parsed: |policies|::OptionalU64 = parse_u64_decimal(@scratch[0u64..val_len]);
+                                                    match parsed.found && parsed.value > 0u64 {
+                                                        false -> Invocation::RunUsage { reason: RunUsageReason::InvalidWorkBudget },
+                                                        true -> {
+                                                            state.has_work_budget = true;
+                                                            state.work_budget = parsed.value;
+                                                            parse_run_loop(args, output, scratch, state)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End -> Invocation::RunUsage { reason: RunUsageReason::MissingValue },
+                                        _ -> Invocation::ReadError
+                                    }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--trusted-artifact") -> {
+                            match state.has_trusted_artifact {
+                                true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateTrustedArtifact },
+                                false -> {
+                                    let val_index: u64 = args.index;
+                                    match take_inspect_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                            transition val_len <= scratch.length {
+                                                false -> Invocation::ReadError,
+                                                true ->
+                                                    match |policies|::trusted_artifact_digest_valid(@scratch[0u64..val_len]) {
+                                                        false -> Invocation::RunUsage { reason: RunUsageReason::InvalidTrustedArtifact },
+                                                        true -> {
+                                                            state.has_trusted_artifact = true;
+                                                            state.trusted_arg_index = val_index;
+                                                            parse_run_loop(args, output, scratch, state)
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End -> Invocation::RunUsage { reason: RunUsageReason::MissingValue },
+                                        _ -> Invocation::ReadError
+                                    }
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--target") -> {
+                            match state.has_target {
+                                true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateTarget },
+                                false ->
+                                    match take_inspect_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_target = true;
+                                            parse_run_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> Invocation::RunUsage { reason: RunUsageReason::MissingValue },
+                                        _ -> Invocation::ReadError
+                                    }
+                            }
+                        },
+                        length > 0u64 && token[0u64] == 45u8 -> Invocation::RunUsage { reason: RunUsageReason::UnknownFlag },
+                        _ -> {
+                            match state.has_root {
+                                true -> Invocation::RunUsage { reason: RunUsageReason::UnexpectedPositional },
+                                false -> {
+                                    transition length <= output.length {
+                                        false -> Invocation::ReadError,
+                                        true -> {
+                                            copy_bytes_loop(token, output, 0u64);
+                                            state.has_root = true;
+                                            state.root_len = length;
+                                            state.root_is_psi_ext = |tokens|::has_psi_extension(token);
+                                            parse_run_loop(args, output, scratch, state)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Invocation::ReadError
+    }
+}
+
+machine parse_run(
+    args: @mutable Arguments,
+    output: @mutable [u8]
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable scratch: [u8; 4096];
+    mutable state: RunParseState = RunParseState {
+        help: false,
+        has_root: false,
+        root_len: 0u64,
+        root_is_psi_ext: false,
+        has_max_bytes: false,
+        max_bytes: 0u64,
+        has_work_budget: false,
+        work_budget: 0u64,
+        has_trusted_artifact: false,
+        trusted_arg_index: 0u64,
+        has_target: false
+    };
+    parse_run_loop(args, output, @mutable scratch[..], @mutable state)
+}
+
 public machine parse(
     output: @mutable [u8]
 ) -> Invocation
@@ -600,6 +853,7 @@ public machine parse(
                     transition {
                         |tokens|::bytes_equal(token, "source") -> source_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "psi") -> psi_command(@mutable args, output),
+                        |tokens|::bytes_equal(token, "run") -> parse_run(@mutable args, output),
                         |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "help") -> Invocation::Help,
                         _ -> Invocation::Unavailable
                     }

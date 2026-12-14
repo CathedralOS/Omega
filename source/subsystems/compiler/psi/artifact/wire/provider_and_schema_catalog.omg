@@ -114,6 +114,7 @@ public data ProviderExportRow [copy] {
     provider_declaration: u32;
     provider_identity: u32;
     member_count: u64;
+    members_start: u64;
 }
 
 public data OpaqueRepresentationRow [copy] {
@@ -1724,6 +1725,7 @@ machine decode_provider_export_row(
     match member_count.status == |codec|::CODEC_OK {
         false -> member_count.status,
         true -> {
+            let members_start: u64 = wire_reader.offset;
             let members_status: u8 = decode_export_members(wire_reader, bytes, member_count.value, false, 0u64);
             match members_status == |codec|::CODEC_OK {
                 false -> members_status,
@@ -1734,6 +1736,7 @@ machine decode_provider_export_row(
                     row.provider_declaration = provider_declaration.value;
                     row.provider_identity = provider_identity.value;
                     row.member_count = member_count.value;
+                    row.members_start = members_start;
                     |codec|::CODEC_OK
                 }
             }

@@ -2,6 +2,7 @@ use arguments/arguments.omg as args;
 use arguments/usage.omg;
 use commands/format.omg as format_cmd;
 use commands/inspect.omg as inspect_cmd;
+use commands/run.omg as run_cmd;
 use commands/source.omg as source_command;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -30,6 +31,28 @@ machine inspect_usage_message(
         |args|::InspectUsageReason::MissingRootPath -> "missing root Omega source path",
         |args|::InspectUsageReason::SourceModeGivenPsiFile -> "inspect a saved .psi artifact with omega psi inspect --artifact <file>",
         |args|::InspectUsageReason::MissingMachine -> "missing --machine <qualified>"
+    }
+}
+
+machine run_usage_message(
+    reason: |args|::RunUsageReason
+) -> @[u8] {
+    match reason {
+        |args|::RunUsageReason::DuplicateHelp -> "duplicate --help",
+        |args|::RunUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
+        |args|::RunUsageReason::DuplicateWorkBudget -> "duplicate --psi-work-budget",
+        |args|::RunUsageReason::DuplicateTrustedArtifact -> "duplicate --trusted-artifact",
+        |args|::RunUsageReason::DuplicateTarget -> "duplicate --target",
+        |args|::RunUsageReason::MissingValue -> "missing option value",
+        |args|::RunUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
+        |args|::RunUsageReason::InvalidWorkBudget -> "--psi-work-budget requires a positive u64",
+        |args|::RunUsageReason::InvalidTrustedArtifact -> "--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer",
+        |args|::RunUsageReason::OfflineUnsupported -> "omega run does not support --offline",
+        |args|::RunUsageReason::UnknownFlag -> "unrecognized option",
+        |args|::RunUsageReason::UnexpectedPositional -> "unexpected extra argument",
+        |args|::RunUsageReason::MissingRootPath -> "missing root Omega source path",
+        |args|::RunUsageReason::MaxBytesRequiresPsi -> "--max-psi-input-bytes applies to a saved .psi program",
+        |args|::RunUsageReason::TrustedArtifactRequiresPsi -> "--trusted-artifact applies to a saved .psi program"
     }
 }
 
@@ -124,6 +147,33 @@ public machine run()
                         |args|::ProfileActionKind::Verify -> |inspect_cmd|::ProfileRequest::Verify { arg_index: profile_arg_index }
                     };
                     blocks? |inspect_cmd|::run_artifact(@argument[0..length], has_max_bytes, max_bytes, profile_req);
+                }
+            }
+        },
+        |args|::Invocation::RunHelp -> {
+            |usage|::run(false);
+        },
+        |args|::Invocation::RunUsage { reason } -> {
+            |err|::ErrorConsole::write_line(run_usage_message(reason));
+            |usage|::run(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index } -> {
+            transition length <= argument.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                true -> {
+                    blocks? |run_cmd|::run_artifact(
+                        @argument[0..length],
+                        has_max_bytes,
+                        max_bytes,
+                        has_work_budget,
+                        work_budget,
+                        has_trusted_artifact,
+                        trusted_arg_index
+                    );
                 }
             }
         },
