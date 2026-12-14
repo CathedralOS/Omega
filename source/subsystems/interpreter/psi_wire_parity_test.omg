@@ -211,6 +211,7 @@ machine checked_upgrade_requires_live_evidence(
     crashes? Trap
 {
     reset_clean(prog, ir, cs, module, 1, |psi|::TY_U64);
+    prog.ok = true;
     prog.decl_count = 1;
     let owner: u64 = |psi|::push_place(ir, |psi|::Place { type_id: |psi|::TY_U64,.. }, 0);
     let shared: u64 = |psi|::push_place(ir, |psi|::Place { type_id: |psi|::TY_BORROW, elem_type: |psi|::TY_U64,.. }, 0);
@@ -265,6 +266,12 @@ machine checked_upgrade_requires_live_evidence(
     module.op_dst[5] = pointer;
     require_true(!|progress|::ordinary_execution(module));
     module.op_dst[5] = upgraded;
+    module.op_imm[5] = |psi|::ACCESS_SHARED;
+    require_true(!|progress|::ordinary_execution(module));
+    module.op_imm[5] = |psi|::ACCESS_MUT;
+    module.op_tag[5] = |pw_cod|::P_OP_BORROW_AT;
+    require_true(!|progress|::ordinary_execution(module));
+    module.op_tag[5] = |pw_cod|::P_OP_UPGRADE_MUT;
     require_true(|progress|::ordinary_execution(module));
 
     mutable bytes: |pw_cod|::PsiBuffer;
