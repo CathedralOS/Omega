@@ -233,19 +233,27 @@ machine u64_slice_contains_loop(
     }
 }
 
+public data ClosureCollectResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine push_unique_id(
     buf: @mutable [u64],
     len: u64,
     id: u64
-) -> u64 {
+) -> ClosureCollectResult
+    requires len <= buf.length
+    ensures result.len <= buf.length
+{
     match u64_slice_contains_loop(@buf[..], len, id, 0u64) {
-        true -> len,
+        true -> ClosureCollectResult { ok: true, len: len },
         false ->
             match len < buf.length {
-                false -> len,
+                false -> ClosureCollectResult { ok: false, len: len },
                 true -> {
                     buf[len] = id;
-                    len +% 1u64
+                    ClosureCollectResult { ok: true, len: len + 1u64 }
                 }
             }
     }
@@ -258,22 +266,25 @@ machine expand_required_edges_loop(
     off: u64,
     out_buf: @mutable [u64],
     out_len: u64
-) -> u64
-    requires off <= len
+) -> ClosureCollectResult
+    requires off <= len && out_len <= out_buf.length
+    ensures result.len <= out_buf.length
     terminates by len - off
 {
     match off < len {
-        false -> out_len,
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < req_edges.length {
-                false -> out_len,
+        false -> ClosureCollectResult { ok: true, len: out_len },
+        true ->
+            match start <= req_edges.length && off < req_edges.length - start {
+                false -> ClosureCollectResult { ok: false, len: out_len },
                 true -> {
-                    let next_len: u64 = push_unique_id(out_buf, out_len, req_edges[idx]);
-                    expand_required_edges_loop(req_edges, start, len, off + 1u64, out_buf, next_len)
+                    let idx: u64 = start + off;
+                    let step: ClosureCollectResult = push_unique_id(out_buf, out_len, req_edges[idx]);
+                    match step.ok {
+                        false -> step,
+                        true -> expand_required_edges_loop(req_edges, start, len, off + 1u64, out_buf, step.len)
+                    }
                 }
             }
-        }
     }
 }
 
@@ -282,15 +293,19 @@ machine closure_seed_loop(
     idx: u64,
     out_buf: @mutable [u64],
     out_len: u64
-) -> u64
-    requires idx <= seeds.length
+) -> ClosureCollectResult
+    requires idx <= seeds.length && out_len <= out_buf.length
+    ensures result.len <= out_buf.length
     terminates by seeds.length - idx
 {
     match idx < seeds.length {
-        false -> out_len,
+        false -> ClosureCollectResult { ok: true, len: out_len },
         true -> {
-            let next_len: u64 = push_unique_id(out_buf, out_len, seeds[idx]);
-            closure_seed_loop(seeds, idx + 1u64, out_buf, next_len)
+            let step: ClosureCollectResult = push_unique_id(out_buf, out_len, seeds[idx]);
+            match step.ok {
+                false -> step,
+                true -> closure_seed_loop(seeds, idx + 1u64, out_buf, step.len)
+            }
         }
     }
 }
@@ -303,26 +318,30 @@ machine closure_bfs_loop(
     cur_len: u64,
     steps: u64,
     max_steps: u64
-) -> u64
-    requires scan_idx <= out_buf.length
+) -> ClosureCollectResult
+    requires scan_idx <= out_buf.length && cur_len <= out_buf.length && steps <= max_steps
+    ensures result.len <= out_buf.length
     terminates by out_buf.length - scan_idx
 {
-    match scan_idx >= cur_len || steps >= max_steps {
-        true -> cur_len,
+    match scan_idx >= cur_len {
+        true -> ClosureCollectResult { ok: true, len: cur_len },
         false ->
-            match scan_idx < out_buf.length {
-                false -> cur_len,
+            match steps < max_steps && scan_idx < out_buf.length {
+                false -> ClosureCollectResult { ok: false, len: cur_len },
                 true -> {
                     let id: u64 = out_buf[scan_idx];
                     let dhit: LookupU64 = find_domain_loop(domains, id, 0u64);
-                    let next_len: u64 = match dhit.found && dhit.value < domains.length {
-                        false -> cur_len,
+                    let expanded: ClosureCollectResult = match dhit.found && dhit.value < domains.length {
+                        false -> ClosureCollectResult { ok: true, len: cur_len },
                         true -> {
                             let d: DomainDeclRow = domains[dhit.value];
                             expand_required_edges_loop(req_edges, d.req_start, d.req_len, 0u64, out_buf, cur_len)
                         }
                     };
-                    closure_bfs_loop(domains, req_edges, out_buf, scan_idx + 1u64, next_len, steps +% 1u64, max_steps)
+                    match expanded.ok {
+                        false -> expanded,
+                        true -> closure_bfs_loop(domains, req_edges, out_buf, scan_idx + 1u64, expanded.len, steps + 1u64, max_steps)
+                    }
                 }
             }
     }
@@ -334,9 +353,12 @@ public machine domain_closure_collect(
     seeds: @[u64],
     out_buf: @mutable [u64],
     fuel: u64
-) -> u64 {
-    let seeded: u64 = closure_seed_loop(seeds, 0u64, out_buf, 0u64);
-    closure_bfs_loop(domains, req_edges, out_buf, 0u64, seeded, 0u64, fuel)
+) -> ClosureCollectResult {
+    let seeded: ClosureCollectResult = closure_seed_loop(seeds, 0u64, out_buf, 0u64);
+    match seeded.ok {
+        false -> seeded,
+        true -> closure_bfs_loop(domains, req_edges, out_buf, 0u64, seeded.len, 0u64, fuel)
+    }
 }
 
 machine check_routed_domains_loop(
@@ -358,7 +380,7 @@ machine check_routed_domains_loop(
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match idx < required_ids.length {
-                false -> LookupU64 { found: false, value: 0u64 },
+                false -> LookupU64 { found: true, value: 0u64 },
                 true -> {
                     let id: u64 = required_ids[idx];
                     let dhit: LookupU64 = find_domain_loop(domains, id, 0u64);
@@ -377,26 +399,14 @@ machine check_routed_domains_loop(
                                 idx + 1u64
                             ),
                         true -> {
-                            let actual_deliv_len: u64 = match deliv_computed {
-                                true -> deliv_len,
+                            let deliv_res: ClosureCollectResult = match deliv_computed {
+                                true -> ClosureCollectResult { ok: true, len: deliv_len },
                                 false -> domain_closure_collect(domains, req_edges, delivered_seeds, deliv_buf, fuel)
                             };
-                            match u64_slice_contains_loop(@deliv_buf[..], actual_deliv_len, id, 0u64) {
+                            match deliv_res.ok {
+                                false -> LookupU64 { found: true, value: id },
                                 true ->
-                                    check_routed_domains_loop(
-                                        domains,
-                                        req_edges,
-                                        required_ids,
-                                        req_len,
-                                        delivered_seeds,
-                                        deliv_buf,
-                                        true,
-                                        actual_deliv_len,
-                                        fuel,
-                                        idx + 1u64
-                                    ),
-                                false ->
-                                    match domains[dhit.value].caller_authorized {
+                                    match u64_slice_contains_loop(@deliv_buf[..], deliv_res.len, id, 0u64) {
                                         true ->
                                             check_routed_domains_loop(
                                                 domains,
@@ -406,11 +416,27 @@ machine check_routed_domains_loop(
                                                 delivered_seeds,
                                                 deliv_buf,
                                                 true,
-                                                actual_deliv_len,
+                                                deliv_res.len,
                                                 fuel,
                                                 idx + 1u64
                                             ),
-                                        false -> LookupU64 { found: true, value: id }
+                                        false ->
+                                            match domains[dhit.value].caller_authorized {
+                                                true ->
+                                                    check_routed_domains_loop(
+                                                        domains,
+                                                        req_edges,
+                                                        required_ids,
+                                                        req_len,
+                                                        delivered_seeds,
+                                                        deliv_buf,
+                                                        true,
+                                                        deliv_res.len,
+                                                        fuel,
+                                                        idx + 1u64
+                                                    ),
+                                                false -> LookupU64 { found: true, value: id }
+                                            }
                                     }
                             }
                         }
@@ -433,8 +459,11 @@ public machine find_unauthorized_routed_domain(
     match required_seeds.length == 0u64 {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
-            let req_len: u64 = domain_closure_collect(domains, req_edges, required_seeds, req_buf, fuel);
-            check_routed_domains_loop(domains, req_edges, @req_buf[..], req_len, delivered_seeds, deliv_buf, false, 0u64, fuel, 0u64)
+            let req_res: ClosureCollectResult = domain_closure_collect(domains, req_edges, required_seeds, req_buf, fuel);
+            match req_res.ok {
+                false -> LookupU64 { found: true, value: required_seeds[0u64] },
+                true -> check_routed_domains_loop(domains, req_edges, @req_buf[..], req_res.len, delivered_seeds, deliv_buf, false, 0u64, fuel, 0u64)
+            }
         }
     }
 }

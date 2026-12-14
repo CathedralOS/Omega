@@ -193,4 +193,42 @@ public machine test_routed_domain_closure_and_authorization()
         16u64
     );
     require_true(!r3.found);
+
+    // Negative twin 1: undersized req_buf truncating transitive required domain 20 fails closed (found == true).
+    mutable tiny_req_buf: [u64; 1] = [0u64];
+    let r_overflow: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
+        @domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @deliv_empty[..],
+        @mutable tiny_req_buf[..],
+        @mutable deliv_buf[..],
+        16u64
+    );
+    require_true(r_overflow.found);
+
+    // Negative twin 2: exhausted BFS fuel before reaching domain 20 fails closed (found == true).
+    let r_fuel: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
+        @domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @deliv_empty[..],
+        @mutable req_buf[..],
+        @mutable deliv_buf[..],
+        0u64
+    );
+    require_true(r_fuel.found);
+
+    // Negative twin 3: wrapping req_start near u64::MAX fails closed instead of silently dropping edges.
+    let bad_domains: [|cm|::DomainDeclRow; 1] = [|cm|::DomainDeclRow { id: 10u64, req_start: 18446744073709551615u64, req_len: 2u64, has_routes: false, caller_authorized: false }];
+    let r_wrap: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
+        @bad_domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @deliv_empty[..],
+        @mutable req_buf[..],
+        @mutable deliv_buf[..],
+        16u64
+    );
+    require_true(r_wrap.found);
 }

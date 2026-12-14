@@ -166,6 +166,110 @@ public machine test_closure_and_service_reach()
         @mutable dep_ids[..]
     );
     require_true(r_bad.status == |sc|::REACH_FIXED_MARKED_INSTALLATION);
+
+    // Negative twin 1: undersized pending / out_boundaries fail closed with REACH_CAPACITY_OR_INVALID.
+    mutable tiny_pending: [|sc|::CallableRef; 1] = [|sc|::CallableRef { kind: 0u8, id: 0u64 }];
+    let r_pend_ov: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+        @machines[..],
+        @boundaries[..],
+        @services[..],
+        @instr_services[..],
+        @edges[..],
+        false,
+        0u64,
+        0u64,
+        @bindings[..],
+        @no_stops[..],
+        10u64,
+        @mutable visited_m[..],
+        @mutable visited_b[..],
+        @mutable out_m[..],
+        @mutable out_b[..],
+        @mutable tiny_pending[..],
+        @mutable dep_ids[..]
+    );
+    require_true(r_pend_ov.status == |sc|::REACH_CAPACITY_OR_INVALID);
+
+    mutable tiny_out_b: [u64; 1] = [0u64];
+    let r_outb_ov: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+        @machines[..],
+        @boundaries[..],
+        @services[..],
+        @instr_services[..],
+        @edges[..],
+        false,
+        0u64,
+        0u64,
+        @bindings[..],
+        @no_stops[..],
+        10u64,
+        @mutable visited_m[..],
+        @mutable visited_b[..],
+        @mutable out_m[..],
+        @mutable tiny_out_b[..],
+        @mutable pending[..],
+        @mutable dep_ids[..]
+    );
+    require_true(r_outb_ov.status == |sc|::REACH_CAPACITY_OR_INVALID);
+
+    // Negative twin 2: unknown CallableRef.kind (99u8) fails closed instead of being treated as CALLABLE_MACHINE.
+    let bad_kind_edges: [|sc|::CallableRef; 1] = [|sc|::CallableRef { kind: 99u8, id: 11u64 }];
+    let bad_kind_machines: [|sc|::MachineRow; 2] = [
+        |sc|::MachineRow {
+            id: 10u64,
+            edges_start: 0u64,
+            edges_len: 1u64,
+            declared_services_mask: 0u64,
+            instr_services_start: 0u64,
+            instr_services_len: 0u64
+        },
+        machines[1u64]
+    ];
+    let r_bad_kind: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+        @bad_kind_machines[..],
+        @boundaries[..],
+        @services[..],
+        @instr_services[..],
+        @bad_kind_edges[..],
+        false,
+        0u64,
+        0u64,
+        @bindings[..],
+        @no_stops[..],
+        10u64,
+        @mutable visited_m[..],
+        @mutable visited_b[..],
+        @mutable out_m[..],
+        @mutable out_b[..],
+        @mutable pending[..],
+        @mutable dep_ids[..]
+    );
+    require_true(r_bad_kind.status == |sc|::REACH_CAPACITY_OR_INVALID);
+
+    // Negative twin 3: service id >= 64 fails closed instead of silently vanishing into 0u64 mask.
+    let hi_services: [|sc|::ServiceRow; 1] = [|sc|::ServiceRow { id: 64u64, parents_mask: 0u64 }];
+    let hi_instr_svcs: [u64; 1] = [64u64];
+    let hi_machines: [|sc|::MachineRow; 1] = [|sc|::MachineRow { id: 10u64, edges_start: 0u64, edges_len: 0u64, declared_services_mask: 0u64, instr_services_start: 0u64, instr_services_len: 1u64 }];
+    let r_hi_svc: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+        @hi_machines[..],
+        @boundaries[..],
+        @hi_services[..],
+        @hi_instr_svcs[..],
+        @edges[..],
+        false,
+        0u64,
+        0u64,
+        @bindings[..],
+        @no_stops[..],
+        10u64,
+        @mutable visited_m[..],
+        @mutable visited_b[..],
+        @mutable out_m[..],
+        @mutable out_b[..],
+        @mutable pending[..],
+        @mutable dep_ids[..]
+    );
+    require_true(r_hi_svc.status == |sc|::REACH_ABSENT_NODE);
 }
 
 public machine test_installed_bounds_and_condition_demand()
