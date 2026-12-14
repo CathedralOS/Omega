@@ -426,6 +426,87 @@ public machine test_copy_expression_handle_list()
     require_true(empty.start.arena_index == 0u32 && empty.start.generation == 0u32 && empty.count == 0u32);
 }
 
+public machine test_copy_block_expression()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let tail: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    let source: |values|::TableBlockExpression = |values|::TableBlockExpression {
+        statements: |relocation|::PageHandleSpan { start: tail, count: 2u32 },
+        tail: tail
+    };
+    let copies: [|bcr|::ExpressionCopy; 2] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: tail,
+            copied: |relocation|::PageHandle { arena_index: 9u32, generation: 6u32 }
+        }
+    ];
+    let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 4u32, generation: 7u32 };
+    let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 5u32, generation: 7u32 };
+    let last: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 6u32, generation: 7u32 };
+    mutable page: [|relocation|::PageHandle; 3];
+    mutable outer: |bcr|::StatementRow = |bcr|::reserve_statement_row(0u32, page.length, 8u32, source.statements.count);
+    require_true(!|bcr|::append_statement_handle(@mutable outer, @mutable page[..], 7u32, first));
+    require_true(|bcr|::append_statement_handle(@mutable outer, @mutable page[..], 8u32, first));
+    match |bcr|::copy_block_expression(source, outer, @copies[..]) {
+        |bcr|::BlockCopy::Unresolved -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    mutable inner: |bcr|::StatementRow = |bcr|::reserve_statement_row(outer.span.count, page.length, 8u32, 1u32);
+    require_true(|bcr|::append_statement_handle(@mutable inner, @mutable page[..], 8u32, nested));
+    let unit: |values|::TableBlockExpression = |values|::TableBlockExpression {
+        statements: |relocation|::PageHandleSpan { start: tail, count: 1u32 },
+        ..
+    };
+    match |bcr|::copy_block_expression(unit, inner, @copies[..0u64]) {
+        |bcr|::BlockCopy::Copied { block } -> require_true(block.statements.start.arena_index == 3u32 && block.tail.arena_index == 0u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|bcr|::append_statement_handle(@mutable outer, @mutable page[..], 8u32, last));
+    require_true(!|bcr|::append_statement_handle(@mutable outer, @mutable page[..], 8u32, first));
+    require_true(page[0].arena_index == 4u32 && page[1].arena_index == 6u32 && page[2].arena_index == 5u32);
+    require_true(page[0].generation == 7u32 && page[1].generation == 7u32 && page[2].generation == 7u32);
+    match |bcr|::copy_block_expression(source, outer, @copies[..]) {
+        |bcr|::BlockCopy::Copied { block } -> {
+            require_true(block.statements.start.arena_index == 1u32 && block.statements.start.generation == 8u32 && block.statements.count == 2u32);
+            require_true(block.tail.arena_index == 9u32 && block.tail.generation == 6u32)
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let stale: |values|::TableBlockExpression = |values|::TableBlockExpression {
+        statements: source.statements,
+        tail: |relocation|::PageHandle { arena_index: 1u32, generation: 4u32 }
+    };
+    match |bcr|::copy_block_expression(stale, outer, @copies[..]) {
+        |bcr|::BlockCopy::Unresolved -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let short: |bcr|::StatementRow = |bcr|::reserve_statement_row(2u32, page.length, 8u32, source.statements.count);
+    match |bcr|::copy_block_expression(source, short, @copies[..]) {
+        |bcr|::BlockCopy::Unresolved -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let empty: |values|::TableBlockExpression = |values|::TableBlockExpression { tail: tail, .. };
+    match |bcr|::copy_block_expression(empty, |bcr|::StatementRow { .. }, @copies[..]) {
+        |bcr|::BlockCopy::Copied { block } ->
+            require_true(block.statements.start.arena_index == 0u32 && block.statements.count == 0u32 && block.tail.arena_index == 9u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_copy_dispatch_subjects()
     satisfies PathsAndCopyingTests::run
     crashes? Trap

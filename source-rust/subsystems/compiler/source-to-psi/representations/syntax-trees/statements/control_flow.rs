@@ -49,6 +49,14 @@ impl StatementTable {
         self.block_statements.insert_many(statements)
     }
 
+    pub(crate) fn set_block_statement(
+        &mut self,
+        slot: Handle<StatementHandle>,
+        statement: StatementHandle,
+    ) {
+        *self.block_statements.get_mut(slot) = statement;
+    }
+
     pub fn block_statements(&self, span: HandleSpan<StatementHandle>) -> &[StatementHandle] {
         self.block_statements.span_or_empty(span)
     }

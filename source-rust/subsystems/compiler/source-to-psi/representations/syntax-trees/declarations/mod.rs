@@ -554,6 +554,21 @@ impl ItemTable {
         self.state_storage.statement_handles.append(handle)
     }
 
+    pub(crate) fn insert_statement_handles(
+        &mut self,
+        handles: impl IntoIterator<Item = StatementHandle>,
+    ) -> HandleSpan<StatementHandle> {
+        self.state_storage.statement_handles.insert_many(handles)
+    }
+
+    pub(crate) fn set_statement_handle(
+        &mut self,
+        slot: Handle<StatementHandle>,
+        statement: StatementHandle,
+    ) {
+        *self.state_storage.statement_handles.get_mut(slot) = statement;
+    }
+
     /// The position the next body statement handle is appended at.
     pub fn statement_handle_frontier(&self) -> arena::PagedArenaFrontier<StatementHandle> {
         self.state_storage.statement_handles.frontier()
