@@ -167,3 +167,43 @@ public machine test_retired_words_and_conflicting_properties()
     let func: |input|::ParserCursor = lex(clause, @mutable stream);
     check(|clauses|::classify_machine_clause_word(word(clause, @stream, advance(@stream, func, 7))) == |clauses|::CLAUSE_WORD_RETIRED_DECREASES);
 }
+
+public machine test_parse_text_refuses_retired_and_public_roots()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let mod_res: |syntax|::ParseResult = |syntax|::parse_text("module legacy", @mutable text);
+    check(
+        match mod_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
+            _ -> false
+        }
+    );
+    check(text.roots.count == 0);
+
+    let tgt_res: |syntax|::ParseResult = |syntax|::parse_text("target linux_x86_64", @mutable text);
+    check(
+        match tgt_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
+            _ -> false
+        }
+    );
+
+    let breq_res: |syntax|::ParseResult = |syntax|::parse_text("boundary requirement Foo", @mutable text);
+    check(
+        match breq_res {
+            |syntax|::ParseResult::Parse { error } -> error.start == 9 && error.end == 20,
+            _ -> false
+        }
+    );
+
+    let pub_use: |syntax|::ParseResult = |syntax|::parse_text("public use foo.omg;", @mutable text);
+    check(
+        match pub_use {
+            |syntax|::ParseResult::Parse { error } -> error.start == 19 && error.end == 19,
+            _ -> false
+        }
+    );
+    check(text.roots.count == 0 && text.roots.import_count == 0);
+}

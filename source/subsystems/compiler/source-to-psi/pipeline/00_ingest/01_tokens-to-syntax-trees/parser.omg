@@ -97,6 +97,113 @@ machine finish(
     }
 }
 
+machine cursor_span_bounds(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |tokens|::TokenSpan {
+    match cursor.pos < cursor.end {
+        true -> |tokens|::stream_span(stream, cursor.pos),
+        false -> |tokens|::TokenSpan { start: stream.source_len, end: stream.source_len }
+    }
+}
+
+machine is_name_like_code(
+    code: u8
+) -> bool {
+    code == |tokens|::KIND_IDENTIFIER || (code >= |tokens|::KEYWORD_BASE && code < |tokens|::PUNCT_BASE)
+}
+
+machine refuse_retired_boundary(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    after: |input|::ParserCursor
+) -> ParseResult {
+    transition after.pos < after.end {
+        false -> ParseResult::Incomplete,
+        true -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
+            let start: u64 = span.start as u64;
+            let end: u64 = span.end as u64;
+            transition start < end && end <= source.length {
+                false -> ParseResult::Incomplete,
+                true -> {
+                    let bword: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), @source[start..end]);
+                    transition {
+                        bword == |items|::BOUNDARY_ITEM_RETIRED_REQUIREMENT ->
+                            ParseResult::Refused { error: |expected|::retired_boundary_requirement(start, end) },
+                        bword == |items|::BOUNDARY_ITEM_RETIRED_OPERATOR -> ParseResult::Refused { error: |expected|::retired_boundary_operator(start, end) },
+                        _ -> ParseResult::Incomplete
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refuse_public_non_public_root(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    after_public: |input|::ParserCursor,
+    generation: u32,
+    roots: @mutable ParsedRootItems
+) -> ParseResult
+    crashes? Trap
+{
+    transition after_public.pos < after_public.end {
+        false -> ParseResult::Incomplete,
+        true -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after_public.pos);
+            let start: u64 = span.start as u64;
+            let end: u64 = span.end as u64;
+            transition start < end && end <= source.length {
+                false -> ParseResult::Incomplete,
+                true -> {
+                    let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, after_public), @source[start..end]);
+                    let next: |input|::ParserCursor = |input|::cursor_advance(stream, after_public);
+                    let used: u32 = roots.used;
+                    transition {
+                        word == |items|::ITEM_WORD_PACKAGE -> {
+                            let pkg: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(
+                                stream,
+                                next,
+                                generation,
+                                @mutable roots.members[..],
+                                used,
+                                generation
+                            );
+                            transition pkg {
+                                |namespaces|::PackageResult::Parsed { rest,.. } -> {
+                                    let rest_span: |tokens|::TokenSpan = cursor_span_bounds(stream, rest);
+                                    ParseResult::Refused {
+                                        error: |expected|::public_unsupported(rest_span.start as u64, rest_span.end as u64)
+                                    }
+                                },
+                                |namespaces|::PackageResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },
+                                |namespaces|::PackageResult::Full -> ParseResult::Incomplete
+                            }
+                        },
+                        word == |items|::ITEM_WORD_USE -> {
+                            let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, next, @mutable roots.members[..], used, generation);
+                            transition {
+                                parsed.status in |imports|::ImportStatus::PageFull || parsed.status in |imports|::ImportStatus::InvalidInput ->
+                                    ParseResult::Incomplete,
+                                !(parsed.status in |imports|::ImportStatus::Parsed) -> ParseResult::Refused { error: |expected|::import_error(stream, parsed) },
+                                _ -> {
+                                    let rest_span: |tokens|::TokenSpan = cursor_span_bounds(stream, parsed.rest);
+                                    ParseResult::Refused {
+                                        error: |expected|::public_unsupported(rest_span.start as u64, rest_span.end as u64)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> ParseResult::Incomplete
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine parse_input_items(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -164,6 +271,18 @@ machine parse_input_items(
                         _ -> ParseResult::Incomplete
                     }
                 },
+                word == |items|::ITEM_WORD_PUBLIC -> refuse_public_non_public_root(source, stream, after, generation, roots),
+                word == |items|::ITEM_WORD_BOUNDARY -> refuse_retired_boundary(source, stream, after),
+                word == |items|::ITEM_WORD_RETIRED_ABI -> ParseResult::Refused { error: |expected|::retired_abi(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_TARGET -> ParseResult::Refused { error: |expected|::retired_target(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_INVARIANT -> ParseResult::Refused { error: |expected|::retired_invariant(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_LIBRARY -> ParseResult::Refused { error: |expected|::retired_library(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_OPERATOR -> ParseResult::Refused { error: |expected|::retired_operator(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_HOST -> ParseResult::Refused { error: |expected|::retired_host(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_PLATFORM -> ParseResult::Refused { error: |expected|::retired_platform(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_SATISFIES -> ParseResult::Refused { error: |expected|::retired_satisfies(start, end) },
+                word == |items|::ITEM_WORD_RETIRED_MODULE && after.pos < after.end && is_name_like_code(|input|::cursor_code(stream, after)) ->
+                    ParseResult::Refused { error: |expected|::retired_module(start, end) },
                 _ -> ParseResult::Incomplete
             }
         }
