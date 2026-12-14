@@ -325,9 +325,10 @@ public machine test_pattern_refusal_rewinds_only_the_new_sequence()
     check(file.roots.tables.expressions.match_field_count == 1 && file.roots.tables.expressions.count == 2);
     check(file.roots.tables.expressions.path_count == 1 && file.roots.tables.expressions.path_text.owned_len == 0);
     check(file.roots.tables.type_references.count == 0);
-    file.roots.tables.statements.count = 127u32;
+    let almost_full: u32 = (file.roots.tables.statements.statements.length - 1) as u32;
+    file.roots.tables.statements.count = almost_full;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.statements.count == 127 && file.roots.tables.expressions.match_field_count == 1);
+    check(file.roots.tables.statements.count == almost_full && file.roots.tables.expressions.match_field_count == 1);
     check(file.roots.tables.statements.generated_names.owned_len == bytes && file.roots.tables.expressions.path_text.owned_len == 0);
 }
 
@@ -387,17 +388,19 @@ public machine test_statement_handles_across_machine_bodies()
 
     // Leave one free slot for two statements. The refused sequence must
     // rewind both pages before the retry with two slots.
-    file.roots.tables.statements.count = 511u32;
-    file.roots.tables.statements.handle_count = 511u32;
+    let capacity: u32 = file.roots.tables.statements.statements.length as u32;
+    check(capacity >= 512 && file.roots.tables.statements.handles.length == (capacity as u64));
+    file.roots.tables.statements.count = capacity - 1u32;
+    file.roots.tables.statements.handle_count = capacity - 1u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.statements.count == 511 && file.roots.tables.statements.handle_count == 511);
+    check(file.roots.tables.statements.count == capacity - 1u32 && file.roots.tables.statements.handle_count == capacity - 1u32);
     check(file.roots.tables.expressions.count == 2);
-    file.roots.tables.statements.count = 510u32;
-    file.roots.tables.statements.handle_count = 510u32;
+    file.roots.tables.statements.count = capacity - 2u32;
+    file.roots.tables.statements.handle_count = capacity - 2u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    check(file.roots.tables.statements.count == 512 && file.roots.tables.statements.handle_count == 512);
+    check(file.roots.tables.statements.count == capacity && file.roots.tables.statements.handle_count == capacity);
     check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 2);
-    check(file.roots.tables.statements.handles[510].arena_index == 511 && file.roots.tables.statements.handles[511].arena_index == 512);
+    check(file.roots.tables.statements.handles[(capacity as u64) - 2].arena_index == capacity - 1u32 && file.roots.tables.statements.handles[(capacity as u64) - 1].arena_index == capacity);
 }
 
 public machine test_large_nested_block_keeps_its_own_statement_range()
