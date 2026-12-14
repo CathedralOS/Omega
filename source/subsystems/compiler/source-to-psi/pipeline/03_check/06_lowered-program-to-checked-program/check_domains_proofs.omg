@@ -4357,7 +4357,7 @@ machine nested_parameter_assumption(
                 };
                 let left: u64 = projected_offset(a, read);
                 let right: u64 = projected_offset(b, read);
-                base > 0 && base < |psi|::MAX_PLACES && cs.place_ver[base] == 0 && left < 16777216 && right < 16777216 && contains (
+                base > 0 && base < |psi|::MAX_PLACES && cs.place_ver[base] == 0 && left < 16777216 && right < 16777216 && member_path(
                     prog,
                     parent,
                     left,
@@ -4379,7 +4379,7 @@ machine nested_parameter_assumption(
             _ -> 16777216
         }
     }
-    machine contains(
+    machine member_path(
         prog: @|pops|::ProgramArena,
         parent: u64,
         left: u64,
@@ -4393,13 +4393,15 @@ machine nested_parameter_assumption(
             true -> {
                 let record: |ptab|::Decl = prog.decls[parent];
                 let field: u64 = child_at(prog, record, left, right, 0);
-                transition field > 0 && field < |arena|::MAX_MEMBERS && prog.members[field].byte_offset <= left && prog.members[field].byte_offset <= right {
+                transition field > 0 && field < |arena|::MAX_MEMBERS {
                     true -> {
                         let member: |ptab|::Member = prog.members[field];
                         let child: u64 = record_id(prog, member);
-                        transition slot_in_decl_or_parent(prog, child, slot, 0) {
-                            true -> true,
-                            _ -> contains (prog, child, left - member.byte_offset, right - member.byte_offset, slot, remaining - 1)
+                        let start: u64 = member.byte_offset;
+                        transition {
+                            start > left || start > right -> false,
+                            slot_in_decl_or_parent(prog, child, slot, 0) -> true,
+                            _ -> member_path(prog, child, left - start, right - start, slot, remaining - 1)
                         }
                     },
                     _ -> false
