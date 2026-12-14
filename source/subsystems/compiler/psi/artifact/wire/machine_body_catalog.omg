@@ -6786,3 +6786,198 @@ public machine scan_machine_body_sync(
         }
     }
 }
+
+// ============================================================================
+// Zero-SiteMatches streaming skip helpers for inspection reporting
+// ============================================================================
+
+machine skip_path_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    match segment_count.status != |codec|::CODEC_OK {
+        true -> segment_count.status,
+        false -> skip_path_segments_no_sites(reader, bytes, segment_count.value)
+    }
+}
+
+machine skip_path_segments_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_segments: u64
+) -> u8
+    terminates by remaining_segments
+{
+    match remaining_segments == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match tag_result.status != |codec|::CODEC_OK {
+                true -> tag_result.status,
+                false -> {
+                    let segment_result: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, bytes, tag_result.value);
+                    transition {
+                        segment_result.status != |codec|::CODEC_OK -> segment_result.status,
+                        tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS ->
+                            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        _ -> skip_path_segments_no_sites(reader, bytes, remaining_segments - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_entry_claims_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let claim_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 20u64);
+    match claim_count.status != |codec|::CODEC_OK {
+        true -> claim_count.status,
+        false -> skip_entry_claim_rows_no_sites(reader, bytes, claim_count.value)
+    }
+}
+
+machine skip_entry_claim_rows_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_claims: u64
+) -> u8
+    terminates by remaining_claims
+{
+    match remaining_claims == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
+            let path_status: u8 = match ids_status == |codec|::CODEC_OK {
+                true -> skip_path_no_sites(reader, bytes),
+                false -> ids_status
+            };
+            match path_status != |codec|::CODEC_OK {
+                true -> path_status,
+                false -> skip_entry_claim_rows_no_sites(reader, bytes, remaining_claims - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_claim_bindings_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let binding_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
+    match binding_count.status != |codec|::CODEC_OK {
+        true -> binding_count.status,
+        false -> skip_claim_binding_rows_no_sites(reader, bytes, binding_count.value)
+    }
+}
+
+machine skip_claim_binding_rows_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_bindings: u64
+) -> u8
+    terminates by remaining_bindings
+{
+    match remaining_bindings == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let claim_status: u8 = |wire|::read_id(reader, bytes).status;
+            let path_status: u8 = match claim_status == |codec|::CODEC_OK {
+                true -> skip_path_no_sites(reader, bytes),
+                false -> claim_status
+            };
+            match path_status != |codec|::CODEC_OK {
+                true -> path_status,
+                false -> skip_claim_binding_rows_no_sites(reader, bytes, remaining_bindings - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_loan_completions_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let completion_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 25u64);
+    match completion_count.status != |codec|::CODEC_OK {
+        true -> completion_count.status,
+        false -> skip_loan_completion_rows_no_sites(reader, bytes, completion_count.value)
+    }
+}
+
+machine skip_loan_completion_rows_no_sites(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_completions: u64
+) -> u8
+    terminates by remaining_completions
+{
+    match remaining_completions == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
+            let path_status: u8 = match ids_status == |codec|::CODEC_OK {
+                true -> skip_path_no_sites(reader, bytes),
+                false -> ids_status
+            };
+            let mult_status: u8 = match path_status == |codec|::CODEC_OK {
+                true -> skip_multiplicity(reader, bytes),
+                false -> path_status
+            };
+            let claims_status: u8 = match mult_status == |codec|::CODEC_OK {
+                true -> skip_claim_bindings_no_sites(reader, bytes),
+                false -> mult_status
+            };
+            match claims_status != |codec|::CODEC_OK {
+                true -> claims_status,
+                false -> skip_loan_completion_rows_no_sites(reader, bytes, remaining_completions - 1u64)
+            }
+        }
+    }
+}
+
+// Skips `TerminalMachine` wire fields 5 (`structural_places`) through 11
+// (`entry`), positioning `reader.offset` directly at field 12 (`blocks` count)
+// without allocating `SiteMatches`.
+public machine skip_machine_body_fields_5_to_11(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let places_status: u8 = decode_structural_places(reader, bytes).status;
+    let claims_status: u8 = match places_status == |codec|::CODEC_OK {
+        true -> skip_entry_claims_no_sites(reader, bytes),
+        false -> places_status
+    };
+    let formations_status: u8 = match claims_status == |codec|::CODEC_OK {
+        true -> decode_call_formations(reader, bytes).status,
+        false -> claims_status
+    };
+    let completions_status: u8 = match formations_status == |codec|::CODEC_OK {
+        true -> skip_loan_completions_no_sites(reader, bytes),
+        false -> formations_status
+    };
+    let reshuffles_status: u8 = match completions_status == |codec|::CODEC_OK {
+        true -> decode_content_reshuffles(reader, bytes),
+        false -> completions_status
+    };
+    let compositions_status: u8 = match reshuffles_status == |codec|::CODEC_OK {
+        true -> decode_content_partition_compositions(reader, bytes),
+        false -> reshuffles_status
+    };
+    match compositions_status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes).status,
+        false -> compositions_status
+    }
+}
+
+// Thin public wrapper over `decode_optional_assembly_exit` for streaming block
+// inspection without exposing internal block decoders.
+public machine skip_optional_assembly_exit_wire(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    decode_optional_assembly_exit(reader, bytes)
+}
