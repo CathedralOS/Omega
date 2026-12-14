@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use build_time_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_time_evaluation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/execution-inputs/target-layouts" }));
     _ = builder.tests.group::<|test|::BuildTimeEvaluationTests::run>();
 }

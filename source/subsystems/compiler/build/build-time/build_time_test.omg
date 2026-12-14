@@ -1,6 +1,7 @@
 // Tests for `build_time_evaluation`: scalar dependency execution ordering,
 // cycle detection, charge accounting validation, and invocation binding.
 
+use {psi_target_layouts}/target_layouts.omg as layouts;
 use demand.omg as dm;
 use receipts.omg as rc;
 use invocations.omg as inv;
@@ -199,40 +200,119 @@ public machine test_receipts_and_invocations()
     require_true(|rc|::validate_scalar_charge(true, 401, @attrs[..], true) == |rc|::CHARGE_ATTRIBUTION_INCONSISTENT);
     require_true(|rc|::validate_scalar_charge(true, 400, @attrs[..], false) == |rc|::CHARGE_NO_EVALUATION_ENTRY);
 
-    let inputs: [|inv|::LayoutInputBinding; 1] = [|inv|::LayoutInputBinding { is_layout_target: true, profile_hash: 11, layout_hash: 22 }];
-    let good_spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec {
-        has_target: true,
-        target_hash: 11,
-        has_layout_target: true,
-        layout_target_hash: 22,
-        entry_scalar_param_count: 0,
-        entry_structural_param_count: 1
-    };
-    require_true(|inv|::validate_invocation_bind(good_spec, @inputs[..]) == |inv|::INV_OK);
-
-    let no_target_spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec {
-        has_target: false,
-        target_hash: 0,
-        has_layout_target: true,
-        layout_target_hash: 22,
-        entry_scalar_param_count: 0,
-        entry_structural_param_count: 1
-    };
-    require_true(|inv|::validate_invocation_bind(no_target_spec, @inputs[..]) == |inv|::INV_OBSERVATION_WITHOUT_TARGET);
-
-    let wrong_layout_spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec {
-        has_target: true,
-        target_hash: 11,
-        has_layout_target: true,
-        layout_target_hash: 99,
-        entry_scalar_param_count: 0,
-        entry_structural_param_count: 1
-    };
-    require_true(|inv|::validate_invocation_bind(wrong_layout_spec, @inputs[..]) == |inv|::INV_LAYOUT_TARGET_MISMATCH);
-
     require_true(|inv|::validate_receipt_inputs(true, true, true, 7, true, 7) == |inv|::INV_OK);
     require_true(|inv|::validate_receipt_inputs(true, true, true, 7, true, 8) == |inv|::INV_RECEIPT_INPUTS_CHANGED);
     require_true(|inv|::validate_receipt_inputs(true, true, false, 0, false, 0) == |inv|::INV_OK);
+}
+
+machine layout_facts(
+    profile_start: u64
+) -> |layouts|::LayoutTargetFacts {
+    |layouts|::LayoutTargetFacts {
+        profile_start: profile_start,
+        profile_len: 12,
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true
+    }
+}
+
+public machine test_layout_arguments_retain_structural_positions()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+{
+    let profiles: [u8; 24] = "linux_x86_64linux_x86_64";
+    let facts: [|layouts|::LayoutTargetFacts; 2] = [layout_facts(0), layout_facts(12)];
+    let handles: [u64; 4] = [0, 2, 0, 1];
+    mutable positions: [u64; 2];
+    mutable spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec { entry_structural_param_count: 1, .. };
+    let plain: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[0..1], @mutable positions[0..0]);
+    require_true(plain.status == |inv|::INV_OK && plain.layout_count == 0);
+    spec.target_handle = 1;
+    spec.target_length = 12;
+    spec.layout_handle = 1;
+    let unused: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[0..1], @mutable positions[0..0]);
+    require_true(unused.status == |inv|::INV_OK && unused.layout_count == 0);
+    let first: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[1..2], @mutable positions[..]);
+    require_true(first.status == |inv|::INV_OK && first.layout_count == 1 && positions[0] == 0);
+    spec.entry_structural_param_count = 3;
+    let single: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[0..3], @mutable positions[..]);
+    require_true(single.status == |inv|::INV_OK && single.layout_count == 1 && positions[0] == 1);
+    spec.entry_structural_param_count = 4;
+    let multiple: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[..], @mutable positions[..]);
+    require_true(multiple.status == |inv|::INV_OK && multiple.layout_count == 2 && positions[0] == 1 && positions[1] == 3);
+    let short: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[..], @mutable positions[0..1]);
+    require_true(short.status == |inv|::INV_LAYOUT_STORAGE_TOO_SMALL && short.layout_count == 0);
+}
+
+public machine test_issued_layout_checks_the_profile_and_all_geometry()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+{
+    let profiles: [u8; 24] = "linux_x86_64linux_x86_32";
+    mutable facts: [|layouts|::LayoutTargetFacts; 2] = [layout_facts(0), layout_facts(0)];
+    let handles: [u64; 2] = [1, 2];
+    mutable positions: [u64; 2];
+    mutable spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec {
+        target_handle: 1,
+        target_length: 12,
+        layout_handle: 1,
+        entry_structural_param_count: 2,
+        ..
+    };
+    require_true(|inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |inv|::INV_OK);
+    facts[1].pointer_size = 16;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    facts[1].pointer_size = 8;
+    facts[1].pointer_alignment = 4;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    facts[1].pointer_alignment = 8;
+    facts[1].case_tag_size = 8;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    facts[1].case_tag_size = 4;
+    facts[1].case_tag_alignment = 2;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    facts[1].case_tag_alignment = 4;
+    facts[1].little_endian = false;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    facts[1].little_endian = true;
+    facts[1].profile_start = 12;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    facts[1].profile_start = 13;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    facts[1].profile_start = 0;
+    let invalid: [u64; 2] = [1, 18446744073709551615u64];
+    require_mismatch(spec, profiles[..], facts[..], invalid[..]);
+
+    // A binding error precedes a later entry-arity failure.
+    spec.entry_scalar_param_count = 1;
+    require_true(|inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |inv|::INV_INPUT_ARITY_MISMATCH);
+    spec.entry_scalar_param_count = 0;
+    spec.entry_structural_param_count = 1;
+    require_true(|inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |inv|::INV_INPUT_ARITY_MISMATCH);
+    spec.target_handle = 13;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    spec.target_handle = 0;
+    require_true(|inv|::validate_invocation_bind(spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |inv|::INV_OBSERVATION_WITHOUT_TARGET);
+    spec.layout_handle = 0;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+    spec.target_handle = 1;
+    require_mismatch(spec, profiles[..], facts[..], handles[..]);
+
+    machine require_mismatch(
+        spec: |inv|::InvocationBindSpec,
+        profiles: @[u8],
+        facts: @[|layouts|::LayoutTargetFacts],
+        handles: @[u64]
+    )
+        crashes? Trap
+    {
+        mutable positions: [u64; 2];
+        let result: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles, facts, handles, @mutable positions[..]);
+        require_true(result.status == |inv|::INV_LAYOUT_TARGET_MISMATCH && result.layout_count == 0);
+    }
 }
 
 public machine test_projection_widths_finite_family_and_fields()

@@ -1,6 +1,8 @@
 // Admitted build-time invocation binding and receipt validation.
 // Mirrors `source-rust/subsystems/compiler/build/build-time/invocations.rs` 1:1.
 
+use {psi_target_layouts}/target_layouts.omg as layouts;
+
 public const INV_OK: u8 = 0;
 public const INV_OBSERVATION_WITHOUT_TARGET: u8 = 1;
 public const INV_LAYOUT_TARGET_MISMATCH: u8 = 2;
@@ -8,55 +10,101 @@ public const INV_INPUT_ARITY_MISMATCH: u8 = 3;
 public const INV_RECEIPT_INPUTS_CHANGED: u8 = 4;
 public const INV_RECEIPT_ADMISSION_CHANGED: u8 = 5;
 
-public data LayoutInputBinding [copy] {
-    is_layout_target: bool;
-    profile_hash: u64;
-    layout_hash: u64;
-}
+public const INV_LAYOUT_STORAGE_TOO_SMALL: u8 = 6;
 
+// Handles are one-based. Zero means no target, no selected layout or an
+// ordinary structural argument. A target handle selects the first profile byte.
 public data InvocationBindSpec [copy] {
-    target_hash: u64;
-    layout_target_hash: u64;
+    target_handle: u64;
+    target_length: u64;
+    layout_handle: u64;
     entry_scalar_param_count: u64;
     entry_structural_param_count: u64;
-    has_target: bool;
-    has_layout_target: bool;
 }
 
+public data InvocationBinding [copy] {
+    layout_count: u64;
+    status: u8;
+}
+
+// The profile bytes and immutable facts may be shared by many invocations.
+machine matches_layout(
+    spec: InvocationBindSpec,
+    profiles: @[u8],
+    selected: @|layouts|::LayoutTargetFacts,
+    issued: @|layouts|::LayoutTargetFacts
+) -> bool {
+    let selected_start: u64 = selected.profile_start;
+    let issued_start: u64 = issued.profile_start;
+    let length: u64 = spec.target_length;
+    transition {
+        spec.target_handle == 0 || selected.profile_len != length || issued.profile_len != length -> false,
+        selected.pointer_size != issued.pointer_size || selected.pointer_alignment != issued.pointer_alignment -> false,
+        selected.case_tag_size != issued.case_tag_size || selected.case_tag_alignment != issued.case_tag_alignment -> false,
+        selected.little_endian != issued.little_endian -> false,
+        _ -> {
+            let target_start: u64 = spec.target_handle - 1;
+            transition target_start <= profiles.length && length <= profiles.length - target_start && selected_start <= profiles.length && length <= profiles.length - selected_start
+                    && issued_start <= profiles.length && length <= profiles.length - issued_start {
+                false -> false,
+                true ->
+                    (target_start == issued_start || |layouts|::bytes_span_eq(profiles, target_start, length, issued_start, length)) && (selected_start == issued_start
+                        || |layouts|::bytes_span_eq(profiles, selected_start, length, issued_start, length))
+            }
+        }
+    }
+}
+
+// Bind layout arguments before checking entry arity, as in ArtifactInvocation.
+// On success the first layout_count positions index the original input span.
 public machine validate_invocation_bind(
     spec: InvocationBindSpec,
-    inputs: @[LayoutInputBinding]
-) -> u8 {
-    match !spec.has_target && spec.has_layout_target {
-        true -> INV_OBSERVATION_WITHOUT_TARGET,
-        _ ->
-            match spec.entry_scalar_param_count != 0 || spec.entry_structural_param_count != inputs.length {
-                true -> INV_INPUT_ARITY_MISMATCH,
-                _ -> check_inputs(spec, inputs, 0)
-            }
+    profiles: @[u8],
+    facts: @[|layouts|::LayoutTargetFacts],
+    input_layout_handles: @[u64],
+    positions: @mutable [u64]
+) -> InvocationBinding {
+    transition {
+        spec.target_handle == 0 && spec.layout_handle != 0 -> InvocationBinding { status: INV_OBSERVATION_WITHOUT_TARGET, .. },
+        spec.layout_handle > facts.length -> InvocationBinding { status: INV_LAYOUT_TARGET_MISMATCH, .. },
+        _ -> bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, 0, 0)
     }
 
-    machine check_inputs(
-        sp: InvocationBindSpec,
-        ins: @[LayoutInputBinding],
-        i: u64
-    ) -> u8
-        requires i <= ins.length
-        terminates by ins.length - i
+    machine bind_layout_arguments(
+        spec: InvocationBindSpec,
+        profiles: @[u8],
+        facts: @[|layouts|::LayoutTargetFacts],
+        input_layout_handles: @[u64],
+        positions: @mutable [u64],
+        index: u64,
+        count: u64
+    ) -> InvocationBinding
+        requires index <= input_layout_handles.length, count <= index
+        terminates by input_layout_handles.length - index
     {
-        transition i < ins.length {
-            true -> {
-                let arg: LayoutInputBinding = ins[i];
-                match arg.is_layout_target {
-                    true ->
-                        match !sp.has_target || !sp.has_layout_target || arg.profile_hash != sp.target_hash || arg.layout_hash != sp.layout_target_hash {
-                            true -> INV_LAYOUT_TARGET_MISMATCH,
-                            _ -> check_inputs(sp, ins, i + 1)
-                        },
-                    _ -> check_inputs(sp, ins, i + 1)
+        transition index < input_layout_handles.length {
+            false -> {
+                transition {
+                    spec.entry_scalar_param_count != 0 || spec.entry_structural_param_count != input_layout_handles.length ->
+                        InvocationBinding { status: INV_INPUT_ARITY_MISMATCH, .. },
+                    count > positions.length -> InvocationBinding { status: INV_LAYOUT_STORAGE_TOO_SMALL, .. },
+                    _ -> InvocationBinding { status: INV_OK, layout_count: count }
                 }
             },
-            _ -> INV_OK
+            true -> {
+                let handle: u64 = input_layout_handles[index];
+                let selected: u64 = spec.layout_handle;
+                transition {
+                    handle == 0 -> bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, index + 1, count),
+                    handle > facts.length || selected == 0 || selected > facts.length -> InvocationBinding { status: INV_LAYOUT_TARGET_MISMATCH, .. },
+                    !matches_layout(spec, profiles, @facts[selected - 1], @facts[handle - 1]) -> InvocationBinding { status: INV_LAYOUT_TARGET_MISMATCH, .. },
+                    count < positions.length -> {
+                        positions[count] = index;
+                        bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, index + 1, count + 1)
+                    },
+                    _ -> bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, index + 1, count + 1)
+                }
+            }
         }
     }
 }
