@@ -2456,6 +2456,8 @@ machine project_package_root_limit()
     |fix|::require_true(limit > |pl_pool|::MAX_BUILD_DEPENDENCIES && fill(@mutable pool, 0));
     |fix|::require_true(pool.pkg_count == limit && |pl_pool|::add_pkg_root(@mutable pool, 0, 1, 0, 1, 0) == |arena|::PKG_INVALID);
     |fix|::require_true(pool.pkg_count == limit && |pl_pool|::find_pkg_by_dir(@pool, 0, 1) == |arena|::PKG_ROOT);
+    // The compiler Product needs distinct roots on both sides of the old limit.
+    |fix|::require_true(limit > 64 && |pl_pool|::find_pkg_by_dir(@pool, 63, 1) == 63 && |pl_pool|::find_pkg_by_dir(@pool, 64, 1) == 64);
     |fix|::require_true(limit > 0 && (|pl_pool|::find_pkg_by_dir(@pool, limit - 1, 1) as u64) == limit - 1);
 
     machine fill(
