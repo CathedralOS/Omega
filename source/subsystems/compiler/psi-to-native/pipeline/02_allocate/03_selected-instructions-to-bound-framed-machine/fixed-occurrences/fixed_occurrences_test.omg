@@ -245,6 +245,9 @@ public machine test_copy_carrier_selection_and_activation_owner()
     assert_true(s_u256.status == |fo|::OK && s_u256.copy_kind == |fo|::COPY_PACKED256);
     let s_u512: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 3u64, |fo|::SCALAR_INT, true, 512u64);
     assert_true(s_u512.status == |fo|::OK && s_u512.copy_kind == |fo|::COPY_PACKED512);
+    // Unknown scalar_kind (>= 4u8) fails closed with ERR_UNSUPPORTED_CARRIER.
+    let s_unknown: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 0u64, 99u8, true, 64u64);
+    assert_true(s_unknown.status == |fo|::ERR_UNSUPPORTED_CARRIER && s_unknown.copy_kind == |fo|::COPY_NONE);
 
     // ActivationOwner preservation check.
     let owner_ok_op: |fo|::OperandSpec = |fo|::OperandSpec {
@@ -312,4 +315,16 @@ public machine test_csr_block_settlements_and_remapping()
     settlements[2u64] = |fo|::SettlementEntry { block_id: 11u64, inst_index: 1u64 };
     let pos1: [u64; 1] = [0u64];
     assert_true(|fo|::remap_block_settlements(@offsets[..], @indices[..], 1u64, @pos1[..], @mutable settlements[..]) == |fo|::ERR_SOURCE_MISMATCH);
+
+    // Settlement targeting an unknown block_id fails closed instead of being silently dropped.
+    let missing_block_settlements: [|fo|::SettlementEntry; 1] = [|fo|::SettlementEntry { block_id: 999u64, inst_index: 0u64 }];
+    let csr_missing: |fo|::CsrBuildResult = |fo|::build_block_settlements_csr(
+        @blocks[..],
+        @missing_block_settlements[..],
+        @mutable counts[..],
+        @mutable next_pos[..],
+        @mutable offsets[..],
+        @mutable indices[..]
+    );
+    assert_true(!csr_missing.ok && csr_missing.total_grouped == 0u64);
 }
