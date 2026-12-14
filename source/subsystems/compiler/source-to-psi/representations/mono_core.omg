@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {stage04_const_value_substitution}/const_value_substitution.omg as substitution;
 use representations/layout.omg as lay;
 
 public const MAX_MONO_ARGS: u64 = 16;
@@ -924,6 +925,12 @@ public machine eval_const_u64(
     eval_scalar_const(src, prog, start, len, subst, 0)
 }
 
+data ScalarOperand [copy] {
+    ok: bool;
+    val: u64;
+    carrier: u16;
+}
+
 public machine eval_scalar_const(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -946,7 +953,11 @@ public machine eval_scalar_const(
     ) -> ConstEvalRes
         requires s0 <= e0, e0 <= src.length
     {
-        eval_expr_top(src, prog, s0, e0, carrier, subst)
+        let result: ScalarOperand = eval_expr_top(src, prog, s0, e0, carrier, subst);
+        transition result.ok && fits(result.val, carrier) {
+            true -> ConstEvalRes { ok: true, val: result.val },
+            _ -> ConstEvalRes { .. }
+        }
     }
     machine find_first_binop(
         src: @[u8],
@@ -1039,22 +1050,6 @@ public machine eval_scalar_const(
             }
         }
     }
-    machine fits_carrier(
-        value: u64,
-        carrier: u16
-    ) -> bool {
-        let width: u64 = |psi|::int_bit_width(carrier);
-        let bits: u64 = match width > 0 && |psi|::is_signed_type(carrier) {
-            true -> width - 1,
-            _ -> width
-        };
-        transition {
-            carrier == 0 || bits == 64 -> true,
-            carrier == |psi|::TY_BOOL -> (value <= 1),
-            width > 0 && bits < 64 -> (value < (1u64 << bits)),
-            _ -> false
-        }
-    }
     machine suffix_type(
         suf: u8
     ) -> u16 {
@@ -1070,39 +1065,64 @@ public machine eval_scalar_const(
             _ -> 0
         }
     }
+    machine maximum_value(
+        carrier: u16
+    ) -> u64 {
+        let width: u64 = |psi|::int_bit_width(carrier);
+        let bits: u64 = match width > 0 && |psi|::is_signed_type(carrier) {
+            true -> width - 1,
+            _ -> width
+        };
+        match {
+            carrier == 0 || bits == 64 -> 18446744073709551615u64,
+            bits > 0 && bits < 64 -> 18446744073709551615u64 >>(64u64 - bits),
+            _ -> 0
+        }
+    }
+    machine fits(
+        value: u64,
+        carrier: u16
+    ) -> bool {
+        let width: u64 = |psi|::int_bit_width(carrier);
+        carrier == 0 || (width > 0 && width <= 64 && value <= maximum_value(carrier))
+    }
+    // The expected result type checks the completed expression. Only a
+    // suffix or a bound value imposes a carrier on intermediate operations.
     machine apply_binop(
-        op: u8,
-        a: u64,
-        b: u64
-    ) -> ConstEvalRes {
-        transition op {
-            0 -> ConstEvalRes { ok: true, val: b },
-            43 ->
-                match a <= 9223372036854775807 && b <= 9223372036854775807 {
-                    true -> ConstEvalRes { ok: true, val: a + b },
-                    _ -> ConstEvalRes { ok: false, val: 0 }
-                },
-            45 ->
-                match a >= b {
-                    true -> ConstEvalRes { ok: true, val: a - b },
-                    _ -> ConstEvalRes { ok: false, val: 0 }
-                },
-            42 ->
-                match a <= 4294967295 && b <= 4294967295 {
-                    true -> ConstEvalRes { ok: true, val: a * b },
-                    _ -> ConstEvalRes { ok: false, val: 0 }
-                },
-            47 ->
-                match b > 0 {
-                    true -> ConstEvalRes { ok: true, val: a / b },
-                    _ -> ConstEvalRes { ok: false, val: 0 }
-                },
-            37 ->
-                match b > 0 {
-                    true -> ConstEvalRes { ok: true, val: a % b },
-                    _ -> ConstEvalRes { ok: false, val: 0 }
-                },
-            _ -> ConstEvalRes { ok: false, val: 0 }
+        operator: u8,
+        left: ScalarOperand,
+        right: ScalarOperand
+    ) -> ScalarOperand {
+        let carrier: u16 = match left.carrier != 0 {
+            true -> left.carrier,
+            _ -> right.carrier
+        };
+        transition {
+            !right.ok || !fits(right.val, right.carrier) -> ScalarOperand { .. },
+            operator == 0 -> right,
+            carrier == |psi|::TY_BOOL || (right.carrier != 0 && right.carrier != carrier) -> ScalarOperand { .. },
+            operator == 43 || operator == 45 || operator == 42 -> {
+                let operation: u8 = match operator {
+                    43 -> |substitution|::BINOP_ADD,
+                    45 -> |substitution|::BINOP_SUB,
+                    _ -> |substitution|::BINOP_MUL
+                };
+                let result: |substitution|::ConstIntEvalOutcome = |substitution|::evaluate_exact_const_binary_u64(
+                    operation,
+                    left.val,
+                    right.val,
+                    maximum_value(carrier)
+                );
+                ScalarOperand {
+                    ok: result.status == |substitution|::EVAL_VALUE,
+                    val: result.value,
+                    carrier: carrier
+                }
+            },
+            !fits(left.val, carrier) || !fits(right.val, carrier) -> ScalarOperand { .. },
+            operator == 47 && right.val > 0 -> ScalarOperand { ok: true, val: left.val / right.val, carrier: carrier },
+            operator == 37 && right.val > 0 -> ScalarOperand { ok: true, val: left.val % right.val, carrier: carrier },
+            _ -> ScalarOperand { .. }
         }
     }
     machine eval_expr_top(
@@ -1112,21 +1132,21 @@ public machine eval_scalar_const(
         e0: u64,
         carrier: u16,
         subst: @TypeSubst
-    ) -> ConstEvalRes
+    ) -> ScalarOperand
         requires s0 <= e0, e0 <= src.length
     {
-        loop_expr(src, prog, s0, e0, 0, 0, carrier, subst, 0)
+        loop_expr(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
         machine loop_expr(
             src: @[u8],
             prog: @|pops|::ProgramArena,
             s0: u64,
             e0: u64,
-            acc: u64,
+            acc: ScalarOperand,
             pend: u8,
             carrier: u16,
             subst: @TypeSubst,
             steps: u64
-        ) -> ConstEvalRes
+        ) -> ScalarOperand
             requires s0 <= e0, e0 <= src.length, steps <= 32
             terminates by 32u64 - steps
         {
@@ -1144,21 +1164,18 @@ public machine eval_scalar_const(
                 true -> {
                     let op_i: u64 = find_first_binop(src, s, e, 1);
                     let has_op: bool = op_i > s && op_i < e - 1;
-                    let tv: ConstEvalRes = match has_op {
+                    let tv: ScalarOperand = match has_op {
                         true -> eval_term_top(src, prog, s, op_i, carrier, subst),
                         _ -> eval_term_top(src, prog, s, e, carrier, subst)
                     };
-                    let comb: ConstEvalRes = match tv.ok {
-                        true -> apply_binop(pend, acc, tv.val),
-                        _ -> ConstEvalRes { ok: false, val: 0 }
-                    };
+                    let comb: ScalarOperand = apply_binop(pend, acc, tv);
                     transition {
-                        !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
-                        has_op && op_i < e -> loop_expr(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
+                        !comb.ok -> ScalarOperand { .. },
+                        has_op && op_i < e -> loop_expr(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
                         _ -> comb
                     }
                 },
-                _ -> ConstEvalRes { ok: false, val: 0 }
+                _ -> ScalarOperand { .. }
             }
         }
     }
@@ -1169,21 +1186,21 @@ public machine eval_scalar_const(
         e0: u64,
         carrier: u16,
         subst: @TypeSubst
-    ) -> ConstEvalRes
+    ) -> ScalarOperand
         requires s0 <= e0, e0 <= src.length
     {
-        loop_term(src, prog, s0, e0, 0, 0, carrier, subst, 0)
+        loop_term(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
         machine loop_term(
             src: @[u8],
             prog: @|pops|::ProgramArena,
             s0: u64,
             e0: u64,
-            acc: u64,
+            acc: ScalarOperand,
             pend: u8,
             carrier: u16,
             subst: @TypeSubst,
             steps: u64
-        ) -> ConstEvalRes
+        ) -> ScalarOperand
             requires s0 <= e0, e0 <= src.length, steps <= 32
             terminates by 32u64 - steps
         {
@@ -1201,21 +1218,18 @@ public machine eval_scalar_const(
                 true -> {
                     let op_i: u64 = find_first_binop(src, s, e, 2);
                     let has_op: bool = op_i > s && op_i < e - 1;
-                    let av: ConstEvalRes = match has_op {
+                    let av: ScalarOperand = match has_op {
                         true -> eval_atom_top(src, prog, s, op_i, carrier, subst),
                         _ -> eval_atom_top(src, prog, s, e, carrier, subst)
                     };
-                    let comb: ConstEvalRes = match av.ok {
-                        true -> apply_binop(pend, acc, av.val),
-                        _ -> ConstEvalRes { ok: false, val: 0 }
-                    };
+                    let comb: ScalarOperand = apply_binop(pend, acc, av);
                     transition {
-                        !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
-                        has_op && op_i < e -> loop_term(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
+                        !comb.ok -> ScalarOperand { .. },
+                        has_op && op_i < e -> loop_term(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
                         _ -> comb
                     }
                 },
-                _ -> ConstEvalRes { ok: false, val: 0 }
+                _ -> ScalarOperand { .. }
             }
         }
     }
@@ -1226,7 +1240,7 @@ public machine eval_scalar_const(
         e0: u64,
         carrier: u16,
         subst: @TypeSubst
-    ) -> ConstEvalRes
+    ) -> ScalarOperand
         requires s0 <= e0, e0 <= src.length
     {
         let sr: u64 = trim_start(src, s0, e0);
@@ -1243,7 +1257,7 @@ public machine eval_scalar_const(
         transition {
             wrapped && s + 1 < e && e <= src.length -> eval_expr_in(src, prog, s + 1, e - 1, carrier, subst),
             e > s && e <= src.length -> try_lit(src, prog, s, e - s, carrier, subst),
-            _ -> ConstEvalRes { ok: false, val: 0 }
+            _ -> ScalarOperand { .. }
         }
     }
     machine eval_expr_in(
@@ -1253,21 +1267,21 @@ public machine eval_scalar_const(
         e0: u64,
         carrier: u16,
         subst: @TypeSubst
-    ) -> ConstEvalRes
+    ) -> ScalarOperand
         requires s0 <= e0, e0 <= src.length
     {
-        loop_ei(src, prog, s0, e0, 0, 0, carrier, subst, 0)
+        loop_ei(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
         machine loop_ei(
             src: @[u8],
             prog: @|pops|::ProgramArena,
             s0: u64,
             e0: u64,
-            acc: u64,
+            acc: ScalarOperand,
             pend: u8,
             carrier: u16,
             subst: @TypeSubst,
             steps: u64
-        ) -> ConstEvalRes
+        ) -> ScalarOperand
             requires s0 <= e0, e0 <= src.length, steps <= 32
             terminates by 32u64 - steps
         {
@@ -1285,21 +1299,18 @@ public machine eval_scalar_const(
                 true -> {
                     let op_i: u64 = find_first_binop(src, s, e, 1);
                     let has_op: bool = op_i > s && op_i < e - 1;
-                    let tv: ConstEvalRes = match has_op {
+                    let tv: ScalarOperand = match has_op {
                         true -> eval_term_in(src, prog, s, op_i, carrier, subst),
                         _ -> eval_term_in(src, prog, s, e, carrier, subst)
                     };
-                    let comb: ConstEvalRes = match tv.ok {
-                        true -> apply_binop(pend, acc, tv.val),
-                        _ -> ConstEvalRes { ok: false, val: 0 }
-                    };
+                    let comb: ScalarOperand = apply_binop(pend, acc, tv);
                     transition {
-                        !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
-                        has_op && op_i < e -> loop_ei(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
+                        !comb.ok -> ScalarOperand { .. },
+                        has_op && op_i < e -> loop_ei(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
                         _ -> comb
                     }
                 },
-                _ -> ConstEvalRes { ok: false, val: 0 }
+                _ -> ScalarOperand { .. }
             }
         }
     }
@@ -1310,21 +1321,21 @@ public machine eval_scalar_const(
         e0: u64,
         carrier: u16,
         subst: @TypeSubst
-    ) -> ConstEvalRes
+    ) -> ScalarOperand
         requires s0 <= e0, e0 <= src.length
     {
-        loop_ti(src, prog, s0, e0, 0, 0, carrier, subst, 0)
+        loop_ti(src, prog, s0, e0, ScalarOperand { .. }, 0, carrier, subst, 0)
         machine loop_ti(
             src: @[u8],
             prog: @|pops|::ProgramArena,
             s0: u64,
             e0: u64,
-            acc: u64,
+            acc: ScalarOperand,
             pend: u8,
             carrier: u16,
             subst: @TypeSubst,
             steps: u64
-        ) -> ConstEvalRes
+        ) -> ScalarOperand
             requires s0 <= e0, e0 <= src.length, steps <= 32
             terminates by 32u64 - steps
         {
@@ -1381,21 +1392,18 @@ public machine eval_scalar_const(
                                 _ -> e_in
                             }
                     };
-                    let av: ConstEvalRes = match le > ls && le <= src.length {
+                    let av: ScalarOperand = match le > ls && le <= src.length {
                         true -> try_lit(src, prog, ls, le - ls, carrier, subst),
-                        _ -> ConstEvalRes { ok: false, val: 0 }
+                        _ -> ScalarOperand { .. }
                     };
-                    let comb: ConstEvalRes = match av.ok {
-                        true -> apply_binop(pend, acc, av.val),
-                        _ -> ConstEvalRes { ok: false, val: 0 }
-                    };
+                    let comb: ScalarOperand = apply_binop(pend, acc, av);
                     transition {
-                        !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
-                        has_op && op_i < e -> loop_ti(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
+                        !comb.ok -> ScalarOperand { .. },
+                        has_op && op_i < e -> loop_ti(src, prog, op_i + 1, e, comb, src[op_i], carrier, subst, steps + 1),
                         _ -> comb
                     }
                 },
-                _ -> ConstEvalRes { ok: false, val: 0 }
+                _ -> ScalarOperand { .. }
             }
         }
     }
@@ -1406,10 +1414,10 @@ public machine eval_scalar_const(
         l: u64,
         carrier: u16,
         subst: @TypeSubst
-    ) -> ConstEvalRes {
+    ) -> ScalarOperand {
         let p: |lex|::ParsedInt = |lex|::parse_int_span(src, s, l);
         transition p.ok && (carrier == 0 || (|psi|::int_bit_width(carrier) > 0 && (p.suf_kind == |lex|::INT_SUF_NONE || suffix_type(p.suf_kind) == carrier))) {
-            true -> ConstEvalRes { ok: true, val: p.val },
+            true -> ScalarOperand { ok: true, val: p.val, carrier: suffix_type(p.suf_kind) },
             _ -> try_subst(src, prog, s, l, carrier, subst)
         }
     }
@@ -1420,26 +1428,33 @@ public machine eval_scalar_const(
         l: u64,
         carrier: u16,
         subst: @TypeSubst
-    ) -> ConstEvalRes {
+    ) -> ScalarOperand {
         let const_slot: u64 = find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_CONST, s, l);
         let value_slot: u64 = match const_slot > 0 {
             true -> const_slot,
             _ -> find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_RUNTIME_VAL, s, l)
         };
         transition {
-            value_slot > 0 && value_slot <= (subst.arg_count as u64) && value_slot <= 16 && subst.arg_kinds[value_slot - 1] == |arena|::GPARAM_CONST && (carrier == 0 || get_non_lt_gparam(prog, subst.template_decl, value_slot - 1).const_ty_id == carrier) ->
-                read_sc(subst, value_slot - 1),
-            value_slot > 0 -> ConstEvalRes { ok: false, val: 0 },
+            value_slot > 0 && value_slot <= (subst.arg_count as u64) && value_slot <= 16 && subst.arg_kinds[value_slot - 1] == |arena|::GPARAM_CONST ->
+                read_sc(prog, subst, value_slot - 1, carrier),
+            value_slot > 0 -> ScalarOperand { .. },
             _ -> try_decl_const(src, prog, carrier, s, l)
         }
     }
     machine read_sc(
+        prog: @|pops|::ProgramArena,
         subst: @TypeSubst,
-        k: u64
-    ) -> ConstEvalRes
+        k: u64,
+        carrier: u16
+    ) -> ScalarOperand
         requires k < 16
     {
-        ConstEvalRes { ok: true, val: subst.arg_consts[k] }
+        let declared: u16 = get_non_lt_gparam(prog, subst.template_decl, k).const_ty_id;
+        ScalarOperand {
+            ok: carrier == 0 || declared == carrier,
+            val: subst.arg_consts[k],
+            carrier: declared
+        }
     }
     machine try_decl_const(
         src: @[u8],
@@ -1447,7 +1462,7 @@ public machine eval_scalar_const(
         carrier: u16,
         s: u64,
         l: u64
-    ) -> ConstEvalRes {
+    ) -> ScalarOperand {
         let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, s, l);
         let afid: u64 = prog.mods.active_fid;
         let cid0: u64 = match qn.is_qual {
@@ -1470,9 +1485,9 @@ public machine eval_scalar_const(
         let k_false: [u8; 5] = "false";
         transition {
             cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS -> read_dc(src, prog, carrier, cid),
-            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_true[..]) -> ConstEvalRes { ok: true, val: 1 },
-            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_false[..]) -> ConstEvalRes { ok: true, val: 0 },
-            _ -> ConstEvalRes { ok: false, val: 0 }
+            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_true[..]) -> ScalarOperand { ok: true, val: 1, carrier: |psi|::TY_BOOL },
+            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_false[..]) -> ScalarOperand { ok: true, val: 0, carrier: |psi|::TY_BOOL },
+            _ -> ScalarOperand { .. }
         }
     }
     machine read_dc(
@@ -1480,7 +1495,7 @@ public machine eval_scalar_const(
         prog: @|pops|::ProgramArena,
         carrier: u16,
         cid: u64
-    ) -> ConstEvalRes
+    ) -> ScalarOperand
         requires cid < |arena|::MAX_DECLS
     {
         let d: |ptab|::Decl = prog.decls[cid];
@@ -1488,9 +1503,10 @@ public machine eval_scalar_const(
             true -> |psi|::TY_BOOL,
             _ -> |arena|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
         };
-        ConstEvalRes {
+        ScalarOperand {
             ok: (carrier == 0 || declared == carrier) && (declared != |psi|::TY_BOOL || d.const_val <= 1),
-            val: d.const_val
+            val: d.const_val,
+            carrier: declared
         }
     }
 }
