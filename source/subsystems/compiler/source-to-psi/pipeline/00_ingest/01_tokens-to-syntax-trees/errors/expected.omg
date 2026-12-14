@@ -10,6 +10,18 @@ data Reason [copy] {
     case Import(status: |imports|::ImportStatus);
     case Duplicate(original: u64);
     case Packed;
+    case RetiredAbi;
+    case RetiredTarget;
+    case RetiredInvariant;
+    case RetiredLibrary;
+    case RetiredOperator;
+    case RetiredHost;
+    case RetiredPlatform;
+    case RetiredSatisfies;
+    case RetiredModule;
+    case RetiredBoundaryRequirement;
+    case RetiredBoundaryOperator;
+    case PublicUnsupported;
 }
 
 public data ParseError [copy] {
@@ -24,6 +36,100 @@ public machine packed(
     end: u64
 ) -> ParseError {
     ParseError { start: start, end: end, reason: Reason::Packed, .. }
+}
+
+public machine retired_abi(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredAbi, .. }
+}
+
+public machine retired_target(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredTarget, .. }
+}
+
+public machine retired_invariant(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredInvariant, .. }
+}
+
+public machine retired_library(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredLibrary, .. }
+}
+
+public machine retired_operator(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredOperator, .. }
+}
+
+public machine retired_host(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredHost, .. }
+}
+
+public machine retired_platform(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredPlatform, .. }
+}
+
+public machine retired_satisfies(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredSatisfies, .. }
+}
+
+public machine retired_module(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::RetiredModule, .. }
+}
+
+public machine retired_boundary_requirement(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError {
+        start: start,
+        end: end,
+        reason: Reason::RetiredBoundaryRequirement,
+        ..
+    }
+}
+
+public machine retired_boundary_operator(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError {
+        start: start,
+        end: end,
+        reason: Reason::RetiredBoundaryOperator,
+        ..
+    }
+}
+
+public machine public_unsupported(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::PublicUnsupported, .. }
 }
 
 public machine duplicate(
@@ -134,6 +240,52 @@ public machine error_message(
     transition error.reason {
         Reason::Packed ->
             |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),
+        Reason::RetiredAbi ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`abi \"...\"` was removed; declare an exported `boundary machine ...` and let its satisfied requirement select the calling convention"
+            ),
+        Reason::RetiredTarget -> |src|::append_bytes(out, 0, "`target` declarations were removed; pass the target to the compiler invocation instead"),
+        Reason::RetiredInvariant ->
+            |src|::append_bytes(out, 0, "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts"),
+        Reason::RetiredLibrary ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`library \"...\" { entry ... }` was removed; declare a `boundary trait` and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`"
+            ),
+        Reason::RetiredOperator ->
+            |src|::append_bytes(
+                out,
+                0,
+                "standalone `operator` declarations are retired; bind fixed operator tokens on a `machine <token> Name(...)` declaration"
+            ),
+        Reason::RetiredHost ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`provides` declarations (including `host ... provides`) are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`"
+            ),
+        Reason::RetiredPlatform ->
+            |src|::append_bytes(out, 0, "`platform` blocks were removed; declare host operations in a `boundary trait` with per-method `reaches` clauses"),
+        Reason::RetiredSatisfies ->
+            |src|::append_bytes(out, 0, "the subjectless `satisfies Trait as Name { ... }` conformance header is retired; write `Name satisfies Trait { ... }`"),
+        Reason::RetiredModule ->
+            |src|::append_bytes(out, 0, "`module` headers are not valid; the source directory relative to its package root defines its namespace"),
+        Reason::RetiredBoundaryRequirement ->
+            |src|::append_bytes(
+                out,
+                0,
+                "standalone `boundary requirement` was removed; declare it in a `boundary trait Owner { machine operation(...) reaches ...; }`"
+            ),
+        Reason::RetiredBoundaryOperator ->
+            |src|::append_bytes(
+                out,
+                0,
+                "standalone `boundary operator` declarations are retired; bind fixed operator tokens on a `boundary machine <token> Name(...)` declaration"
+            ),
+        Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::Duplicate { original } -> {
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
             transition error.start <= error.end && error.end <= source.length {
