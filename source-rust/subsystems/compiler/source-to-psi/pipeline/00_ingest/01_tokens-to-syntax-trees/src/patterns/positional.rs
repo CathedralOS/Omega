@@ -13,6 +13,7 @@ use crate::token_input::cursor::{Input, ParseResult};
 use crate::token_input::delimiters::{
     LEFT_BRACE, LEFT_BRACKET, LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN,
 };
+use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{MatchFieldAction, TableMatchField};
 use syntax_trees::identifier::Identifier;
@@ -20,7 +21,7 @@ use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 
 pub(crate) struct PositionalPattern {
     /// The components in written order, then the `..` row when there is one.
-    pub(crate) rows: Vec<TableMatchField>,
+    pub(crate) rows: HandleSpan<TableMatchField>,
     pub(crate) has_rest: bool,
 }
 
@@ -77,75 +78,76 @@ pub(crate) fn starts_positional_arm(input: Input<'_, '_>) -> bool {
 /// The components between `(` and `)`. Each is a binding name or `_`, and a
 /// `..` may come last. The cursor starts at the `(`.
 pub(crate) fn parse_positional_pattern<'tokens, 'source>(
-    syntax_trees: &SyntaxTrees,
+    syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, PositionalPattern> {
     let opened = input;
     let mut input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-    let mut rows: Vec<TableMatchField> = Vec::new();
     let mut has_rest = false;
-    let mut separated = false;
-    while !input.at_punctuation(PunctuationKind::RightParen) {
-        if input.at_punctuation(PunctuationKind::DotDot) {
-            let (marker, rest) = input.take_rest_marker()?;
-            if !rest.at_punctuation(PunctuationKind::RightParen) {
-                return Err(rest.error_here(
-                    "`..` waives the remaining components, so it is the last thing in a positional pattern",
-                ));
-            }
-            rows.push(TableMatchField {
-                component: language_core::PatternComponent::Fields,
-                selector: language_core::PatternSelector::Rest,
-                member: marker,
-                action: MatchFieldAction::Waive,
-            });
-            has_rest = true;
-            input = rest;
-            break;
-        }
-        let position = u32::try_from(rows.len())
-            .map_err(|_| input.error_here("a positional pattern has too many components"))?;
-        let written = input
-            .first_source_span()
-            .ok_or_else(|| input.error_here("expected a positional pattern component or `)`"))?;
-        let (action, rest) = component(syntax_trees, input, &rows)?;
-        rows.push(TableMatchField {
-            component: language_core::PatternComponent::Fields,
-            selector: language_core::PatternSelector::Position(position),
-            // No field is named here. An empty name keeps every lookup by
-            // name from taking the binding's spelling for a field.
-            member: Identifier::new("", written),
-            action,
-        });
-        input = match rest.take_comma()? {
-            Some(next) => {
-                separated = true;
-                next
-            }
-            None => {
+    let rows = syntax_trees.expressions.try_insert_match_fields(|rows| {
+        let mut separated = false;
+        while !input.at_punctuation(PunctuationKind::RightParen) {
+            if input.at_punctuation(PunctuationKind::DotDot) {
+                let (marker, rest) = input.take_rest_marker()?;
                 if !rest.at_punctuation(PunctuationKind::RightParen) {
-                    return Err(
-                        rest.error_here("expected `,` or `)` after a positional pattern component")
-                    );
+                    return Err(rest.error_here(
+                        "`..` waives the remaining components, so it is the last thing in a positional pattern",
+                    ));
                 }
-                rest
+                rows.insert(TableMatchField {
+                    component: language_core::PatternComponent::Fields,
+                    selector: language_core::PatternSelector::Rest,
+                    member: marker,
+                    action: MatchFieldAction::Waive,
+                });
+                has_rest = true;
+                input = rest;
+                break;
             }
-        };
-    }
-    let input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
-    if rows.len() == 1 && !has_rest && !separated {
-        // Parentheses around one name group it elsewhere in the language,
-        // so this spelling would not say whether a field is decomposed.
-        return Err(opened.error_here(
-            "a single name in parentheses is not a positional pattern; use `(name,)` for a 1-field record or `let name: T = ...` to bind the value",
-        ));
-    }
+            let position = u32::try_from(rows.inserted().len())
+                .map_err(|_| input.error_here("a positional pattern has too many components"))?;
+            let written = input
+                .first_source_span()
+                .ok_or_else(|| input.error_here("expected a positional pattern component or `)`"))?;
+            let (action, rest) = component(input, rows.inserted())?;
+            rows.insert(TableMatchField {
+                component: language_core::PatternComponent::Fields,
+                selector: language_core::PatternSelector::Position(position),
+                // No field is named here. An empty name keeps every lookup by
+                // name from taking the binding's spelling for a field.
+                member: Identifier::new("", written),
+                action,
+            });
+            input = match rest.take_comma()? {
+                Some(next) => {
+                    separated = true;
+                    next
+                }
+                None => {
+                    if !rest.at_punctuation(PunctuationKind::RightParen) {
+                        return Err(
+                            rest.error_here("expected `,` or `)` after a positional pattern component")
+                        );
+                    }
+                    rest
+                }
+            };
+        }
+        input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
+        if rows.inserted().len() == 1 && !has_rest && !separated {
+            // Parentheses around one name group it elsewhere in the language,
+            // so this spelling would not say whether a field is decomposed.
+            return Err(opened.error_here(
+                "a single name in parentheses is not a positional pattern; use `(name,)` for a 1-field record or `let name: T = ...` to bind the value",
+            ));
+        }
+        Ok(())
+    })?;
     Ok((PositionalPattern { rows, has_rest }, input))
 }
 
 /// One component: `_` waives its field and a name binds it.
 fn component<'tokens, 'source>(
-    syntax_trees: &SyntaxTrees,
     input: Input<'tokens, 'source>,
     earlier: &[TableMatchField],
 ) -> ParseResult<'tokens, 'source, MatchFieldAction> {
@@ -158,7 +160,7 @@ fn component<'tokens, 'source>(
         return Err(refused());
     }
     let (binding, rest) = input.take_identifier()?;
-    let binding_name = binding.as_str(syntax_trees);
+    let binding_name = binding.as_str(&input);
     match binding_name {
         "_" => return Ok((MatchFieldAction::Waive, rest)),
         "true" | "false" => return Err(refused()),
@@ -169,7 +171,7 @@ fn component<'tokens, 'source>(
     {
         return Err(refused());
     }
-    crate::patterns::fields::check_pattern_binding(syntax_trees, input, earlier, binding_name)?;
+    crate::patterns::fields::check_pattern_binding(input, earlier, binding_name)?;
     Ok((MatchFieldAction::Bind(binding), rest))
 }
 
@@ -180,16 +182,40 @@ mod tests {
     use source_text::SourceId;
 
     #[test]
+    fn positional_rows_roll_back_only_the_refused_pattern() {
+        let tokens = Lexer::new("(a,)(a,a)(a,)").tokenize().unwrap();
+        let source_id = SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let (first, duplicate) = parse_positional_pattern(&mut syntax, input).unwrap();
+        let Err(error) = parse_positional_pattern(&mut syntax, duplicate) else {
+            panic!("a repeated binding must reject the pattern");
+        };
+        assert!(error.message.contains("introduced more than once"));
+        assert_eq!(error.source_span.span.start, 7);
+        let (last, _) = parse_positional_pattern(&mut syntax, duplicate.restarted_from(5)).unwrap();
+        assert_eq!(
+            first.rows.start().arena_index() + 1,
+            last.rows.start().arena_index()
+        );
+        let first_row = syntax.expressions.match_field(first.rows.start());
+        let last_row = syntax.expressions.match_field(last.rows.start());
+        assert_eq!(first_row.member.source_span().span.start, 1);
+        assert_eq!(last_row.member.source_span().span.start, 10);
+    }
+
+    #[test]
     fn positional_rows_keep_long_source_offsets_and_resume_after_trivia() {
         let source = format!("{}({}..) /* gap */ ->", " ".repeat(520), "_,".repeat(16));
         let tokens = Lexer::new(&source).tokenize().unwrap();
         let source_id = SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
         let input = Input::new(source_id, &tokens, &mut syntax);
-        let (pattern, rest) = parse_positional_pattern(&syntax, input).unwrap();
+        let (pattern, rest) = parse_positional_pattern(&mut syntax, input).unwrap();
         assert!(pattern.has_rest);
-        assert_eq!(pattern.rows.len(), 17);
-        assert_eq!(pattern.rows[16].member.source_span().span.start, 553);
+        let rows = syntax.expressions.match_fields(pattern.rows);
+        assert_eq!(rows.len(), 17);
+        assert_eq!(rows[16].member.source_span().span.start, 553);
         assert!(rest.at_punctuation(PunctuationKind::Arrow));
     }
 

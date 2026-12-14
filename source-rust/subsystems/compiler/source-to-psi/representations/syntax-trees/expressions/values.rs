@@ -1,7 +1,7 @@
 use crate::FloatSpelling;
 use crate::identifier::Identifier;
 use crate::paged_roster::paged_roster;
-use arena::{Handle, HandleSpan, PagedArenaFrontier};
+use arena::{ArenaSpanInserter, Handle, HandleSpan, PagedArenaFrontier};
 use numeric_literals::IntegerLiteral;
 use source_text::SourceSpan;
 
@@ -90,6 +90,18 @@ impl ExpressionTable {
         fields: impl IntoIterator<Item = TableMatchField>,
     ) -> HandleSpan<TableMatchField> {
         self.match_fields.insert_many(fields)
+    }
+
+    /// Build one pattern in place. A failed parse discards its entire prefix.
+    pub fn try_insert_match_fields<E>(
+        &mut self,
+        write: impl FnOnce(&mut ArenaSpanInserter<'_, TableMatchField>) -> Result<(), E>,
+    ) -> Result<HandleSpan<TableMatchField>, E> {
+        self.match_fields.try_insert_many_with(write)
+    }
+
+    pub fn match_field(&self, field: Handle<TableMatchField>) -> &TableMatchField {
+        self.match_fields.get(field)
     }
 
     pub fn match_fields(&self, fields: HandleSpan<TableMatchField>) -> &[TableMatchField] {
