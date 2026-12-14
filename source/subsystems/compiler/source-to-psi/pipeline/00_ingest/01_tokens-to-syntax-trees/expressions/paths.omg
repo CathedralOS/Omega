@@ -25,31 +25,89 @@ public machine parse_path_handle_span(
     table: @mutable |values|::ExpressionTable
 ) -> PathResult {
     let base: u32 = table.path_count;
-    transition |input|::cursor_code(stream, start) == PIPE {
-        false -> append_members(source, stream, start, start, generation, table, base, 1, |tokens|::COMPACT_MAX_TOKENS),
-        true -> {
-            let alias: |input|::ParserCursor = |input|::cursor_advance(stream, start);
-            transition |input|::take_identifier(stream, alias, generation) {
-                |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { expected: |tokens|::KIND_IDENTIFIER, site: alias },
-                |input|::IdentifierResult::Taken { rest,.. } -> {
-                    let separator: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+    transition head_start(stream, start, generation) {
+        Head::Expected { expected, site } -> PathResult::Expected { expected: expected, site: site },
+        Head::Found { cursor, head_tokens } -> {
+            transition head_tokens <= 5 {
+                true -> append_members(source, stream, start, cursor, generation, table, base, head_tokens, |tokens|::COMPACT_MAX_TOKENS),
+                false -> PathResult::Full
+            }
+        }
+    }
+}
+
+data Head [copy] {
+    case Found(cursor: |input|::ParserCursor, head_tokens: u64);
+    case Expected(expected: u8, site: |input|::ParserCursor);
+}
+
+machine head_start(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32
+) -> Head {
+    transition |input|::take_optional_file_qualifier(stream, start, generation) {
+        |input|::FileQualifierResult::Expected { site, code } -> Head::Expected { expected: code, site: site },
+        |input|::FileQualifierResult::Taken { qualifier, rest,.. } -> {
+            let count: u64 = match qualifier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> 1,
+                false -> 5
+            };
+            Head::Found { cursor: rest, head_tokens: count }
+        }
+    }
+}
+
+public data FieldName [copy] {
+    case Parsed(qualifier: |ids|::Identifier, name: |ids|::Identifier, rest: |input|::ParserCursor);
+    case ExpectedIdentifier(site: |input|::ParserCursor);
+    case Full;
+}
+
+// A field allows one qualifier. A leading file selector belongs to that
+// qualifier and is only consumed when the field separator follows it.
+public machine field_name(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    arena: @mutable |ids|::IdentifierTextArena
+) -> FieldName {
+    transition head_start(stream, start, generation) {
+        Head::Expected { .. } -> FieldName::ExpectedIdentifier { site: start },
+        Head::Found { cursor, head_tokens } -> {
+            transition |input|::take_identifier(stream, cursor, generation) {
+                |input|::IdentifierResult::Refused { .. } -> FieldName::ExpectedIdentifier { site: start },
+                |input|::IdentifierResult::Taken { member, rest } -> {
                     transition {
-                        |input|::cursor_code(stream, rest) != PIPE -> PathResult::Expected { expected: PIPE, site: rest },
-                        |input|::cursor_code(stream, separator) != SEPARATOR -> PathResult::Expected { expected: SEPARATOR, site: separator },
-                        _ ->
-                            append_members(
-                                source,
-                                stream,
-                                start,
-                                |input|::cursor_advance(stream, separator),
-                                generation,
-                                table,
-                                base,
-                                5,
-                                |tokens|::COMPACT_MAX_TOKENS
-                            )
+                        |input|::cursor_code(stream, rest) == SEPARATOR -> {
+                            let qualifier: |ids|::Identifier = match head_tokens == 5 {
+                                true -> spelling(source, stream, start, cursor, generation, head_tokens, arena),
+                                false -> member
+                            };
+                            qualified_field(stream, |input|::cursor_advance(stream, rest), generation, qualifier)
+                        },
+                        head_tokens == 5 -> FieldName::ExpectedIdentifier { site: start },
+                        _ -> FieldName::Parsed { qualifier: |ids|::ident_missing(), name: member, rest: rest }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine qualified_field(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    qualifier: |ids|::Identifier
+) -> FieldName {
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { .. } -> FieldName::ExpectedIdentifier { site: cursor },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            transition qualifier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> FieldName::Full,
+                false -> FieldName::Parsed { qualifier: qualifier, name: member, rest: rest }
             }
         }
     }
