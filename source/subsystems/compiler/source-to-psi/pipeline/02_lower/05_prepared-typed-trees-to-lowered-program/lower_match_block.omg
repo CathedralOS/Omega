@@ -862,8 +862,7 @@ machine lower_nested_value(
             };
             let pattern: u16 = boolean_pattern(ts, cond);
             let is_bool_hdr: bool = pattern == |lex|::TOK_TRUE || pattern == |lex|::TOK_FALSE;
-            let is_int_hdr: bool = cond.val_id > 0 && cond.type_id != |psi|::TY_BOOL && |psi|::int_bit_width(cond.type_id) > 0 && cond.next_tok < 4090
-                && |lcor|::tok_kind(ts, cond.next_tok) == |lex|::TOK_LBRACE && |cpat|::is_int_or_const_pat_head(src, prog, ts, cond.next_tok + 1, base);
+            let is_int_hdr: bool = cond.val_id > 0 && |psi|::int_bit_width(cond.type_id) > 0 && cond.next_tok < 4090 && |lcor|::tok_kind(ts, cond.next_tok) == |lex|::TOK_LBRACE;
             transition {
                 is_bool_hdr && cond.next_tok < 4090 && depth < |psi|::MAX_BLOCKS ->
                     enter_bool_arm(
@@ -1011,12 +1010,38 @@ machine lower_nested_value(
         terminates?
     {
         let is_wild: bool = cur < 4092 && |llfp|::is_wildcard_tok(src, ts, cur, base) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
-        let is_pattern: bool = cur < 4092 && !is_wild && match stack.frames[level].sum_place != 0 {
-            true -> is_sum_pattern(ts, cur),
-            _ -> |cpat|::is_int_or_const_pat_head(src, prog, ts, cur, base)
+        let scalar: bool = stack.frames[level].sum_place == 0;
+        let is_pattern: bool = cur < 4092 && !is_wild && match scalar {
+            true -> subj_ty != |psi|::TY_BOOL && |cpat|::is_int_or_const_pat_head(ts, cur),
+            _ -> is_sum_pattern(ts, cur)
         };
         transition {
             is_wild -> finish_leaf(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, stack, level, depth + 1, pos, base, ir),
+            scalar && cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW -> {
+                let saved: u64 = ir.place_count;
+                let bound: |llfp|::ArmBinding = |llfp|::bind_arm_subject(src, prog, ts, cur, subj_v, subj_ty, base, ir);
+                let pending: PendingArm = PendingArm {
+                    kind: match bound.branch == 0 {
+                        true -> NESTED_ARM_FINAL,
+                        _ -> NESTED_ARM_PATTERN
+                    },
+                    branch: bound.branch,
+                    subject: subj_v,
+                    subject_type: subj_ty,
+                    result_place: res_p,
+                    result_type: res_ty,
+                    close_depth: match bound.branch == 0 {
+                        true -> depth + 1,
+                        _ -> depth
+                    },
+                    position: pos,
+                    saved_places: saved
+                };
+                transition bound.place > 0 {
+                    true -> lower_arm_body(src, prog, mono, prov, ts, cur + 2, pending, stack, level, base, ir),
+                    _ -> |lcor|::err_expr_d(ir, 176, pos)
+                }
+            },
             is_pattern && cur < 4092 -> lower_pattern_arm(src, prog, mono, prov, ts, subj_v, subj_ty, cur, res_p, res_ty, stack, level, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
@@ -1930,6 +1955,12 @@ machine lower_nested_value(
         requires level < |psi|::MAX_BLOCKS
         terminates?
     {
+        // Expression arms can finish without visiting close_arm_block.
+        // Restore the enclosing scope before continuing the parent frame.
+        match pending.kind == NESTED_ARM_FINAL || pending.kind == NESTED_ARM_PATTERN {
+            true -> |lcor|::hide_scoped_places(pending.saved_places, ir),
+            _ -> {}
+        };
         transition {
             result.val_id == 0 -> result,
             pending.result_type != |psi|::TY_NONE && result.type_id != |psi|::TY_NEVER && (pending.result_type == |psi|::TY_UNIT) != (result.type_id == |psi|::TY_UNIT) ->
@@ -3023,15 +3054,8 @@ public machine lower_one_match_arm(
         let is_q_rec_pat: bool = rec_did > 0 && cur < 4086 && |ldin|::is_qual_ident_prefix(ts, cur) && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LBRACE;
         let is_rec_pat: bool = is_q_rec_pat || (rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE);
         let is_q_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type_p(prog, subj.type_id) && |cpat|::is_qualified_const_pat(ts, cur);
-        let is_local_const_pat: bool = sum_did == 0 && rec_did == 0 && |lcor|::is_int_type_p(prog, subj.type_id) && !is_wild && !is_wild_if && |cpat|::is_local_const_pat(
-            src,
-            prog,
-            ts,
-            cur,
-            base
-        );
-        let is_bare_bind: bool = sum_did == 0 && rec_did == 0 && cur < 4093 && k == |lex|::TOK_IDENT && !is_wild && !is_wild_if && !is_local_const_pat
-            && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
+        let is_bare_bind: bool = sum_did == 0 && rec_did == 0 && cur < 4093 && k == |lex|::TOK_IDENT && !is_wild && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
+        let is_range_start: bool = cur < 4093 && k == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_DOT2 || |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_DOT2EQ);
         let saved_pc: u64 = ir.place_count;
         transition {
             cur >= 4090 -> |lcor|::MatchArmStep {
@@ -3050,7 +3074,7 @@ public machine lower_one_match_arm(
             is_bare_bind -> lower_bind_arm(src, prog, mono, prov, ts, cur, subj, res_p, res_ty, pos, base, ir),
             subj.type_id == |psi|::TY_BOOL && (k == |lex|::TOK_TRUE || k == |lex|::TOK_FALSE) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW ->
                 branch_arm(src, prog, mono, prov, ts, subj.val_id, k == |lex|::TOK_TRUE, cur + 2, res_p, res_ty, pos, base, ir),
-            |lcor|::is_int_type_p(prog, subj.type_id) && (k == |lex|::TOK_INT || k == |lex|::TOK_MINUS || is_q_const_pat || is_local_const_pat) ->
+            |lcor|::is_int_type_p(prog, subj.type_id) && (k == |lex|::TOK_INT || k == |lex|::TOK_MINUS || is_q_const_pat || is_range_start) ->
                 lower_int_or_range_arm(src, prog, mono, prov, ts, cur, subj, res_p, res_ty, pos, base, ir),
             _ -> |lcor|::MatchArmStep {
                     ok: false,
@@ -3140,51 +3164,13 @@ public machine lower_one_match_arm(
         terminates?
     {
         let saved_pc: u64 = ir.place_count;
-        let b_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
-        let b_len: u64 = |lcor|::tok_len(ts, cur);
-        let dup: u64 = |lcor|::lookup_place(src, ir, b_pos, b_len);
-        let pid: u64 = match dup == 0 {
-            true ->
-                |llfp|::push_named_place_typed(
-                    src,
-                    prog,
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: 0,
-                        copy_kind: |arena|::COPY_COPY,
-                        lifetime_origin: 0,
-                        type_id: subj.type_id,
-                        elem_type: 0,
-                        name_start: b_pos,
-                        name_len: b_len,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: 1
-                    },
-                    b_pos
-                ),
+        let bound: |llfp|::ArmBinding = |llfp|::bind_arm_subject(src, prog, ts, cur, subj.val_id, subj.type_id, base, ir);
+        let final_arm: u8 = match bound.branch == 0 {
+            true -> 1,
             _ -> 0
         };
-        let sid: u64 = match pid > 0 {
-            true ->
-                |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_STORE,
-                        type_id: subj.type_id,
-                        dst: pid,
-                        arg0: subj.val_id,
-                        arg1: 0,
-                        imm: 0,
-                        src_tok: b_pos
-                    },
-                    b_pos
-                ),
-            _ -> 0
-        };
-        transition sid > 0 {
-            true -> finish_match_arm_body(src, prog, mono, prov, ts, 0, cur + 2, res_p, res_ty, saved_pc, 1, pos, base, ir),
+        transition bound.place > 0 {
+            true -> finish_match_arm_body(src, prog, mono, prov, ts, bound.branch, cur + 2, res_p, res_ty, saved_pc, final_arm, pos, base, ir),
             _ -> err_arm()
         }
     }
@@ -3518,7 +3504,7 @@ public machine lower_one_match_arm(
         {
             let arrow_i: u64 = find_arrow_d(ts, after_v, 0);
             let end_i: u64 = match arrow_i > 0 && arrow_i < 4094 {
-                true -> find_arm_end_d(ts, arrow_i + 1, 0),
+                true -> |llfp|::arm_end(ts, arrow_i + 1, 0),
                 _ -> 0
             };
             let after_e: u64 = match end_i > 0 && end_i < 4094 && |lcor|::tok_kind(ts, end_i) == |lex|::TOK_COMMA {
@@ -3573,22 +3559,6 @@ public machine lower_one_match_arm(
                     (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACE || k == |lex|::TOK_LBRACKET) && d < 32 -> find_arrow_d(ts, i + 1, d + 1),
                     (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACE || k == |lex|::TOK_RBRACKET) && d > 0 -> find_arrow_d(ts, i + 1, d - 1),
                     _ -> find_arrow_d(ts, i + 1, d)
-                }
-            }
-            machine find_arm_end_d(
-                ts: @|lex|::TokenStream,
-                i: u64,
-                d: u64
-            ) -> u64
-                terminates?
-            {
-                let k: u16 = |lcor|::tok_kind(ts, i);
-                transition {
-                    i >= 4094 || i > ts.count || k == |lex|::TOK_EOF -> 0,
-                    d == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RBRACE) -> i,
-                    (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACE || k == |lex|::TOK_LBRACKET) && d < 32 -> find_arm_end_d(ts, i + 1, d + 1),
-                    (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACE || k == |lex|::TOK_RBRACKET) && d > 0 -> find_arm_end_d(ts, i + 1, d - 1),
-                    _ -> find_arm_end_d(ts, i + 1, d)
                 }
             }
         }

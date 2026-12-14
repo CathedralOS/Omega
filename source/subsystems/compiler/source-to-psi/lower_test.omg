@@ -2409,6 +2409,40 @@ machine lower_nested_block_tails(
     require_true(!accepts_last_machine(leaked, ts, prog, mono, ir));
 }
 
+machine lower_bare_scalar_arm_names(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let identity: @[u8] = "const OFFSET = -3i32; machine read(x: i32) -> i32 { match x { OFFSET -> OFFSET } }";
+    require_true(accepts_last_machine(identity, ts, prog, mono, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+    // The arm forwards x through the immutable binding into the result place.
+    let subject: u64 = ir.insts[1].dst;
+    require_true(ir.insts[1].op == |psi|::OP_READ && ir.insts[2].op == |psi|::OP_STORE && ir.insts[2].arg0 == subject);
+    require_true(ir.insts[3].op == |psi|::OP_STORE && ir.insts[3].arg0 == subject && ir.insts[3].dst != ir.insts[2].dst);
+    // The constant has a different type. Every arm body must read the subject.
+    require_true(accepts_last_machine("const count = true; machine read(x: u8) -> u8 { transition x { count -> count } }", ts, prog, mono, ir));
+    require_true(accepts_last_machine(
+        "const count = true; machine read(x: u8, b: bool) -> u8 { match b { true -> match x { 0 -> 1u8, count -> count }, _ -> 2u8 } }",
+        ts,
+        prog,
+        mono,
+        ir
+    ));
+    require_true(accepts_last_machine("const count = true; machine read(x: u8) -> u8 { 1u8 +% (match x { count -> count }) }", ts, prog, mono, ir));
+    require_true(accepts_last_machine("const count = true; machine read(x: u8) -> u8 { match x { count -> count, _ -> 1u8 } }", ts, prog, mono, ir));
+    require_true(!accepts_last_machine("machine read(x: u8) -> u8 { match x { x -> x } }", ts, prog, mono, ir));
+    require_true(!accepts_last_machine("machine read(x: u8, b: bool) -> u8 { match b { true -> match x { item -> item }, _ -> item } }", ts, prog, mono, ir));
+    require_true(!accepts_last_machine("machine read(x: u8) -> u8 { (match x { item -> item }) +% item }", ts, prog, mono, ir));
+    require_true(!accepts_last_machine("const OFFSET = -3i32; machine read(x: i32) -> u8 { match x { OFFSET -> 1, _ -> false } }", ts, prog, mono, ir));
+}
+
 machine lower_scalar_match_bindings(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
