@@ -93,7 +93,7 @@ machine has_duplicate_binding(
     transition row_index < row_count {
         true -> {
             let row: PositionalFieldRow = pattern.rows[row_index];
-            transition row.action_kind == ACTION_BIND && |ti|::same_spelling(@source[..], row.written, written) {
+            transition row.action_kind == ACTION_BIND && |cm|::same_spelling(@source[..], row.written, written) {
                 true -> true,
                 _ -> has_duplicate_binding(source, pattern, row_index + 1u64, row_count, written)
             }

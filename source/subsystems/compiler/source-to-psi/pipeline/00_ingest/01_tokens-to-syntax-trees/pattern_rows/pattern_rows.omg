@@ -2,7 +2,6 @@
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/rows.rs`.
 
 use {psi_tokens}/compact.omg as cm;
-use {source_parser_token_input}/token_input.omg as ti;
 
 public const ROW_PATH_DECOMPOSITION: u8 = 1u8;
 public const ROW_PATH_TUPLE_PATTERN: u8 = 2u8;
@@ -81,7 +80,7 @@ public machine record_binding_subject(
         transition scan_index < entry_count {
             false -> entry_count,
             true -> {
-                transition |ti|::same_spelling(source, entries[scan_index].name, name) {
+                transition |cm|::same_spelling(source, entries[scan_index].name, name) {
                     true -> scan_index,
                     false -> find_subject_entry(source, entries, entry_count, scan_index + 1u64, name)
                 }

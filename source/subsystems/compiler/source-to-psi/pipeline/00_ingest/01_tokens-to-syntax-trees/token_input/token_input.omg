@@ -47,43 +47,6 @@ public data ParseRefusal [copy] {
     found_kind: u8;
 }
 
-// Both token spans refer to the same source. Empty spans carry no spelling.
-public machine same_spelling(
-    source: @[u8],
-    left: |cm|::TokenSpan,
-    right: |cm|::TokenSpan
-) -> bool {
-    let left_start: u64 = left.start as u64;
-    let left_end: u64 = left.end as u64;
-    let right_start: u64 = right.start as u64;
-    let right_end: u64 = right.end as u64;
-    transition left_start < left_end && left_end <= source.length && right_start < right_end && right_end <= source.length {
-        false -> false,
-        true -> left_end - left_start == right_end - right_start && compare(source, left_start, left_end, right_start, right_end)
-    }
-
-    machine compare(
-        bytes: @[u8],
-        left_index: u64,
-        left_limit: u64,
-        right_index: u64,
-        right_limit: u64
-    ) -> bool
-        requires left_index <= left_limit && left_limit <= bytes.length, right_index <= right_limit && right_limit <= bytes.length
-        terminates by left_limit - left_index
-    {
-        transition left_index < left_limit && right_index < right_limit {
-            true -> {
-                transition bytes[left_index] == bytes[right_index] {
-                    true -> compare(bytes, left_index + 1u64, left_limit, right_index + 1u64, right_limit),
-                    false -> false
-                }
-            },
-            false -> left_index == left_limit && right_index == right_limit
-        }
-    }
-}
-
 public machine skip_trivia_within(
     stream: @|cm|::CompactTokenStream,
     pos: u64,
