@@ -134,7 +134,11 @@ public machine can_reuse_binary_constant(
         terminates by |psi|::MAX_CALL_ARGS - index
     {
         transition index < end && index < |psi|::MAX_CALL_ARGS {
-            true -> body.call_args[index] != value_id && arguments_exclude(body, value_id, index + 1, end),
+            true ->
+                match body.call_args[index] == value_id {
+                    true -> false,
+                    _ -> arguments_exclude(body, value_id, index + 1, end)
+                },
             _ -> true
         }
     }
