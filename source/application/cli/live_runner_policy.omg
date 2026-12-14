@@ -789,7 +789,7 @@ public machine load_build_policies_leaf(
             mutable dep_std: u64 = 0;
             mutable dep_t: |sa_cor|::ExclTargetList;
             mutable dep_pos: u64 = 0;
-            let _rc: u8 = |cli|::resolve_build_policies_with_prog_ex(
+            let rc: u8 = |cli|::resolve_build_policies_with_prog_ex(
                 bsrc,
                 cfg,
                 prog_src,
@@ -802,8 +802,14 @@ public machine load_build_policies_leaf(
                 @mutable dep_t,
                 @mutable dep_pos
             );
-            match cfg.nat_bind_count > 0 {
-                true ->
+            transition {
+                rc == |arena|::CHK_BOUNDARY_UNBOUND -> {
+                    pol.ok = false;
+                    pol.err_code = rc;
+                    pol.err_pos = dep_pos;
+                    pol.err_msg_kind = 7;
+                },
+                cfg.nat_bind_count > 0 ->
                     |bchk|::pol_resolve_all_nat(
                         bsrc,
                         cfg,
@@ -816,7 +822,7 @@ public machine load_build_policies_leaf(
                         @mutable pol.elf_imports
                     ),
                 _ -> {}
-            };
+            }
         }
     }
 

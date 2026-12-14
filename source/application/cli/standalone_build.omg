@@ -150,46 +150,6 @@ machine parse_build_call_with_scan(
             }
         }
     }
-    machine find_top_rparen(
-        ts: @|lex|::TokenStream,
-        start: u64
-    ) -> u64
-        terminates?
-    {
-        walk_rp(ts, start, 0, 0)
-        machine walk_rp(
-            ts: @|lex|::TokenStream,
-            k: u64,
-            depth: u64,
-            steps: u64
-        ) -> u64
-            terminates?
-        {
-            transition k <= ts.count && k < 4095 && steps < 64 {
-                true -> step_rp(ts, k, depth, steps),
-                _ -> 0
-            }
-        }
-        machine step_rp(
-            ts: @|lex|::TokenStream,
-            k: u64,
-            depth: u64,
-            steps: u64
-        ) -> u64
-            requires k < 4095, steps < 64
-            terminates?
-        {
-            let tk: u16 = ts.tokens[k].kind;
-            let is_open: bool = tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_LBRACKET || tk == |lex|::TOK_LBRACE;
-            let is_close: bool = tk == |lex|::TOK_RPAREN || tk == |lex|::TOK_RBRACKET || tk == |lex|::TOK_RBRACE;
-            transition {
-                depth == 0 && tk == |lex|::TOK_RPAREN -> k,
-                is_open && depth < 32 -> walk_rp(ts, k + 1, depth + 1, steps + 1),
-                is_close && depth > 0 -> walk_rp(ts, k + 1, depth - 1, steps + 1),
-                _ -> walk_rp(ts, k + 1, depth, steps + 1)
-            }
-        }
-    }
     // Build::bind(builder_expr, <target>::ProgramEntry|PhysicalEntry, <entry>)
     machine do_bind(
         src: @[u8],
@@ -392,22 +352,25 @@ machine parse_build_call_with_scan(
             true -> |sa_cor|::parse_build_target_or_mode(src, t2.start, t2.len),
             _ -> |sa_cor|::TGT_NONE
         };
-        let has_3rd: bool = has_comma && t2.kind == |lex|::TOK_IDENT && tgt != |sa_cor|::TGT_NONE && t3.kind == |lex|::TOK_COMMA;
-        let rp_3rd: u64 = match has_3rd {
-            true -> find_top_rparen(ts, sep + 3),
-            _ -> 0
+        // A composition option can follow either the builder or a target.
+        // Only a group handle scopes a selection to a test product.
+        let targeted: bool = tgt != |sa_cor|::TGT_NONE;
+        let tail: u64 = match targeted {
+            true -> sep + 3,
+            _ -> sep + 1
         };
-        let valid_args: bool = (t1.kind == |lex|::TOK_RPAREN) || (has_comma && t2.kind == |lex|::TOK_IDENT && tgt != |sa_cor|::TGT_NONE && (t3.kind == |lex|::TOK_RPAREN
-            || rp_3rd > 0));
+        let option: bool = has_comma && (!targeted || t3.kind == |lex|::TOK_COMMA);
+        let group: bool = option && targeted && tail < 4095 && tail + 1 <= ts.count && ts.tokens[tail].kind == |lex|::TOK_IDENT && ts.tokens[tail + 1].kind == |lex|::TOK_RPAREN;
         let next_i: u64 = match {
-            t1.kind == |lex|::TOK_RPAREN -> (sep + 1),
-            has_comma && t3.kind == |lex|::TOK_RPAREN -> (sep + 3),
-            rp_3rd > 0 && rp_3rd < 4096 -> (rp_3rd + 1),
-            _ -> (sep + 1)
+            t1.kind == |lex|::TOK_RPAREN -> sep + 1,
+            targeted && t3.kind == |lex|::TOK_RPAREN -> sep + 3,
+            group && tail < 4095 -> tail + 2,
+            option && tail < 4093 && composition_option(src, ts, tail) -> tail + 4,
+            _ -> 0
         };
         let row: u64 = cfg.selection_count;
         transition {
-            !valid_args ->
+            next_i == 0 ->
                 fail_cfg(
                     cfg,
                     |sa_cor|::CHK_BUILD_UNKNOWN_TARGET,
@@ -419,6 +382,7 @@ machine parse_build_call_with_scan(
             row >= |sa_cor|::MAX_BUILD_SEL_PROV -> fail_cfg(cfg, |arena|::CHK_SLAB_CAPACITY, r_slot.name_start),
             _ -> {
                 cfg.selections[row] = |sa_cor|::ProviderSelection {
+                    test_only: group,
                     slot: selection_name(r_slot),
                     provider: selection_name(r_impl),
                     target: tgt,
@@ -428,6 +392,20 @@ machine parse_build_call_with_scan(
                 next_i
             }
         }
+    }
+    machine composition_option(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        at: u64
+    ) -> bool
+        requires at < 4093
+        terminates?
+    {
+        let ty: |lex|::Token = ts.tokens[at];
+        let mode: |lex|::Token = ts.tokens[at + 2];
+        at + 3 <= ts.count && ty.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, ty.start, ty.len, "CompositionMode") && ts.tokens[at + 1].kind == |lex|::TOK_COLON2
+            && ts.tokens[at + 3].kind == |lex|::TOK_RPAREN && mode.kind == |lex|::TOK_IDENT && (|sa_cor|::span_eq(src, mode.start, mode.len, "Independent")
+            || |sa_cor|::span_eq(src, mode.start, mode.len, "Fused"))
     }
     machine selection_name(
         reference: @|sa_cor|::TypeRefRes

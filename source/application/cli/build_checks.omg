@@ -1993,7 +1993,7 @@ public machine pol_check_provider_cycles_cfg(
     {
         transition k < cfg.selection_count && k < |sa_cor|::MAX_BUILD_SEL_PROV {
             true ->
-                match |sa_cor|::is_m_reachable(cfg, cfg.selections[k].owner) && cfg.selections[k].target == tgt {
+                match !cfg.selections[k].test_only && |sa_cor|::is_m_reachable(cfg, cfg.selections[k].owner) && cfg.selections[k].target == tgt {
                     true -> true,
                     _ -> has_sel_for_tgt(cfg, tgt, k + 1)
                 },
@@ -2095,12 +2095,8 @@ public machine pol_check_provider_cycles_cfg(
         transition k < cfg.selection_count && k < |sa_cor|::MAX_BUILD_SEL_PROV {
             true -> {
                 let selection: |sa_cor|::ProviderSelection = cfg.selections[k];
-                let raw_t: u8 = selection.target;
-                let bt: u8 = match raw_t > 250 {
-                    true -> 0u8,
-                    _ -> raw_t
-                };
-                match |sa_cor|::is_m_reachable(cfg, selection.owner) && (bt == 0 || bt == tgt) {
+                let bt: u8 = selection.target;
+                match !selection.test_only && |sa_cor|::is_m_reachable(cfg, selection.owner) && (bt == 0 || bt == tgt) {
                     true -> {
                         let s_al: u64 = selection.slot.alias_len;
                         let s_u: u64 = |build_imports|::find(bsrc, @cfg.imports, selection.slot.alias_start, s_al);
