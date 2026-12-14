@@ -261,43 +261,55 @@ public machine test_single_use_folded_constants()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
-    let candidates: [|imf|::SingleUseConstantCandidate; 9] = [
-        candidate(1u64, 100u64, 1u64, 1u64, 1u64),
-        candidate(2u64, 101u64, 1u64, 2u64, 2u64),
-        candidate(3u64, 102u64, 1u64, 1u64, 1u64),
-        candidate(0u64, 103u64, 1u64, 1u64, 0u64),
-        candidate(4u64, 0u64, 1u64, 1u64, 4u64),
-        candidate(5u64, 104u64, 0u64, 1u64, 5u64),
-        candidate(6u64, 105u64, 1u64, 1u64, 0u64),
-        candidate(65535u64, 90u64, 1u64, 1u64, 65535u64),
-        candidate(|imf|::U64_MAX, 95u64, 1u64, 1u64, |imf|::U64_MAX)
-    ];
-    mutable folded: [u64; 4] = [0u64, 0u64, 0u64, 111u64];
-    let count: u64 = |imf|::select_single_use_folded_constants(@candidates[..], @mutable folded[..], 4u64);
-    assert_true(count == 3u64 && folded[0u64] == 90u64 && folded[1u64] == 95u64 && folded[2u64] == 100u64 && folded[3u64] == 111u64);
-    let limited: u64 = |imf|::select_single_use_folded_constants(@candidates[..], @mutable folded[0u64..1u64], 1u64);
-    assert_true(limited == 1u64 && folded[0u64] == 100u64 && folded[1u64] == 95u64);
+    mutable candidate: |imf|::SingleUseConstantCandidate = |imf|::SingleUseConstantCandidate {
+        constant_value_id: 65535u64,
+        constant_operation_id: 100u64,
+        defined_block_id: 1u64,
+        defined_index: 1u64,
+        has_ownership_events: false,
+        use_count: 1u64,
+        consumer_block_id: 1u64,
+        consumer_index: 2u64,
+        consumer_has_mask_source: false,
+        consumer_selected_constant_value_id: 65535u64
+    };
+    assert_true(|imf|::is_folded_constant(@candidate));
 
-    machine candidate(
-        value_id: u64,
-        operation_id: u64,
-        block_id: u64,
-        use_count: u64,
-        selected_value_id: u64
-    ) -> |imf|::SingleUseConstantCandidate {
-        |imf|::SingleUseConstantCandidate {
-            constant_value_id: value_id,
-            constant_operation_id: operation_id,
-            defined_block_id: block_id,
-            defined_index: 0u64,
-            has_ownership_events: false,
-            use_count: use_count,
-            consumer_block_id: block_id,
-            consumer_index: 2u64,
-            consumer_has_mask_source: false,
-            consumer_selected_constant_value_id: selected_value_id
-        }
-    }
+    candidate.use_count = 2u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.use_count = 0u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.use_count = 1u64;
+    candidate.consumer_block_id = 2u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.consumer_block_id = 1u64;
+    candidate.consumer_index = 1u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.consumer_index = 0u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.consumer_index = 2u64;
+    candidate.has_ownership_events = true;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.has_ownership_events = false;
+    candidate.consumer_has_mask_source = true;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.consumer_has_mask_source = false;
+
+    candidate.consumer_selected_constant_value_id = 1u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.consumer_selected_constant_value_id = 0u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.constant_value_id = 0u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.constant_value_id = |imf|::U64_MAX;
+    candidate.consumer_selected_constant_value_id = |imf|::U64_MAX;
+    candidate.constant_operation_id = 0u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
+    candidate.constant_operation_id = 90u64;
+    assert_true(|imf|::is_folded_constant(@candidate));
+    candidate.defined_block_id = 0u64;
+    candidate.consumer_block_id = 0u64;
+    assert_true(!|imf|::is_folded_constant(@candidate));
 }
 
 public machine test_conversion_alias_plan_analysis()

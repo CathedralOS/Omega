@@ -370,7 +370,11 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         None,
     );
     // Single-use shift count is folded and skipped.
-    assert!(aarch64.is_folded_constant(OperationId::new(2).unwrap()));
+    assert!(aarch64.is_folded_constant(&func.blocks[0].instructions[1]));
+    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[2]));
+    let mut other_definition = func.blocks[0].instructions[1].clone();
+    other_definition.operation = OperationId::new(99).unwrap();
+    assert!(!aarch64.is_folded_constant(&other_definition));
     let folded_shift = aarch64
         .shift_immediate(&func.blocks[0].instructions[2])
         .unwrap();
@@ -386,7 +390,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         &required_values,
         None,
     );
-    assert!(!pinned.is_folded_constant(OperationId::new(2).unwrap()));
+    assert!(!pinned.is_folded_constant(&func.blocks[0].instructions[1]));
     let pinned_shift = pinned
         .shift_immediate(&func.blocks[0].instructions[2])
         .unwrap();
@@ -394,7 +398,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(pinned_shift.folded_constant.is_none());
 
     // Multi-use mask is NOT skipped, yet still folds at both BitwiseAnd sites (including commutative left).
-    assert!(!aarch64.is_folded_constant(OperationId::new(4).unwrap()));
+    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[3]));
     let and1 = aarch64
         .bitwise_and_mask(
             &func.blocks[0].instructions[4],
@@ -415,8 +419,8 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(and2.folded_constant.is_none());
 
     // When both operands of BitwiseAnd are single-use constants, only the selected right operand is skipped.
-    assert!(!aarch64.is_folded_constant(OperationId::new(7).unwrap()));
-    assert!(aarch64.is_folded_constant(OperationId::new(8).unwrap()));
+    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[6]));
+    assert!(aarch64.is_folded_constant(&func.blocks[0].instructions[7]));
     let two_consts = aarch64
         .bitwise_and_mask(
             &func.blocks[0].instructions[8],
@@ -428,7 +432,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(two_consts.folded_constant.is_some());
 
     // Self-referencing `c << c` has 2 uses, so `c` is NOT skipped, while shift still uses immediate 3.
-    assert!(!aarch64.is_folded_constant(OperationId::new(10).unwrap()));
+    assert!(!aarch64.is_folded_constant(&func.blocks[0].instructions[9]));
     let self_shift = aarch64
         .shift_immediate(&func.blocks[0].instructions[10])
         .unwrap();
@@ -616,7 +620,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
-    assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[1]));
     let add_neg = analyzed
         .exact_add_subtract_immediate(&func.blocks[0].instructions[2], caps)
         .unwrap();
@@ -626,7 +630,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     assert!(add_neg.folded_constant.is_some());
 
     // 7 - v_x does NOT fold left constant on Subtract.
-    assert!(!analyzed.is_folded_constant(OperationId::new(4).unwrap()));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[3]));
     assert!(
         analyzed
             .exact_add_subtract_immediate(&func.blocks[0].instructions[4], caps)
@@ -634,7 +638,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // 4096 exceeds u12 range and does NOT fold.
-    assert!(!analyzed.is_folded_constant(OperationId::new(6).unwrap()));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[5]));
     assert!(
         analyzed
             .exact_add_subtract_immediate(&func.blocks[0].instructions[6], caps)
@@ -642,8 +646,8 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // u8 equality folds right constant 32 and elides v_space (while pinned v_byte stays).
-    assert!(!analyzed.is_folded_constant(OperationId::new(8).unwrap()));
-    assert!(analyzed.is_folded_constant(OperationId::new(9).unwrap()));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[7]));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[8]));
     let cmp_eq = analyzed
         .compare_immediate(&func.blocks[0].instructions[9], caps, false)
         .unwrap();
@@ -652,7 +656,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     assert!(cmp_eq.folded_constant.is_some());
 
     // Branch-suffix LessOrEqual folds left constant 10 (and does NOT fold as non-branch compare).
-    assert!(analyzed.is_folded_constant(OperationId::new(11).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[10]));
     let cmp_le = analyzed
         .compare_immediate(&func.blocks[0].instructions[11], caps, true)
         .unwrap();
@@ -975,20 +979,22 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
     let analyzed = ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[], &required, None);
 
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[0]));
+
     // Positive: subslice indices 0 and 15 fold and elide their single-use constants.
     let zero = analyzed
         .byte_subslice_index(&func.blocks[0].instructions[2])
         .unwrap();
     assert_eq!(zero.immediate, 0);
     assert!(zero.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[1]));
 
     let fifteen = analyzed
         .byte_subslice_index(&func.blocks[0].instructions[4])
         .unwrap();
     assert_eq!(fifteen.immediate, 15);
     assert!(fifteen.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(OperationId::new(4).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[3]));
 
     // Negative: 4096 exceeds u12, and unsliced root_place is not elided.
     assert!(
@@ -996,8 +1002,8 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
             .byte_subslice_index(&func.blocks[0].instructions[6])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(OperationId::new(6).unwrap()));
-    assert!(!analyzed.is_folded_constant(OperationId::new(8).unwrap()));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[5]));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[7]));
 }
 
 #[test]
@@ -1225,7 +1231,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         (v_x, 8, false)
     );
     assert!(exact_mul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(OperationId::new(3).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[2]));
 
     let wrap_mul = analyzed
         .power_of_two_multiply_or_divide(&func.blocks[0].instructions[5])
@@ -1235,42 +1241,42 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         (v_x, 4, false)
     );
     assert!(wrap_mul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(OperationId::new(5).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[4]));
 
     let udiv = analyzed
         .power_of_two_multiply_or_divide(&func.blocks[0].instructions[7])
         .unwrap();
     assert_eq!((udiv.other, udiv.shift, udiv.is_divide), (v_x, 3, true));
     assert!(udiv.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(OperationId::new(7).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[6]));
 
     assert!(
         analyzed
             .power_of_two_multiply_or_divide(&func.blocks[0].instructions[9])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(OperationId::new(9).unwrap()));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[8]));
 
     assert!(
         analyzed
             .power_of_two_multiply_or_divide(&func.blocks[0].instructions[11])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(OperationId::new(11).unwrap()));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[10]));
 
     let smul = analyzed
         .power_of_two_multiply_or_divide(&func.blocks[0].instructions[13])
         .unwrap();
     assert_eq!((smul.other, smul.shift, smul.is_divide), (v_sx, 2, false));
     assert!(smul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(OperationId::new(13).unwrap()));
+    assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[12]));
 
     assert!(
         analyzed
             .power_of_two_multiply_or_divide(&func.blocks[0].instructions[15])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(OperationId::new(15).unwrap()));
+    assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[14]));
 }
 
 #[test]
@@ -1577,28 +1583,28 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
             .unwrap();
         assert_eq!((sdiv_pos.other, sdiv_pos.shift, sdiv_pos.is_divide), (v_nonneg, 3, true));
         assert!(sdiv_pos.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(OperationId::new(10).unwrap()));
+        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[0]));
 
         assert!(
             analyzed
                 .power_of_two_multiply_or_divide(&func.blocks[0].instructions[3])
                 .is_none()
         );
-        assert!(!analyzed.is_folded_constant(OperationId::new(12).unwrap()));
+        assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[2]));
 
         let srem_pos = analyzed
             .power_of_two_remainder(&func.blocks[0].instructions[5])
             .unwrap();
         assert_eq!((srem_pos.dividend, srem_pos.shift), (v_nonneg, 3));
         assert!(srem_pos.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(OperationId::new(14).unwrap()));
+        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[4]));
 
         assert!(
             analyzed
                 .power_of_two_remainder(&func.blocks[0].instructions[7])
                 .is_none()
         );
-        assert!(!analyzed.is_folded_constant(OperationId::new(16).unwrap()));
+        assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[6]));
 
         let wdiv32 = analyzed
             .power_of_two_multiply_or_divide(&func.blocks[0].instructions[9])
@@ -1617,21 +1623,21 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
             .unwrap();
         assert!(!lt0.result);
         assert!(lt0.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(OperationId::new(22).unwrap()));
+        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[12]));
 
         let gt255 = analyzed
             .static_compare(&func.blocks[0].instructions[15])
             .unwrap();
         assert!(!gt255.result);
         assert!(gt255.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(OperationId::new(24).unwrap()));
+        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[14]));
 
         let ge0 = analyzed
             .static_compare(&func.blocks[0].instructions[17])
             .unwrap();
         assert!(ge0.result);
         assert!(ge0.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(OperationId::new(26).unwrap()));
+        assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[16]));
 
         assert!(
             analyzed

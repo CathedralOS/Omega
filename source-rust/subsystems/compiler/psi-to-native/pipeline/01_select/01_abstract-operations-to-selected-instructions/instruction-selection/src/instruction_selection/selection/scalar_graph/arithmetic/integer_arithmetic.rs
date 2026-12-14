@@ -121,7 +121,6 @@ impl<'a> ConstantTable<'a> {
 #[derive(Default)]
 pub(crate) struct ImmediateConstants<'a> {
     constants: ConstantTable<'a>,
-    folded_constant_ops: Vec<semantic_vocabulary::OperationId>,
     add_i64_immediate: bool,
     scoped_ranges: super::scoped_ranges::ScopedValueRanges,
 }
@@ -354,7 +353,6 @@ impl<'a> ImmediateConstants<'a> {
             });
         }
 
-        let mut folded_constant_ops = Vec::new();
         for slot in 0..constants.entries.len() {
             let entry = &constants.entries[slot];
             let ConstantUse::Single { instruction_index } = entry.usage else {
@@ -390,15 +388,10 @@ impl<'a> ImmediateConstants<'a> {
             };
             if constant_value == entry.value {
                 constants.entries[slot].usage = ConstantUse::Folded(instruction.operation);
-                folded_constant_ops.push(constants.entries[slot].row.operation);
             }
-        }
-        if !folded_constant_ops.is_sorted() {
-            folded_constant_ops.sort_unstable();
         }
         Self {
             constants,
-            folded_constant_ops,
             add_i64_immediate: capabilities.add_i64_immediate,
             scoped_ranges,
         }
@@ -436,8 +429,20 @@ impl<'a> ImmediateConstants<'a> {
     }
 
     #[inline]
-    pub(crate) fn is_folded_constant(&self, operation: semantic_vocabulary::OperationId) -> bool {
-        self.folded_constant_ops.binary_search(&operation).is_ok()
+    pub(crate) fn is_folded_constant(
+        &self,
+        instruction: &legalized_operations::LegalizedScalarInstruction,
+    ) -> bool {
+        let LegalizedScalarInstructionKind::Constant(_) = instruction.kind else {
+            return false;
+        };
+        let Some(result) = &instruction.result else {
+            return false;
+        };
+        self.entry(result.value).is_some_and(|entry| {
+            entry.row.operation == instruction.operation
+                && matches!(entry.usage, ConstantUse::Folded(_))
+        })
     }
 
     #[inline]

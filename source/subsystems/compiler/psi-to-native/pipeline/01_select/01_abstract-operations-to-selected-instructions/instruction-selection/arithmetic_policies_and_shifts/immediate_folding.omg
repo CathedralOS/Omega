@@ -3,7 +3,7 @@
 //   - `decode_u12`, `decode_u12_plus_one`, `decode_signed_u12_delta`
 //   - `decode_shift_constant`, `decode_power_of_two_shift`
 //   - `match_exact_add_subtract_immediate`, `match_compare_immediate`
-//   - single-use same-block constant folding selection (`select_single_use_folded_constants`)
+//   - single-use same-block constant folding (`is_folded_constant`)
 
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
@@ -471,76 +471,13 @@ public data SingleUseConstantCandidate [copy] {
     consumer_selected_constant_value_id: u64;
 }
 
-// Keep the written prefix sorted for operation lookup, as in
-// ImmediateConstants::analyze_with_scoped_ranges.
-public machine select_single_use_folded_constants(
-    candidates: @[SingleUseConstantCandidate],
-    folded_ops_out: @mutable [u64],
-    max_folded_ops: u64
-) -> u64
-    requires max_folded_ops == folded_ops_out.length
-    ensures result <= max_folded_ops
-{
-    scan_candidates(candidates, folded_ops_out, max_folded_ops, 0u64, 0u64)
-
-    // Usually an append. Shift only operations that precede this one in
-    // value order but follow it in operation order.
-    machine insert_operation(
-        operations: @mutable [u64],
-        position: u64,
-        operation_id: u64
-    )
-        requires position < operations.length
-        terminates by position
-    {
-        transition position > 0u64 {
-            false -> {
-                operations[position] = operation_id;
-            },
-            true -> {
-                let previous: u64 = operations[position - 1u64];
-                transition previous > operation_id {
-                    false -> {
-                        operations[position] = operation_id;
-                    },
-                    true -> {
-                        operations[position] = previous;
-                        insert_operation(operations, position - 1u64, operation_id)
-                    }
-                }
-            }
-        }
-    }
-
-    machine scan_candidates(
-        entries: @[SingleUseConstantCandidate],
-        out_ops: @mutable [u64],
-        cap: u64,
-        candidate_index: u64,
-        written: u64
-    ) -> u64
-        requires cap == out_ops.length
-        requires candidate_index <= entries.length
-        requires written <= cap
-        ensures result <= cap
-        terminates by entries.length - candidate_index
-    {
-        transition candidate_index < entries.length && written < cap {
-            false -> written,
-            true -> {
-                let candidate: SingleUseConstantCandidate = entries[candidate_index];
-                let same_block: bool = candidate.defined_block_id != 0u64 && candidate.defined_block_id == candidate.consumer_block_id;
-                let selected: bool = candidate.constant_value_id != 0u64 && candidate.consumer_selected_constant_value_id == candidate.constant_value_id;
-                let can_fold: bool = selected && candidate.constant_operation_id != 0u64 && candidate.use_count == 1u64 && same_block && candidate.defined_index < candidate.consumer_index
-                    && !candidate.has_ownership_events && !candidate.consumer_has_mask_source;
-                transition can_fold {
-                    true -> {
-                        insert_operation(out_ops, written, candidate.constant_operation_id);
-                        scan_candidates(entries, out_ops, cap, candidate_index + 1u64, written + 1u64)
-                    },
-                    false -> scan_candidates(entries, out_ops, cap, candidate_index + 1u64, written)
-                }
-            }
-        }
-    }
+// Decide whether to omit this definition at its instruction, using the
+// same single-use and selected-operand facts as Rust's ImmediateConstants.
+public machine is_folded_constant(
+    candidate: @SingleUseConstantCandidate
+) -> bool {
+    let selected: bool = candidate.constant_value_id != 0u64 && candidate.consumer_selected_constant_value_id == candidate.constant_value_id;
+    let same_block: bool = candidate.defined_block_id != 0u64 && candidate.defined_block_id == candidate.consumer_block_id;
+    selected && candidate.constant_operation_id != 0u64 && same_block && candidate.defined_index < candidate.consumer_index && candidate.use_count == 1u64
+        && !candidate.has_ownership_events && !candidate.consumer_has_mask_source
 }
