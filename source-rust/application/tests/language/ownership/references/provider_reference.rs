@@ -463,7 +463,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     let unrestricted = format!("{declarations}{ordinary}");
     std::fs::write(root.join("main.omg"), unrestricted).unwrap();
     let unchecked = omega_command(&directory, &root)
-        .args(["--target", target, "--build-dir"])
+        .args(["build", "--target", target, "--build-dir"])
         .arg(directory.path().join("unchecked"))
         .arg("build.omg")
         .output()

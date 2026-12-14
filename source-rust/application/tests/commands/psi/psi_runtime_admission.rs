@@ -147,7 +147,7 @@ machine main() reaches |process_authority|::StandardInput + |process_exit|::Proc
     );
     let output = scratch.path().join("native");
     let build = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--target", "linux_x86_64", "--build-dir"])
+        .args(["build", "--target", "linux_x86_64", "--build-dir"])
         .arg(&output)
         .arg("build.omg")
         .current_dir(scratch.path())

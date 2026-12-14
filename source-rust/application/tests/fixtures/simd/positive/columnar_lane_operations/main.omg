@@ -48,7 +48,9 @@ machine check_mask(
     lane_mask: u8,
     expected_compressed: @[i32; 8],
     expected_expanded: @[i32; 8]
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     let compressed: |simd|::Lanes<i32, 8> = |i32x8|::compress_by_mask(input, lane_mask);
     let expanded: |simd|::Lanes<i32, 8> = |i32x8|::expand_by_mask(packed, lane_mask);
     compressed.values[0] == expected_compressed[0] && compressed.values[1] == expected_compressed[1] && compressed.values[2] == expected_compressed[2]
@@ -62,14 +64,18 @@ machine check_mask(
 machine check_empty_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     check_mask(input, packed, 0x00u8, @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32])
 }
 
 machine check_full_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     check_mask(
         input,
         packed,
@@ -82,33 +88,43 @@ machine check_full_mask(
 machine check_even_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     check_mask(input, packed, 0x55u8, @[-1i32, -33i32, -55i32, -77i32, 0i32, 0i32, 0i32, 0i32], @[101i32, 0i32, 102i32, 0i32, 103i32, 0i32, 104i32, 0i32])
 }
 
 machine check_odd_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     check_mask(input, packed, 0xaau8, @[22i32, 44i32, 66i32, 88i32, 0i32, 0i32, 0i32, 0i32], @[0i32, 101i32, 0i32, 102i32, 0i32, 103i32, 0i32, 104i32])
 }
 
 machine check_sparse_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     check_mask(input, packed, 0x81u8, @[-1i32, 88i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], @[101i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 102i32])
 }
 
 machine check_high_mask(
     input: @|simd|::Lanes<i32, 8>,
     packed: @|simd|::Lanes<i32, 8>
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     check_mask(input, packed, 0x80u8, @[88i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 101i32])
 }
 
 machine little_endian_signed_words(
-) -> bool {
+) -> bool
+    crashes? Trap
+{
     let bytes: [u8; 32] = [
         0u8,
         0u8,

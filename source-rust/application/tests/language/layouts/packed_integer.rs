@@ -688,7 +688,7 @@ fn f32x4_builds_for_x86_64_and_aarch64_with_vector_promotion() {
 use {system}/simd/simd.omg as simd;
 use {system}/simd/f32x4.omg as f32x4;
 
-public machine main() {
+public machine main() crashes? Trap {
     let a: [f32; 4] = [1.0f32, 2.0f32, 3.0f32, 4.0f32];
     let b: [f32; 4] = [5.0f32, 6.0f32, 7.0f32, 8.0f32];
     let c: [f32; 4] = [9.0f32, 10.0f32, 11.0f32, 12.0f32];
@@ -1568,10 +1568,11 @@ public machine main() crashes? Trap terminates? {{
     machine wrong() crashes Trap {{ crash Trap; }}
 }}
 
-machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) -> [f32; 8] terminates? {{
+machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) -> [f32; 8] crashes? Trap terminates? {{
     transition {{ _ -> iter(0u64, acc0, cur_a0, b, step) }}
     machine iter(k: u64, acc_cur: [f32; 8], a_cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]) -> [f32; 8]
     requires k <= 4u64
+    crashes? Trap
     terminates?
     {{
         transition k < 4u64 {{
@@ -1580,6 +1581,7 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
         }}
         machine body(k: u64, acc_cur: [f32; 8], a_cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]) -> [f32; 8]
         requires k < 4u64
+        crashes? Trap
         terminates?
         {{
             mutable next_acc: [f32; 8];
@@ -1765,7 +1767,7 @@ machine dual_fma_loop(
     cur_init: [f32; 8],
     b: [f32; 8],
     step: [f32; 8]
-) -> [f32; 8] terminates? {{
+) -> [f32; 8] crashes? Trap terminates? {{
     transition {{ _ -> iter(0u64, acc0_init, acc1_init, cur_init, b, step) }}
     machine iter(
         k: u64,
@@ -1776,6 +1778,7 @@ machine dual_fma_loop(
         step_in: [f32; 8]
     ) -> [f32; 8]
     requires k <= 16u64
+    crashes? Trap
     terminates?
     {{
         transition k < 16u64 {{
@@ -1791,6 +1794,7 @@ machine dual_fma_loop(
             step_in: [f32; 8]
         ) -> [f32; 8]
         requires k < 16u64
+        crashes? Trap
         terminates?
         {{
             mutable next0: [f32; 8];
@@ -1801,7 +1805,7 @@ machine dual_fma_loop(
             asm {{ add_f32x8 next_cur, cur, step_in }}
             transition {{ _ -> iter(k + 1u64, next0, next1, next_cur, b_in, step_in) }}
         }}
-        machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] {{
+        machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] crashes? Trap {{
             mutable out: [f32; 8];
             asm {{ sub_f32x8 out, acc0, acc1 }}
             out
@@ -6861,6 +6865,7 @@ machine chroma_mla_loop(
 requires src_stride <= 16384u64 && dst_stride <= 16384u64
     && src.length >= 9u64 && src.length <= 268435456u64 && lim_s == src.length - 9u64
     && dst.length >= 8u64 && dst.length <= 268435456u64 && lim_d == dst.length - 8u64
+crashes? Trap
 terminates by rem {
     transition rem > 0u64 && s1 <= lim_s && d_off <= lim_d {
         true -> {
@@ -6893,6 +6898,7 @@ machine chroma_umlal_loop(
 requires src_stride <= 16384u64 && dst_stride <= 16384u64
     && src.length >= 9u64 && src.length <= 268435456u64 && lim_s == src.length - 9u64
     && dst.length >= 8u64 && dst.length <= 268435456u64 && lim_d == dst.length - 8u64
+crashes? Trap
 terminates by rem {
     transition rem > 0u64 && s0 <= lim_s && s1 <= lim_s && d_off <= lim_d {
         true -> {
