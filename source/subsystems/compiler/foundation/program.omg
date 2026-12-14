@@ -2150,6 +2150,119 @@ public machine canonical_machine_signature(
     signature
 }
 
+// The number of a declared service belongs to one arena. Only builtin
+// bits survive a reset. Match declared services by name and owning file.
+machine stream_service(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> |ptab|::StreamElement
+    requires did < |ptab|::MAX_DECLS
+{
+    let d: |ptab|::Decl = prog.decls[did];
+    |ptab|::StreamElement {
+        name_hash: match d.name_len > 0 {
+            true -> |ptab|::fnv1a_span(src, d.name_start, d.name_len),
+            _ -> d.name_start
+        },
+        record_target: |pops|::stream_record_target(src, prog, did)
+    }
+}
+
+machine record_services(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    fixed: @mutable u64,
+    did: u64
+) -> bool
+    requires did <= |ptab|::MAX_DECLS
+    terminates by |ptab|::MAX_DECLS - did
+{
+    transition {
+        $fixed == 0 || did > prog.decl_count || did >= |ptab|::MAX_DECLS -> true,
+        _ -> {
+            let bit: u8 = prog.effects.boundary_bit[did];
+            let mask: u64 = |ptab|::bit_u64(bit);
+            let next: u64 = sidx.service_count;
+            transition {
+                prog.decls[did].kind != |ptab|::DECL_BOUNDARY || bit <= |ptab|::BOUNDARY_BIT_FOREIGN_EXEC || ($fixed & mask) == 0 ->
+                    record_services(src, prog, sidx, fixed, did + 1),
+                next < |ptab|::MAX_STREAM_SERVICES -> {
+                    sidx.services[next] = stream_service(src, prog, did);
+                    sidx.service_count = next + 1;
+                    $fixed = $fixed & ~mask;
+                    record_services(src, prog, sidx, fixed, did + 1)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine operation_reaches(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    op: |ptab|::StreamOperation
+) -> u64 {
+    let start: u64 = op.first_service as u64;
+    let end: u64 = start + (op.service_count as u64);
+    transition {
+        op.service_count == 0 && op.fixed_reaches == 0 -> 0,
+        end <= sidx.service_count && end <= |ptab|::MAX_STREAM_SERVICES -> rebind(src, prog, sidx, start, end, 1, op.fixed_reaches),
+        _ -> 0
+    }
+
+    machine rebind(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        first: u64,
+        end: u64,
+        did: u64,
+        mask: u64
+    ) -> u64
+        requires did <= |ptab|::MAX_DECLS, first <= end
+        terminates by |ptab|::MAX_DECLS - did
+    {
+        transition did <= prog.decl_count && did < |ptab|::MAX_DECLS {
+            true -> {
+                let bit: u8 = prog.effects.boundary_bit[did];
+                let local: u64 = |ptab|::bit_u64(bit);
+                let next: u64 = match {
+                    prog.decls[did].kind != |ptab|::DECL_BOUNDARY || bit <= |ptab|::BOUNDARY_BIT_FOREIGN_EXEC -> mask,
+                    contains(sidx, first, end, stream_service(src, prog, did)) -> mask | local,
+                    _ -> mask & ~local
+                };
+                rebind(src, prog, sidx, first, end, did + 1, next)
+            },
+            _ -> mask
+        }
+    }
+
+    machine contains(
+        sidx: @|pops|::StreamDeclIndex,
+        i: u64,
+        end: u64,
+        key: |ptab|::StreamElement
+    ) -> bool
+        requires i <= end
+        terminates by end - i
+    {
+        transition i < end && i < |ptab|::MAX_STREAM_SERVICES && key.record_target != 0 {
+            true -> {
+                let service: |ptab|::StreamElement = sidx.services[i];
+                transition service.name_hash == key.name_hash && service.record_target == key.record_target {
+                    true -> true,
+                    _ -> contains(sidx, i + 1, end, key)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 public machine restore_stream_machine(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2329,7 +2442,8 @@ machine restore_callable(
                     true -> {
                         prog.effects.dirty = 1;
                         prog.effects.decl_op_flags[did] = op.flags;
-                        prog.effects.decl_reaches[did] = 0;
+                        let reaches_mask: u64 = operation_reaches(src, prog, sidx, op);
+                        prog.effects.decl_reaches[did] = reaches_mask;
                         prog.effects.decl_crashes[did] = op.crashes_mask;
                         did
                     },
@@ -3007,6 +3121,7 @@ public machine stream_decl_record_batch(
     ) -> u16 {
         let start: u64 = sidx.operation_count;
         let callbacks: u64 = sidx.callback_count;
+        let services: u64 = sidx.service_count;
         let parameters: u64 = sidx.param_ty_count;
         let contracts: u64 = sidx.contract_count;
         let requirements: u64 = sidx.requirement_count;
@@ -3021,6 +3136,7 @@ public machine stream_decl_record_batch(
             _ -> {
                 sidx.param_ty_count = parameters;
                 sidx.callback_count = callbacks;
+                sidx.service_count = services;
                 sidx.contract_count = contracts;
                 sidx.requirement_count = requirements;
                 sidx.trait_sig_len = templates;
@@ -3195,11 +3311,17 @@ public machine stream_decl_record_batch(
             let contracts: u16 = record_contracts(prog, sd, sidx);
             let first_req: u64 = sidx.requirement_count;
             let callback_end: u64 = sidx.callback_count;
+            let first_service: u64 = sidx.service_count;
+            mutable fixed: u64 = prog.effects.decl_reaches[operation.sig_decl];
             transition retained && first_callback <= callback_end && callback_end <= |ptab|::MAX_STREAM_CALLBACKS && ret_ok && par_ok && recorded == sd.param_count
                     && first_contract <= |ptab|::MAX_STREAM_CONTRACTS && contracts as u64 == sd.contract_count && first_req <= |ptab|::MAX_STREAM_REQUIREMENTS
-                    && sd.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS - first_req && record_requirements(prog, sd.first_req, sd.req_count, sidx) {
+                    && sd.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS - first_req && record_requirements(prog, sd.first_req, sd.req_count, sidx)
+                    && first_service <= |ptab|::MAX_STREAM_SERVICES && record_services(src, prog, sidx, @mutable fixed, 1) && first_service <= sidx.service_count && sidx.service_count <= |ptab|::MAX_STREAM_SERVICES {
                 true -> {
                     sidx.operations[slot] = |ptab|::StreamOperation {
+                        fixed_reaches: fixed,
+                        first_service: first_service as u16,
+                        service_count: (sidx.service_count - first_service) as u16,
                         first_callback: first_callback as u16,
                         callback_count: (callback_end - first_callback) as u16,
                         name_hash: |ptab|::fnv1a_span(src, sd.name_start, sd.name_len),

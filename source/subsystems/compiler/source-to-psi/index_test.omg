@@ -2539,6 +2539,44 @@ machine index_stream_selected_machine(
     }
 }
 
+machine index_stream_reaches(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "caps.omgreadboundary trait Net {} boundary trait Reader { machine read() -> u64 reaches Net + ProcessExit; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(src, 0, 0, 0, 8, 12, src.length - 12, ts, prog));
+    let hash: u32 = |arena|::fnv1a_span32(src, 0, 8);
+    declarations.service_count = |tables|::MAX_STREAM_SERVICES;
+    |arena|::stream_decl_record_batch(src, prog, 0, hash, true, @mutable declarations);
+    require_true(declarations.overflow_count > 0 && declarations.operation_count == 0 && declarations.service_count == |tables|::MAX_STREAM_SERVICES);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(src, prog, 0, hash, true, @mutable declarations);
+    require_true(declarations.operation_count == 1 && declarations.service_count == 1);
+    let op: |tables|::StreamOperation = declarations.operations[0];
+
+    // The old bit now belongs to Other. Only Net may receive its old permission.
+    let changed: @[u8] = "caps.omgreadboundary trait Other {} boundary trait Net {} boundary trait Reader {}";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(changed, 0, 0, 0, 8, 12, changed.length - 12, ts, prog));
+    let member: u64 = |arena|::restore_stream_operation(changed, prog, @declarations, 3, op, 8, 4);
+    require_true(member > 0 && member < |arena|::MAX_DECLS && prog.effects.decl_reaches[member] == (|arena|::REACH_BIT_PROCESS_EXIT | prog.effects.boundary_parent_mask[2])
+        && (prog.effects.decl_reaches[member] & prog.effects.boundary_parent_mask[1]) == 0);
+
+    // A service with the same spelling in another file is a different declaration.
+    let other: @[u8] = "else.omgreadboundary trait Net {} boundary trait Reader {}";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(other, 0, 0, 0, 8, 12, other.length - 12, ts, prog));
+    let different: u64 = |arena|::restore_stream_operation(other, prog, @declarations, 2, op, 8, 4);
+    require_true(different > 0 && different < |arena|::MAX_DECLS && prog.effects.decl_reaches[different] == |arena|::REACH_BIT_PROCESS_EXIT);
+}
+
 machine index_stream_operation_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
