@@ -1,6 +1,56 @@
 use source_text::{SourceId, SourceSpan, Span};
 use std::sync::Arc;
+use syntax_trees::expression::{StaticMachineArgument, StaticSymbolApplication};
 use syntax_trees::{SyntaxTrees, identifier::Identifier};
+
+#[test]
+fn selected_names_retain_exact_paths_and_skip_application_arguments() {
+    let mut trees = SyntaxTrees::new(SourceId(17));
+    let text: Arc<str> = Arc::from("Envelope::Body::Value");
+    let source = trees.text.retain(text.clone());
+    let member = |start, end| {
+        Identifier::source_backed(source, SourceSpan::new(SourceId(17), Span::new(start, end)))
+    };
+    let selection = StaticMachineArgument {
+        path: Box::new([member(0, 8), member(10, 14), member(16, 21)]),
+        ..Default::default()
+    };
+    let exact = selection.selected_name(&trees).unwrap();
+    assert!(std::ptr::eq(exact.as_str(&trees), text.as_ref()));
+    assert!(
+        StaticMachineArgument::default()
+            .selected_name(&trees)
+            .is_none()
+    );
+
+    let source = trees
+        .text
+        .retain(Arc::from("Envelope::<u32>::Body::<bool>::Value"));
+    let selected = |start, end, member| StaticMachineArgument {
+        path: Box::new([Identifier::source_backed(
+            source,
+            SourceSpan::new(SourceId(17), Span::new(start, end)),
+        )]),
+        application: Some(Box::new(StaticSymbolApplication {
+            member,
+            lifetime_arguments: Box::default(),
+            arguments: Box::default(),
+        })),
+        ..Default::default()
+    };
+    let leaf = trees
+        .expressions
+        .insert_static_member(selected(31, 36, Default::default()));
+    let body = trees
+        .expressions
+        .insert_static_member(selected(17, 21, leaf));
+    let joined = selected(0, 8, body).selected_name(&trees).unwrap();
+    assert_eq!(joined.as_str(&trees), "Envelope::Body::Value");
+    assert_eq!(
+        joined.source_span(),
+        SourceSpan::new(SourceId(17), Span::new(0, 36))
+    );
+}
 
 #[test]
 fn joining_retained_names_keeps_the_full_source_span() {

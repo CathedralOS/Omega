@@ -278,6 +278,88 @@ public machine test_lifetime_substitution_sites()
     );
 }
 
+machine selected_path(
+    first: u32,
+    count: u32,
+    next: u32
+) -> |values|::StaticMachineArgument {
+    let member: |relocation|::PageHandle = match next == 0 {
+        true -> |relocation|::PageHandle { .. },
+        false -> |relocation|::PageHandle { arena_index: next, generation: 7u32 }
+    };
+    |values|::StaticMachineArgument::Name {
+        path: |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: first, generation: 7u32 },
+            count: count
+        },
+        application: |values|::StaticSymbolApplication { member: member, .. }
+    }
+}
+
+machine source_name(
+    start: u64,
+    end: u64
+) -> |identifiers|::Identifier {
+    |identifiers|::ident_source_backed(3u32, source_site(17, start, end))
+}
+
+public machine test_selected_names_retain_exact_paths_and_skip_application_arguments()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    mutable arena: |identifiers|::IdentifierTextArena;
+    |identifiers|::ident_text_arena_init(@mutable arena);
+    let spelling: @[u8] = "Envelope::Body::Value";
+    require_true(|identifiers|::ident_arena_set_source(@mutable arena, spelling));
+    let paths: [|identifiers|::Identifier; 3] = [source_name(0, 8), source_name(10, 14), source_name(16, 21)];
+    let members: [|values|::StaticMachineArgument; 2] = [selected_path(5, 1, 0), selected_path(3, 1, 1)];
+    let empty: |identifiers|::Identifier = |ice|::selected_name(@mutable arena, selected_path(0, 0, 0), @paths[..], @members[..]);
+    require_true(empty.kind == |identifiers|::IDENT_KIND_MISSING);
+    let single: |identifiers|::Identifier = |ice|::selected_name(@mutable arena, selected_path(2, 1, 0), @paths[..], @members[..]);
+    require_true(|relocation|::same_source_span(single.source_span, paths[1].source_span));
+    let exact: |identifiers|::Identifier = |ice|::selected_name(@mutable arena, selected_path(1, 3, 0), @paths[..], @members[..]);
+    require_true(exact.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && exact.source_gen == 3 && arena.owned_len == 0);
+    require_true(|relocation|::same_source_span(exact.source_span, source_site(17, 0, 21)));
+
+    require_true(|identifiers|::ident_arena_set_source(@mutable arena, "Envelope::<u32>::Body::<bool>::Value"));
+    let applied: [|identifiers|::Identifier; 5] = [
+        source_name(0, 8),
+        source_name(11, 14),
+        source_name(17, 21),
+        source_name(24, 28),
+        source_name(31, 36)
+    ];
+    let root: |values|::StaticMachineArgument = selected_path(1, 1, 2);
+    let joined: |identifiers|::Identifier = |ice|::selected_name(@mutable arena, root, @applied[..], @members[..]);
+    require_true(joined.kind == |identifiers|::IDENT_KIND_OWNED && joined.owned_start == 0 && joined.owned_len == spelling.length);
+    require_true(|relocation|::same_source_span(joined.source_span, source_site(17, 0, 36)));
+    require_true(arena.owned_len == spelling.length && same_bytes(@arena.owned_bytes[0..21], spelling, 0));
+
+    let short: |identifiers|::Identifier = |ice|::selected_name(@mutable arena, root, @applied[..4], @members[..]);
+    require_true(short.kind == |identifiers|::IDENT_KIND_MISSING && arena.owned_len == spelling.length);
+    let limit: u64 = |identifiers|::IDENT_TEXT_CAP - 20;
+    arena.owned_len = limit;
+    let full: |identifiers|::Identifier = |ice|::selected_name(@mutable arena, root, @applied[..], @members[..]);
+    require_true(full.kind == |identifiers|::IDENT_KIND_MISSING && arena.owned_len == limit);
+    require_true(same_bytes(@arena.owned_bytes[0..21], spelling, 0));
+}
+
+machine same_bytes(
+    actual: @[u8],
+    expected: @[u8],
+    index: u64
+) -> bool
+    requires index <= expected.length
+    terminates by expected.length - index
+{
+    transition {
+        actual.length != expected.length -> false,
+        index == expected.length -> true,
+        actual[index] != expected[index] -> false,
+        _ -> same_bytes(actual, expected, index + 1)
+    }
+}
+
 public machine test_item_copy_and_expression_guards()
     satisfies PathsAndCopyingTests::run
     crashes? Trap
@@ -286,25 +368,6 @@ public machine test_item_copy_and_expression_guards()
     require_true(!p_none.filter_scoped_args && !p_none.filter_scoped_lifetimes);
     let p_args: |ice|::BinderShadowingPlan = |ice|::plan_binder_shadowing(2u64, 1u64, 3u64, 0u64);
     require_true(p_args.filter_scoped_args && !p_args.filter_scoped_lifetimes);
-
-    require_true(
-        match |ice|::classify_selected_name(0u64) {
-            |ice|::SelectedNameMode::Empty -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match |ice|::classify_selected_name(1u64) {
-            |ice|::SelectedNameMode::SingleMemberZeroAlloc -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match |ice|::classify_selected_name(3u64) {
-            |ice|::SelectedNameMode::JoinedMultiMember -> true,
-            _ -> false
-        }
-    );
 
     require_true(
         match |ice|::plan_call_acknowledgement_update(false, 1u32, 2u32) {
