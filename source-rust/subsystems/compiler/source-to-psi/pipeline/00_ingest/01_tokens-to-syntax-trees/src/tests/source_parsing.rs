@@ -452,6 +452,36 @@ fn file_imports_keep_their_roots_filenames_and_local_aliases() {
 }
 
 #[test]
+fn only_the_catalog_path_is_reserved_for_packed_instruction_contracts() {
+    for source in [
+        "use {omega}/language/core/hardware/assembly_packed_integer.omg;",
+        "use omega/language/core/hardware/assembly_packed_integer.omg as other;",
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let error = parse(&mut SyntaxTrees::new(SourceId(1)), SourceId(1), &tokens).unwrap_err();
+        assert_eq!(error.kind, diagnostics::ParseRefusalKind::InvalidImport);
+        assert!(
+            error
+                .message
+                .contains("cannot import `assembly_packed_integer.omg`")
+        );
+        assert_eq!(error.source_span.span.start, 4);
+        assert_eq!(error.source_span.span.end, source.len() - 1);
+    }
+    for source in [
+        "use {other}/language/core/hardware/assembly_packed_integer.omg;",
+        "use language/core/hardware/assembly_packed_integer.omg;",
+        "use {omega}/language/core/assembly_packed_integer.omg;",
+        "use omega/language/core/assembly_packed_integer.omg;",
+        "use {omega}/language/core/hardware/assembly_packed_integer_extra.omg;",
+        "use omegaXlanguage/core/hardware/assembly_packed_integer.omg;",
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        parse(&mut SyntaxTrees::new(SourceId(1)), SourceId(1), &tokens).unwrap();
+    }
+}
+
+#[test]
 fn file_alias_conflicts_follow_spelling_then_source_order() {
     let source =
         "use z.omg; use other.omg as z;\nuse a.omg; use ab.omg; use last.omg as a; use a.omg;";
