@@ -4,8 +4,8 @@ Concrete, closable engineering work only. Every item has a finite finish line an
 
 Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs). The [bootstrap board](TASKS_BOOTSTRAP.md) owns the bootstrap implementations.
 
+Port the [Rust compiler stages](source-rust/subsystems/compiler/) one for one into [the Omega compiler](source/subsystems/compiler/) and connect them end to end. The retired Mark3 compiler is in [the archive](__recycling/mark3/).
+
 ## Priority (human-set only)
 
 ## Compiler and proof closure
-
-*(Legacy Mark3 monolith compiler retired to `__recycling/mark3/`; active Omega compiler work now wires canonical 1:1 `source-rust/` stages end-to-end under `source/subsystems/compiler/`.)*
