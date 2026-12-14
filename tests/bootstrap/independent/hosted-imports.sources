@@ -1,16 +1,3 @@
-source/subsystems/compiler/psi semantics/default_integer_layouts.omg
-source/subsystems/compiler/psi/artifact/wire block_wire/block_wire.omg
-source/subsystems/compiler/psi/artifact/wire call_operations/call_operations.omg
-source/subsystems/compiler/psi/artifact/wire external_provider_wire/external_provider_wire.omg
-source/subsystems/compiler/psi/artifact/wire machine_wire/machine_wire.omg
-source/subsystems/compiler/psi/artifact/wire service_schema_wire/service_schema_wire.omg
-source/subsystems/compiler/psi/artifact/wire storage_operations/storage_operations.omg
-source/subsystems/compiler/psi/artifact/wire structural_field_wire/structural_field_wire.omg
-source/subsystems/compiler/psi/artifact/wire structural_place_wire/structural_place_wire.omg
-source/subsystems/compiler/psi/artifact/wire structural_result_wire/structural_result_wire.omg
-source/subsystems/compiler/psi/artifact/wire structural_type_foundations/structural_type_foundations.omg
-source/subsystems/compiler/psi/artifact/wire structural_type_wire/structural_type_wire.omg
-source/subsystems/compiler/psi/artifact/wire terminator_wire/terminator_wire.omg
 source/subsystems/source analysis/model.omg
 source/subsystems/source analysis/timings.omg
 source/subsystems/source complexity/work_algebra.omg
