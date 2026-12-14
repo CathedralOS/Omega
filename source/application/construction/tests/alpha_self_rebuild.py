@@ -274,7 +274,7 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals",
                   "byte_arguments", "scalar_constants", "cast_operands", "boolean_values", "boolean_arguments",
                   "boolean_operands", "scalar_dispatch", "scalar_fields", "integer_signs", "integer_negation", "integer_casts",
-                  "call_statements"):
+                  "call_statements", "match_results"):
         cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
@@ -285,6 +285,20 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
             else:
                 assert result.returncode == 0 and result.stdout, (name, compiler)
                 assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+
+    # Both calls return a value. The Rust checker requires a Unit
+    # statement here, while Epsilon still accepts this implicit discard.
+    source = b"""
+machine main() -> u8 {
+    match true { true -> fetch(), _ -> fetch() };
+    42
+}
+machine fetch() -> u8 { 42 }
+"""
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    for compiler in (binary, gen2):
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+        assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), compiler
 
     # Alpha uses signed division. Exercise literal encoding on both sides
     # of bit 63, including the two words that used to alias 254 and 255.

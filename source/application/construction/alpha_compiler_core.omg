@@ -2227,6 +2227,7 @@ machine register_binding(
 public machine finish_binding(
     st: @mutable CompilerState
 ) {
+    st.last_expr_kind = EXPR_UNIT;
     let count: u64 = st.v_count;
     transition count > 0 && count <= MAX_VARS {
         true -> reveal(st, count - 1),

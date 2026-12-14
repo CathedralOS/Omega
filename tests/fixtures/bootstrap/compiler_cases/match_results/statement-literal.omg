@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    mutable x: u8 = 42;
+    match true { true -> { 42 }, _ -> {} };
+    x
+}

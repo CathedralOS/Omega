@@ -1,0 +1,7 @@
+machine main() -> u8 {
+    match false { false -> { match false { false -> false, _ -> 41 } }, _ -> 0 }
+}
+
+machine fetch() -> u8 { 42 }
+
+machine noop() {}

@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    let n: u8 = match true { true -> {}, _ -> fetch() };
+    n
+}
+
+machine fetch() -> u8 { 42 }

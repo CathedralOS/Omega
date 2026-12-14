@@ -1,0 +1,8 @@
+machine main() -> u8 {
+    match false { false -> { let flag: bool = true; match flag { true -> 42, _ -> 41 } }, _ -> {} };
+    42
+}
+
+machine fetch() -> u8 { 42 }
+
+machine noop() {}
