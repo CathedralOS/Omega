@@ -68,8 +68,7 @@ machine fill32(
                 d[i] = v;
                 go(d, v, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -81,15 +80,18 @@ machine sample_terminal(
 
 machine init_call_demands(
     d: @mutable |cov|::TerminalBoundaryApplicationDemands
-) {
+)
+    crashes? Trap
+{
     |cov|::demands_init(d, sample_terminal());
-    let ov: |oa|::TextSpan = |cov|::demands_push_text(d, "operator::call()->unit");
+    let ov: |cov|::TextPushResult = |cov|::demands_push_text(d, "operator::call()->unit");
+    require_true(ov.ok);
     _ = |cov|::demands_push_row(
         d,
         |cov|::TerminalBoundaryApplicationDemand {
             terminal_operation: 1u64,
             declaration_identity: 1u32,
-            overload: ov,
+            overload: ov.span,
             application_kind: |cov|::APP_EMPTY,
             args_start: 0u32,
             args_len: 0u32
@@ -229,6 +231,19 @@ public machine test_coverage_identities_intrinsics_and_replay(
     // Tampering with stored coverage reference fails replay.
     bufs.cov_a.references[0u64].coverage[0u64] = bufs.cov_a.references[0u64].coverage[0u64] ^ 1u8;
     require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, term) == |cov|::COV_ERR_REPLAY_MISMATCH);
+
+    // Unknown application kind and out-of-bounds overload span fail closed with COV_ERR_INVALID_DATA.
+    bufs.cov_b.demands.rows[0u64].application_kind = 99u8;
+    require_true(|cov|::coverage_build_references(@mutable bufs.cov_b, @mutable bufs.enc) == |cov|::COV_ERR_INVALID_DATA);
+    require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_b, @mutable bufs.enc, term) == |cov|::COV_ERR_INVALID_DATA);
+    bufs.cov_b.demands.rows[0u64].application_kind = |cov|::APP_EMPTY;
+    bufs.cov_b.demands.rows[0u64].overload = |oa|::TextSpan { start: 0u32, len: 5000u32 };
+    require_true(|cov|::coverage_build_references(@mutable bufs.cov_b, @mutable bufs.enc) == |cov|::COV_ERR_INVALID_DATA);
+
+    // Exhausted text pool refuses further appends rather than returning an empty span.
+    bufs.cov_b.demands.pool_len = |cov|::COV_MAX_POOL;
+    let ov_overflow: |cov|::TextPushResult = |cov|::demands_push_text(@mutable bufs.cov_b.demands, "x");
+    require_true(!ov_overflow.ok);
 
     // Distinct compiler intrinsics yield distinct coverage digests.
     let intr_a_bytes: [u8; 8] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];

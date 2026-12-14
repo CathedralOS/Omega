@@ -1243,6 +1243,8 @@ public machine test_publication_and_control_encoding()
     require_true(x86_reloc.offset == 12u64 && x86_reloc.relocation_kind == |pce|::RELOC_X86_64_RELATIVE32);
     let arm_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(|pce|::ADAPTER_CALL_AARCH64_BRANCH26, 8u64);
     require_true(arm_reloc.offset == 8u64 && arm_reloc.relocation_kind == |pce|::RELOC_AARCH64_BRANCH26);
+    let bad_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(99u8, 4u64);
+    require_true(bad_reloc.relocation_kind == |pce|::RELOC_INVALID);
 
     mutable encoder: |de|::DomainDigestEncoder;
     mutable app_digest: [u8; 32];
@@ -1279,6 +1281,30 @@ public machine test_publication_and_control_encoding()
         @mutable elf_symbol[..]
     );
     require_true(elf_res.ok && elf_res.symbol_length == 86u64 && elf_symbol[0u64] == 95u8 && elf_symbol[1u64] == 95u8 && elf_symbol[2u64] == 111u8);
+
+    // Unknown object format and wrong digest lengths fail closed.
+    let bad_fmt_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[..],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        99u8,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable elf_symbol[..]
+    );
+    require_true(!bad_fmt_res.ok);
+    let short_digest_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[0u64..16u64],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        |tp|::FMT_ELF,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable elf_symbol[..]
+    );
+    require_true(!short_digest_res.ok);
 
     // 2. Fragment container custody & error mapping.
     let valid_pub: |pce|::FunctionObjectPublicationInput = |pce|::FunctionObjectPublicationInput {

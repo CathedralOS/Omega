@@ -36,8 +36,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -404,7 +403,7 @@ public machine test_package_wasm_dynamic_elf_and_stack_obligation(
     let rel_pool: [u8; 19] = "Contents/Info.plist";
     let comps: [|pwd|::PackageComponentEntry; 1] = [|pwd|::PackageComponentEntry { path_start: 0u64, path_length: 19u64, byte_count: 64u64, digest: comp_dig }];
     let app_ident: [u8; 8] = "org.demo";
-    let ev_a: [u8; 32] = |pwd|::native_package_evidence_digest(
+    let ev_a: |pwd|::EvidenceDigestResult = |pwd|::native_package_evidence_digest(
         @mutable bufs.enc,
         @bundle_base[..],
         @good_app[..],
@@ -413,7 +412,7 @@ public machine test_package_wasm_dynamic_elf_and_stack_obligation(
         @rel_pool[..],
         @comps[..]
     );
-    let ev_b: [u8; 32] = |pwd|::native_package_evidence_digest(
+    let ev_b: |pwd|::EvidenceDigestResult = |pwd|::native_package_evidence_digest(
         @mutable bufs.enc,
         @bundle_base[..],
         @good_app[..],
@@ -422,7 +421,19 @@ public machine test_package_wasm_dynamic_elf_and_stack_obligation(
         @rel_pool[..],
         @comps[..]
     );
-    require_ok(!|pi|::bytes32_eq(ev_a, ev_b));
+    require_ok(ev_a.ok && ev_b.ok && !|pi|::bytes32_eq(ev_a.digest, ev_b.digest));
+
+    let bad_comps: [|pwd|::PackageComponentEntry; 1] = [|pwd|::PackageComponentEntry { path_start: 10u64, path_length: 20u64, byte_count: 64u64, digest: comp_dig }];
+    let ev_bad: |pwd|::EvidenceDigestResult = |pwd|::native_package_evidence_digest(
+        @mutable bufs.enc,
+        @bundle_base[..],
+        @good_app[..],
+        @app_ident[..],
+        w_id_a,
+        @rel_pool[..],
+        @bad_comps[..]
+    );
+    require_ok(!ev_bad.ok);
 
     // 4. Stack-provision obligation identity formatting (hosted == 0 and hosted > 0).
     let res_plain: |pi|::EncodeResult = |pwd|::format_stack_provision_identity(7u64, 4096u64, 16u32, 0u64, @mutable bufs.id_buf[..]);

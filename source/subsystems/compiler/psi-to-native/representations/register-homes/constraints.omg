@@ -181,31 +181,71 @@ machine feed_classes_slice(
     }
 }
 
+public data AllocatorIdentityResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+machine all_class_ranges_valid(
+    rows: @[RegisterClassAvailability],
+    view_pool_len: u64,
+    i: u64
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        true ->
+            match |rv|::range_valid(rows[i].unconstrained_views, view_pool_len) {
+                true -> all_class_ranges_valid(rows, view_pool_len, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
 // Computes the exact domain-separated BLAKE3 `AllocatorAvailabilityIdentity`
 // matching `constraints::allocator_availability_identity` in Rust byte-for-byte
-// with zero heap allocations.
+// with zero heap allocations, failing closed on unknown policy_kind or OOB ranges.
 public machine allocator_availability_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     plan: @AllocatorAvailabilityPlan,
     view_pool: @[u16],
     class_pool: @[RegisterClassAvailability]
-) -> [u8; 32] {
-    let domain: [u8; 41] = "omega.terminal-allocator-availability.v1\0";
-    |dde|::dde_init(enc, @domain[..]);
-    |dde|::dde_raw(enc, @plan.register_environment[..]);
-    |dde|::dde_raw(enc, @plan.physical[..]);
-    match plan.policy_kind {
-        0u8 -> |dde|::dde_byte(enc, 0u8),
-        _ -> {
-            |dde|::dde_byte(enc, 1u8);
-            feed_u16_range(enc, plan.allowlist_views, view_pool);
+) -> AllocatorIdentityResult {
+    let policy_ok: bool = plan.policy_kind == AVAILABILITY_POLICY_ALL_ENV_V1 || (plan.policy_kind == AVAILABILITY_POLICY_EXPLICIT_ALLOWLIST_V1
+        && |rv|::range_valid(plan.allowlist_views, view_pool.length));
+    let classes_ok: bool = |rv|::range_valid(plan.classes, class_pool.length);
+    match policy_ok && classes_ok {
+        false -> {
+            mutable zero: [u8; 32];
+            AllocatorIdentityResult { ok: false, digest: zero }
+        },
+        true -> {
+            let class_rows: @[RegisterClassAvailability] = @class_pool[plan.classes.start..plan.classes.end];
+            match all_class_ranges_valid(class_rows, view_pool.length, 0u64) {
+                false -> {
+                    mutable zero: [u8; 32];
+                    AllocatorIdentityResult { ok: false, digest: zero }
+                },
+                true -> {
+                    let domain: [u8; 41] = "omega.terminal-allocator-availability.v1\0";
+                    |dde|::dde_init(enc, @domain[..]);
+                    |dde|::dde_raw(enc, @plan.register_environment[..]);
+                    |dde|::dde_raw(enc, @plan.physical[..]);
+                    match plan.policy_kind {
+                        0u8 -> |dde|::dde_byte(enc, 0u8),
+                        _ -> {
+                            |dde|::dde_byte(enc, 1u8);
+                            feed_u16_range(enc, plan.allowlist_views, view_pool);
+                        }
+                    };
+                    feed_classes_slice(enc, class_rows, view_pool);
+                    AllocatorIdentityResult { ok: true, digest: |dde|::dde_finish(enc) }
+                }
+            }
         }
-    };
-    match |rv|::range_valid(plan.classes, class_pool.length) {
-        true -> feed_classes_slice(enc, @class_pool[plan.classes.start..plan.classes.end], view_pool),
-        _ -> |dde|::dde_len(enc, 0u64)
-    };
-    |dde|::dde_finish(enc)
+    }
 }
 
 public data FunctionAllocationLegality [copy] {

@@ -16,8 +16,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -129,12 +128,20 @@ machine test_identity_domains_distinct_and_streamed_agrees()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
 {
-    let d0: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "same");
-    let d1: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_VALIDATOR, "same");
-    let d2: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_ACCEPTED_OBLIGATION_FACT, "same");
-    let d3: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE, "same");
-    let d4: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE, "same");
-    let d5: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_NATIVE_OPTIMIZATION_PROJECTION, "same");
+    let r0: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "same");
+    let r1: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_VALIDATOR, "same");
+    let r2: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_ACCEPTED_OBLIGATION_FACT, "same");
+    let r3: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE, "same");
+    let r4: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE, "same");
+    let r5: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_NATIVE_OPTIMIZATION_PROJECTION, "same");
+    require_true(r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok);
+
+    let d0: [u8; 32] = r0.digest;
+    let d1: [u8; 32] = r1.digest;
+    let d2: [u8; 32] = r2.digest;
+    let d3: [u8; 32] = r3.digest;
+    let d4: [u8; 32] = r4.digest;
+    let d5: [u8; 32] = r5.digest;
 
     let all_distinct: bool = !|id|::digest_equals(@d0[..], @d1[..]) && !|id|::digest_equals(@d0[..], @d2[..]) && !|id|::digest_equals(@d0[..], @d3[..])
         && !|id|::digest_equals(@d0[..], @d4[..]) && !|id|::digest_equals(@d0[..], @d5[..]) && !|id|::digest_equals(@d1[..], @d2[..]) && !|id|::digest_equals(
@@ -149,11 +156,18 @@ machine test_identity_domains_distinct_and_streamed_agrees()
     );
 
     mutable enc: |id|::CanonicalIdentityEncoder;
-    |id|::identity_encoder_init(@mutable enc, |id|::DOMAIN_OPTIMIZATION_UNIT, 6u64);
+    require_true(|id|::identity_encoder_init(@mutable enc, |id|::DOMAIN_OPTIMIZATION_UNIT, 6u64));
     |id|::identity_encoder_update(@mutable enc, "abc");
     |id|::identity_encoder_update(@mutable enc, "def");
     let streamed: [u8; 32] = |id|::identity_encoder_finish(@enc);
-    let contiguous: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "abcdef");
+    let contiguous_res: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "abcdef");
+    require_true(contiguous_res.ok);
+    let contiguous: [u8; 32] = contiguous_res.digest;
+
+    // Unknown domain identifiers fail closed instead of collapsing to the projection domain.
+    let bad_domain: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(99u8, "same");
+    require_true(!bad_domain.ok);
+    require_true(!|id|::identity_encoder_init(@mutable enc, 99u8, 4u64));
 
     require_true(all_distinct && |id|::digest_equals(@streamed[..], @contiguous[..]));
 }
