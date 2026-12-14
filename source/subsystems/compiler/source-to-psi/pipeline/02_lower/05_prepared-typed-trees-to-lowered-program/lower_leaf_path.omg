@@ -6,6 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_alias.omg as lali;
 
@@ -7469,13 +7470,13 @@ public machine token_after_match(
         requires depth <= token, token <= |lex|::TOK_LAST
         terminates by |lex|::TOK_LAST - token
     {
-        let kind: u16 = |lcor|::tok_kind(ts, token);
+        let kind: u16 = |icor|::tok_kind(ts, token);
         transition {
             token >= |lex|::TOK_LAST || kind == |lex|::TOK_EOF -> |lex|::TOK_EOF,
             depth == 0 && (kind == |lex|::TOK_SEMI || kind == |lex|::TOK_RBRACE) -> |lex|::TOK_EOF,
             kind == |lex|::TOK_LBRACE -> scan(ts, token + 1, depth + 1),
             kind == |lex|::TOK_RBRACE && depth > 1 -> scan(ts, token + 1, depth - 1),
-            kind == |lex|::TOK_RBRACE -> |lcor|::tok_kind(ts, token + 1),
+            kind == |lex|::TOK_RBRACE -> |icor|::tok_kind(ts, token + 1),
             _ -> scan(ts, token + 1, depth)
         }
     }
