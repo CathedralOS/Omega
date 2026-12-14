@@ -222,7 +222,10 @@ machine parse_input_items(
 {
     let slot: u64 = roots.count;
     let used: u32 = roots.used;
-    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let span: |tokens|::TokenSpan = cursor_span_bounds(stream, cursor);
+    let spelling: @[u8] = |text|::spelling(source, span);
+    let start: u64 = span.start as u64;
+    let end: u64 = span.end as u64;
     transition {
         cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots),
         slot >= roots.items.length || spelling.length == 0 -> ParseResult::Incomplete,
