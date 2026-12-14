@@ -75,6 +75,12 @@ public data StatementNode [copy] {
 }
 
 public data StatementTable {
+    // items/statement handles are contiguous per body. A nested block
+    // drains only its own suffix into the separate block statement page.
+    handles: [|rel|::PageHandle; 128];
+    handle_count: u32;
+    block_statements: [|rel|::PageHandle; 128];
+    block_count: u32;
     statements: [StatementNode; 128];
     targets: [TransitionTargetNode; 128];
     count: u32;

@@ -95,6 +95,7 @@ public machine has_application(
 // spelling_end includes the suffix even if the operator site replaces the node span.
 public data ExpressionNode [copy] {
     case Match(value: TableMatchExpression);
+    case Block(value: TableBlockExpression);
     case Float(spelling: |float_spelling|::FloatSpelling);
     case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan, spelling_end: u64);
     // Half-open range in this parsed file's decoded bytes. The source span
