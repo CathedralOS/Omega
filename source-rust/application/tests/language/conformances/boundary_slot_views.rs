@@ -81,9 +81,7 @@ fn assert_both_engines_pass(name: &str, source: &str, build: &str) {
         let (status, report) = run_project(invocation, name, source, build);
         assert!(status.success(), "{report}");
         match invocation {
-            Invocation::Interpret => {
-                assert!(report.lines().any(|line| line == "Psi exit 0"), "{report}");
-            }
+            Invocation::Interpret => {}
             Invocation::BuildAndRun => {
                 assert!(report.is_empty(), "{report}");
             }

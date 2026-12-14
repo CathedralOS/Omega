@@ -285,13 +285,7 @@ fn saved_psi_without_producer_trust_runs_contained() {
     let run = saved.run(&[]);
     assert!(run.status.success(), "{}", report(&run));
     assert_eq!(run.stdout, b"H", "{}", report(&run));
-    assert!(
-        String::from_utf8_lossy(&run.stderr)
-            .lines()
-            .any(|line| line == "Psi exit 0"),
-        "{}",
-        report(&run)
-    );
+    assert!(run.stderr.is_empty(), "{}", report(&run));
 
     // A recorded run keeps the guest's output out of the caller's streams.
     let recorded = saved.run(&["--outputs", "recorded"]);
@@ -325,13 +319,7 @@ machine build(builder: @mutable BuildPlan) {
     let interpreted = saved.run(&[]);
     assert!(interpreted.status.success(), "{}", report(&interpreted));
     assert!(interpreted.stdout.is_empty(), "{}", report(&interpreted));
-    assert!(
-        String::from_utf8_lossy(&interpreted.stderr)
-            .lines()
-            .any(|line| line == "Psi exit 0"),
-        "{}",
-        report(&interpreted)
-    );
+    assert!(interpreted.stderr.is_empty(), "{}", report(&interpreted));
 
     // The saved product binds the Linux x86-64 entry.
     if !cfg!(target_arch = "x86_64") {
@@ -371,25 +359,28 @@ fn a_saved_reader_calls_its_own_state_with_the_output_slice() {
     assert_eq!(MAIN.matches(initialized).count(), 1);
     let changed = MAIN.replace(initialized, "File { byte: 16u8 }");
     for (name, source, returns, observation) in [
-        ("saved-reader-length", MAIN, true, "Psi exit 0"),
+        ("saved-reader-length", MAIN, true, None),
         (
             "saved-reader-empty",
             changed.as_str(),
             false,
-            "Psi crash: Trap",
+            Some("Psi crash: Trap"),
         ),
     ] {
         let saved = Saved::publish(name, source, BUILD);
         let run = saved.run(&[]);
         assert_eq!(run.status.success(), returns, "{}", report(&run));
         assert!(run.stdout.is_empty(), "{}", report(&run));
-        assert!(
-            String::from_utf8_lossy(&run.stderr)
-                .lines()
-                .any(|line| line == observation),
-            "{}",
-            report(&run)
-        );
+        match observation {
+            Some(expected) => assert!(
+                String::from_utf8_lossy(&run.stderr)
+                    .lines()
+                    .any(|line| line == expected),
+                "{}",
+                report(&run)
+            ),
+            None => assert!(run.stderr.is_empty(), "{}", report(&run)),
+        }
     }
 }
 

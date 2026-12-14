@@ -27,7 +27,7 @@ fn assert_psi_runs(name: &str, source: &str) {
         String::from_utf8_lossy(&output.stderr),
     );
     assert!(output.status.success(), "{report}");
-    assert!(report.lines().any(|line| line == "Psi exit 0"), "{report}");
+    assert!(output.stdout.is_empty(), "{report}");
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

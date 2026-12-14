@@ -39,8 +39,9 @@ fn run_psi_and_native(dir: &Path) {
         String::from_utf8_lossy(&psi.stderr),
     );
     assert!(
-        String::from_utf8_lossy(&psi.stderr).contains("Psi exit 0"),
-        "expected Psi exit 0, got:\n{}",
+        psi.stdout.is_empty() && psi.stderr.is_empty(),
+        "expected silent Psi exit 0, got:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&psi.stdout),
         String::from_utf8_lossy(&psi.stderr),
     );
 

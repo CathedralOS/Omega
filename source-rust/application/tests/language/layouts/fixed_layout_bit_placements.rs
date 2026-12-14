@@ -105,10 +105,7 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
     assert_eq!(member(3), &AuthoredFieldStorage::Direct { byte_offset: 1 });
     let run = project::omega(artifact.path(), &["run", "--target", target, "header.psi"]);
     let (ok, stderr) = project::status(&run);
-    assert!(
-        ok && stderr.lines().any(|line| line == "Psi exit 0"),
-        "{run:?}"
-    );
+    assert!(ok && stderr.is_empty(), "{run:?}");
 
     let mut corrupt = module.clone();
     let recipe = corrupt.layouts.target_layout_applications[application_index].realizations

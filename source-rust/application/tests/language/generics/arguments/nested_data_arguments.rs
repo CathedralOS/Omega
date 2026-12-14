@@ -107,7 +107,7 @@ machine main() crashes? Trap {
     );
     let (output, report) = program::invoke(&constructed_package, &["run"]);
     assert!(output.status.success(), "{report}");
-    assert!(report.contains("Psi exit 0"), "{report}");
+    assert!(output.stdout.is_empty(), "{report}");
 
     let direct_some = r#"
 data Packet<'a, T, some S> {

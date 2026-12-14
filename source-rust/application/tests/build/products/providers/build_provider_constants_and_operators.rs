@@ -39,9 +39,7 @@ fn run_fixture(
 fn assert_normal_return(invocation: Invocation, (status, report): (ExitStatus, String)) {
     assert!(status.success(), "{report}");
     match invocation {
-        Invocation::Interpret => {
-            assert!(report.lines().any(|line| line == "Psi exit 0"), "{report}")
-        }
+        Invocation::Interpret => {}
         Invocation::BuildAndRun => assert!(report.is_empty(), "{report}"),
     }
 }

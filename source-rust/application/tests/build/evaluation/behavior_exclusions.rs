@@ -443,22 +443,26 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
     run_cb(f);
 }
 "#;
-    let args = ["--target", "linux_x86_64", "build.omg"];
+    let args = ["build", "--target", "linux_x86_64", "build.omg"];
 
     // Dormant socket body is untouched; selected pure callback passes HostNetworkStack exclusion.
-    let (passed, report) = execute(
+    let (passed, report) = project::check(
         "dormant-socket-ok",
-        build,
-        &template.replace("SELECTED", "pure_cb"),
+        &[
+            ("main.omg", &template.replace("SELECTED", "pure_cb")),
+            ("build.omg", build),
+        ],
         &args,
     );
     assert!(passed, "{report}");
 
     // Selected runtime callback opening a socket exercises HostNetworkStack and is refused.
-    let (passed, report) = execute(
+    let (passed, report) = project::check(
         "selected-callback-socket-refused",
-        build,
-        &template.replace("SELECTED", "socket_cb"),
+        &[
+            ("main.omg", &template.replace("SELECTED", "socket_cb")),
+            ("build.omg", build),
+        ],
         &args,
     );
     assert!(

@@ -1764,6 +1764,7 @@ public machine efi_main(
     let out_dir = dir.join("out");
     let output = omega_cmd(dir)
         .args([
+            "build",
             "--target",
             "uefi_x86_64",
             "--build-dir",
@@ -1899,6 +1900,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     let out_dir = dir.join("out");
     let output = omega_cmd(dir)
         .args([
+            "build",
             "--target",
             "uefi_x86_64",
             "--build-dir",

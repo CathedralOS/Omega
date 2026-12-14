@@ -24,7 +24,6 @@ fn a_checked_boundary_returns_its_stored_descriptor() {
     let report = String::from_utf8_lossy(&interpreted.stderr);
     assert!(interpreted.status.success(), "{report}");
     assert!(interpreted.stdout.is_empty(), "{interpreted:?}");
-    assert!(report.lines().any(|line| line == "Psi exit 0"), "{report}");
     let kept = report
         .lines()
         .find_map(|line| line.strip_prefix("build dir kept: "))

@@ -287,12 +287,7 @@ fn windows_console_emits_with_its_authored_imports() {
         );
         assert!(interpreted.status.success(), "{interpreted:?}");
         assert_eq!(interpreted.stdout, b"K\n");
-        assert!(
-            String::from_utf8_lossy(&interpreted.stderr)
-                .lines()
-                .any(|line| line == "Psi exit 0"),
-            "{interpreted:?}"
-        );
+        assert!(interpreted.stderr.is_empty(), "{interpreted:?}");
     }
 }
 

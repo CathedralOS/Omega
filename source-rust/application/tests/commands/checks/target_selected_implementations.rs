@@ -38,7 +38,7 @@ fn assert_interpreted_and_compiled_return(directory: &Path) {
     let interpreted = omega_run(directory, &[]);
     let text = printed(&interpreted);
     assert!(
-        interpreted.status.success() && text.lines().any(|line| line == "Psi exit 0"),
+        interpreted.status.success() && interpreted.stdout.is_empty(),
         "{text}"
     );
     let compiled = project::build_and_run(directory, &["build.omg"]);
@@ -58,7 +58,7 @@ fn each_target_runs_the_implementation_its_build_row_selects() {
         let output = omega_run(&directory, &["--target", target]);
         let text = printed(&output);
         assert!(output.status.success(), "{target}: {text}");
-        assert!(text.contains("Psi exit 0"), "{target}: {text}");
+        assert!(output.stdout.is_empty(), "{target}: {text}");
     }
 }
 
@@ -209,7 +209,7 @@ fn a_native_batch_publishes_source_once_and_realizes_each_targets_own_provider()
     .unwrap();
     let targets = ["linux_x86_64", "windows_x86_64"];
     let batch = scratch.path().join("batch");
-    let output = compile_targets(&project, &batch, &targets, &[]);
+    let output = compile_targets(&project, &batch, &targets, &["build"]);
     assert!(output.status.success(), "{}", printed(&output));
     assert_one_source_publication(&output);
     for (target, file) in targets
@@ -217,7 +217,7 @@ fn a_native_batch_publishes_source_once_and_realizes_each_targets_own_provider()
         .zip(["omega-program", "omega-program.exe"])
     {
         let single = scratch.path().join(target);
-        let output = compile_targets(&project, &single, &[target], &[]);
+        let output = compile_targets(&project, &single, &[target], &["build"]);
         assert!(output.status.success(), "{}", printed(&output));
         let single = std::fs::read(single.join(file)).unwrap();
         let batch = std::fs::read(batch.join(target).join(file)).unwrap();
@@ -242,7 +242,7 @@ fn a_shared_publication_keeps_target_specific_provider_failures_independent() {
         &project,
         scratch.path(),
         &["linux_x86_64", "windows_x86_64"],
-        &[],
+        &["build"],
     );
     assert_eq!(output.status.code(), Some(1), "{}", printed(&output));
     assert_one_source_publication(&output);
@@ -281,7 +281,7 @@ machine build(builder: @mutable BuildPlan) {
             ),
         ],
     );
-    for (mode, options) in [("native", &[][..]), ("check", &["--check"][..])] {
+    for (mode, options) in [("native", &["build"][..]), ("check", &["--check"][..])] {
         let out = directory.path().join(mode);
         let result = compile_targets(
             directory.path(),
@@ -297,7 +297,7 @@ machine build(builder: @mutable BuildPlan) {
         assert!(!text.contains("target linux_x86_64 failed"), "{text}");
         assert_eq!(
             out.join("linux_x86_64/omega-program").is_file(),
-            options.is_empty(),
+            mode == "native",
             "{text}"
         );
     }

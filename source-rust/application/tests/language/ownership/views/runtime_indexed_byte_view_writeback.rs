@@ -23,7 +23,7 @@ fn run_and_reopen(project: &Path) -> String {
     let interpreted = omega(project, &["run", "--keep", "build.omg"]);
     let psi = report(&interpreted);
     assert!(
-        interpreted.status.success() && psi.lines().any(|line| line == "Psi exit 0"),
+        interpreted.status.success() && interpreted.stdout.is_empty(),
         "{psi}"
     );
     let compiled = build_and_run(project, &["build.omg"]);

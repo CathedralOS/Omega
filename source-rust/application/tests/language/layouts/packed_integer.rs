@@ -5944,7 +5944,7 @@ public machine main() crashes? Trap {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -6002,7 +6002,7 @@ public machine main() crashes? Trap {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -6119,7 +6119,7 @@ public machine main() crashes? Trap {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -6264,7 +6264,7 @@ public machine main() crashes? Trap {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -6344,7 +6344,7 @@ public machine main() crashes? Trap {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -6723,7 +6723,7 @@ public machine main() crashes? Trap {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -6806,7 +6806,7 @@ public machine main() crashes? Trap {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -7009,6 +7009,7 @@ public machine main() crashes? Trap {
         let (output, report) = observations::run(
             &scratch,
             &[
+                "build",
                 "--every-validator",
                 "--target",
                 target,
@@ -7457,7 +7458,7 @@ public machine main() crashes? Trap terminates? {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -7689,6 +7690,7 @@ public machine main() crashes? Trap {
         let (output, report) = observations::run(
             &scratch,
             &[
+                "build",
                 "--every-validator",
                 "--target",
                 target,
@@ -8153,6 +8155,7 @@ public machine main() crashes? Trap {
         let (output, report) = observations::run(
             &scratch,
             &[
+                "build",
                 "--every-validator",
                 "--target",
                 target,
@@ -8639,7 +8642,7 @@ public machine main() crashes? Trap terminates? {
             fs::write(&build, build_source).unwrap();
             let (output, report) = observations::run(
                 &scratch,
-                &["--every-validator", "--target", target],
+                &["build", "--every-validator", "--target", target],
                 &["build.omg"],
             );
             assert!(
@@ -9199,6 +9202,7 @@ public machine main()
     let (output, report) = observations::run(
         &scratch,
         &[
+            "build",
             "--every-validator",
             "--target",
             "linux_x86_64",

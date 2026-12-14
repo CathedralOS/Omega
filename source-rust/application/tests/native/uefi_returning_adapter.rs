@@ -818,8 +818,8 @@ public machine main()
     );
     assert_eq!(psi_run.stdout, native_run.stdout);
     assert!(
-        String::from_utf8_lossy(&psi_run.stderr).contains("Psi exit 0"),
-        "expected Psi exit 0 on stderr, got: {}",
+        psi_run.stderr.is_empty(),
+        "expected empty Psi stderr, got: {}",
         String::from_utf8_lossy(&psi_run.stderr)
     );
     assert!(native_run.stderr.is_empty());

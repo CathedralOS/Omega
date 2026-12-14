@@ -56,8 +56,8 @@ fn assert_native_and_psi_exit_zero(directory: &Path) {
     );
     assert_eq!(native.stdout, psi.stdout, "native/Psi stdout diverged");
     let psi_stderr = String::from_utf8_lossy(&psi.stderr);
-    assert_eq!(
-        psi_stderr, "Psi exit 0\n",
+    assert!(
+        psi_stderr.is_empty(),
         "unexpected Psi stderr:\n{psi_stderr}"
     );
     assert!(
