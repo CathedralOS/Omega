@@ -45,6 +45,7 @@ public machine compile(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
     |psi|::set_machine_address_bytes(@mutable scratch.ir, |sa_cor|::target_addr_bytes(target));
     |loader|::reset_stream_pass_stats(stats);
     |emit|::reset_output(@mutable scratch.out);

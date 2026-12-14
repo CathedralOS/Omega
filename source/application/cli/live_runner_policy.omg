@@ -99,20 +99,29 @@ public machine handle_run(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState
+    scratch: @mutable |lr_hlp|::CompilerScratch
 )
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    mutable pm: |pw_cod|::PsiModule;
-    mutable exec_st: |pw_cod|::PsiExecState;
-    |lr_hlp|::reset_err_state(ts, prog, ir, cs);
-    let res: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(src, 100000, ts, prog, ir, cs, @mutable pm, @mutable exec_st);
+    |lr_hlp|::reset_err_state(ts, prog, @mutable scratch.ir, @mutable scratch.cs);
+    |lr_hlp|::reset_compile_exec_state(@mutable scratch.exec_st);
+    let res: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi_with_publication(
+        src,
+        100000,
+        ts,
+        prog,
+        @mutable scratch.excl_facts,
+        @mutable scratch.ir,
+        @mutable scratch.cs,
+        @mutable scratch.pm,
+        @mutable scratch.publication,
+        @mutable scratch.exec_st
+    );
     transition res.outcome {
         1 -> ok_out(path, res.exit_code),
         2 -> |lr_hlp|::report_simple_fail("run", path, "psi_paused", "psi work budget exhausted"),
-        _ -> |lr_hlp|::report_compiler_fail("run", path, src, "psi", ts, prog, ir, cs)
+        _ -> |lr_hlp|::report_compiler_fail("run", path, src, "psi", ts, prog, @scratch.ir, @scratch.cs)
     }
     machine ok_out(
         path: @[u8],
@@ -135,20 +144,19 @@ public machine handle_build(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState
+    scratch: @mutable |lr_hlp|::CompilerScratch
 )
     blocks?
     reaches |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    mutable out: |obuf|::OutputBuffer;
     mutable img: |pe64|::Pe64Image;
-    |lr_hlp|::reset_err_state(ts, prog, ir, cs);
-    let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, ir, cs, @mutable out);
+    |lr_hlp|::reset_err_state(ts, prog, @mutable scratch.ir, @mutable scratch.cs);
+    |emit|::reset_output(@mutable scratch.out);
+    let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, @mutable scratch.ir, @mutable scratch.cs, @mutable scratch.out);
     transition main_id > 0 {
-        true -> blocks? emit_img(path, out_path, main_id, @out, @mutable img),
-        _ -> |lr_hlp|::report_compiler_fail("build", path, src, "emit", ts, prog, ir, cs)
+        true -> blocks? emit_img(path, out_path, main_id, @scratch.out, @mutable img),
+        _ -> |lr_hlp|::report_compiler_fail("build", path, src, "emit", ts, prog, @scratch.ir, @scratch.cs)
     }
     machine emit_img(
         path: @[u8],
@@ -220,22 +228,16 @@ public machine report_load_fail(
     is_sum_case_call: bool,
     failure: |lr_hlp|::CompilerFailure,
     offset: u64,
-    prog: @|pops|::ProgramArena
+    prog: @|pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch
 )
     reaches |process_authority|::StandardError
     terminates?
 {
-    mutable ir_z: |psi|::TerminalMachine;
-    mutable cs_z: |cst|::CheckState;
-    ir_z.ok = true;
-    ir_z.err_kind = 0;
-    ir_z.err_pos = 0;
-    cs_z.ok = true;
-    cs_z.err_kind = 0;
-    cs_z.err_pos = 0;
+    |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
     transition {
         stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> |lr_hlp|::report_err_simple("check", path, "math kernel proof evidence verification failed"),
-        stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "", "index", failure, offset, prog, @ir_z, @cs_z),
+        stage == |loader|::LOAD_ERR_INDEX -> |lr_hlp|::report_err_compiler_fail("load", path, "", "index", failure, offset, prog, @scratch.ir, @scratch.cs),
         stage == |loader|::LOAD_ERR_IO_READ -> |lr_hlp|::report_err_simple("io", path, "cannot read source file"),
         stage == |loader|::LOAD_ERR_BUILD_PARSE && is_sum_case_call -> {
             |stderr_svc|::ErrorConsole::write("error: check ");
@@ -269,7 +271,8 @@ public machine report_load_fail_pool(
     pool: @|pl_pool|::ProjectPool,
     stage: u8,
     ts: @|lex|::TokenStream,
-    prog: @|pops|::ProgramArena
+    prog: @|pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch
 )
     reaches |process_authority|::StandardError
     terminates?
@@ -303,7 +306,7 @@ public machine report_load_fail_pool(
         _ -> {
             let failure: |lr_hlp|::CompilerFailure = |lr_hlp|::load_failure(ts, prog);
             let site: |diag|::SourceSite = |lr_hlp|::project_site(pool, failure.position);
-            report_load_fail(path, stage, pool.err_is_sum_case_call, failure, site.offset, prog);
+            report_load_fail(path, stage, pool.err_is_sum_case_call, failure, site.offset, prog, scratch);
             match stage == |loader|::LOAD_ERR_INDEX && site.found {
                 true -> |lr_hlp|::write_project_site(pool, site.file, failure.position),
                 _ -> {}
@@ -1598,12 +1601,7 @@ public machine os_handle_check_loaded(
     {
         let src: @[u8] = @pool.buf[0..pool.len];
         |cli|::reset_excl_facts(@mutable scratch.excl_facts);
-        scratch.ir.ok = true;
-        scratch.ir.err_kind = 0;
-        scratch.ir.err_pos = 0;
-        scratch.cs.ok = true;
-        scratch.cs.err_kind = 0;
-        scratch.cs.err_pos = 0;
+        |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
         scratch.cs.floor_only_mode = match pol.floor_only {
             true -> 1u8,
             _ -> 0u8
@@ -1680,6 +1678,28 @@ public machine os_exec_psi_module_with_host(
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
+    mutable exec_st: |pw_cod|::PsiExecState;
+    mutable mem: |pmem|::PsiMemArena;
+    mutable env: |phost|::PsiHostEnv;
+    mutable tsv: |phost|::PsiBatchTsv;
+    blocks? os_exec_psi_module_with_host_workspace(path, av, plan, budget, pm, @mutable exec_st, @mutable mem, @mutable env, @mutable tsv)
+}
+
+public machine os_exec_psi_module_with_host_workspace(
+    path: @[u8],
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    budget: u64,
+    pm: @|pw_cod|::PsiModule,
+    exec_st: @mutable |pw_cod|::PsiExecState,
+    mem: @mutable |pmem|::PsiMemArena,
+    env: @mutable |phost|::PsiHostEnv,
+    tsv: @mutable |phost|::PsiBatchTsv
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    terminates?
+{
     let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
     let is_batch: bool = plan.batch_inputs_len > 0;
     transition {
@@ -1687,8 +1707,8 @@ public machine os_exec_psi_module_with_host(
             |lr_hlp|::report_err_simple("run", path, "Build-selected native provider has no installed Psi adapter for this calling shape");
             1
         },
-        is_batch -> blocks? run_batch_leaf(path, av, plan, cfg, pm),
-        _ -> blocks? run_single_leaf(path, av, plan, cfg, pm)
+        is_batch -> blocks? run_batch_leaf(path, av, plan, cfg, pm, exec_st, mem, env, tsv),
+        _ -> blocks? run_single_leaf(path, av, plan, cfg, pm, exec_st, mem, env)
     }
 
     machine run_single_leaf(
@@ -1696,22 +1716,23 @@ public machine os_exec_psi_module_with_host(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
-        pm: @|pw_cod|::PsiModule
+        pm: @|pw_cod|::PsiModule,
+        exec_st: @mutable |pw_cod|::PsiExecState,
+        mem: @mutable |pmem|::PsiMemArena,
+        env: @mutable |phost|::PsiHostEnv
     ) -> i32
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable exec_st: |pw_cod|::PsiExecState;
-        mutable mem: |pmem|::PsiMemArena;
-        mutable env: |phost|::PsiHostEnv;
-        |pmem|::reset_psi_mem_arena(@mutable mem);
-        |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
+        |lr_hlp|::reset_compile_exec_state(exec_st);
+        |pmem|::reset_psi_mem_arena(mem);
+        |phost|::reset_psi_host_env(env, |phost|::HOST_CAP_ALL);
         env.stream_output = plan.batch_outputs_len == 0;
         env.stream_input = true;
-        let started: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(pm, cfg, @mutable exec_st, @mutable mem, @mutable env);
-        let res: |phost|::PsiHostRunResult = blocks? |native_provider|::resume_host_calls(pm, started, @mutable exec_st, @mutable mem, @mutable env);
+        let started: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(pm, cfg, exec_st, mem, env);
+        let res: |phost|::PsiHostRunResult = blocks? |native_provider|::resume_host_calls(pm, started, exec_st, mem, env);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);
         match plan.timings || plan.verbose {
             true -> {
@@ -1728,13 +1749,13 @@ public machine os_exec_psi_module_with_host(
             },
             _ -> {}
         };
-        let trap: bool = res.outcome == |psi_wire|::PSI_OUTCOME_FAULTED && res.host_err == 0 && is_psi_trap(pm, @exec_st);
+        let trap: bool = res.outcome == |psi_wire|::PSI_OUTCOME_FAULTED && res.host_err == 0 && is_psi_trap(pm, exec_st);
         let start: u64 = plan.batch_outputs_start as u64;
         let size: u64 = plan.batch_outputs_len as u64;
         transition {
             size > 0 && start <= |cli_spec|::ARG_BYTES && size <= |cli_spec|::ARG_BYTES - start -> {
                 let dir: @[u8] = @av.buf[start..start + size];
-                match blocks? |outputs|::write(dir, res, trap, @env) {
+                match blocks? |outputs|::write(dir, res, trap, env) {
                     |outputs|::Publication::Recorded { complete } ->
                         match complete {
                             true -> 0,
@@ -1821,7 +1842,11 @@ public machine os_exec_psi_module_with_host(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
-        pm: @|pw_cod|::PsiModule
+        pm: @|pw_cod|::PsiModule,
+        exec_st: @mutable |pw_cod|::PsiExecState,
+        mem: @mutable |pmem|::PsiMemArena,
+        env: @mutable |phost|::PsiHostEnv,
+        tsv: @mutable |phost|::PsiBatchTsv
     ) -> i32
         blocks?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1835,8 +1860,8 @@ public machine os_exec_psi_module_with_host(
             _ -> 0
         };
         transition bi_l > 0 && bi_s <= bi_e && bi_e <= |cli_spec|::ARG_BYTES {
-            true -> blocks? read_inputs_file(path, av, plan, cfg, pm, @av.buf[bi_s..bi_e], @mutable in_buf[..]),
-            _ -> blocks? exec_batch(path, av, plan, cfg, pm, "")
+            true -> blocks? read_inputs_file(path, av, plan, cfg, pm, @av.buf[bi_s..bi_e], @mutable in_buf[..], exec_st, mem, env, tsv),
+            _ -> blocks? exec_batch(path, av, plan, cfg, pm, "", exec_st, mem, env, tsv)
         }
     }
 
@@ -1847,14 +1872,18 @@ public machine os_exec_psi_module_with_host(
         cfg: |phost|::PsiHostRunConfig,
         pm: @|pw_cod|::PsiModule,
         in_path: @[u8],
-        in_buf: @mutable [u8]
+        in_buf: @mutable [u8],
+        exec_st: @mutable |pw_cod|::PsiExecState,
+        mem: @mutable |pmem|::PsiMemArena,
+        env: @mutable |phost|::PsiHostEnv,
+        tsv: @mutable |phost|::PsiBatchTsv
     ) -> i32
         blocks?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         terminates?
     {
         transition |bytes|::no_nul(in_path) {
-            true -> blocks? do_rd_in(path, av, plan, cfg, pm, in_path, in_buf),
+            true -> blocks? do_rd_in(path, av, plan, cfg, pm, in_path, in_buf, exec_st, mem, env, tsv),
             _ -> {
                 |lr_hlp|::report_err_simple("run --inputs", in_path, "inputs path contains NUL");
                 1
@@ -1867,7 +1896,11 @@ public machine os_exec_psi_module_with_host(
             cfg: |phost|::PsiHostRunConfig,
             pm: @|pw_cod|::PsiModule,
             in_path: @[u8],
-            in_buf: @mutable [u8]
+            in_buf: @mutable [u8],
+            exec_st: @mutable |pw_cod|::PsiExecState,
+            mem: @mutable |pmem|::PsiMemArena,
+            env: @mutable |phost|::PsiHostEnv,
+            tsv: @mutable |phost|::PsiBatchTsv
         ) -> i32
             requires |bytes|::no_nul(in_path)
             blocks?
@@ -1877,7 +1910,7 @@ public machine os_exec_psi_module_with_host(
             let cap: u64 = in_buf.length;
             let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(in_path as + |fshost|::Path, in_buf, cap);
             transition io_res {
-                |fs|::IoResult::Ok { count } -> blocks? check_in_cnt(path, av, plan, cfg, pm, in_buf, count),
+                |fs|::IoResult::Ok { count } -> blocks? check_in_cnt(path, av, plan, cfg, pm, in_buf, count, exec_st, mem, env, tsv),
                 _ -> {
                     |lr_hlp|::report_err_simple("run --inputs", in_path, "cannot read inputs file");
                     1
@@ -1891,14 +1924,18 @@ public machine os_exec_psi_module_with_host(
             cfg: |phost|::PsiHostRunConfig,
             pm: @|pw_cod|::PsiModule,
             in_buf: @[u8],
-            count: u64
+            count: u64,
+            exec_st: @mutable |pw_cod|::PsiExecState,
+            mem: @mutable |pmem|::PsiMemArena,
+            env: @mutable |phost|::PsiHostEnv,
+            tsv: @mutable |phost|::PsiBatchTsv
         ) -> i32
             blocks?
             reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
             terminates?
         {
             transition count <= in_buf.length {
-                true -> blocks? exec_batch(path, av, plan, cfg, pm, @in_buf[0..count]),
+                true -> blocks? exec_batch(path, av, plan, cfg, pm, @in_buf[0..count], exec_st, mem, env, tsv),
                 _ -> {
                     |lr_hlp|::report_err_simple("run --inputs", path, "inputs file exceeds 4 KiB buffer");
                     1
@@ -1913,18 +1950,19 @@ public machine os_exec_psi_module_with_host(
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
         pm: @|pw_cod|::PsiModule,
-        inputs_raw: @[u8]
+        inputs_raw: @[u8],
+        exec_st: @mutable |pw_cod|::PsiExecState,
+        mem: @mutable |pmem|::PsiMemArena,
+        env: @mutable |phost|::PsiHostEnv,
+        tsv: @mutable |phost|::PsiBatchTsv
     ) -> i32
         blocks?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         terminates?
     {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable exec_st: |pw_cod|::PsiExecState;
-        mutable mem: |pmem|::PsiMemArena;
-        mutable env: |phost|::PsiHostEnv;
-        mutable tsv: |phost|::PsiBatchTsv;
-        let brc: u8 = |phost|::psi_host_run_batch_inputs(pm, inputs_raw, cfg, |phost|::HOST_CAP_ALL, @mutable exec_st, @mutable mem, @mutable env, @mutable tsv);
+        |lr_hlp|::reset_compile_exec_state(exec_st);
+        let brc: u8 = |phost|::psi_host_run_batch_inputs(pm, inputs_raw, cfg, |phost|::HOST_CAP_ALL, exec_st, mem, env, tsv);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);
         match plan.timings || plan.verbose {
             true -> {
@@ -1944,7 +1982,7 @@ public machine os_exec_psi_module_with_host(
             _ -> 0
         };
         transition bo_l > 0 && bo_s <= bo_e && bo_e <= |cli_spec|::ARG_BYTES {
-            true -> blocks? write_batch_tsvs(@av.buf[bo_s..bo_e], @tsv, brc),
+            true -> blocks? write_batch_tsvs(@av.buf[bo_s..bo_e], tsv, brc),
             _ -> {
                 match tsv.results_len <= 2048 {
                     true -> |console|::Console::write(@tsv.results_buf[0..tsv.results_len]),
@@ -2045,15 +2083,8 @@ public machine os_publish_loaded_psi(
         _ -> |cli|::PsiDestination::Artifact
     };
     let src: @[u8] = @pool.buf[0..pool.len];
-    mutable pm: |pw_cod|::PsiModule;
-    mutable publication: |cli|::PsiPublication;
     |cli|::reset_excl_facts(@mutable scratch.excl_facts);
-    scratch.ir.ok = true;
-    scratch.ir.err_kind = 0;
-    scratch.ir.err_pos = 0;
-    scratch.cs.ok = true;
-    scratch.cs.err_kind = 0;
-    scratch.cs.err_pos = 0;
+    |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
     let ok0: bool = match pool.publication {
         |pl_pool|::PublicationStatus::Ready ->
             |cli|::cli_publish_loaded_psi(
@@ -2069,8 +2100,8 @@ public machine os_publish_loaded_psi(
                 @mutable scratch.excl_facts,
                 @mutable scratch.ir,
                 @mutable scratch.cs,
-                @mutable pm,
-                @mutable publication
+                @mutable scratch.pm,
+                @mutable scratch.publication
             ),
         _ -> false
     };
@@ -2097,7 +2128,7 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, path, owner_error);
             1
         },
-        !ok && scratch.ir.ok && scratch.cs.ok && !publication.canonical.ok -> {
+        !ok && scratch.ir.ok && scratch.cs.ok && !scratch.publication.canonical.ok -> {
             |lr_hlp|::report_err_simple(command, path, "checked program exceeds the supported portable Psi profile");
             1
         },
@@ -2112,16 +2143,17 @@ public machine os_publish_loaded_psi(
                 @scratch.ir,
                 @scratch.cs
             ),
-        has_max_out && publication.bytes.len > max_out -> {
+        has_max_out && scratch.publication.bytes.len > max_out -> {
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
         },
-        selected_did != 0 && publication.canonical.entry_decl_id != selected_did -> {
+        selected_did != 0 && scratch.publication.canonical.entry_decl_id != selected_did -> {
             |lr_hlp|::report_err_simple(command, selected, "published entry does not match the selected machine");
             1
         },
-        selected_did != 0 && publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? inspect_publication(selected, out_path, @publication.bytes),
-        publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(command, out_path, @publication.bytes),
+        selected_did != 0 && scratch.publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES ->
+            blocks? inspect_publication(selected, out_path, @scratch.publication.bytes),
+        scratch.publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(command, out_path, @scratch.publication.bytes),
         _ -> {
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds buffer capacity");
             1
@@ -2311,12 +2343,7 @@ public machine os_handle_build_loaded_deferred(
     pol.prov.active_target = eff_target;
     |cli|::reset_excl_facts(@mutable scratch.excl_facts);
     |emit|::reset_output(@mutable scratch.out);
-    scratch.ir.ok = true;
-    scratch.ir.err_kind = 0;
-    scratch.ir.err_pos = 0;
-    scratch.cs.ok = true;
-    scratch.cs.err_kind = 0;
-    scratch.cs.err_pos = 0;
+    |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
     let main_id0: u64 = |cli|::cli_build_loaded_prog_unlinked_scoped(
         src,
         entry_fid,

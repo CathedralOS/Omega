@@ -2881,6 +2881,7 @@ public data PsiPublication {
     bytes: |pw_cod|::PsiBuffer;
     canonical: |pub_canon|::CanonicalStage03Module;
     layouts: NativeLayoutRetention;
+    scratch: |codec_canon|::CanonicalPublishScratch;
 }
 
 machine requests_artifact(
@@ -3534,9 +3535,10 @@ public machine cli_publish_loaded_psi_scoped(
         };
         transition {
             !program.ok -> false,
-            package_only -> encode_artifact(@mutable publication.canonical, program, 0, @mutable publication.bytes),
+            package_only -> encode_artifact(@mutable publication.canonical, program, 0, @mutable publication.scratch, @mutable publication.bytes),
             entry == 0 -> false,
-            requests_artifact(publication.destination) -> encode_artifact(@mutable publication.canonical, program, entry, @mutable publication.bytes),
+            requests_artifact(publication.destination) ->
+                encode_artifact(@mutable publication.canonical, program, entry, @mutable publication.scratch, @mutable publication.bytes),
             _ -> {
                 module.entry_machine_id = entry;
                 |psi_wire|::prepare_execution(program, module)
@@ -3547,16 +3549,16 @@ public machine cli_publish_loaded_psi_scoped(
         canonical: @mutable |pub_canon|::CanonicalStage03Module,
         program: @|pops|::ProgramArena,
         entry: u64,
+        scratch: @mutable |codec_canon|::CanonicalPublishScratch,
         bytes: @mutable |pw_cod|::PsiBuffer
     ) -> bool
         terminates?
     {
-        mutable scratch: |codec_canon|::CanonicalPublishScratch;
         let result: |codec_canon|::CanonicalPublishResult = |pub_canon|::canonical_stage03_encode_psiart_v4(
             canonical,
             program,
             entry,
-            @mutable scratch,
+            scratch,
             @mutable bytes.bytes[..]
         );
         bytes.ok = result.ok && result.written <= |pw_cod|::PSI_MAX_BYTES;
@@ -4549,6 +4551,48 @@ public machine cli_missing_unsafe_std_mask(
 
 // The stdin protocol supplies one source buffer and no Build-selected
 // optimizations. Use the same publication and execution as a loaded project.
+public machine cli_run_source_psi_with_publication(
+    src: @[u8],
+    budget: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    publication: @mutable PsiPublication,
+    exec_st: @mutable |pw_cod|::PsiExecState
+) -> |pw_cod|::PsiExecResult
+    terminates?
+{
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, TGT_NONE);
+    |sa_cor|::reset_excl_facts(ef);
+    transition |index|::scan_file(src, ts, prog) && cli_publish_loaded_psi(
+            PsiDestination::Execution,
+            src,
+            0,
+            0,
+            0,
+            0,
+            ts,
+            prog,
+            @providers,
+            ef,
+            ir,
+            cs,
+            psi_mod,
+            publication
+        ) {
+        true -> |psi_wire|::run_psi_module(psi_mod, budget, exec_st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
+    }
+}
+
 public machine cli_run_source_psi(
     src: @[u8],
     budget: u64,
@@ -4561,33 +4605,9 @@ public machine cli_run_source_psi(
 ) -> |pw_cod|::PsiExecResult
     terminates?
 {
-    mutable providers: |ptab|::ProviderTable;
     mutable facts: |sa_cor|::ExclFacts;
     mutable publication: PsiPublication;
-    |arena|::reset_providers(@mutable providers, TGT_NONE);
-    transition |index|::scan_file(src, ts, prog) && cli_publish_loaded_psi(
-            PsiDestination::Execution,
-            src,
-            0,
-            0,
-            0,
-            0,
-            ts,
-            prog,
-            @providers,
-            @mutable facts,
-            ir,
-            cs,
-            psi_mod,
-            @mutable publication
-        ) {
-        true -> |psi_wire|::run_psi_module(psi_mod, budget, exec_st),
-        _ -> |pw_cod|::PsiExecResult {
-                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
-                exit_code: 0,
-                steps_used: 0
-            }
-    }
+    cli_run_source_psi_with_publication(src, budget, ts, prog, @mutable facts, ir, cs, psi_mod, @mutable publication, exec_st)
 }
 
 public machine cli_stream_find_item_end(

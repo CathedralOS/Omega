@@ -4,8 +4,6 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_psi}/psi.omg;
-use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
@@ -1000,25 +998,17 @@ machine compile_single_test_psi(
     policy: @|lr_hlp|::BuildPolicyState,
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
-    check_state: @mutable |cst|::CheckState,
-    psi_module: @mutable |pw_cod|::PsiModule
+    scratch: @mutable |lr_hlp|::CompilerScratch
 ) -> bool
     requires test_decl_id < |arena|::MAX_DECLS
     terminates?
 {
     let decl: |ptab|::Decl = program.decls[test_decl_id];
     let none_deferred: [bool; 4096];
-    mutable ir: |psi|::TerminalMachine;
-    mutable ef: |sa_cor|::ExclFacts;
-    mutable publication: |cli|::PsiPublication;
     tokens.ok = true;
     tokens.err_pos = 0;
-    ir.ok = true;
-    ir.err_kind = 0;
-    ir.err_pos = 0;
-    check_state.ok = true;
-    check_state.err_kind = 0;
-    check_state.err_pos = 0;
+    |cli|::reset_excl_facts(@mutable scratch.excl_facts);
+    |lr_hlp|::reset_compile_pass_state(@mutable scratch.ir, @mutable scratch.cs);
     let emitted: bool = |cli|::cli_publish_loaded_psi_scoped(
         |cli|::PsiDestination::Execution,
         source,
@@ -1031,20 +1021,20 @@ machine compile_single_test_psi(
         tokens,
         program,
         @policy.prov,
-        @mutable ef,
-        @mutable ir,
-        check_state,
-        psi_module,
-        @mutable publication
+        @mutable scratch.excl_facts,
+        @mutable scratch.ir,
+        @mutable scratch.cs,
+        @mutable scratch.pm,
+        @mutable scratch.publication
     );
     let excl_rc: u8 = match emitted {
-        true -> |lr_hlp|::verify_direct_excl_and_unsafe(source, program, policy, @ef, decl.file_id, decl.name_start, decl.name_len),
+        true -> |lr_hlp|::verify_direct_excl_and_unsafe(source, program, policy, @scratch.excl_facts, decl.file_id, decl.name_start, decl.name_len),
         false -> 0
     };
     match excl_rc != 0 {
         true -> {
-            check_state.ok = false;
-            check_state.err_kind = excl_rc;
+            scratch.cs.ok = false;
+            scratch.cs.err_kind = excl_rc;
         },
         false -> {}
     };
@@ -1063,30 +1053,31 @@ machine run_single_test_psi(
     pool: @|pl_pool|::ProjectPool,
     group_index: u64,
     budget: u64,
-    psi_module: @|pw_cod|::PsiModule
+    psi_module: @|pw_cod|::PsiModule,
+    exec_st: @mutable |pw_cod|::PsiExecState,
+    mem: @mutable |pmem|::PsiMemArena,
+    env: @mutable |phost|::PsiHostEnv
 ) -> SinglePsiRun
     requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
     terminates?
 {
     let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
-    mutable exec_st: |pw_cod|::PsiExecState;
-    mutable mem: |pmem|::PsiMemArena;
-    mutable env: |phost|::PsiHostEnv;
-    |pmem|::reset_psi_mem_arena(@mutable mem);
-    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
+    |lr_hlp|::reset_compile_exec_state(exec_st);
+    |pmem|::reset_psi_mem_arena(mem);
+    |phost|::reset_psi_host_env(env, |phost|::HOST_CAP_ALL);
     let mount_status: u8 = match pool.test_group_private_fs[group_index] {
-        true -> |phost|::host_vfs_add_mount(@mutable env, "/", true),
+        true -> |phost|::host_vfs_add_mount(env, "/", true),
         false -> |phost|::CHK_HOST_OK
     };
     let input_status: u8 = match pool.test_group_has_stdin[group_index] {
         true -> {
             let stdin_bytes: @[u8] = src_slice(@pool.buf[..], pool.test_group_stdin_start[group_index], pool.test_group_stdin_len[group_index]);
-            |phost|::host_console_seed_stdin(@mutable env, stdin_bytes)
+            |phost|::host_console_seed_stdin(env, stdin_bytes)
         },
         false -> |phost|::CHK_HOST_OK
     };
     transition mount_status == |phost|::CHK_HOST_OK && input_status == |phost|::CHK_HOST_OK {
-        true -> run_seeded(pool, group_index, cfg, psi_module, @mutable exec_st, @mutable mem, @mutable env),
+        true -> run_seeded(pool, group_index, cfg, psi_module, exec_st, mem, env),
         false ->
             SinglePsiRun {
                 outcome: |psi_wire|::PSI_OUTCOME_UNAVAILABLE,
@@ -1160,7 +1151,8 @@ public machine os_handle_registered_tests(
     budget: u64,
     policy: @|lr_hlp|::BuildPolicyState,
     tokens: @mutable |lex|::TokenStream,
-    program: @mutable |pops|::ProgramArena
+    program: @mutable |pops|::ProgramArena,
+    scratch: @mutable |lr_hlp|::CompilerScratch
 ) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError
     terminates?
@@ -1174,7 +1166,7 @@ public machine os_handle_registered_tests(
         false -> 1
     };
     transition status == 0 {
-        true -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0),
+        true -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, scratch, 0, 0),
         false -> status
     }
 
@@ -1437,6 +1429,7 @@ public machine os_handle_registered_tests(
         policy: @|lr_hlp|::BuildPolicyState,
         tokens: @mutable |lex|::TokenStream,
         program: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch,
         slot: u64,
         status: i32
     ) -> i32
@@ -1465,7 +1458,8 @@ public machine os_handle_registered_tests(
                             budget,
                             policy,
                             tokens,
-                            program
+                            program,
+                            scratch
                         )
                     },
                     false -> 3
@@ -1477,7 +1471,8 @@ public machine os_handle_registered_tests(
                 };
                 transition result == 3 {
                     true -> 3,
-                    false -> execute_plan(path, pool, roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, slot + 1, next_status)
+                    false ->
+                        execute_plan(path, pool, roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, scratch, slot + 1, next_status)
                 }
             },
             false -> status
@@ -1497,28 +1492,28 @@ public machine os_handle_registered_tests(
         budget: u64,
         policy: @|lr_hlp|::BuildPolicyState,
         tokens: @mutable |lex|::TokenStream,
-        program: @mutable |pops|::ProgramArena
+        program: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch
     ) -> i32
         requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS, test_decl_id < |arena|::MAX_DECLS
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         terminates?
     {
-        mutable check_state: |cst|::CheckState;
-        mutable psi_module: |pw_cod|::PsiModule;
-        let compiled_psi: bool = compile_single_test_psi(
-            source,
-            test_decl_id,
-            disable_opt_mask,
-            policy,
-            tokens,
-            program,
-            @mutable check_state,
-            @mutable psi_module
-        );
+        let compiled_psi: bool = compile_single_test_psi(source, test_decl_id, disable_opt_mask, policy, tokens, program, scratch);
         transition compiled_psi {
-            true -> {
-                run_checked_test(pool, group_index, group_name, test_name, target_name, budget, @psi_module)
-            },
+            true ->
+                run_checked_test(
+                    pool,
+                    group_index,
+                    group_name,
+                    test_name,
+                    target_name,
+                    budget,
+                    @scratch.pm,
+                    @mutable scratch.exec_st,
+                    @mutable scratch.mem,
+                    @mutable scratch.env
+                ),
             false -> {
                 |stderr_svc|::ErrorConsole::write("test `");
                 |stderr_svc|::ErrorConsole::write(test_name);
@@ -1527,8 +1522,8 @@ public machine os_handle_registered_tests(
                 |stderr_svc|::ErrorConsole::write("` (target `");
                 |stderr_svc|::ErrorConsole::write(target_name);
                 |stderr_svc|::ErrorConsole::write_line("`): cannot be produced");
-                match check_state.err_kind != 0 {
-                    true -> |lr_hlp|::report_err_simple("test", path, |diag|::chk_message(check_state.err_kind)),
+                match scratch.cs.err_kind != 0 {
+                    true -> |lr_hlp|::report_err_simple("test", path, |diag|::chk_message(scratch.cs.err_kind)),
                     false -> |lr_hlp|::report_err_simple("test", path, "registered test failed source checking or termination proof")
                 };
                 1
@@ -1543,13 +1538,16 @@ public machine os_handle_registered_tests(
         test_name: @[u8],
         target_name: @[u8],
         budget: u64,
-        psi_module: @|pw_cod|::PsiModule
+        psi_module: @|pw_cod|::PsiModule,
+        exec_st: @mutable |pw_cod|::PsiExecState,
+        mem: @mutable |pmem|::PsiMemArena,
+        env: @mutable |phost|::PsiHostEnv
     ) -> i32
         requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         terminates?
     {
-        let psi_run: SinglePsiRun = run_single_test_psi(pool, group_index, budget, psi_module);
+        let psi_run: SinglePsiRun = run_single_test_psi(pool, group_index, budget, psi_module, exec_st, mem, env);
         let psi_passed: bool = psi_run.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && psi_run.host_err == 0 && !psi_run.process_exited && psi_run.stdout_matches
             && psi_run.stderr_matches;
         let psi_exhausted: bool = psi_run.outcome == |psi_wire|::PSI_OUTCOME_PAUSED;

@@ -311,7 +311,7 @@ machine dispatch_project(
             1
         },
         plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE ->
-            blocks? do_source_parse(path, @mutable workspace.pool, @mutable workspace.tokens, @mutable workspace.tables.program),
+            blocks? do_source_parse(path, @mutable workspace.pool, @mutable workspace.tokens, @mutable workspace.tables.program, @mutable workspace.scratch),
         _ ->
             blocks? do_project_cmd(
                 av,
@@ -321,7 +321,8 @@ machine dispatch_project(
                 @mutable workspace.pool,
                 @mutable workspace.tokens,
                 @mutable workspace.tables,
-                @mutable workspace.scratch
+                @mutable workspace.scratch,
+                @mutable workspace.link
             )
     }
 
@@ -329,7 +330,8 @@ machine dispatch_project(
         path: @[u8],
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        prog: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch
     ) -> i32
         requires |bytes|::no_nul(path)
         blocks?
@@ -342,7 +344,7 @@ machine dispatch_project(
             |lr_hlp|::CLI_SRC_CAP
         );
         transition io_res {
-            |fs|::IoResult::Ok { count } -> parse_len(path, pool, count, ts, prog),
+            |fs|::IoResult::Ok { count } -> parse_len(path, pool, count, ts, prog, scratch),
             _ -> {
                 |lr_hlp|::report_err_simple("io", path, "cannot read source file");
                 1
@@ -355,13 +357,14 @@ machine dispatch_project(
         pool: @|pl_pool|::ProjectPool,
         count: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        prog: @mutable |pops|::ProgramArena,
+        scratch: @mutable |lr_hlp|::CompilerScratch
     ) -> i32
         reaches |process_authority|::StandardError
         terminates?
     {
         transition count <= |lr_hlp|::CLI_SRC_CAP {
-            true -> |lr_stm|::os_handle_source_parse_leaf(path, @pool.buf[0..count], ts, prog),
+            true -> |lr_stm|::os_handle_source_parse_leaf(path, @pool.buf[0..count], ts, prog, scratch),
             _ -> {
                 |lr_hlp|::report_err_simple("io", path, "source exceeds 64 KiB buffer");
                 1
@@ -377,7 +380,8 @@ machine dispatch_project(
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         project: @mutable |lr_stm|::ProjectTables,
-        scratch: @mutable |lr_hlp|::CompilerScratch
+        scratch: @mutable |lr_hlp|::CompilerScratch,
+        link: @mutable |pl_pool|::StreamLinkView
     ) -> i32
         blocks?
         reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
@@ -424,6 +428,7 @@ machine dispatch_project(
                     ts,
                     @mutable project.program,
                     scratch,
+                    link,
                     @mutable publication
                 ),
             _ -> {
@@ -439,7 +444,8 @@ machine dispatch_project(
                         false -> pool.err_stage
                     },
                     ts,
-                    @project.program
+                    @project.program,
+                    scratch
                 );
                 1
             }
@@ -465,6 +471,7 @@ machine dispatch_project(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         scratch: @mutable |lr_hlp|::CompilerScratch,
+        link: @mutable |pl_pool|::StreamLinkView,
         publication: @mutable |build_report|::NativePublication
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
@@ -487,7 +494,22 @@ machine dispatch_project(
         let t_cmd: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pol: |lr_hlp|::BuildPolicyState;
         let plen0: u64 = pool.len;
-        let cmd_rc: i32 = blocks? load_and_run_project(av, plan, path, out_path, use_stream_p2, plen0, pool, sidx, ts, prog, scratch, @mutable pol, publication);
+        let cmd_rc: i32 = blocks? load_and_run_project(
+            av,
+            plan,
+            path,
+            out_path,
+            use_stream_p2,
+            plen0,
+            pool,
+            sidx,
+            ts,
+            prog,
+            scratch,
+            link,
+            @mutable pol,
+            publication
+        );
         let cmd_us: u64 = |lr_hlp|::elapsed_us_since(t_cmd);
         let ver_rc: i32 = match plan.verify && cmd_rc == 0 && plan.cmd == |cli_spec|::SCMD_BUILD && !pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
             true -> run_post_verify(plan, path, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog, scratch),
@@ -520,6 +542,7 @@ machine dispatch_project(
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |pops|::ProgramArena,
             scratch: @mutable |lr_hlp|::CompilerScratch,
+            link: @mutable |pl_pool|::StreamLinkView,
             pol: @mutable |lr_hlp|::BuildPolicyState,
             publication: @mutable |build_report|::NativePublication
         ) -> i32
@@ -595,7 +618,7 @@ machine dispatch_project(
                         },
                         _ -> {}
                     };
-                    blocks? |lr_stm|::os_handle_stream_cmd(av, plan, path, out_path, pool, sidx, pol, ts, prog, scratch)
+                    blocks? |lr_stm|::os_handle_stream_cmd(av, plan, path, out_path, pool, sidx, pol, ts, prog, scratch, link)
                 },
                 pool.streaming_mode && (plan.run_tests || plan.compare_tests) -> {
                     |lr_hlp|::report_err_simple("test", path, "incomplete test plan: streaming mode cannot execute registered tests");
@@ -1114,7 +1137,8 @@ machine dispatch_project(
                     |execution_policy|::resolve_cases_work_budget(plan.has_psi_work_budget, plan.psi_work_budget),
                     pol,
                     ts,
-                    prog
+                    prog,
+                    scratch
                 ),
             plan.cmd == |cli_spec|::SCMD_RUN -> {
                 mutable deferred_run: [bool; 4096];
@@ -1245,7 +1269,8 @@ machine dispatch_project(
             budget,
             pol,
             ts,
-            prog
+            prog,
+            scratch
         );
         transition test_rc != 0 || pool.is_package {
             true -> test_rc,
