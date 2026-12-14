@@ -553,6 +553,65 @@ machine test_trapping_ops_advance_crash_sites_and_malformed_operands()
     );
     assert_true(count_trap.flow == |trap_ops|::TRAP_FLOW_CRASHED && count_trap.crash_record.recorded);
 
+    // Unknown float arithmetic policy must fail closed by trapping.
+    let finite_f32: |fp|::FloatValue = |fp|::arithmetic_result(true, 1065353216u64, false);
+    assert_true(|fp|::apply_float_result_policy(true, 99u64, true, finite_f32).trapped);
+
+    // Unbounded unsigned wrapping/exact division computes exact quotient/remainder instead of 0.
+    let unb_u: |types|::IntegerType = |types|::int_type_unbounded(|carrier|::SIGN_UNSIGNED);
+    let unb_10: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unb_u, |types|::int_val_u(10u64));
+    let unb_3: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unb_u, |types|::int_val_u(3u64));
+    let unb_wdiv: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_WRAPPING_DIVIDE, unb_u, unb_10, unb_3, 7u64);
+    assert_true(unb_wdiv.status == |int_ops|::SCALAR_FLOW_ADVANCE && unb_wdiv.result_cell.integer_value.unsigned_val == 3u64);
+    let unb_wrem: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_WRAPPING_REMAINDER, unb_u, unb_10, unb_3, 7u64);
+    assert_true(unb_wrem.status == |int_ops|::SCALAR_FLOW_ADVANCE && unb_wrem.result_cell.integer_value.unsigned_val == 1u64);
+
+    // Unbounded signed exact mul/div/rem advance cleanly; non-exact wrapping divide fails closed.
+    let unb_s: |types|::IntegerType = |types|::int_type_unbounded(|carrier|::SIGN_SIGNED);
+    let unb_neg25: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unb_s, |types|::int_val_s(-25i64));
+    let unb_pos4: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(unb_s, |types|::int_val_s(4i64));
+    let unb_s_wdiv: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_WRAPPING_DIVIDE, unb_s, unb_neg25, unb_pos4, 7u64);
+    assert_true(unb_s_wdiv.status == |int_ops|::SCALAR_ERR_OBLIGATION_VIOLATED);
+    let trap_unb_mul: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(
+        |trap_ops|::TRAPPING_OP_MULTIPLY,
+        true,
+        unb_s,
+        unb_neg25,
+        unb_pos4,
+        site
+    );
+    assert_true(trap_unb_mul.flow == |trap_ops|::TRAP_FLOW_ADVANCE && trap_unb_mul.result_cell.integer_value.signed_val == -100i64);
+    let trap_unb_div: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(
+        |trap_ops|::TRAPPING_OP_DIVIDE,
+        true,
+        unb_s,
+        unb_neg25,
+        unb_pos4,
+        site
+    );
+    assert_true(trap_unb_div.flow == |trap_ops|::TRAP_FLOW_ADVANCE && trap_unb_div.result_cell.integer_value.signed_val == -6i64);
+    let trap_unb_rem: |trap_ops|::TrappingOpOutcome = |trap_ops|::execute_trapping_integer(
+        |trap_ops|::TRAPPING_OP_REMAINDER,
+        true,
+        unb_s,
+        unb_neg25,
+        unb_pos4,
+        site
+    );
+    assert_true(trap_unb_rem.flow == |trap_ops|::TRAP_FLOW_ADVANCE && trap_unb_rem.result_cell.integer_value.signed_val == -1i64);
+
+    // Mixed Address(32) - Address(32) -> u64 must validate operand admission against Address(32).
+    let addr32: |types|::IntegerType = |types|::int_type_address(32u16).value;
+    let u64_ty: |types|::IntegerType = |types|::int_type_width_binder();
+    let bad_addr32: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(addr32, |types|::int_val_u(4294967296u64));
+    let ok_addr32: |int_ops|::TerminalScalarCell = |int_ops|::make_integer_cell(addr32, |types|::int_val_u(10u64));
+    let bad_sub: |int_ops|::ScalarOpOutcome = |int_ops|::execute_integer_arithmetic(|int_ops|::INT_OP_EXACT_SUBTRACT, u64_ty, bad_addr32, ok_addr32, 7u64);
+    assert_true(bad_sub.status == |int_ops|::SCALAR_ERR_MALFORMED);
+
+    // Trapping arithmetic must refuse Address +/- Address -> Address.
+    expect_malformed(|trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_ADD, true, address_type, address, address, site));
+    expect_malformed(|trap_ops|::execute_trapping_integer(|trap_ops|::TRAPPING_OP_SUBTRACT, true, address_type, address, address, site));
+
     machine expect_malformed(
         result: |trap_ops|::TrappingOpOutcome
     )

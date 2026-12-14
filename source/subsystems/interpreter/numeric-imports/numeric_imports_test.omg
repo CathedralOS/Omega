@@ -489,4 +489,12 @@ public machine test_arithmetic_conversions_directed_rounding_and_fma(
     };
     let ovf_z: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, dfma64_z, @bufs.args[0..3]);
     assert_true(ovf_z.status == |nim|::EFFECT_OK_SCALAR && ovf_z.scalar.f64_bits == 0x7fefffffffffffffu64);
+
+    // Direct truncate_float_to_integer must reject invalid carrier, domain, format, and scalar kind.
+    let one_f64: |nim|::NumericScalar = |nim|::scalar_f64(0x3ff0000000000000u64);
+    let one_f32: |nim|::NumericScalar = |nim|::scalar_f32(0x3f800000u32);
+    assert_true(|nim|::truncate_float_to_integer(one_f64, f64_fmt, 99u8, |nim|::TO_INT_EXACT).status == |nim|::EFFECT_ERR_REJECTED);
+    assert_true(|nim|::truncate_float_to_integer(one_f64, f64_fmt, |nim|::INT_CARRIER_I64, 99u8).status == |nim|::EFFECT_ERR_REJECTED);
+    assert_true(|nim|::truncate_float_to_integer(one_f64, 99u8, |nim|::INT_CARRIER_I64, |nim|::TO_INT_EXACT).status == |nim|::EFFECT_ERR_REJECTED);
+    assert_true(|nim|::truncate_float_to_integer(one_f32, f64_fmt, |nim|::INT_CARRIER_I64, |nim|::TO_INT_EXACT).status == |nim|::EFFECT_ERR_REJECTED);
 }

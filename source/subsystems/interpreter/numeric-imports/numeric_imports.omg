@@ -654,33 +654,40 @@ public machine truncate_float_to_integer(
 ) -> NumericImportResult
     reaches none
 {
-    let cls: FloatClassification = classify_scalar(arg, format);
-    match cls.class_ordinal {
-        0u8 -> out_of_range_to_int(carrier, domain, true, false),
-        1u8 -> out_of_range_to_int(carrier, domain, false, cls.negative),
-        3u8 ->
-            match carrier_is_signed(carrier) {
-                true -> ok_scalar(scalar_signed(carrier, 0i64)),
-                false -> ok_scalar(scalar_unsigned(carrier, 0u64))
-            },
-        4u8 ->
-            match carrier_is_signed(carrier) {
-                true -> ok_scalar(scalar_signed(carrier, 0i64)),
-                false -> ok_scalar(scalar_unsigned(carrier, 0u64))
-            },
-        _ ->
-            match format == |ni|::FLOAT_FORMAT_F32 {
-                true -> {
-                    let exp_u: i64 = (((arg.f32_bits >> 23u32) & 0xffu32) as i64) - 127i64;
-                    let sig53: u64 = (((arg.f32_bits & 0x7fffffu32) as u64) | 0x800000u64) << 29u64;
-                    truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
-                },
-                false -> {
-                    let exp_u: i64 = (((arg.f64_bits >> 52u64) & 0x7ffu64) as i64) - 1023i64;
-                    let sig53: u64 = (arg.f64_bits & 0xfffffffffffffu64) | 0x10000000000000u64;
-                    truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
-                }
+    let format_matches: bool = (format == |ni|::FLOAT_FORMAT_F32 && (arg.kind == SCALAR_F32 || arg.kind == SCALAR_UNDETERMINED_NAN_F32)) || (format == |ni|::FLOAT_FORMAT_F64
+        && (arg.kind == SCALAR_F64 || arg.kind == SCALAR_UNDETERMINED_NAN_F64));
+    match !format_matches || carrier > INT_CARRIER_U64 || domain > TO_INT_TRAPPING {
+        true -> err_rejected(),
+        false -> {
+            let cls: FloatClassification = classify_scalar(arg, format);
+            match cls.class_ordinal {
+                0u8 -> out_of_range_to_int(carrier, domain, true, false),
+                1u8 -> out_of_range_to_int(carrier, domain, false, cls.negative),
+                3u8 ->
+                    match carrier_is_signed(carrier) {
+                        true -> ok_scalar(scalar_signed(carrier, 0i64)),
+                        false -> ok_scalar(scalar_unsigned(carrier, 0u64))
+                    },
+                4u8 ->
+                    match carrier_is_signed(carrier) {
+                        true -> ok_scalar(scalar_signed(carrier, 0i64)),
+                        false -> ok_scalar(scalar_unsigned(carrier, 0u64))
+                    },
+                _ ->
+                    match format == |ni|::FLOAT_FORMAT_F32 {
+                        true -> {
+                            let exp_u: i64 = (((arg.f32_bits >> 23u32) & 0xffu32) as i64) - 127i64;
+                            let sig53: u64 = (((arg.f32_bits & 0x7fffffu32) as u64) | 0x800000u64) << 29u64;
+                            truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
+                        },
+                        false -> {
+                            let exp_u: i64 = (((arg.f64_bits >> 52u64) & 0x7ffu64) as i64) - 1023i64;
+                            let sig53: u64 = (arg.f64_bits & 0xfffffffffffffu64) | 0x10000000000000u64;
+                            truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
+                        }
+                    }
             }
+        }
     }
 }
 
