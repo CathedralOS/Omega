@@ -148,8 +148,9 @@ def source_payload_case(closure, product):
     _, _, packages, edges, units, _, _, _, arena_size, builds = struct.unpack_from("<10I", product)
     if arena_size == 0 or len(product) != 40 + 20 * (packages + units + builds) + 16 * edges + arena_size:
         raise ValueError("expected complete row tables and a nonempty deployment arena")
-    admission, = declarations(ROOT / "bootstrap/omega/construct_omega.epsilon", ["machine Main::source_payload_fits("])
-    probe = (HERE / "deployment_input.epsilon").read_bytes() + admission + b"\n"
+    checks = declarations(ROOT / "bootstrap/omega/construct_omega.epsilon",
+                          ["machine Main::source_payload_fits(", "machine Main::matches_space_runs("])
+    probe = (HERE / "deployment_input.epsilon").read_bytes() + b"\n".join(checks) + b"\n"
     small = int(arena_size <= 8 * 1024 * 1024)
     expected = struct.pack("<BiI", 0, 42, len(product)) + bytes([product[4], product[0], product[-1]])
     expected += bytes([1, small, small, small, 0, 0, 0])

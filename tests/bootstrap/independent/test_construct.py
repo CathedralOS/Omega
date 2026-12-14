@@ -34,6 +34,36 @@ class ConstructionInputTests(unittest.TestCase):
                 whole_request.deployment_constructor(Path('.'), wire, manifest,
                                                      plan_target='macos_arm64', probe_target='linux_arm64')
 
+    def test_space_runs_preserve_literal_bytes_and_split_long_runs(self):
+        from whole_request import pack_space_runs
+
+        for plain, packed in [
+            (b'', b''), (b'   ', b'   '), (b'    ', b'~#'),
+            (b' ' * 94, b'~}'), (b' ' * 97, b'~}   '), (b' ' * 98, b'~}~#'),
+            (b'ab~#    ~\n    ', b'ab~~#~#~~\n~#'),
+            (bytes(range(256)), bytes(range(126)) + b'~' + bytes(range(126, 256))),
+        ]:
+            with self.subTest(plain=plain):
+                self.assertEqual(pack_space_runs(plain), packed)
+
+    def test_space_runs_encode_only_the_approved_packet(self):
+        import whole_request
+        from independent.process_domain import epsilon_literal
+
+        packet = b'    ~\0\xff' + b' ' * 189
+        roots = b'pkg/    ~\0'
+        manifest = {'packages': [{'root': 'pkg/    ~'}]}
+        arguments = epsilon_literal(b'~#~~\0\xff~}~} ') + b', ' + epsilon_literal(roots) + b');'
+        with patch.object(whole_request, 'pack', return_value=b''):
+            for options, call in [
+                ({}, b'self.construct_packed_deployment('),
+                ({'plan_target': 'linux_x86_64'}, b'self.verify_encoded_plan(DeploymentEncoding::SpaceRuns, "linux_x86_64", '),
+                ({'probe_target': 'linux_x86_64'}, b'self.probe_encoded(DeploymentEncoding::SpaceRuns, "linux_x86_64", '),
+            ]:
+                with self.subTest(options=options):
+                    source = whole_request.deployment_constructor(Path('.'), packet, manifest, pack_spaces=True, **options)
+                    self.assertEqual(source.count(call + arguments), 1)
+
     def test_withheld_import_matches_exact_target_with_optional_binding(self):
         relative = 'nested/unit.omg'
         for target in (relative, relative + ' as unit_2'):

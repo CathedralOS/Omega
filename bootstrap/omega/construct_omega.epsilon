@@ -31,6 +31,12 @@ data ConstructionPurpose {
     case Probe(target: i32);
 }
 
+// Selected by the embedding. The guest always supplies the original bytes.
+data DeploymentEncoding {
+    case Plain;
+    case SpaceRuns;
+}
+
 data Main {
     console: Console;
     compiler: OmegaScalarCompiler;
@@ -123,27 +129,91 @@ machine Main::construct_standalone(@mutable self, deployment: @[u8]) {
 // Roots are supplied by the embedding alongside the exact deployment. Each
 // root owns its verified Product and Build source bytes in the fixed snapshot.
 machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8]) {
-    self.run_deployment(deployment, roots, ConstructionPurpose::Alpha);
+    self.run_deployment(deployment, roots, ConstructionPurpose::Alpha, DeploymentEncoding::Plain);
+}
+
+machine Main::construct_packed_deployment(@mutable self, deployment: @[u8], roots: @[u8]) {
+    self.run_deployment(deployment, roots, ConstructionPurpose::Alpha, DeploymentEncoding::SpaceRuns);
 }
 
 // On success the root Build's resolved declaration is in entry_definition.
 // Refusals use the same framing as construction. No tape is produced.
 machine Main::plan_deployment(@mutable self, deployment: @[u8], roots: @[u8], target: i32) -> OmegaRelativeSpan {
-    self.run_deployment(deployment, roots, ConstructionPurpose::Plan(target));
+    self.run_deployment(deployment, roots, ConstructionPurpose::Plan(target), DeploymentEncoding::Plain);
     return self.compiler.build.entry_definition;
 }
 
 // A probe reports the ordinary compiler refusal and its source coordinate.
 // Exit 42 with no bytes means the current subset reached publication.
 machine Main::probe_deployment(@mutable self, target: @[u8], deployment: @[u8], roots: @[u8]) {
+    self.probe_encoded(DeploymentEncoding::Plain, target, deployment, roots);
+}
+
+machine Main::probe_encoded(@mutable self, encoding: DeploymentEncoding, target: @[u8], deployment: @[u8], roots: @[u8]) {
     let name: OmegaRelativeSpan = self.entry_name;
     name.start = 0;
     name.end = target.len;
     let ordinal: i32 = self.compiler.build_target(target, name);
-    self.run_deployment(deployment, roots, ConstructionPurpose::Probe(ordinal));
+    self.run_deployment(deployment, roots, ConstructionPurpose::Probe(ordinal), encoding);
 }
 
-machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], purpose: ConstructionPurpose) {
+// Compare in place before any header read. "~~" encodes a literal tilde.
+// "~#" through "~}" encode 4 through 94 spaces. Both streams must end
+// together, including when the final encoded item is a run.
+machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -> i32 {
+    transition true { true -> next(0, 0) }
+    machine next(src: i32, dst: i32) {
+        transition src < packed.len {
+            true -> item(src + 1, dst, packed[src])
+            _ -> return dst == request.len
+        }
+    }
+    machine item(src: i32, dst: i32, byte: i32) {
+        transition byte {
+            '~' -> escape(src, dst)
+            _ -> literal(src, dst, byte)
+        }
+    }
+    machine literal(src: i32, dst: i32, byte: i32) {
+        transition (dst < request.len) && (request[dst] == byte) {
+            true -> next(src, dst + 1)
+            _ -> return 0
+        }
+    }
+    machine escape(src: i32, dst: i32) {
+        transition src < packed.len {
+            true -> code(src + 1, dst, packed[src])
+            _ -> return 0
+        }
+    }
+    machine code(src: i32, dst: i32, byte: i32) {
+        transition byte {
+            '~' -> literal(src, dst, '~')
+            _ -> run(src, dst, byte - 31)
+        }
+    }
+    machine run(src: i32, dst: i32, count: i32) {
+        transition (count >= 4) && (count <= 94) && (count <= request.len - dst) {
+            true -> spaces(src, dst, dst + count)
+            _ -> return 0
+        }
+    }
+    machine spaces(src: i32, dst: i32, end: i32) {
+        transition dst < end {
+            true -> space(src, dst, end)
+            _ -> next(src, dst)
+        }
+    }
+    machine space(src: i32, dst: i32, end: i32) {
+        transition request[dst] == ' ' {
+            true -> spaces(src, dst + 1, end)
+            _ -> return 0
+        }
+    }
+}
+
+machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], purpose: ConstructionPurpose,
+    encoding: DeploymentEncoding) {
     self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
     self.compiler.build.terminal_failure_code = 0;
@@ -175,33 +245,47 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         }
     }
     machine guest_only() {
-        transition roots.len == 0 { true -> frame() _ -> self.console.exit_process(3) }
+        transition encoding {
+            DeploymentEncoding::Plain -> standalone()
+            DeploymentEncoding::SpaceRuns -> self.console.exit_process(3)
+        }
+    }
+    machine standalone() {
+        transition roots.len == 0 { true -> frame(deployment) _ -> self.console.exit_process(3) }
     }
     machine custody(request: @[u8]) {
-        transition self.compiler.span_equals(request, 0, request.len, deployment) {
-            1 -> frame()
+        transition encoding {
+            DeploymentEncoding::Plain -> approved(request, self.compiler.span_equals(request, 0, request.len, deployment))
+            DeploymentEncoding::SpaceRuns -> approved(request, self.matches_space_runs(deployment, request))
+        }
+    }
+    machine approved(request: @[u8], equal: i32) {
+        transition equal {
+            1 -> frame(request)
             _ -> self.console.exit_process(3)
         }
     }
-    machine frame() {
+    // Preserve the entire matched frame as the bound, including the header
+    // and tables consumed before source_payload_fits checks the arena.
+    machine frame(bound: @[u8]) {
         let first: i32 = self.word();
         transition first {
-            0 -> version(self.word())
+            0 -> version(bound, self.word())
             _ -> self.console.exit_process(3)
         }
     }
-    machine version(number: i32) {
+    machine version(bound: @[u8], number: i32) {
         transition number {
-            1 -> header(self.word())
-            2 -> build_header()
+            1 -> header(bound, self.word())
+            2 -> build_header(bound)
             _ -> self.console.exit_process(3)
         }
     }
-    machine build_header() {
+    machine build_header(bound: @[u8]) {
         self.has_builds = 1;
-        transition true { true -> header(self.word()) }
+        transition true { true -> header(bound, self.word()) }
     }
-    machine header(packages: i32) {
+    machine header(bound: @[u8], packages: i32) {
         self.compiler.parser.sources.package_count = packages;
         self.compiler.parser.sources.dependency_count = self.word();
         self.compiler.parser.sources.unit_count = self.word();
@@ -210,32 +294,32 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         self.entry_name.end = self.word();
         self.length = self.word();
         transition (packages > 0) &&
-            ((packages <= 64) || ((self.has_builds == 1) && (deployment.len > 0) && (packages <= 128))) &&
+            ((packages <= 64) || ((self.has_builds == 1) && (bound.len > 0) && (packages <= 128))) &&
             (self.compiler.parser.sources.dependency_count <= 256) &&
             ((self.compiler.parser.sources.unit_count <= 512) ||
-            ((self.has_builds == 1) && (deployment.len > 0) && (self.compiler.parser.sources.unit_count < 2048))) {
-            true -> build_layout()
+            ((self.has_builds == 1) && (bound.len > 0) && (self.compiler.parser.sources.unit_count < 2048))) {
+            true -> build_layout(bound)
             _ -> self.console.exit_process(3)
         }
     }
-    machine build_layout() {
+    machine build_layout(bound: @[u8]) {
         transition self.has_builds {
-            1 -> build_count(self.word())
-            _ -> rows(0)
+            1 -> build_count(bound, self.word())
+            _ -> rows(bound, 0)
         }
     }
-    machine build_count(count: i32) {
+    machine build_count(bound: @[u8], count: i32) {
         self.build_count = count;
         transition (count > 0) && (count <= 512) &&
             (self.compiler.parser.sources.unit_count <= 2048 - count) && (self.entry_unit < self.compiler.parser.sources.unit_count) {
-            true -> rows(self.compiler.parser.sources.package_count * 8 + count * 20)
+            true -> rows(bound, self.compiler.parser.sources.package_count * 8 + count * 20)
             _ -> self.console.exit_process(3)
         }
     }
-    machine rows(build_bytes: i32) {
+    machine rows(bound: @[u8], build_bytes: i32) {
         let table_bytes: i32 = self.compiler.parser.sources.package_count * 12 +
             self.compiler.parser.sources.dependency_count * 16 + self.compiler.parser.sources.unit_count * 20 + build_bytes;
-        transition self.source_payload_fits(self.console.remaining_input, table_bytes, deployment) {
+        transition self.source_payload_fits(self.console.remaining_input, table_bytes, bound) {
             1 -> package(0)
             _ -> self.console.exit_process(3)
         }

@@ -42,6 +42,16 @@ machine Main::limits(@mutable self, input: @[u8]) {
     self.finish();
 }
 machine Main::finish(@mutable self) {
+    // The approved literal can be packed, but the input always remains raw.
+    assert self.matches_space_runs("A~#B~~~#\x00", "A    B~    \x00") == 1;
+    assert self.matches_space_runs("~#~#", "        ") == 1;
+    assert self.matches_space_runs("A~#B", "A  x B") == 0;
+    assert self.matches_space_runs("A~#B", "A    C") == 0;
+    assert self.matches_space_runs("~#", "   ") == 0;
+    assert self.matches_space_runs("~#", "     ") == 0;
+    assert self.matches_space_runs("~", "~") == 0;
+    assert self.matches_space_runs("~\x22", "   ") == 0;
+    assert self.matches_space_runs("~\xff", "") == 0;
     self.console.exit_process(42);
 }
 
