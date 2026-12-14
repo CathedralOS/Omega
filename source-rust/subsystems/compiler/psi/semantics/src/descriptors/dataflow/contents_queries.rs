@@ -1129,35 +1129,38 @@ impl DescriptorDataflow<'_> {
             }
             return Some(targets);
         }
+        let resolution;
+        let location = if account.is_some() {
+            &selected
+        } else {
+            resolution = self.resolve_storage_with_depth(machine, state, &selected, depth)?;
+            let Some(location) = resolution.local_coordinate() else {
+                // A borrowed element can contain another view. Keep the remaining
+                // selection on every checked backing of the element, even when
+                // its runtime index has no single local slot.
+                let origins = self
+                    .checked_storage_family(machine, state, resolution)
+                    .ok()?;
+                return self.storage_family_contents_targets(
+                    machine,
+                    state,
+                    &origins,
+                    &steps[prefix_length..],
+                    depth,
+                );
+            };
+            location
+        };
         let Some(DescriptorContentsStep::Element { element, .. }) = steps.get(prefix_length) else {
-            if account.is_some() {
-                return Some(vec![DescriptorPayloadTarget::Storage {
-                    location: selected.clone(),
-                    completed: depth
-                        .captured
-                        .get()
-                        .or_else(|| self.location_capture(machine, &selected, depth)),
-                }]);
-            }
-            let resolution = self.resolve_storage_with_depth(machine, state, &selected, depth)?;
-            if let Some(location) = resolution.local_coordinate() {
-                return Some(vec![DescriptorPayloadTarget::Storage {
-                    location: location.clone(),
-                    completed: depth
-                        .captured
-                        .get()
-                        .or_else(|| self.location_capture(machine, &selected, depth)),
-                }]);
-            }
-            let origins = self
-                .checked_storage_family(machine, state, resolution)
-                .ok()?;
-            return self.storage_family_targets(machine, state, &origins, depth);
+            return Some(vec![DescriptorPayloadTarget::Storage {
+                location: location.clone(),
+                completed: depth
+                    .captured
+                    .get()
+                    .or_else(|| self.location_capture(machine, &selected, depth)),
+            }]);
         };
-        let selected = match account {
-            Some(_) => selected,
-            None => self.canonical_storage_with_depth(machine, state, &selected, depth)?,
-        };
+        let selected = location;
         let selected_type = resolved.1?;
         let declaration = self.type_index.find(selected_type)?;
         let suffix = &steps[prefix_length + 1..];
@@ -1204,7 +1207,7 @@ impl DescriptorDataflow<'_> {
                             self.stored_view_targets(
                                 machine,
                                 state,
-                                (&selected, *element),
+                                (selected, *element),
                                 origin,
                                 suffix,
                                 depth,
@@ -1213,7 +1216,7 @@ impl DescriptorDataflow<'_> {
                     }
                     return Some(origins);
                 }
-                for origin in self.read_with_depth(machine, state, &selected, depth)? {
+                for origin in self.read_with_depth(machine, state, selected, depth)? {
                     extend_sorted_targets(
                         &mut origins,
                         self.view_element_targets(machine, state, origin, *element, suffix, depth)?,
@@ -1964,6 +1967,17 @@ impl DescriptorDataflow<'_> {
         origins: &[DescriptorCallOrigin],
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<PayloadTargetSet> {
+        self.storage_family_contents_targets(machine, state, origins, &[], depth)
+    }
+
+    fn storage_family_contents_targets(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        origins: &[DescriptorCallOrigin],
+        suffix: &[DescriptorContentsStep],
+        depth: &DescriptorReadDepth<'_>,
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
         let mut targets = PayloadTargetSet::new();
         for origin in origins {
@@ -1995,7 +2009,7 @@ impl DescriptorDataflow<'_> {
             };
             let path = collapse_fixed_ranges(&mut path)?;
             let root_type = *machine.place_types.get(source)?;
-            let query =
+            let mut query =
                 crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
                     &self.type_index,
                     *source,
@@ -2003,6 +2017,7 @@ impl DescriptorDataflow<'_> {
                     path,
                     None,
                 )?;
+            query.steps.extend_from_slice(suffix);
             let origin_targets = self.contents_targets_with_depth(machine, state, &query, depth)?;
             if origin_targets.is_empty() || has_frozen_target(&origin_targets) {
                 return None;

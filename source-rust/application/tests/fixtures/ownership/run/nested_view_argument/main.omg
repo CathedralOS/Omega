@@ -1,0 +1,66 @@
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+
+data Entry [copy] {
+    count: u64;
+}
+
+data Row<'entries> {
+    entries: @'entries[Entry];
+}
+
+data Table<'rows, 'entries> {
+    rows: @'rows mutable [Row<'entries>];
+}
+
+TableAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(lookup), |reflect|::callable(read_entry)]);
+        plan
+    }
+}
+
+domain Table::Restricted access TableAccess;
+
+machine read_entry(
+    row: @Row,
+    column: u64
+) -> Entry {
+    transition column < row.entries.length {
+        true -> (row.entries[column]),
+        false -> (Entry { count: 0 })
+    }
+}
+
+machine lookup(
+    table: @mutable Table in Restricted,
+    index: u64,
+    column: u64
+) -> u64
+    requires index < table.rows.length
+{
+    let selected: Entry = read_entry(@table.rows[index], column);
+    selected.count
+}
+
+machine main()
+    crashes? Trap
+{
+    let first: [Entry; 1] = [Entry { count: 17 }];
+    let second: [Entry; 1] = [Entry { count: 42 }];
+    mutable rows: [Row; 2] = [Row { entries: @first[..] }, Row { entries: @second[..] }];
+    let values: Table = Table { rows: @mutable rows[..] };
+    mutable table: Table in Restricted = values as + Restricted;
+    transition lookup(@mutable table, 1, 0) == 42 && lookup(@mutable table, 0, 0) == 17 && lookup(@mutable table, 1, 1) == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
