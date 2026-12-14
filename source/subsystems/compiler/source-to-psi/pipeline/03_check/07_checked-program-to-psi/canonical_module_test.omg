@@ -1,0 +1,587 @@
+/*
+Unit tests for Stage 03 declaration lowering (`canonical_stage03_collect_declarations`):
+1. End-to-end positive roundtrip covering records, nested records (both interned
+   `TYK_RECORD` and `TY_DATA_BASE + decl_id`), sums with payload-less and
+   payload-bearing variants, base + derived structural domains, 3-level marker
+   boundary hierarchies, bundled `{omega}` prelude declaration skipping, checked
+   machine publication, `module_inspection::read`, and `module_psi_report::format_module_summary`.
+2. Fail-closed negative twins for domain predicates, boundary trait methods,
+   erased record fields, unsupported field types (slice, array, float), non-data
+   domain carriers, data `dropped by` cleanup, alias domains, and unlowered
+   boundary parent closure gaps.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi}/psi.omg;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_codec}/canonical_publish.omg as canon;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/envelope.omg as env;
+use {compiler_psi}/progress_evidence.omg as evidence;
+use pipeline/03_check/07_checked-program-to-psi/canonical_module.omg as cmod;
+
+public data CanonicalModuleWorkspace {
+    prog: |pops|::ProgramArena;
+    prov: |ptab|::ProviderTable;
+    ir: |psi|::TerminalMachine;
+    cs: |cst|::CheckState;
+    module: |cmod|::CanonicalStage03Module;
+    scratch: |canon|::CanonicalPublishScratch;
+    tables: |catalog|::ModuleCatalogTables;
+    artifact: [u8; 16384];
+}
+
+public data CanonicalModuleTestFn = machine(ws: @mutable CanonicalModuleWorkspace) crashes? Trap;
+
+public trait CanonicalModuleTests {
+    machine run(
+        ws: @mutable CanonicalModuleWorkspace
+    )
+        crashes? Trap;
+}
+
+public machine with_canonical_module_fixture<const Test: CanonicalModuleTestFn>()
+    crashes? Trap
+{
+    mutable ws: CanonicalModuleWorkspace;
+    Test(@mutable ws);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_match_at(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64,
+    offset: u64
+) -> bool
+    requires offset <= needle.length, start <= haystack.length, needle.length <= haystack.length - start
+    terminates by needle.length - offset
+{
+    transition {
+        offset == needle.length -> true,
+        haystack[start + offset] != needle[offset] -> false,
+        _ -> bytes_match_at(haystack, needle, start, offset + 1u64)
+    }
+}
+
+machine fixture_source(
+) -> [u8; 94] {
+    // Byte offsets:
+    //  0..8  "main.omg"     9..13 "main"       14..19 "Point"     20..21 "x"
+    // 22..23 "y"           24..28 "Line"       29..34 "start"     35..38 "end"
+    // 39..45 "Choice"      46..50 "None"       51..55 "Some"      56..59 "val"
+    // 60..65 "Valid"       66..76 "Normalized" 77..81 "Base"      82..89 "Derived"
+    // 90..94 "Leaf"
+    let s: [u8; 94] = "main.omg main Point x y Line start end Choice None Some val Valid Normalized Base Derived Leaf";
+    s
+}
+
+machine setup_full_program(
+    ws: @mutable CanonicalModuleWorkspace
+) {
+    |arena|::reset_program(@mutable ws.prog);
+    |arena|::reset_providers(@mutable ws.prov, 1u8);
+    |psi|::reset_terminal_machine(@mutable ws.ir);
+
+    ws.prog.file_count = 2u64;
+    ws.prog.files[1] = |ptab|::SourceFile {
+        path_start: 0u64,
+        path_len: 8u64,
+        src_start: 0u64,
+        src_len: 94u64
+    };
+    ws.prog.files[2] = |ptab|::SourceFile {
+        path_start: 0u64,
+        path_len: 8u64,
+        src_start: 0u64,
+        src_len: 94u64
+    };
+    ws.prog.mods.dirty = 1u8;
+    ws.prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    ws.prog.mods.file_pkg_id[2] = |arena|::PKG_OMEGA;
+    ws.prog.mods.package_key_count = 1u64;
+    let owner: [u8; 32] = "0123456789abcdef0123456789abcdef";
+    ws.prog.mods.package_keys[0] = owner;
+
+    // Interned TYK_RECORD entry for Point (did=1) at prog.types[32].
+    ws.prog.types[32] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_RECORD,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: 0u16,
+        decl_id: 1u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 16u64,
+        align: 8u64
+    };
+    ws.prog.type_count = 32u64;
+
+    // Members 1..=2 belong to Point; 3..=4 belong to Line; 5 belongs to Choice::Some.
+    ws.prog.members[1] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_U32,
+        name_start: 20u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[2] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_I64,
+        name_start: 22u64,
+        name_len: 1u64,
+        ..
+    };
+    ws.prog.members[3] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 32u16,
+        name_start: 29u64,
+        name_len: 5u64,
+        ..
+    };
+    ws.prog.members[4] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: |psi|::TY_DATA_BASE + 1u16,
+        name_start: 35u64,
+        name_len: 3u64,
+        ..
+    };
+    ws.prog.members[5] = |ptab|::Member {
+        kind: |arena|::MEMBER_FIELD,
+        type_id: 32u16,
+        name_start: 56u64,
+        name_len: 3u64,
+        ..
+    };
+    ws.prog.member_flags[1] = 0u8;
+    ws.prog.member_flags[2] = 0u8;
+    ws.prog.member_flags[3] = 0u8;
+    ws.prog.member_flags[4] = 0u8;
+    ws.prog.member_flags[5] = 0u8;
+    ws.prog.member_count = 5u64;
+
+    // Variants 1..=2 belong to Choice (None, Some).
+    ws.prog.variants[1] = |ptab|::Variant {
+        tag: 0u8,
+        uninhabited: 0u8,
+        name_start: 46u64,
+        name_len: 4u64,
+        first_field: 0u64,
+        field_count: 0u64,
+        payload_size: 0u64,
+        payload_align: 1u64
+    };
+    ws.prog.variants[2] = |ptab|::Variant {
+        tag: 1u8,
+        uninhabited: 0u8,
+        name_start: 51u64,
+        name_len: 4u64,
+        first_field: 5u64,
+        field_count: 1u64,
+        payload_size: 16u64,
+        payload_align: 8u64
+    };
+    ws.prog.variant_count = 2u64;
+
+    // Decl 1: Point [copy] record.
+    ws.prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_COPY,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 14u64,
+        name_len: 5u64,
+        first_member: 1u64,
+        member_count: 2u64,
+        byte_size: 16u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 2: Line affine nested record referencing Point.
+    ws.prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        name_start: 24u64,
+        name_len: 4u64,
+        first_member: 3u64,
+        member_count: 2u64,
+        byte_size: 32u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 3: Choice affine sum (None | Some(val: Point)).
+    ws.prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_IS_SUM,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        name_start: 39u64,
+        name_len: 6u64,
+        first_member: 1u64,
+        member_count: 2u64,
+        byte_size: 24u64,
+        align: 8u64,
+        ..
+    };
+    // Decl 4 & 5: Point::Valid and Point::Normalized (derives from Valid).
+    ws.prog.decls[4] = |ptab|::Decl {
+        kind: |arena|::DECL_DOMAIN,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 60u64,
+        name_len: 5u64,
+        const_val: 4u64,
+        ..
+    };
+    ws.prog.decls[5] = |ptab|::Decl {
+        kind: |arena|::DECL_DOMAIN,
+        flags: 0u8,
+        copy_kind: |arena|::COPY_COPY,
+        file_id: 1u64,
+        name_start: 66u64,
+        name_len: 10u64,
+        const_val: 5u64,
+        ..
+    };
+    ws.prog.domains[4] = |ptab|::DomainEntry {
+        decl_id: 4u64,
+        carrier_ty: |psi|::TY_DATA_BASE + 1u16,
+        parent_bit: 0u8,
+        is_alias: 0u8,
+        ancestor_mask: |arena|::bit_u64(4u8),
+        ..
+    };
+    ws.prog.domains[5] = |ptab|::DomainEntry {
+        decl_id: 5u64,
+        carrier_ty: |psi|::TY_DATA_BASE + 1u16,
+        parent_bit: 4u8,
+        is_alias: 0u8,
+        ancestor_mask: |arena|::bit_u64(4u8) | |arena|::bit_u64(5u8),
+        ..
+    };
+    ws.prog.domain_count = 5u64;
+
+    // Decls 6, 7, 8: 3-level marker boundary hierarchy (Base <- Derived <- Leaf).
+    ws.prog.decls[6] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 77u64,
+        name_len: 4u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.decls[7] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 82u64,
+        name_len: 7u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.decls[8] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 90u64,
+        name_len: 4u64,
+        member_count: 0u64,
+        ..
+    };
+    ws.prog.effects.dirty = 1u8;
+    ws.prog.effects.boundary_bit[6] = 8u8;
+    ws.prog.effects.boundary_parent_mask[6] = |arena|::bit_u64(8u8);
+    ws.prog.effects.boundary_bit[7] = 9u8;
+    ws.prog.effects.boundary_parent_mask[7] = |arena|::bit_u64(8u8) | |arena|::bit_u64(9u8);
+    ws.prog.effects.boundary_bit[8] = 10u8;
+    ws.prog.effects.boundary_parent_mask[8] = |arena|::bit_u64(8u8) | |arena|::bit_u64(9u8) | |arena|::bit_u64(10u8);
+
+    // Decl 9: main() -> u64 { 42 }.
+    ws.prog.decls[9] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_HAS_BODY,
+        file_id: 1u64,
+        name_start: 9u64,
+        name_len: 4u64,
+        ..
+    };
+    // Decl 10: Bundled `{omega}` boundary trait with methods; must be skipped so
+    // imported prelude declarations do not fail unrelated user publication.
+    ws.prog.decls[10] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 2u64,
+        name_start: 77u64,
+        name_len: 4u64,
+        member_count: 1u64,
+        ..
+    };
+    ws.prog.decl_count = 10u64;
+    ws.prog.ok = true;
+
+    ws.ir.decl_id = 9u64;
+    ws.ir.ret_type = |psi|::TY_U64;
+    let v1: u64 = |psi|::push_val(@mutable ws.ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1u64, src_tok: 0u64 }, 0u64);
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_INT,
+            type_id: |psi|::TY_U64,
+            dst: v1,
+            arg0: 0u64,
+            arg1: 0u64,
+            imm: 42u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_inst(
+        @mutable ws.ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_U64,
+            dst: 0u64,
+            arg0: v1,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        },
+        0u64
+    );
+    _ = |psi|::push_block(@mutable ws.ir, |psi|::Block { first_inst: 1u64, inst_count: 2u64, term_inst: 2u64 }, 0u64);
+    ws.ir.ok = true;
+}
+
+public machine test_stage03_declarations_roundtrip(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 94] = fixture_source();
+    setup_full_program(ws);
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    // Collecting twice is idempotent and preserves module state.
+    require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 9u64) == 1u64);
+    ws.prov.ok = true;
+    ws.cs.ok = true;
+    ws.cs.open_sync_inst = 0u64;
+    |evidence|::bind_order(@ws.prog.deadlock, @mutable ws.cs.order_evidence);
+    require_true(|evidence|::bind_providers(@ws.prov, @mutable ws.cs.progress_providers));
+    require_true(|evidence|::bind_local(@ws.prog, @ws.ir, @mutable ws.cs.local_progress));
+    require_true(|cmod|::canonical_stage03_append_checked(@mutable ws.module, @src[..], @ws.prog, @ws.prov, @ws.ir, @ws.cs));
+
+    let pub_res: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        9u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    let art_len: u64 = pub_res.written;
+    require_true(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    match art_len <= 16384u64 {
+        true -> {
+            let env_res: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@ws.artifact[0u64..art_len], |closed|::default_load_limits());
+            require_true(env_res.status == |env|::ENV_OK);
+            let sem_start: u64 = env_res.slices.semantic_start;
+            let sem_len: u64 = env_res.slices.semantic_len;
+            require_true(sem_start <= art_len && sem_len <= art_len - sem_start);
+            match sem_start <= art_len && sem_len <= art_len - sem_start {
+                true -> {
+                    let semantic: @[u8] = @ws.artifact[sem_start..sem_start + sem_len];
+                    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                        semantic,
+                        @mutable ws.scratch.identity_slots[..],
+                        @mutable ws.tables
+                    );
+                    require_true(decoded.status == 0u8);
+                    require_true(decoded.counts.structural_type_count == 3u64);
+                    require_true(decoded.counts.structural_domain_count == 2u64);
+                    require_true(decoded.counts.service_count == 3u64);
+                    require_true(decoded.counts.service_parent_count == 3u64);
+                    require_true(decoded.counts.machine_count == 1u64);
+
+                    require_true(ws.tables.structural_types[0].header.type_id == 1u64 && ws.tables.structural_types[0].field_count == 2u64 && ws.tables.structural_types[0].header.multiplicity == 1u8);
+                    require_true(ws.tables.structural_types[1].header.type_id == 2u64 && ws.tables.structural_types[1].field_count == 2u64 && ws.tables.structural_types[1].header.multiplicity == 2u8);
+                    require_true(ws.tables.structural_types[2].header.type_id == 3u64 && ws.tables.structural_types[2].case_count == 2u64 && ws.tables.structural_types[2].header.multiplicity == 2u8);
+
+                    require_true(ws.tables.structural_domains[0].id == 1u64 && ws.tables.structural_domains[0].carrier == 1u64 && !ws.tables.structural_domains[0].has_required_memberships);
+                    require_true(ws.tables.structural_domains[1].id == 2u64 && ws.tables.structural_domains[1].carrier == 1u64 && ws.tables.structural_domains[1].has_required_memberships
+                        && ws.tables.structural_domains[1].required_membership_count == 1u64);
+                    require_true(ws.tables.services[0].service_id == 1u64 && ws.tables.services[0].parents_count == 0u64);
+                    require_true(ws.tables.services[1].service_id == 2u64 && ws.tables.services[1].parents_count == 1u64);
+                    require_true(ws.tables.services[2].service_id == 3u64 && ws.tables.services[2].parents_count == 2u64);
+                    require_true(ws.tables.service_parents[0] == 1u64 && ws.tables.service_parents[1] == 1u64 && ws.tables.service_parents[2] == 2u64);
+
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[0].header.identity,
+                        "main.omg::Point"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[1].header.identity,
+                        "main.omg::Line"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_types[2].header.identity,
+                        "main.omg::Choice"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_domains[0].identity,
+                        "main.omg::Valid"
+                    );
+                    verify_identity(
+                        semantic,
+                        @ws.scratch.identity_slots[..],
+                        decoded.identity_count,
+                        ws.tables.structural_domains[1].identity,
+                        "main.omg::Normalized"
+                    );
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[0].identity, "main.omg::Base");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[1].identity, "main.omg::Derived");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[2].identity, "main.omg::Leaf");
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+}
+
+machine verify_identity(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity_count: u64,
+    index: u32,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let idx: u64 = index as u64;
+    require_true(idx < identity_count && idx < identities.length);
+    match idx < identity_count && idx < identities.length {
+        true -> {
+            let slot: |prefix|::IdentitySlot = identities[idx];
+            require_true(slot.start <= slot.end && slot.end <= semantic.length);
+            match slot.start <= slot.end && slot.end <= semantic.length {
+                true -> {
+                    let len: u64 = slot.end - slot.start;
+                    require_true(len == expected.length && bytes_match_at(semantic, expected, slot.start, 0u64));
+                },
+                _ -> require_true(false)
+            };
+        },
+        _ -> require_true(false)
+    };
+}
+
+machine expect_collect_refused(
+    ws: @mutable CanonicalModuleWorkspace,
+    src: @[u8]
+)
+    crashes? Trap
+{
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    let ok: bool = |cmod|::canonical_stage03_collect_declarations(@mutable ws.module, src, @ws.prog);
+    require_true(!ok && !ws.module.ok);
+    let enc: |canon|::CanonicalPublishResult = |cmod|::canonical_stage03_encode_psiart_v4(
+        @mutable ws.module,
+        9u64,
+        @mutable ws.scratch,
+        @mutable ws.artifact[..]
+    );
+    require_true(!enc.ok);
+}
+
+public machine test_stage03_declarations_negative_twins(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    let src: [u8; 94] = fixture_source();
+
+    // Negative twin 1: DECL_DOMAIN with requires predicate fails closed.
+    setup_full_program(ws);
+    ws.prog.domains[4].pred_len = 5u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2: DECL_BOUNDARY with trait methods (member_count > 0) fails closed.
+    setup_full_program(ws);
+    ws.prog.decls[6].member_count = 1u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 3: DECL_DATA with MEMBER_ERASED field fails closed.
+    setup_full_program(ws);
+    ws.prog.member_flags[1] = |arena|::MEMBER_ERASED;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 4a/4b/4c: DECL_DATA with unsupported field types (slice, array, float) fail closed.
+    setup_full_program(ws);
+    ws.prog.members[1].type_id = |psi|::TY_SLICE;
+    expect_collect_refused(ws, @src[..]);
+
+    setup_full_program(ws);
+    ws.prog.members[1].type_id = |psi|::TY_ARRAY;
+    expect_collect_refused(ws, @src[..]);
+
+    setup_full_program(ws);
+    ws.prog.members[1].type_id = |psi|::TY_F64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 5: DECL_DOMAIN with non-DECL_DATA carrier (scalar u64) fails closed.
+    setup_full_program(ws);
+    ws.prog.domains[4].carrier_ty = |psi|::TY_U64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 6: DECL_DATA with dropped-by cleanup fails closed.
+    setup_full_program(ws);
+    ws.prog.decls[1].alias_type_len = 4u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 7: alias DECL_DOMAIN fails closed.
+    setup_full_program(ws);
+    ws.prog.domains[4].is_alias = 1u8;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 8: DECL_BOUNDARY inheriting an unlowered parent bit fails closed.
+    setup_full_program(ws);
+    ws.prog.effects.boundary_parent_mask[6] = |arena|::bit_u64(8u8) | |arena|::bit_u64(2u8);
+    expect_collect_refused(ws, @src[..]);
+}

@@ -3144,6 +3144,14 @@ public machine cli_publish_loaded_psi_scoped(
         let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
         transition {
             nd == 0 -> {
+                // Collect structural types, domains, and marker services before
+                // assigning machine identities and emitting checked bodies.
+                match requests_artifact(publication.destination) {
+                    true -> {
+                        _ = |pub_canon|::canonical_stage03_collect_declarations(@mutable publication.canonical, src, prog);
+                    },
+                    _ -> {}
+                };
                 // Assign identities before visiting any body, including forward calls.
                 select_publication(emitted, ef, prog.decl_count, @mutable publication.canonical, 1);
                 // Replay the checks in declaration order with the same initial
