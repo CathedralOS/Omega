@@ -1,8 +1,30 @@
+use {omega}/build/dependency.omg;
 use allocate_registers_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instructions_to_bound_framed_machine" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "call-plans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cold-call-split" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "entry-planning" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed-occurrences" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed-view-copy-recovery" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame-layout" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame-protocol" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "home-assignment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "ipra" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "origins-and-returns" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "post-allocation-manifest" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "post-allocation-opt" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "preservation-compute" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pressure-rematerialization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-rematerialization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-spill-recovery" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-spill-selection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-spill-slots" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-spill-spans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-spill-uses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-split" }));
     _ = builder.tests.group::<|test|::AllocateRegistersTests::run>();
 }

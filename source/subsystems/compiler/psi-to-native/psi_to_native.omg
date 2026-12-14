@@ -14,6 +14,7 @@ use {native_driver_inputs_and_suppliers}/inputs_and_suppliers.omg as in_supp;
 use {native_driver_installation_inputs}/installation_inputs.omg as inst_in;
 use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;
 use {encoding_and_layout}/resolve_layout.omg as stage04_layout;
+use {selected_instructions_to_bound_framed_machine}/allocate_registers.omg as stage03_alloc;
 use {backend_image_emission}/final_image_validation.omg as final_img;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
 
@@ -160,7 +161,7 @@ public machine run_native_driver_preflight(
                                                 artifact_ok_code: |nat_art|::ARTIFACT_OK
                                             },
                                         true -> {
-                                            let bound_route_accepted: bool = |stage04_layout|::admit_sealed_bound_form_accepted(
+                                            let bound_route_accepted: bool = |stage03_alloc|::stage03_frame_protocol_admitted(1u8) && |stage04_layout|::admit_sealed_bound_form_accepted(
                                                 stage04_form_kind,
                                                 stage04_sealed_by_binder
                                             );

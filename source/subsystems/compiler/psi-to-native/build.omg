@@ -17,6 +17,10 @@ machine build(
     );
     _ = Build::dependency(
         builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine" })
+    );
+    _ = Build::dependency(
+        builder,
         |dependency|::from_source(Source::Path { location: "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/ipra" })
     );
     _ = Build::dependency(

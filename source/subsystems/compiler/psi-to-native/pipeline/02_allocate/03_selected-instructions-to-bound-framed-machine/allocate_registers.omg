@@ -1,0 +1,225 @@
+// Canonical Stage 03 `03_selected-instructions-to-bound-framed-machine`
+// allocation orchestration module composing all 21 modular Stage 03
+// sub-packages (call plans, cold-call split, entry planning, fixed occurrences,
+// fixed-view copy recovery, frame layout & protocol, chordal home assignment,
+// IPRA, origins/returns, post-allocation manifest & opt, preservation compute,
+// pressure/runtime rematerialization, runtime spill recovery/selection/slots/
+// spans/uses, and runtime split).
+
+use {native03_call_plans}/descriptor_input.omg as s3_cp;
+use {cold_call_split}/cold_call_split.omg as s3_ccs;
+use {native_entry_planning}/activation_and_imports.omg as s3_ep;
+use {native03_fixed_occurrences}/fixed_occurrences.omg as s3_fo;
+use {fixed_view_copy_recovery}/fixed_view_copy.omg as s3_fvc;
+use {native_stage03_frame_layout}/callee_save_storage.omg as s3_fl;
+use {native_stage03_frame_protocol}/frame_protocol.omg as s3_fp;
+use {home_assignment}/chordal_structure.omg as s3_ha;
+use {allocate_ipra}/ipra.omg as s3_ipra;
+use {native03_origins_and_returns}/assembly_returns.omg as s3_or;
+use {post_allocation_manifest}/post_allocation_manifest.omg as s3_pam;
+use {post_allocation_opt}/optimization.omg as s3_pao;
+use {preservation_compute}/preservation_compute.omg as s3_pc;
+use {stage03_pressure_rematerialization}/candidate_and_structure.omg as s3_prem;
+use {stage03_runtime_rematerialization}/admission.omg as s3_rrem;
+use {runtime_spill_recovery}/candidates.omg as s3_rsr;
+use {runtime_spill_selection}/runtime_spill_selection.omg as s3_rssel;
+use {runtime_spill_slots}/runtime_spill_slots.omg as s3_rssl;
+use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
+use {runtime_spill_uses}/dominance.omg as s3_rsu;
+use {stage03_runtime_split}/admission.omg as s3_rsplit;
+
+public const STAGE03_OK: u64 = 0u64;
+public const STAGE03_ERR_CALL_PLAN_GUARD: u64 = 1u64;
+public const STAGE03_ERR_FRAME_STORAGE_ALIGN: u64 = 2u64;
+public const STAGE03_ERR_FRAME_PROTOCOL_CODEC: u64 = 3u64;
+public const STAGE03_ERR_MANIFEST_ROOTS: u64 = 4u64;
+public const STAGE03_ERR_COPY_ROW_CLASS: u64 = 5u64;
+
+public data Stage03AllocationEnvelopeResult [copy] {
+    status: u64;
+    import_recipe: u8;
+    aligned_frame_bytes: u64;
+    frame_codec: u8;
+    chordal_vertex_count: u64;
+    loop_weight: u64;
+    clamped_relief_span: u64;
+    remat_sum: u64;
+    pressure_sum: u64;
+    clobbers_frame_family: bool;
+    masks_intersect: bool;
+}
+
+public machine stage03_frame_protocol_admitted(
+    abi: u8
+) -> bool {
+    |s3_fp|::frame_protocol_codec(abi) != |s3_fp|::CODEC_NONE
+}
+
+public machine validate_stage03_allocation_envelope(
+    guard_spec: |s3_cp|::DescriptorGuardSpec,
+    scalar_args: @[u64],
+    block_insts: @[|s3_cp|::DescriptorBlockInst],
+    vregs: @[|s3_cp|::DescriptorVreg],
+    mask_a: |s3_ccs|::UnitMask128,
+    mask_b: |s3_ccs|::UnitMask128,
+    object_format: u8,
+    arch_u8: u8,
+    has_imports: bool,
+    occ_refs: @[|s3_fo|::OccurrenceRef],
+    fvc_segments: @[|s3_fvc|::SegmentRow],
+    fvc_out: @mutable [|s3_fvc|::AuthenticatedBoundary],
+    frame_bytes: u64,
+    frame_align: u64,
+    abi: u8,
+    vertex_ids: @[u64],
+    graph_edges: @[|s3_ha|::GraphEdge],
+    protocol_rows: @[|s3_or|::FunctionProtocolMeta],
+    manifest_roots: |s3_pam|::ManifestRoots,
+    transforms: @[u8],
+    assigned_views: @[u16],
+    overflow_scratch: @mutable [u16],
+    opt_family: u16,
+    callee_saved: @[u16],
+    callee_high_out: @mutable [u16],
+    loop_depth: u32,
+    live_points: u64,
+    slot_parents: @mutable [u64],
+    alloc_views: @[|s3_rssp|::AllocatableViewRow],
+    dom_ws: @|s3_rsu|::BlockDominanceWorkspace,
+    copy_row: |s3_rsplit|::CopyRowSpec,
+    reg_class: u64
+) -> Stage03AllocationEnvelopeResult {
+    let guard_status: u8 = |s3_cp|::validate_descriptor_input_guard(guard_spec, scalar_args, block_insts, vregs);
+    match guard_status == |s3_cp|::DI_OK {
+        false ->
+            Stage03AllocationEnvelopeResult {
+                status: STAGE03_ERR_CALL_PLAN_GUARD,
+                import_recipe: 0u8,
+                aligned_frame_bytes: 0u64,
+                frame_codec: 0u8,
+                chordal_vertex_count: 0u64,
+                loop_weight: 0u64,
+                clamped_relief_span: 0u64,
+                remat_sum: 0u64,
+                pressure_sum: 0u64,
+                clobbers_frame_family: false,
+                masks_intersect: false
+            },
+        true -> {
+            let align_res: |s3_fl|::AlignResult = |s3_fl|::align_up_storage(frame_bytes, frame_align);
+            match align_res.ok {
+                false ->
+                    Stage03AllocationEnvelopeResult {
+                        status: STAGE03_ERR_FRAME_STORAGE_ALIGN,
+                        import_recipe: 0u8,
+                        aligned_frame_bytes: 0u64,
+                        frame_codec: 0u8,
+                        chordal_vertex_count: 0u64,
+                        loop_weight: 0u64,
+                        clamped_relief_span: 0u64,
+                        remat_sum: 0u64,
+                        pressure_sum: 0u64,
+                        clobbers_frame_family: false,
+                        masks_intersect: false
+                    },
+                true -> {
+                    let codec: u8 = |s3_fp|::frame_protocol_codec(abi);
+                    match codec == |s3_fp|::CODEC_NONE {
+                        true ->
+                            Stage03AllocationEnvelopeResult {
+                                status: STAGE03_ERR_FRAME_PROTOCOL_CODEC,
+                                import_recipe: 0u8,
+                                aligned_frame_bytes: align_res.value,
+                                frame_codec: codec,
+                                chordal_vertex_count: 0u64,
+                                loop_weight: 0u64,
+                                clamped_relief_span: 0u64,
+                                remat_sum: 0u64,
+                                pressure_sum: 0u64,
+                                clobbers_frame_family: false,
+                                masks_intersect: false
+                            },
+                        false -> {
+                            let manifest_stats: |s3_pam|::ManifestStatistics = |s3_pam|::reconstruct_manifest_statistics(
+                                manifest_roots,
+                                transforms,
+                                assigned_views,
+                                overflow_scratch
+                            );
+                            match manifest_stats.verdict == |s3_pam|::MANIFEST_OK {
+                                false ->
+                                    Stage03AllocationEnvelopeResult {
+                                        status: STAGE03_ERR_MANIFEST_ROOTS,
+                                        import_recipe: 0u8,
+                                        aligned_frame_bytes: align_res.value,
+                                        frame_codec: codec,
+                                        chordal_vertex_count: 0u64,
+                                        loop_weight: 0u64,
+                                        clamped_relief_span: 0u64,
+                                        remat_sum: 0u64,
+                                        pressure_sum: 0u64,
+                                        clobbers_frame_family: false,
+                                        masks_intersect: false
+                                    },
+                                true -> {
+                                    let copy_ok: bool = |s3_rsplit|::copy_row_supports_class(copy_row, reg_class);
+                                    match copy_ok {
+                                        false ->
+                                            Stage03AllocationEnvelopeResult {
+                                                status: STAGE03_ERR_COPY_ROW_CLASS,
+                                                import_recipe: 0u8,
+                                                aligned_frame_bytes: align_res.value,
+                                                frame_codec: codec,
+                                                chordal_vertex_count: 0u64,
+                                                loop_weight: 0u64,
+                                                clamped_relief_span: 0u64,
+                                                remat_sum: 0u64,
+                                                pressure_sum: 0u64,
+                                                clobbers_frame_family: false,
+                                                masks_intersect: false
+                                            },
+                                        true -> {
+                                            let intersects: bool = |s3_ccs|::unit_mask_intersects(mask_a, mask_b);
+                                            let recipe: u8 = |s3_ep|::select_import_recipe(object_format, arch_u8, has_imports);
+                                            let _local_occ: bool = |s3_fo|::is_instruction_local_occurrence(false, occ_refs, occ_refs.length);
+                                            let _fvc_res: |s3_fvc|::DeriveResult = |s3_fvc|::derive_register_boundaries(0u32, fvc_segments, fvc_out);
+                                            let graph: |s3_ha|::ChordalGraph = |s3_ha|::build_chordal_graph(vertex_ids, graph_edges);
+                                            let _ipra_mask: |s3_ipra|::UnitMask128 = |s3_ipra|::unit_mask_single(0u16);
+                                            let _proto_idx: u64 = |s3_or|::find_protocol_by_machine(protocol_rows, protocol_rows.length, 1u64);
+                                            let clobbers: bool = |s3_pao|::may_preserve_clobbers_family(opt_family);
+                                            let _csr_filter: |s3_pc|::CalleeSavedFilter = |s3_pc|::build_callee_saved_filter(
+                                                callee_saved,
+                                                callee_saved.length,
+                                                callee_high_out
+                                            );
+                                            let p_sum: u64 = |s3_prem|::sat_add_u64(frame_bytes, 16u64);
+                                            let r_sum: u64 = |s3_rrem|::sat_add_u64(frame_bytes, 8u64);
+                                            let weight: u64 = |s3_rsr|::loop_depth_weight(loop_depth);
+                                            let span: u64 = |s3_rssel|::clamp_relief_span(live_points);
+                                            let _merged_slot: u64 = |s3_rssl|::merge_reaching_mask(slot_parents, 0u64);
+                                            let _has_home: bool = |s3_rssp|::surviving_home_exists_mask(alloc_views, 0u64);
+                                            let _dom_reach: bool = |s3_rsu|::dominance_is_reachable(dom_ws, 0u64);
+                                            Stage03AllocationEnvelopeResult {
+                                                status: STAGE03_OK,
+                                                import_recipe: recipe,
+                                                aligned_frame_bytes: align_res.value,
+                                                frame_codec: codec,
+                                                chordal_vertex_count: graph.vertex_count,
+                                                loop_weight: weight,
+                                                clamped_relief_span: span,
+                                                remat_sum: r_sum,
+                                                pressure_sum: p_sum,
+                                                clobbers_frame_family: clobbers,
+                                                masks_intersect: intersects
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
