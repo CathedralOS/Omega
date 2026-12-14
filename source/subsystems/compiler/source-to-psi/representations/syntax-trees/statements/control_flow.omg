@@ -46,6 +46,7 @@ public data TableTransition [copy] {
 
 public data StatementNode [copy] {
     case Transition(value: TableTransition);
+    case Assignment(value: TableAssignment);
     case Expression(expression: |rel|::PageHandle);
 }
 
@@ -54,4 +55,9 @@ public data StatementTable {
     targets: [TransitionTargetNode; 128];
     count: u32;
     target_count: u32;
+}
+
+public data TableAssignment [copy] {
+    target: |rel|::PageHandle;
+    value: |rel|::PageHandle;
 }

@@ -1,6 +1,7 @@
 // expressions/parse.rs. Each expression publishes one handle and the
 // remaining cursor. Preserve source spans independently of the value.
 use {source_parser_token_input}/token_input.omg as input;
+use postfix.omg;
 use {source_parser_token_input}/literals.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
@@ -16,6 +17,7 @@ public data ExpressionError [copy] {
     case InvalidFloat;
     case RetiredReal;
     case UnknownFloatSuffix;
+    case RetiredSelf;
     case InvalidInteger;
     case UnknownIntegerSuffix;
     case RawByteStringNotAllowed;
@@ -29,6 +31,7 @@ public machine error_message(
         ExpressionError::InvalidFloat -> "invalid float literal",
         ExpressionError::RetiredReal -> "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
         ExpressionError::UnknownFloatSuffix -> "unknown float literal suffix",
+        ExpressionError::RetiredSelf -> "implicit `self` is retired; name the explicit parameter or domain subject",
         ExpressionError::InvalidInteger -> "invalid integer literal",
         ExpressionError::UnknownIntegerSuffix -> "unknown integer literal suffix",
         ExpressionError::RawByteStringNotAllowed -> "raw byte string literal requires the terminal byte-sequence lowering path"
@@ -38,6 +41,7 @@ public machine error_message(
 public data ExpressionResult [copy] {
     case Parsed(handle: |rel|::PageHandle, rest: |input|::ParserCursor);
     case Refused(error: ExpressionError, site: |input|::ParserCursor);
+    case Expected(code: u8, site: |input|::ParserCursor);
     case Incomplete;
 }
 
@@ -46,7 +50,7 @@ machine delimiter(
     code: u8
 ) -> bool {
     cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
-        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA
+        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL
 }
 
 public machine parse_expression_handle(
@@ -57,25 +61,54 @@ public machine parse_expression_handle(
     table: @mutable |values|::ExpressionTable
 ) -> ExpressionResult {
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
-    let result: ExpressionResult = primary(source, stream, cursor, generation, table);
-    let completed: ExpressionResult = match result {
+    let head: ExpressionResult = primary(source, stream, cursor, generation, table);
+    let capacity: u64 = table.nodes.length;
+    let result: ExpressionResult = postfix_chain(stream, table, head, capacity);
+    match result {
+        ExpressionResult::Parsed { .. } -> {},
+        _ -> {
+            |values|::rewind(table, saved);
+        }
+    };
+    result
+}
+
+machine postfix_chain(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    result: ExpressionResult,
+    remaining: u64
+) -> ExpressionResult
+    terminates by remaining
+{
+    transition result {
         ExpressionResult::Parsed { handle, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
-            // An adjacent literal cannot continue an expression. Return it
-            // to the caller for its closing-token diagnostic. Leave potential
-            // postfix and infix continuations pending until they are parsed.
-            match delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
-                true -> result,
-                false -> ExpressionResult::Incomplete
+            transition {
+                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT && remaining > 0 -> {
+                    transition |postfix|::parse_member_suffix(stream, rest, handle) {
+                        |postfix|::MemberResult::ExpectedIdentifier { site } -> ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site },
+                        |postfix|::MemberResult::Parsed { value, after } -> {
+                            let next: ExpressionResult = insert(
+                                table,
+                                handle.generation,
+                                value.member.source_span,
+                                |values|::ExpressionNode::Member { value: value },
+                                after
+                            );
+                            postfix_chain(stream, table, next, remaining - 1)
+                        }
+                    }
+                },
+                // Return impossible continuations to the caller for its
+                // closing-token diagnostic. Other operators still need parsing.
+                delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL -> result,
+                remaining < table.nodes.length && |postfix|::at_path_member(stream, rest) -> result,
+                _ -> ExpressionResult::Incomplete
             }
         },
         _ -> result
-    };
-    match completed {
-        ExpressionResult::Parsed { .. } -> {},
-        _ -> |values|::rewind(table, saved)
-    };
-    completed
+    }
 }
 
 machine primary(
@@ -93,6 +126,7 @@ machine primary(
     };
     transition {
         delimiter(cursor, code) -> ExpressionResult::Refused { error: ExpressionError::ExpectedExpression, site: cursor },
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE -> ExpressionResult::Refused { error: ExpressionError::RetiredSelf, site: cursor },
         table.count >= table.nodes.length -> ExpressionResult::Incomplete,
         code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
             transition |literals|::take_integer_literal(source, stream, cursor) {
