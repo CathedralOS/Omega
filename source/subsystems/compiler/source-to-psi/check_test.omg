@@ -6514,6 +6514,41 @@ machine check_wrapping_interval_images(
     require_true(!compile_and_check_mono(wrap_order, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_contract_integer_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let shift_guarded: @[u8] = "machine verify(x:u8, n:u64) requires n < 8, x >>| n == 0u8 {}";
+    require_true(compile_and_check_mono(shift_guarded, ts, prog, mono, ir, cs));
+    let shift_unchecked: @[u8] = "machine verify(x:u8, n:u64) requires x >>| n == 0u8 {}";
+    require_true(!compile_and_check_mono(shift_unchecked, ts, prog, mono, ir, cs));
+    let shift_literal: @[u8] = "machine verify(x:u8) requires x <<% 4u64 == 2u8 {}";
+    require_true(!compile_and_check_mono(shift_literal, ts, prog, mono, ir, cs));
+    let shift_group: @[u8] = "machine verify(x:u8, n:u64) requires n < 8, x >>| (n) == 0u8 {}";
+    require_true(compile_and_check_mono(shift_group, ts, prog, mono, ir, cs));
+    let shift_group_literal: @[u8] = "machine verify(x:u8) requires x <<% (4u64) == 2u8 {}";
+    require_true(!compile_and_check_mono(shift_group_literal, ts, prog, mono, ir, cs));
+    let chain_add: @[u8] = "machine verify(x:u8) requires x +% 1u8 + 1u8 == 1u8 {}";
+    require_true(!compile_and_check_mono(chain_add, ts, prog, mono, ir, cs));
+    let chain_add_guard: @[u8] = "machine verify(x:u8) requires x < 254u8, x +% 1u8 + 1u8 == 2u8 {}";
+    require_true(compile_and_check_mono(chain_add_guard, ts, prog, mono, ir, cs));
+    let chain_mul: @[u8] = "machine verify(x:u8) requires (x +% 1u8) * 2u8 == 2u8 {}";
+    require_true(!compile_and_check_mono(chain_mul, ts, prog, mono, ir, cs));
+    let chain_sub: @[u8] = "machine verify(x:u8) requires x +% 1u8 - 1u8 == 1u8 {}";
+    require_true(!compile_and_check_mono(chain_sub, ts, prog, mono, ir, cs));
+    let exact_add: @[u8] = "machine verify(x:u8) requires x + 1u8 > 0u8 {}";
+    require_true(!compile_and_check_mono(exact_add, ts, prog, mono, ir, cs));
+    let exact_ok: @[u8] = "machine verify(x:u8) requires x < 255u8, x + 1u8 > 0u8 {}";
+    require_true(compile_and_check_mono(exact_ok, ts, prog, mono, ir, cs));
+}
+
 machine check_contract_arithmetic_policies(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
