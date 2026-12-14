@@ -193,7 +193,8 @@ public machine test_static_argument_end_respects_groups_and_cursor_bounds(
     input.depth = 3u16;
     input.constant_position = true;
     match |ti|::after_static_argument_list(@bufs.stream, input) {
-        |ti|::StaticArgumentEnd::Closed { rest } -> {
+        |ti|::StaticArgumentEnd::Closed { closing, rest } -> {
+            require_true(closing == 12);
             require_true(rest.pos == 14 && rest.end == input.end && rest.source_id == 7u32);
             require_true(rest.depth == input.depth && rest.constant_position);
         },

@@ -1,5 +1,6 @@
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {psi_tokens}/keywords.omg;
@@ -367,8 +368,68 @@ public machine test_selected_members_keep_each_application_on_its_own_path()
     };
     check(|syntax|::parse_text("machine f() { Owner::<T>::Group::<U>:: }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
-    check(|syntax|::parse_text("machine f() { Owner::<T>::run() }", @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(|syntax|::parse_text("machine f() { Owner::<T>::run::<U>() }", @mutable file) in |syntax|::ParseResult::Incomplete);
+}
+
+public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { consume(A::Owner::<'a, T> /* gap */ ::run::<'b, U>(x; proof), Parent::<u64>::read()) }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 7 && file.roots.tables.expressions.static_count == 1);
+    check(file.roots.tables.expressions.lifetime_count == 1 && file.roots.tables.type_references.lifetime_count == 1);
+    check(file.roots.tables.expressions.spans[1].span.start == 22 && file.roots.tables.expressions.spans[1].span.end == 39);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::TypeExpression { type_reference } -> {
+            check(type_reference.arena_index == 2 && type_reference.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
+            check(base_name.path.count == 2 && lifetime_arguments.count == 1 && arguments.count == 1);
+            check(file.roots.tables.type_references.arguments[0].arena_index == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.spans[3].span.start == 22 && file.roots.tables.expressions.spans[3].span.end == 74);
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Call { value } -> {
+            check(value.target_is_static && value.callee.arena_index == 0 && value.receiver.arena_index == 2);
+            check(value.target.source_span.span.start == 52 && value.target.source_span.span.end == 55);
+            check(value.lifetime_arguments.count == 1 && value.machine_arguments.count == 1);
+            check(value.arguments.count == 1 && value.evidence_arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[5] {
+        |values|::ExpressionNode::Call { value } -> {
+            check(value.target_is_static && value.callee.arena_index == 0 && value.receiver.arena_index == 5);
+            check(value.target.source_span.span.start == 91 && value.machine_arguments.count == 0 && value.arguments.count == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[6] {
+        |values|::ExpressionNode::Call { value } -> {
+            check(value.arguments.count == 2 && value.callee.arena_index == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { Owner::<T>::run() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() { Owner::<T>::run::<U>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() { Owner::<T>::run::<U>(x;) }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.argument_count == 0);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
 }
 

@@ -31,8 +31,8 @@ use crate::expressions::postfix::{
     parse_member_suffix, range_separator, take_range_separator, try_parse_static_machine_arguments,
 };
 use crate::expressions::primary::{
-    spanned, starts_fixed_array_type, starts_lifetime_reference_type, try_applied_requirement_head,
-    try_generic_type_operand, try_uninvoked_application,
+    at_applied_requirement_call, spanned, starts_fixed_array_type, starts_lifetime_reference_type,
+    try_applied_requirement_head, try_generic_type_operand, try_uninvoked_application,
 };
 use crate::patterns::bindings::rewrite_row_bindings;
 use crate::patterns::fields::DestructureFields;
@@ -1360,7 +1360,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         let start = input;
         let after_application = start.after_uninvoked_application();
-        if after_application.is_some()
+        if after_application.is_some_and(|rest| !at_applied_requirement_call(rest))
             && let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None)
         {
             if context.allows_struct_literal() && rest.at_punctuation(PunctuationKind::LeftBrace) {

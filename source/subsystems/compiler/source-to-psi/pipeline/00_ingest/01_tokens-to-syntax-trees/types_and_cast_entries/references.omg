@@ -69,6 +69,7 @@ data Probe [copy] {
 data TypeFrame [copy] {
     case Constant(probe: Probe);
     case CastTarget(site: |casts|::Site);
+    case AppliedRequirement(base: u64, level: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
     case Application(call: |args|::Application);
     case BracketElement;
@@ -572,10 +573,32 @@ machine unwind(
     cursor: |input|::ParserCursor,
     frame: TypeFrame,
     pending: @mutable |args|::Pending,
-    current: |spans|::PageHandle
+    current: |spans|::PageHandle,
+    expressions: @mutable |expressions|::ExpressionStack
 ) -> Step {
     transition frame {
         TypeFrame::Constant { .. } -> Step::Stop { result: TypeResult::Incomplete },
+        TypeFrame::AppliedRequirement { base, level, target, after_member } -> {
+            expressions.base = base;
+            let index: u64 = current.arena_index as u64;
+            transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic {
+                false -> Step::Stop { result: TypeResult::Incomplete },
+                true ->
+                    Step::Expression {
+                        next: |expressions|::begin_applied_requirement(
+                            source,
+                            stream,
+                            @mutable tables.expressions,
+                            expressions,
+                            level,
+                            current,
+                            cursor.end - 1,
+                            target,
+                            after_member
+                        )
+                    }
+            }
+        },
         TypeFrame::CastTarget { site } -> {
             transition cursor.pos > 0 {
                 true -> Step::Cast {
@@ -982,6 +1005,19 @@ machine advance_type(
                     }
                 },
                 |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
+                |expressions|::Step::AppliedRequirement { cursor, target, rest, depth as level } -> {
+                    let base: u64 = stack.expressions.base;
+                    transition level <= stack.expressions.frames.length {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true -> {
+                            stack.expressions.base = level + 1;
+                            Step::Enter {
+                                frame: TypeFrame::AppliedRequirement { base: base, level: level, target: target, after_member: rest },
+                                rest: cursor
+                            }
+                        }
+                    }
+                },
                 |expressions|::Step::Cast { value, cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level <= stack.expressions.frames.length {
@@ -1011,6 +1047,28 @@ machine advance_type(
                     stack.depth = depth + 1;
                     let start: u64 = stack.pending.argument_count;
                     transition frame {
+                        // The bounded receiver includes the closing angle but
+                        // excludes the method. Skip the expression-only :: before <.
+                        TypeFrame::AppliedRequirement { .. } -> {
+                            transition |names|::parse_static_name(stream, rest, generation, @mutable tables.type_references) {
+                                |names|::NameResult::Parsed { name, rest as separator } -> {
+                                    let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+                                    let first: u64 = tables.type_references.lifetime_count;
+                                    begin_generic(
+                                        source,
+                                        stream,
+                                        |input|::cursor_advance(stream, less),
+                                        name,
+                                        first,
+                                        start,
+                                        @mutable tables.type_references,
+                                        false,
+                                        |tokens|::COMPACT_MAX_TOKENS
+                                    )
+                                },
+                                _ -> Step::Stop { result: TypeResult::Incomplete }
+                            }
+                        },
                         TypeFrame::Application { call } -> enter_argument(source, stream, rest, call, start, tables),
                         TypeFrame::Borrow { allows_some,.. } ->
                             enter_type(source, stream, rest, generation, @mutable tables.type_references, start, allows_some),
@@ -1040,7 +1098,7 @@ machine advance_type(
                         depth > 0 && depth <= stack.frames.length -> {
                             let frame: TypeFrame = stack.frames[depth - 1];
                             stack.depth = depth - 1;
-                            unwind(source, tables, stream, rest, frame, @mutable stack.pending, current)
+                            unwind(source, tables, stream, rest, frame, @mutable stack.pending, current, @mutable stack.expressions)
                         },
                         _ -> Step::Stop { result: TypeResult::Incomplete }
                     }

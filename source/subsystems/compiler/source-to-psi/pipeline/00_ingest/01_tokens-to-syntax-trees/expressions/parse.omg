@@ -148,9 +148,14 @@ public data ExpressionStack {
     pending: [|rel|::PageHandle; 128];
     lists: ExpressionLists;
 }
+data ArgumentsPurpose [copy] {
+    case Call(callee: |rel|::PageHandle);
+    case AppliedRequirement(receiver: |rel|::PageHandle, target: |identifiers|::Identifier);
+}
+
 data Frame [copy] {
     case Match(state: |arms|::Frame);
-    case Arguments(callee: |rel|::PageHandle, items: |generic|::StaticCallArguments, value_base: u64);
+    case Arguments(purpose: ArgumentsPurpose, items: |generic|::StaticCallArguments, value_base: u64);
     case StructLiteral(literal_frame: StructLiteralFrame);
     case Group;
     case Prefix(prefix: |unary|::Prefix, location: |rel|::SyntaxSourceSpan);
@@ -162,6 +167,7 @@ data Frame [copy] {
 
 public data Step [copy] {
     case Block(opening: |input|::ParserCursor, depth: u64);
+    case AppliedRequirement(cursor: |input|::ParserCursor, target: |identifiers|::Identifier, rest: |input|::ParserCursor, depth: u64);
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
     case Value(result: ExpressionResult, depth: u64);
@@ -194,6 +200,7 @@ public machine advance(
 ) -> Step {
     transition step {
         Step::Stop { .. } -> step,
+        Step::AppliedRequirement { .. } -> step,
         Step::Cast { .. } -> step,
         Step::Block { .. } -> step,
         Step::Operand { cursor, depth } -> {
@@ -215,7 +222,16 @@ public machine advance(
                     }
                 },
                 |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
-                |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
+                |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> {
+                    match |generic|::try_applied_requirement_head(stream, cursor, generation) {
+                        |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
+                        |generic|::RequirementHead::Called { closing, target, rest } -> {
+                            mutable receiver: |input|::ParserCursor = cursor;
+                            receiver.end = closing +| 1;
+                            Step::AppliedRequirement { cursor: receiver, target: target, rest: rest, depth: depth }
+                        }
+                    }
+                },
                 |lookahead|::PRIMARY_DISPATCH_MATCH -> begin_match(source, stream, generation, table, stack, depth, cursor),
                 |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
                 |lookahead|::PRIMARY_DISPATCH_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
@@ -233,7 +249,8 @@ public machine advance(
                     let next: Step = match {
                         |generic|::at_expression_arguments(stream, rest) -> {
                             match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table, handle) {
-                                |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, depth, handle, items, opening),
+                                |generic|::Result::Call { items, opening } ->
+                                    begin_arguments(source, stream, table, stack, depth, ArgumentsPurpose::Call { callee: handle }, items, opening),
                                 |generic|::Result::Uninvoked { application, end, after } -> {
                                     match starts_constructor(|input|::cursor_code(stream, after), stack, depth) {
                                         true -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -245,7 +262,16 @@ public machine advance(
                             }
                         },
                         code == |input|::PUNCT_LEFT_PAREN ->
-                            begin_arguments(source, stream, table, stack, depth, handle, |generic|::StaticCallArguments { .. }, rest),
+                            begin_arguments(
+                                source,
+                                stream,
+                                table,
+                                stack,
+                                depth,
+                                ArgumentsPurpose::Call { callee: handle },
+                                |generic|::StaticCallArguments { .. },
+                                rest
+                            ),
                         code == |input|::PUNCT_LEFT_BRACKET -> begin_index(stream, table, stack, depth, handle, rest),
                         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT -> Step::Value { result: member(stream, table, handle, rest), depth: depth },
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS && prefixes_complete(stack, depth) ->
@@ -400,7 +426,7 @@ machine chain_operand(
                                 false -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest)
                             }
                         },
-                        Frame::Arguments { callee, items, value_base } -> {
+                        Frame::Arguments { purpose, items, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
                                 !push_value(@mutable stack.lists, @mutable stack.pending[..], right) -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -408,7 +434,7 @@ machine chain_operand(
                                     let after: |input|::ParserCursor = after_comma(stream, rest);
                                     transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
                                         true -> Step::Operand { cursor: after, depth: depth },
-                                        false -> finish_arguments(source, stream, table, stack, depth - 1, callee, items, value_base, after)
+                                        false -> finish_arguments(source, stream, table, stack, depth - 1, purpose, items, value_base, after)
                                     }
                                 }
                             }
@@ -617,13 +643,51 @@ machine list_span(
     }
 }
 
+public machine begin_applied_requirement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    type_reference: |rel|::PageHandle,
+    closing: u64,
+    target: |identifiers|::Identifier,
+    rest: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.starts.length && closing < |tokens|::COMPACT_MAX_TOKENS {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            let location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], |input|::ParserCursor { source_id: rest.source_id, pos: closing,.. });
+            let receiver: |rel|::PageHandle = |values|::insert(
+                table,
+                type_reference.generation,
+                location,
+                |values|::ExpressionNode::TypeExpression { type_reference: type_reference }
+            );
+            let purpose: ArgumentsPurpose = ArgumentsPurpose::AppliedRequirement { receiver: receiver, target: target };
+            transition {
+                receiver.arena_index == 0 -> Step::Stop { result: ExpressionResult::Incomplete },
+                |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN ->
+                    begin_arguments(source, stream, table, stack, depth, purpose, |generic|::StaticCallArguments { .. }, rest),
+                _ -> {
+                    transition |generic|::try_parse_static_machine_arguments(source, stream, rest, type_reference.generation, table, receiver) {
+                        |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, depth, purpose, items, opening),
+                        |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
+                        _ -> refuse(ExpressionError::ExplicitArguments, rest)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine begin_arguments(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     depth: u64,
-    callee: |rel|::PageHandle,
+    purpose: ArgumentsPurpose,
     items: |generic|::StaticCallArguments,
     opening: |input|::ParserCursor
 ) -> Step {
@@ -631,8 +695,8 @@ machine begin_arguments(
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     let code: u8 = |input|::cursor_code(stream, first);
     transition code == |input|::PUNCT_RIGHT_PAREN || code == |input|::PUNCT_SEMICOLON {
-        true -> finish_arguments(source, stream, table, stack, depth, callee, items, base, first),
-        false -> descend(stack, depth, Frame::Arguments { callee: callee, items: items, value_base: base }, first)
+        true -> finish_arguments(source, stream, table, stack, depth, purpose, items, base, first),
+        false -> descend(stack, depth, Frame::Arguments { purpose: purpose, items: items, value_base: base }, first)
     }
 }
 
@@ -642,28 +706,37 @@ machine finish_arguments(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     depth: u64,
-    callee: |rel|::PageHandle,
+    purpose: ArgumentsPurpose,
     items: |generic|::StaticCallArguments,
     base: u64,
     cursor: |input|::ParserCursor
 ) -> Step {
-    transition |calls|::finish_argument_lanes(stream, cursor, callee.generation, table) {
+    let owner: |rel|::PageHandle = match purpose {
+        ArgumentsPurpose::Call { callee } -> callee,
+        ArgumentsPurpose::AppliedRequirement { receiver,.. } -> receiver
+    };
+    transition |calls|::finish_argument_lanes(stream, cursor, owner.generation, table) {
         |calls|::Lanes::Full -> Step::Stop { result: ExpressionResult::Incomplete },
         |calls|::Lanes::EmptyEvidence { site } -> refuse(ExpressionError::EmptyEvidence, site),
         |calls|::Lanes::Expected { code, site } -> Step::Stop {
                 result: ExpressionResult::Expected { code: code, site: site }
             },
         |calls|::Lanes::Closed { evidence, closing } -> {
-            transition publish_values(callee.generation, table, stack, base) {
+            transition publish_values(owner.generation, table, stack, base) {
                 Published::Full -> Step::Stop { result: ExpressionResult::Incomplete },
                 Published::List { handles } -> {
                     transition depth < stack.starts.length {
                         false -> Step::Stop { result: ExpressionResult::Incomplete },
                         true -> {
                             let location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], closing);
-                            let handle: |rel|::PageHandle = |calls|::build_call_expression_handle(source, table, callee, items, handles, evidence, location);
+                            let handle: |rel|::PageHandle = match purpose {
+                                ArgumentsPurpose::Call { callee } ->
+                                    |calls|::build_call_expression_handle(source, table, callee, items, handles, evidence, location),
+                                ArgumentsPurpose::AppliedRequirement { receiver, target } ->
+                                    |calls|::build_applied_requirement(table, receiver, target, items, handles, evidence, location)
+                            };
                             transition {
-                                handle.arena_index == 0u32 && |calls|::is_applied_name(table, callee) ->
+                                handle.arena_index == 0u32 && |calls|::is_applied_name(table, owner) ->
                                     refuse(ExpressionError::NonCallableDescription { span: location.span }, closing),
                                 handle.arena_index == 0u32 -> Step::Stop { result: ExpressionResult::Incomplete },
                                 _ ->
