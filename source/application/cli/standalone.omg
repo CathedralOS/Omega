@@ -209,11 +209,11 @@ machine pol_bind_one_sel(
             true -> |sa_bld|::pol_find_slot_decl(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], psrc, prog, 1),
             _ -> 0
         };
-        let sidx_slot_cnt: u64 = match s_alias_ok && slot_cnt == 0 && sidx.active != 0 {
-            true -> |sa_bld|::pol_count_sidx_slot_matches(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], sidx),
+        let indexed_slot: u64 = match s_alias_ok && sidx.active != 0 {
+            true -> |sa_bld|::provider_declaration(bsrc, cfg, s_al, s_uidx, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], sidx, false),
             _ -> 0
         };
-        let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && slot_cnt == 0 && sidx_slot_cnt == 0 && |sa_cor|::pol_is_sys_use_path(
+        let skipped_sys_slot: bool = s_alias_ok && s_al > 0 && s_uidx < |arena|::MAX_IMPORTS && slot_cnt == 0 && indexed_slot == 0 && |sa_cor|::pol_is_sys_use_path(
             bsrc,
             cfg.imports.entries[s_uidx]
         ) && !|sa_bld|::pol_any_prog_file_matches_use(bsrc, cfg.imports.entries[s_uidx], psrc, prog, 1) && (sidx.active == 0 || !|sa_bld|::pol_any_sidx_file_matches_use(
@@ -222,7 +222,8 @@ machine pol_bind_one_sel(
             sidx,
             1
         ));
-        let slot_valid: bool = s_alias_ok && (slot_cnt == 1 || (slot_cnt == 0 && (sidx_slot_cnt == 1 || skipped_sys_slot)));
+        let slot_valid: bool = s_alias_ok && (slot_cnt == 1 || (slot_cnt == 0 && ((indexed_slot > 0 && indexed_slot < |arena|::MAX_STREAM_DECLS)
+            || skipped_sys_slot)));
         let sat_cnt_prog: u64 = match slot_valid && i_alias_ok {
             true ->
                 match slot_did > 0 {
@@ -235,12 +236,12 @@ machine pol_bind_one_sel(
             true -> pol_find_sat_decl(bsrc, cfg, i_al, i_uidx, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], slot_did, psrc, prog, 1),
             _ -> 0
         };
-        let sidx_sat_cnt: u64 = match slot_valid && i_alias_ok && sat_cnt_prog == 0 && sidx.active != 0 {
-            true -> |sa_bld|::pol_count_sidx_sat_matches(bsrc, cfg, i_al, i_uidx, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], sidx),
+        let indexed_sat: u64 = match slot_valid && i_alias_ok && sidx.active != 0 {
+            true -> |sa_bld|::provider_declaration(bsrc, cfg, i_al, i_uidx, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], sidx, true),
             _ -> 0
         };
-        let impl_valid: bool = i_alias_ok && (sat_cnt_prog == 1 || (sat_cnt_prog == 0 && sidx_sat_cnt == 1));
-        let interp_skip: bool = cfg.sel_target[k] == 250 && cfg.interp_entry_len > 0 && slot_cnt == 0 && sidx_slot_cnt == 0 && s_alias_ok && i_alias_ok;
+        let impl_valid: bool = i_alias_ok && (sat_cnt_prog == 1 || (sat_cnt_prog == 0 && (indexed_sat > 0 && indexed_sat < |arena|::MAX_STREAM_DECLS)));
+        let interp_skip: bool = cfg.sel_target[k] == 250 && cfg.interp_entry_len > 0 && slot_cnt == 0 && indexed_slot == 0 && s_alias_ok && i_alias_ok;
         let ok: bool = (slot_valid && impl_valid) || interp_skip;
         match !ok {
             true -> {
@@ -269,19 +270,35 @@ machine pol_bind_one_sel(
                     _ -> tgt
                 };
                 let tgt_active: bool = bind_tgt == 0 || bind_tgt == 250 || prov.active_target == 0 || bind_tgt == prov.active_target;
-                match slot_did > 0 && impl_did > 0 && tgt_active {
+                let resident: bool = slot_did > 0 && impl_did > 0;
+                let indexed: bool = indexed_slot > 0 && indexed_slot < |arena|::MAX_STREAM_DECLS && indexed_sat > 0 && indexed_sat < |arena|::MAX_STREAM_DECLS;
+                let origin: |ptab|::StreamProvider = match indexed && indexed_slot < 65536 && indexed_sat < 65536 {
+                    true -> |ptab|::StreamProvider {
+                            slot: indexed_slot as u16,
+                            implementation: indexed_sat as u16
+                        },
+                    _ -> |ptab|::StreamProvider { .. }
+                };
+                match !interp_skip && tgt_active && (resident || indexed) {
                     true -> {
-                        let dup: bool = |sa_cor|::pol_has_prov_binding(prov, slot_did, bind_tgt);
+                        let dup: bool = match resident {
+                            true -> |sa_cor|::pol_has_prov_binding(prov, slot_did, bind_tgt),
+                            _ -> has_selection(prov, origin.slot, bind_tgt, 1)
+                        };
                         match !dup {
                             true -> {
-                                let _ok: bool = |arena|::bind_provider(prov, slot_did, 0, bind_tgt, |arena|::PROV_CHECKED, impl_did);
+                                let local: u64 = match resident {
+                                    true -> slot_did,
+                                    _ -> 0
+                                };
+                                let _ok: bool = |pops|::bind_selection(prov, local, 0, bind_tgt, |arena|::PROV_CHECKED, impl_did, origin);
                                 prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | tm_bit;
                             },
                             _ -> {}
                         };
                     },
                     _ -> {
-                        match !interp_skip && tm_bit != 0 {
+                        match !interp_skip && !resident && tm_bit != 0 {
                             true -> {
                                 prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | tm_bit;
                             },
@@ -291,7 +308,24 @@ machine pol_bind_one_sel(
                 };
             }
         };
-        ok
+        ok && prov.ok
+    }
+
+    machine has_selection(
+        prov: @|ptab|::ProviderTable,
+        slot: u16,
+        target: u8,
+        i: u64
+    ) -> bool
+        requires i <= 64
+        terminates by 64 - i
+    {
+        transition {
+            i > prov.count -> false,
+            i < 64 && prov.origin[i].slot == slot && prov.target_id[i] == target -> true,
+            i < 64 -> has_selection(prov, slot, target, i + 1),
+            _ -> false
+        }
     }
 }
 
@@ -2275,11 +2309,9 @@ public machine verify_excluded_services_closure(
     verify_excluded_services_closure_with_facts(prog_src, prog, prov, @ef, false, entry_fid, entry_name_s, entry_name_l, excl_svc_mask)
 }
 
-// --- Standalone CLI Argument Parser (`parse_cli_line`) ---
-
-// Check all non-template user-package machines in an already-indexed multi-file `ProgramArena`
-// under `prov`, recording pre-optimization `ExclFacts` for `Build::exclude_service`.
-machine copy_prov_for_check(
+// Preserve target and policy settings. Each consumer decides whether
+// unbound calls are permitted in its own copy.
+public machine copy_providers(
     src: @|ptab|::ProviderTable,
     dst: @mutable |ptab|::ProviderTable
 )
@@ -2295,7 +2327,7 @@ machine copy_prov_for_check(
     dst.edge_dirty = src.edge_dirty;
     dst.entry_decl = src.entry_decl;
     dst.active_target = src.active_target;
-    dst.allow_unbound = true;
+    dst.allow_unbound = src.allow_unbound;
     dst.count = src.count;
     dst.err_code = src.err_code;
     dst.ok = src.ok;
@@ -2319,6 +2351,7 @@ machine copy_prov_for_check(
             requires i < 64
             terminates?
         {
+            dst.origin[i] = src.origin[i];
             dst.slot_decl[i] = src.slot_decl[i];
             dst.slot_arg_hash[i] = src.slot_arg_hash[i];
             dst.target_id[i] = src.target_id[i];
@@ -2626,7 +2659,8 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     mutable check_prov: |ptab|::ProviderTable;
-    copy_prov_for_check(prov, @mutable check_prov);
+    copy_providers(prov, @mutable check_prov);
+    check_prov.allow_unbound = true;
     let orig_dc: u64 = prog.decl_count;
     let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
         src,
@@ -2959,7 +2993,8 @@ public machine cli_publish_loaded_psi_scoped(
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     mutable check_prov: |ptab|::ProviderTable;
-    copy_prov_for_check(prov, @mutable check_prov);
+    copy_providers(prov, @mutable check_prov);
+    check_prov.allow_unbound = true;
     mutable emitted: [bool; 4096];
     mutable needed: [bool; 4096];
     let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
@@ -3588,7 +3623,8 @@ public machine cli_build_loaded_prog_unlinked_scoped(
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     mutable check_prov: |ptab|::ProviderTable;
-    copy_prov_for_check(prov, @mutable check_prov);
+    copy_providers(prov, @mutable check_prov);
+    check_prov.allow_unbound = true;
     mutable emitted: [bool; 4096];
     mutable needed: [bool; 4096];
     let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(

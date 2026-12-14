@@ -40,6 +40,7 @@ use cli/project_loader_pool.omg as pl_pool;
 use cli/project_loader_stream.omg as pl_stm;
 use cli/linux_environment.omg as settings;
 use cli/stream_project.omg;
+use cli/stream_providers.omg;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
@@ -2161,6 +2162,129 @@ machine streamed_provider_symbols(
     |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 9, 4, @mutable link) == actual);
 }
 
+machine streamed_build_provider(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "api.omg Required get Actual u32 |api|::Required";
+    let path: u32 = |arena|::fnv1a_span32(src, 0, 7);
+    mutable pool: |pl_pool|::ProjectPool;
+    pool.file_count = 1;
+    pool.file_pkg[0] = |arena|::PKG_ROOT;
+    pool.file_path_len[0] = 7;
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    prog.file_count = 1;
+    prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    prog.files[1] = |ptab|::SourceFile { path_len: 7, .. };
+    prog.decl_count = 4;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        file_id: 1,
+        name_start: 8,
+        name_len: 8,
+        first_member: 1,
+        member_count: 1,
+        ..
+    };
+    prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        file_id: 1,
+        parent_decl: 1,
+        name_start: 17,
+        name_len: 3,
+        ret_type_start: 28,
+        ret_type_len: 3,
+        ..
+    };
+    prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_SATISFIES,
+        file_id: 1,
+        name_start: 21,
+        name_len: 6,
+        const_val: 1,
+        first_member: 1,
+        member_count: 1,
+        ..
+    };
+    prog.decls[4] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        file_id: 1,
+        parent_decl: 3,
+        name_start: 17,
+        name_len: 3,
+        body_len: 1,
+        ..
+    };
+    prog.trait_op_count = 1;
+    prog.trait_ops[1] = |ptab|::TraitOp { owner_trait: 1, sig_decl: 2, is_boundary: 1, .. };
+    prog.sat_row_count = 1;
+    prog.sat_rows[1] = |ptab|::SatisfiesRow {
+        sat_decl: 3,
+        trait_op_decl: 2,
+        impl_decl: 4,
+        row_kind: |ptab|::SAT_ROW_INLINE,
+        op_name_start: 17,
+        op_name_len: 3,
+        ..
+    };
+    |arena|::stream_decl_record_batch(src, prog, |arena|::PKG_ROOT, path, true, @mutable declarations);
+    |fix|::require_true(declarations.count == 2 && declarations.operation_count == 1 && declarations.provider_member_count == 1);
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, 2);
+    |fix|::require_true(|pops|::bind_selection(@mutable providers, 1, 0, 2, |arena|::PROV_CHECKED, 3, |ptab|::StreamProvider { slot: 1, implementation: 2 }));
+
+    // Reuse both old IDs for unrelated declarations. The boundary now
+    // belongs to another file and its member lives in a new slot.
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    prog.file_count = 1;
+    prog.files[1] = |ptab|::SourceFile { path_start: 8, path_len: 8, .. };
+    prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    prog.import_count = 1;
+    prog.imports[1] = |ptab|::Import { file_id: 1, path_len: 7, alias_start: 0, alias_len: 3, .. };
+    prog.decl_count = 1;
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        file_id: 1,
+        name_start: 17,
+        name_len: 3,
+        ..
+    };
+    prog.effects.dirty = 1;
+    prog.effects.decl_op_flags[1] = |arena|::EFF_HAS_REACHES;
+    prog.effects.reaches_start[1] = 32;
+    prog.effects.reaches_len[1] = 15;
+    declarations.active = 1;
+    |pl_pool|::materialize_stream_boundaries(src, prog, @declarations);
+    |fix|::require_true(prog.ok && prog.file_count == 2 && prog.decl_count == 2 && prog.decls[2].file_id == 2);
+    prog.decl_count = 3;
+    prog.decls[3] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        file_id: 2,
+        parent_decl: 2,
+        name_start: 17,
+        name_len: 3,
+        ..
+    };
+    declarations.provider_members[0].boundary_file = 0;
+    |stream_providers|::bind(src, @pool, prog, @declarations, @mutable providers);
+    |fix|::require_true(prog.decl_count == 3 && !|arena|::lookup_provider(@providers, 1, 0).found && !|arena|::lookup_provider(@providers, 2, 0).found);
+    declarations.provider_members[0].boundary_file = ((|arena|::PKG_ROOT as u64) << 32) | (path as u64);
+    |stream_providers|::bind(src, @pool, prog, @declarations, @mutable providers);
+    let resolved: |ptab|::ProviderLookupRes = |arena|::lookup_provider(@providers, 2, 0);
+    |fix|::require_true(prog.ok && resolved.found && resolved.prov_decl == 4 && prog.decls[4].file_id == 2);
+    |fix|::require_true(prog.sat_row_count == 1 && prog.sat_rows[1].trait_op_decl == 3 && prog.sat_rows[1].impl_decl == 5 && prog.decls[5].parent_decl == 4);
+    providers.active_target = 1;
+    |fix|::require_true(!|arena|::lookup_provider(@providers, 2, 0).found);
+}
+
 machine stream_constants_survive_file_reset(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -2180,9 +2304,22 @@ machine stream_constants_survive_file_reset(
     let size: u64 = 38;
     let end: u64 = base + size;
     |fix|::require_true(write_pool_at(@mutable pool, declaration, base));
-    |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog) > 0);
+    let file: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog);
+    |fix|::require_true(file > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, base, end, ts, prog, @sidx));
     |fix|::require_true(prog.decl_count == 1);
+    |fix|::require_true(end <= |pl_pool|::POOL_CAP && |pl_stm|::finish_and_validate_stream_batch(
+        @pool,
+        0,
+        |arena|::PKG_ROOT,
+        @pool.buf[0..end],
+        file,
+        ts,
+        prog,
+        @sidx,
+        false,
+        false
+    ) && prog.ok);
     |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1));
     let saved: u64 = pool.retained_end;
     |fix|::require_true(saved == |pl_pool|::RETAINED_BASE + 13);

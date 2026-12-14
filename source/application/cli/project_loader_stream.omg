@@ -1680,14 +1680,21 @@ public machine finish_and_validate_stream_batch(
     terminates?
 {
     canonicalize_batch_imports(pool, fidx, prog);
-    |pl_pool|::materialize_stream_boundaries(src, prog, sidx);
+    // Registration tags every parsed declaration with the current file.
+    // Imported boundaries must keep their own file through batch binding.
     let registered: bool = |index|::register_stream_declarations(src, fid, prog);
+    match registered {
+        true -> |pl_pool|::materialize_stream_boundaries(src, prog, sidx),
+        _ -> {}
+    };
     match registered && index_complete && prog.domain_count > 3 {
         true -> |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, pkg_id, sidx.cur_file_hash, |pl_deps|::StreamDemand::DomainCarriers),
         _ -> {}
     };
-    registered && |index|::finish_indexed_stream_file_batch(src, ts, prog, do_term, sidx, index_complete) && (!index_complete || pkg_id == |arena|::PKG_OMEGA
-        || |index|::validate_stream_sat_sidx(src, prog, sidx))
+    // A fresh batch stays pending until the indexer finishes the file.
+    // Reject a recorded materialization error before it can be overwritten.
+    registered && prog.err_kind == 0 && |index|::finish_indexed_stream_file_batch(src, ts, prog, do_term, sidx, index_complete) && (!index_complete
+        || pkg_id == |arena|::PKG_OMEGA || |index|::validate_stream_sat_sidx(src, prog, sidx))
 }
 
 // Synthesize parseable type/gparam name spans in `pool.buf[0..META_CAP]` for
