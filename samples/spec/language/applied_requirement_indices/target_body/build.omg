@@ -2,6 +2,7 @@ use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "applied_type_index_forwarding" };
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
@@ -12,6 +13,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, macos_arm64);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, macos_x86_64);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, windows_arm64);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, uefi_x86_64);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, cross_platform_cli);
     Build::select_provider::<|app|::Identity<|app|::Word>, |app|::Provider>(builder, local_unchecked);
@@ -23,5 +25,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Forwarding, |app|::LinuxX86Forwarding>(builder, linux_x86_64);
     Build::select_provider::<|app|::Forwarding, |app|::LinuxArmForwarding>(builder, linux_arm64);
     Build::select_provider::<|app|::Forwarding, |app|::MacosForwarding>(builder, macos_arm64);
+    Build::select_provider::<|app|::Forwarding, |app|::MacosForwarding>(builder, macos_x86_64);
     Build::select_provider::<|app|::Forwarding, |app|::WindowsForwarding>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Forwarding, |app|::WindowsForwarding>(builder, windows_arm64);
 }

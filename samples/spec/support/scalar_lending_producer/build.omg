@@ -5,11 +5,17 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Observation, |app|::NoObservation>(builder, linux_x86_64);
     Build::select_provider::<|app|::Reading, |app|::Reader>(builder, linux_x86_64);
     Build::select_provider::<|app|::Lending, |app|::Writer>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Lending, |app|::Writer>(builder, windows_arm64);
     Build::select_provider::<|app|::Observation, |app|::NoObservation>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Observation, |app|::NoObservation>(builder, windows_arm64);
     Build::select_provider::<|app|::Reading, |app|::Reader>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Reading, |app|::Reader>(builder, windows_arm64);
     Build::select_provider::<|app|::Lending, |app|::Writer>(builder, macos_arm64);
+    Build::select_provider::<|app|::Lending, |app|::Writer>(builder, macos_x86_64);
     Build::select_provider::<|app|::Observation, |app|::NoObservation>(builder, macos_arm64);
+    Build::select_provider::<|app|::Observation, |app|::NoObservation>(builder, macos_x86_64);
     Build::select_provider::<|app|::Reading, |app|::Reader>(builder, macos_arm64);
+    Build::select_provider::<|app|::Reading, |app|::Reader>(builder, macos_x86_64);
     Build::select_provider::<|app|::Lending, |app|::Writer>(builder, linux_arm64);
     Build::select_provider::<|app|::Observation, |app|::NoObservation>(builder, linux_arm64);
     Build::select_provider::<|app|::Reading, |app|::Reader>(builder, linux_arm64);
