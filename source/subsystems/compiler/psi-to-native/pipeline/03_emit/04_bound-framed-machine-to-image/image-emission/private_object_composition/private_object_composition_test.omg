@@ -11,8 +11,7 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -115,6 +114,49 @@ public machine test_transitive_demand_closure_and_custody_checks()
     win_b.windows_internet_hash = 111u64;
     let win_agree: [|poc|::PrivateObjectSummary; 2] = [win_a, win_b];
     require_true(|poc|::validate_private_object_composition(@root_10, @win_agree[..]) == |poc|::COMP_OK);
+
+    // Root with an unsatisfied demand and empty private_objects must fail closed with COMP_ERR_MISSING_DEFINITION.
+    require_true(|poc|::validate_private_object_composition(@root_10, @empty_privs[..]) == |poc|::COMP_ERR_MISSING_DEFINITION);
+
+    // Root with demand_len > MAX_PRIVATE_REFS_PER_BODY (4) must fail closed with COMP_ERR_CAPACITY.
+    let root_over_demands: |poc|::RootObjectSummary = make_root(10u64, 5u64);
+    require_true(|poc|::validate_private_object_composition(@root_over_demands, @empty_privs[..]) == |poc|::COMP_ERR_CAPACITY);
+
+    // Private object with demand_len > 4 must fail closed with COMP_ERR_CAPACITY.
+    let bad_priv_list: [|poc|::PrivateObjectSummary; 1] = [make_private(10u64, 20u64, 5u64)];
+    require_true(|poc|::validate_private_object_composition(@root_10, @bad_priv_list[..]) == |poc|::COMP_ERR_CAPACITY);
+
+    // Transitive demand chain exceeding MAX_COMPOSITION_DEMANDS (16) must fail closed with COMP_ERR_CAPACITY.
+    mutable long_chain: [|poc|::PrivateObjectSummary; 17];
+    fill_chain(@mutable long_chain, 0u64);
+    let root_chain: |poc|::RootObjectSummary = make_root(1u64, 1u64);
+    require_true(|poc|::validate_private_object_composition(@root_chain, @long_chain[..]) == |poc|::COMP_ERR_CAPACITY);
+
+    machine fill_chain(
+        objs: @mutable [|poc|::PrivateObjectSummary; 17],
+        idx: u64
+    )
+        requires idx <= 17u64
+        terminates by 17u64 - idx
+    {
+        transition idx < 17u64 {
+            false -> {},
+            true -> {
+                let id: u64 = idx + 1u64;
+                let has_next: bool = idx + 1u64 < 17u64;
+                let next_id: u64 = match has_next {
+                    true -> id + 1u64,
+                    false -> 0u64
+                };
+                let dlen: u64 = match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                objs[idx] = make_private(id, next_id, dlen);
+                fill_chain(objs, idx + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_alignment_section_offsets_remap_and_definitions()

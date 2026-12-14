@@ -24,11 +24,14 @@ public const ASSUMPTION_ERR_TARGET_MISMATCH: u64 = 2u64;
 public const ASSUMPTION_ERR_UNKNOWN_ENTRY: u64 = 3u64;
 public const ASSUMPTION_ERR_UNKNOWN_INSTALLATION: u64 = 4u64;
 public const ASSUMPTION_ERR_DUPLICATE: u64 = 5u64;
+public const ASSUMPTION_ERR_CAPACITY: u64 = 6u64;
+public const ASSUMPTION_ERR_UNKNOWN_KIND: u64 = 7u64;
 
 public const SUPPLIER_VERIFY_OK: u64 = 0u64;
 public const SUPPLIER_VERIFY_ERR_CYCLE: u64 = 1u64;
 public const SUPPLIER_VERIFY_ERR_OWNER_MISMATCH: u64 = 2u64;
 public const SUPPLIER_VERIFY_ERR_MISSING_NODE: u64 = 3u64;
+public const SUPPLIER_VERIFY_ERR_CAPACITY: u64 = 4u64;
 
 public const DESCRIPTION_MODE_NONE: u64 = 0u64;
 public const DESCRIPTION_MODE_REQUIRED: u64 = 2u64;
@@ -153,24 +156,25 @@ public machine validate_installation_assumptions(
         keys: @mutable [AssumptionKey; 16],
         count_ref: @mutable u64,
         candidate: AssumptionKey
-    ) -> bool
+    ) -> u64
         reaches none
     {
-        let bounded: u64 = match $count_ref <= MAX_ASSUMPTIONS {
-            true -> $count_ref,
-            false -> MAX_ASSUMPTIONS
-        };
-        match contains_key(keys[0u64..bounded], candidate, 0u64) {
-            true -> false,
+        match $count_ref > MAX_ASSUMPTIONS {
+            true -> ASSUMPTION_ERR_CAPACITY,
             false -> {
-                match bounded < MAX_ASSUMPTIONS {
-                    true -> {
-                        keys[bounded] = candidate;
-                        $count_ref = bounded + 1u64;
-                    },
-                    false -> {}
-                };
-                true
+                let count: u64 = $count_ref;
+                match contains_key(keys[0u64..count], candidate, 0u64) {
+                    true -> ASSUMPTION_ERR_DUPLICATE,
+                    false ->
+                        match count < MAX_ASSUMPTIONS {
+                            true -> {
+                                keys[count] = candidate;
+                                $count_ref = count + 1u64;
+                                ASSUMPTION_OK
+                            },
+                            false -> ASSUMPTION_ERR_CAPACITY
+                        }
+                }
             }
         }
     }
@@ -213,12 +217,16 @@ public machine validate_installation_assumptions(
                                                     entry_machine_id: row.entry_machine_id,
                                                     installation_operation_id: row.installation_operation_id
                                                 };
-                                                let inserted: bool = match row.assumption_kind == ASSUMPTION_KIND_BOOTSTRAP {
+                                                let status: u64 = match row.assumption_kind == ASSUMPTION_KIND_BOOTSTRAP {
                                                     true -> record_unique_key(bootstrap_keys, bootstrap_count, key),
-                                                    false -> record_unique_key(delivery_keys, delivery_count, key)
+                                                    false ->
+                                                        match row.assumption_kind == ASSUMPTION_KIND_INTERRUPT_DELIVERY {
+                                                            true -> record_unique_key(delivery_keys, delivery_count, key),
+                                                            false -> ASSUMPTION_ERR_UNKNOWN_KIND
+                                                        }
                                                 };
-                                                match !inserted {
-                                                    true -> ASSUMPTION_ERR_DUPLICATE,
+                                                match status != ASSUMPTION_OK {
+                                                    true -> status,
                                                     false ->
                                                         walk_assumptions(
                                                             psi_id,
@@ -259,8 +267,15 @@ public machine verify_supplier_dag_closure(
 
     output.status = SUPPLIER_VERIFY_OK;
     output.verified_count = 0u64;
-    push_root_frames(roots, 0u64, @mutable stack, @mutable stack_count);
-    step_dfs(catalog, @mutable stack, @mutable stack_count, @mutable open_set, @mutable open_count, output, 128u64);
+    match roots.length > MAX_VISIT_STACK {
+        true -> {
+            output.status = SUPPLIER_VERIFY_ERR_CAPACITY;
+        },
+        false -> {
+            push_root_frames(roots, 0u64, @mutable stack, @mutable stack_count);
+            step_dfs(catalog, @mutable stack, @mutable stack_count, @mutable open_set, @mutable open_count, output, 128u64);
+        }
+    }
 
     machine contains_id(
         values: @[u64],
@@ -435,96 +450,118 @@ public machine verify_supplier_dag_closure(
         reaches none
         terminates by remaining_steps
     {
-        match remaining_steps == 0u64 || $stack_count_ref == 0u64 {
+        match $stack_count_ref == 0u64 {
             true -> {},
-            false -> {
-                let top_index: u64 = match $stack_count_ref <= MAX_VISIT_STACK {
-                    true -> $stack_count_ref - 1u64,
-                    false -> MAX_VISIT_STACK - 1u64
-                };
-                $stack_count_ref = top_index;
-                let frame: SupplierVisitFrame = stack_buf[top_index];
-                let verified_bounded: u64 = match result.verified_count <= MAX_SUPPLIERS {
-                    true -> result.verified_count,
-                    false -> MAX_SUPPLIERS
-                };
-                match frame.is_finish {
+            false ->
+                match remaining_steps == 0u64 {
                     true -> {
-                        let already_verified: bool = contains_id(result.verified_packages[0u64..verified_bounded], frame.package_id, 0u64);
-                        match !already_verified && verified_bounded < MAX_SUPPLIERS {
-                            true -> {
-                                result.verified_packages[verified_bounded] = frame.package_id;
-                                result.verified_count = verified_bounded + 1u64;
-                            },
-                            false -> {}
-                        };
-                        remove_from_open(open_buf, open_count_ref, frame.package_id);
-                        step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64)
+                        result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
                     },
                     false ->
-                        match contains_id(result.verified_packages[0u64..verified_bounded], frame.package_id, 0u64) {
-                            true -> step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64),
+                        match $stack_count_ref > MAX_VISIT_STACK || result.verified_count > MAX_SUPPLIERS || $open_count_ref > MAX_SUPPLIERS {
+                            true -> {
+                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
+                            },
                             false -> {
-                                let open_bounded: u64 = match $open_count_ref <= MAX_SUPPLIERS {
-                                    true -> $open_count_ref,
-                                    false -> MAX_SUPPLIERS
-                                };
-                                match contains_id(open_buf[0u64..open_bounded], frame.package_id, 0u64) {
+                                let top_index: u64 = $stack_count_ref - 1u64;
+                                $stack_count_ref = top_index;
+                                let frame: SupplierVisitFrame = stack_buf[top_index];
+                                let verified_count: u64 = result.verified_count;
+                                match frame.is_finish {
                                     true -> {
-                                        result.status = SUPPLIER_VERIFY_ERR_CYCLE;
-                                    },
-                                    false -> {
-                                        mutable found: bool = false;
-                                        mutable node_index: u64 = 0u64;
-                                        find_node_index(nodes, frame.package_id, 0u64, @mutable found, @mutable node_index);
-                                        match !found {
+                                        let already_verified: bool = contains_id(result.verified_packages[0u64..verified_count], frame.package_id, 0u64);
+                                        match !already_verified && verified_count >= MAX_SUPPLIERS {
                                             true -> {
-                                                result.status = SUPPLIER_VERIFY_ERR_MISSING_NODE;
+                                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
                                             },
                                             false -> {
-                                                let node: SupplierNodeSpec = match node_index < nodes.length {
-                                                    true -> nodes[node_index],
-                                                    false ->
-                                                        SupplierNodeSpec {
-                                                            package_id: 0u64,
-                                                            published_owner_id: 1u64,
-                                                            dependency_count: 0u64,
-                                                            dependency_ids: [0u64, 0u64, 0u64, 0u64]
-                                                        }
-                                                };
-                                                match node.published_owner_id != frame.package_id {
+                                                match !already_verified {
                                                     true -> {
-                                                        result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
+                                                        result.verified_packages[verified_count] = frame.package_id;
+                                                        result.verified_count = verified_count + 1u64;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                remove_from_open(open_buf, open_count_ref, frame.package_id);
+                                                step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match contains_id(result.verified_packages[0u64..verified_count], frame.package_id, 0u64) {
+                                            true -> step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64),
+                                            false -> {
+                                                let open_count: u64 = $open_count_ref;
+                                                match contains_id(open_buf[0u64..open_count], frame.package_id, 0u64) {
+                                                    true -> {
+                                                        result.status = SUPPLIER_VERIFY_ERR_CYCLE;
                                                     },
                                                     false -> {
-                                                        match open_bounded < MAX_SUPPLIERS {
+                                                        mutable found: bool = false;
+                                                        mutable node_index: u64 = 0u64;
+                                                        find_node_index(nodes, frame.package_id, 0u64, @mutable found, @mutable node_index);
+                                                        match !found {
                                                             true -> {
-                                                                open_buf[open_bounded] = frame.package_id;
-                                                                $open_count_ref = open_bounded + 1u64;
+                                                                result.status = SUPPLIER_VERIFY_ERR_MISSING_NODE;
                                                             },
-                                                            false -> {}
-                                                        };
-                                                        push_frame(
-                                                            SupplierVisitFrame { is_finish: true, package_id: frame.package_id },
-                                                            stack_buf,
-                                                            stack_count_ref
-                                                        );
-                                                        let bounded_deps: u64 = match node.dependency_count <= 4u64 {
-                                                            true -> node.dependency_count,
-                                                            false -> 4u64
-                                                        };
-                                                        push_dependency_frames(@node.dependency_ids, bounded_deps, 0u64, stack_buf, stack_count_ref);
-                                                        step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64)
+                                                            false -> {
+                                                                let node: SupplierNodeSpec = match node_index < nodes.length {
+                                                                    true -> nodes[node_index],
+                                                                    false ->
+                                                                        SupplierNodeSpec {
+                                                                            package_id: 0u64,
+                                                                            published_owner_id: 1u64,
+                                                                            dependency_count: 0u64,
+                                                                            dependency_ids: [0u64, 0u64, 0u64, 0u64]
+                                                                        }
+                                                                };
+                                                                match node.published_owner_id != frame.package_id {
+                                                                    true -> {
+                                                                        result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
+                                                                    },
+                                                                    false ->
+                                                                        match open_count >= MAX_SUPPLIERS || node.dependency_count > 4u64 || $stack_count_ref >= MAX_VISIT_STACK
+                                                                                || node.dependency_count >(MAX_VISIT_STACK - 1u64) - $stack_count_ref {
+                                                                            true -> {
+                                                                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
+                                                                            },
+                                                                            false -> {
+                                                                                open_buf[open_count] = frame.package_id;
+                                                                                $open_count_ref = open_count + 1u64;
+                                                                                push_frame(
+                                                                                    SupplierVisitFrame { is_finish: true, package_id: frame.package_id },
+                                                                                    stack_buf,
+                                                                                    stack_count_ref
+                                                                                );
+                                                                                push_dependency_frames(
+                                                                                    @node.dependency_ids,
+                                                                                    node.dependency_count,
+                                                                                    0u64,
+                                                                                    stack_buf,
+                                                                                    stack_count_ref
+                                                                                );
+                                                                                step_dfs(
+                                                                                    nodes,
+                                                                                    stack_buf,
+                                                                                    stack_count_ref,
+                                                                                    open_buf,
+                                                                                    open_count_ref,
+                                                                                    result,
+                                                                                    remaining_steps - 1u64
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
                                 }
                             }
                         }
                 }
-            }
         }
     }
 }
