@@ -134,3 +134,117 @@ public machine test_full_identifier_page()
     check(result.status in |imports|::ImportStatus::PageFull && result.item.components.count == 0);
     check(result.error_span.start == 6 && result.error_span.end == 7);
 }
+
+// Exercise the file-wide checks with syntax pages populated by parse_use_item.
+machine file_check(
+    source: @[u8],
+    generation: u32
+) -> |imports|::FileImportCheck
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+    check(scan.status == |lexer|::OK);
+    let first: |input|::ParserCursor = |input|::cursor_new(@stream, 12u32);
+    mutable members: [|ids|::Identifier; 16];
+    mutable items: [|imports|::UseItem; 4];
+    entries(source, @stream, first, @mutable items, 0, @mutable members, 0, generation)
+
+    machine entries(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        items: @mutable [|imports|::UseItem; 4],
+        count: u64,
+        members: @mutable [|ids|::Identifier; 16],
+        used: u32,
+        generation: u32
+    ) -> |imports|::FileImportCheck
+        requires count <= 4
+        terminates by 4u64 - count
+        crashes? Trap
+    {
+        transition {
+            cursor.pos == cursor.end -> {
+                mutable starts: [u64; 4];
+                mutable lengths: [u64; 4];
+                |imports|::check_parsed_imports(source, 12, generation, @items[..count], @members[..], @mutable starts[..count], @mutable lengths[..count])
+            },
+            count < 4 -> {
+                let after_use: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after_use, @mutable members[..], used, 42);
+                check(parsed.status in |imports|::ImportStatus::Parsed);
+                items[count] = parsed.item;
+                let n: u32 = parsed.item.components.count;
+                transition n <= 16 && used <= 16 {
+                    true -> entries(source, stream, parsed.rest, items, count + 1, members, used + n, generation),
+                    false -> {
+                        crash Trap;
+                    }
+                }
+            },
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
+machine duplicate(
+    source: @[u8],
+    first: u64,
+    second: u64
+)
+    crashes? Trap
+{
+    transition file_check(source, 42) {
+        |imports|::FileImportCheck::Duplicate { conflict } -> {
+            check(conflict.first == first && conflict.second == second && conflict.length == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_parsed_alias_conflicts()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    duplicate("use a.omg; use a.omg;", 4, 15);
+    duplicate("use a.omg as x; use b.omg as x;", 13, 29);
+    duplicate("use a.omg as z;\nuse b.omg as z;\nuse c.omg as a;use d.omg as a;", 45, 60);
+    check(file_check("use a.omg as b; use b.omg as a;", 42) in |imports|::FileImportCheck::Valid);
+    check(file_check("use x.omg; use y.omg; use z.omg;", 42) in |imports|::FileImportCheck::Valid);
+    check(file_check("use x.omg; use y.omg; use z.omg;", 43) in |imports|::FileImportCheck::InvalidPage);
+    check(file_check("", 42) in |imports|::FileImportCheck::Valid);
+}
+
+machine packed(
+    source: @[u8],
+    start: u64,
+    end: u64
+)
+    crashes? Trap
+{
+    transition file_check(source, 42) {
+        |imports|::FileImportCheck::PackedContract { site } -> {
+            check(site.source_id == 12 && site.span.start == start && site.span.end == end);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_parsed_packed_contract_paths()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    packed("use {omega}/language/core/hardware/assembly_packed_integer.omg;", 4, 62);
+    packed("use omega/language/core/hardware/assembly_packed_integer.omg as renamed;", 4, 71);
+    packed("use {omega}/language /*a*/ /core/hardware/assembly_packed_integer.omg;", 4, 69);
+    packed("use a.omg; use a.omg; use {omega}/language/core/hardware/assembly_packed_integer.omg;", 26, 84);
+    check(file_check("use other/language/core/hardware/assembly_packed_integer.omg;", 42) in |imports|::FileImportCheck::Valid);
+    check(file_check("use {omega}/language/core/hardware/assembly_packed_integer2.omg;", 42) in |imports|::FileImportCheck::Valid);
+}
