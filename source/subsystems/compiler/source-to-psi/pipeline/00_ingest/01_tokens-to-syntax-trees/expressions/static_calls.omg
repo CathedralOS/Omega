@@ -12,7 +12,6 @@ use {syntax_trees_text}/identifiers.omg as ids;
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
 const APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
-const DOT: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT;
 
 public data StaticCallArguments [copy] {
     lifetimes: |rel|::PageHandleSpan;
@@ -406,11 +405,11 @@ machine take_argument(
         },
         code == |input|::PUNCT_LEFT_BRACKET || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT -> Taken::Incomplete,
         _ -> {
-            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
+            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::StaticArgument) {
                 |paths|::PathResult::Expected { .. } -> Taken::Invalid,
                 |paths|::PathResult::Full -> Taken::Incomplete,
                 |paths|::PathResult::Parsed { name, members, rest } -> {
-                    transition members.count == 1u32 && |input|::cursor_code(stream, rest) == DOT {
+                    transition members.start.arena_index == 0 {
                         false -> append(table, generation, |values|::StaticMachineArgument::Name { path: members,.. }, rest),
                         true -> projection(stream, rest, generation, table, name)
                     }

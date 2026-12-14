@@ -143,6 +143,47 @@ public machine test_call_refusals_rewind_every_argument_page()
     check(file.roots.tables.expressions.evidence_count == 1 && file.roots.tables.expressions.handle_count == 0);
 }
 
+public machine test_evidence_projections_retain_identifiers_without_a_path()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { g::<ev.part, | lib | :: ev.part, A::B>() } use lib.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    // Only the callee and A::B own path entries.
+    check(file.roots.tables.expressions.path_count == 3 && file.roots.tables.expressions.static_count == 3);
+    match file.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::EvidenceProjection { term, member } -> {
+            check(term.source_span.span.start == 18 && member.source_span.span.start == 21);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.static_arguments[1] {
+        |values|::StaticMachineArgument::EvidenceProjection { term, member } -> {
+            check(term.kind == |ids|::IDENT_KIND_OWNED && member.source_span.span.start == 41);
+            check(file.roots.tables.expressions.path_text.owned_len == 9);
+            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..9], "|lib|::ev"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 27);
+    match file.roots.tables.expressions.static_arguments[2] {
+        |values|::StaticMachineArgument::Name { path,.. } -> {
+            check(path.start.arena_index == 2 && path.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { g::<| lib | :: ev.>() } use lib.omg;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
+    check(file.roots.tables.expressions.path_text.owned_len == 0 && file.roots.qualifiers.used == 0);
+}
+
 public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
     satisfies CallTests::run
     crashes? Trap
