@@ -2838,11 +2838,11 @@ machine add_integer_const(
         negative && magnitude != 0 -> {
             let zero: u64 = 0;
             let value: u64 = ((zero as + |numeric_policy|::Wrapping) - magnitude) as - |numeric_policy|::Wrapping;
-            let tag: u8 = match magnitude == 2147483648 {
-                true -> |acor|::MINIMUM_I32 as u8,
-                _ -> |acor|::NEGATED_I32 as u8
+            let tag: u64 = |acor|::negated_kind(|acor|::integer_kind(magnitude));
+            match tag > 0 && tag <= 255 {
+                true -> |acor|::add_const(st, s, l, value, tag as u8),
+                _ -> |acor|::set_err(st, |acor|::ERR_TYPING)
             };
-            |acor|::add_const(st, s, l, value, tag);
         },
         positive == 0 -> |acor|::set_err(st, |acor|::ERR_TYPING),
         _ -> |acor|::add_const(st, s, l, magnitude, positive)

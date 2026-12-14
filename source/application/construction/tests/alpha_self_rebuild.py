@@ -266,7 +266,43 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     )
 
 
-def verify_unsigned_division(binary: Path, gen2: Path) -> None:
+def verify_division(binary: Path, gen2: Path) -> None:
+    def accepted(carrier, left, right, quotient, remainder, prefix=""):
+        source = f"""
+{prefix}
+machine main() -> u8 {{
+    let dividend: {carrier} = {left};
+    let divisor: {carrier} = {right};
+    let whole: {carrier} = dividend / divisor;
+    let rest: {carrier} = dividend % divisor;
+    transition whole == {quotient} && rest == {remainder} {{ true -> 42, _ -> 7 }}
+}}
+""".encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        tapes = []
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert result.returncode == 0 and result.stdout and not result.stderr, (compiler, source)
+            assert alpha_observe(result.stdout, b"") == (42, b""), (compiler, source)
+            assert run_alpha_native(result.stdout) == (42, b""), (compiler, source)
+            tapes.append(result.stdout)
+        assert tapes[0] == tapes[1], source
+
+    def refused(carrier, left, operation, declaration, divisor):
+        source = f"""
+machine main() -> u8 {{
+    let dividend: {carrier} = {left};
+    {declaration}
+    let value: {carrier} = dividend {operation} {divisor};
+    42
+}}
+""".encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), (compiler, source)
+
+
     # Exercise the shared quotient/remainder routine twice per tape.
     # The host computes the expected words without a signed reinterpretation.
     high = 1 << 63
@@ -279,46 +315,45 @@ def verify_unsigned_division(binary: Path, gen2: Path) -> None:
         (maximum, high + 1), (maximum, maximum),
     ):
         quotient, remainder = divmod(left, right)
-        source = f"""
-machine main() -> u8 {{
-    let dividend: u64 = {left};
-    let divisor: u64 = {right};
-    let whole: u64 = dividend / divisor;
-    let rest: u64 = dividend % divisor;
-    transition whole == {quotient} && rest == {remainder} {{ true -> 42, _ -> 7 }}
-}}
-""".encode()
-        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
-        tapes = []
-        for compiler in (binary, gen2):
-            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
-            assert result.returncode == 0 and result.stdout and not result.stderr, (compiler, left, right)
-            assert alpha_observe(result.stdout, b"") == (42, b""), (compiler, left, right)
-            assert run_alpha_native(result.stdout) == (42, b""), (compiler, left, right)
-            tapes.append(result.stdout)
-        assert tapes[0] == tapes[1], (left, right)
+        accepted("u64", left, right, quotient, remainder)
+
+    # Alpha divides signed words. Signed remainder follows the dividend.
+    # The i32 minimum is valid with any nonzero divisor other than -1.
+    minimum = -(1 << 31)
+    accepted("u8", 255, 7, 36, 3)
+    accepted("u32", 4294967295, 3, 1431655765, 0)
+    accepted("u32", 4294967295, 2147483648, 1, 2147483647)
+    accepted("i32", -7, 2, -3, -1)
+    accepted("i32", 7, -2, -3, 1)
+    accepted("i32", -7, -2, 3, -1)
+    accepted("i32", -2147483647, -1, 2147483647, 0)
+    accepted("i32", minimum, 1, minimum, 0)
+    accepted("i32", minimum, -2, 1073741824, 0)
+    accepted("i32", minimum, minimum, 1, 0)
+    accepted("i32", minimum, "D", 715827882, -2, "const D: i32 = -3;")
+    accepted("u32", 257, "D as u32", 85, 2, "const D: u8 = 3;")
 
     for operation in ("/", "%"):
-        for declaration, divisor in (
-            ("", "0"), ("", "(-0)"), ("let zero: u64 = 0;", "zero"),
-            ("let other: u32 = 256;", "other"), ("let maybe: u64 = 2 - 2;", "maybe"),
-        ):
-            source = f"""
-machine main() -> u8 {{
-    let dividend: u64 = {maximum};
-    {declaration}
-    let value: u64 = dividend {operation} {divisor};
-    42
-}}
-""".encode()
-            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
-            for compiler in (binary, gen2):
-                result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
-                assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), (compiler, source)
+        for carrier in ("u8", "i32", "u32", "u64"):
+            other = "u8" if carrier == "u32" else "u32"
+            for declaration, divisor in (
+                ("", "0"), ("", "(-0)"), (f"let zero: {carrier} = 0;", "zero"),
+                (f"let maybe: {carrier} = 2 - 2;", "maybe"),
+                (f"mutable changed: {carrier} = 7; changed = 0;", "changed"),
+                (f"let different: {other} = 2;", "different"),
+            ):
+                refused(carrier, 42, operation, declaration, divisor)
+        refused("u64", maximum, operation, "let other: u32 = 256;", "other")
+        refused("u8", 42, operation, "", "256")
+        refused("i32", 42, operation, "", "2147483648")
+        refused("i32", minimum, operation, "", "(-1)")
+        refused("i32", minimum, operation, "let d: i32 = -1;", "d")
+        refused("i32", minimum, operation, "let one: i32 = 1;", "(-one)")
+        refused("i32", 42, operation, "let d: i32 = 0;", "(-d)")
 
 
 def verify_expression_types(binary: Path, gen2: Path) -> None:
-    verify_unsigned_division(binary, gen2)
+    verify_division(binary, gen2)
     # The bootstrap stages share source inputs. The construction application
     # reports a type error directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"

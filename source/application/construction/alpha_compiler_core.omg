@@ -42,7 +42,7 @@ public const EXPR_CALL: u64 = 6;
 const EXPR_LITERAL_ZERO: u64 = 7;
 const EXPR_I32_BOUNDARY: u64 = 8;
 const EXPR_U64_ONLY: u64 = 9;
-public const NEGATED_I32: u64 = 10;
+const NEGATED_I32: u64 = 10;
 // These ranges are properties of values, independent of their declared
 // carrier. Widening must not forget which later casts are out of range.
 const ABOVE_BYTE_I32: u64 = 11;
@@ -52,7 +52,7 @@ const ABOVE_BYTE_U32: u64 = 12;
 const COMPUTED_INTEGER: u64 = 13;
 const BOUNDED_INTEGER: u64 = 14;
 public const NEGATABLE_I32: u64 = 15;
-public const MINIMUM_I32: u64 = 25;
+const MINIMUM_I32: u64 = 25;
 const WIDE_LITERAL: u64 = 26;
 const ABOVE_BYTE_U64: u64 = 27;
 const ABOVE_I32_U32: u64 = 28;
@@ -80,11 +80,18 @@ public const SCALAR_BOOL: u64 = 24;
 // of a parsed type hold the storage size before field alignment.
 public const ARRAY_U8: u64 = 34;
 public const ARRAY_BOOL: u64 = 38;
-// A small positive literal stored as u64 has no wider minimum carrier,
-// but its value still excludes zero.
-const POSITIVE_BYTE_U64: u64 = 39;
+// A byte-sized positive value excludes zero even after a change of carrier.
+const POSITIVE_BYTE_U8: u64 = 39;
+const POSITIVE_BYTE_I32: u64 = 40;
+const POSITIVE_BYTE_U32: u64 = 41;
+const POSITIVE_BYTE_U64: u64 = 42;
 // Minus consumes the literal privilege even when the value stays zero.
-const NEGATED_ZERO: u64 = 40;
+const NEGATED_ZERO: u64 = 43;
+// A negative divisor below -1 is safe even for the signed minimum.
+// NEGATED_I32 alone says nothing about the sign or absence of zero.
+const LITERAL_ONE: u64 = 44;
+const NEGATIVE_I32: u64 = 45;
+const BELOW_MINUS_ONE_I32: u64 = 46;
 const MAX_RECORD_BYTES: u64 = 999992;
 
 // Token kinds.
@@ -1104,6 +1111,7 @@ public machine integer_kind(
     // comparing the low limb with the positive i32 and u8 limits.
     transition {
         value == 0 -> EXPR_LITERAL_ZERO,
+        value == 1 -> LITERAL_ONE,
         value != normalized_limb(value) -> EXPR_U64_ONLY,
         value > 2147483648 -> UNSIGNED_WIDE,
         value == 2147483648 -> EXPR_I32_BOUNDARY,
@@ -1115,32 +1123,52 @@ public machine integer_kind(
 machine small_literal(
     kind: u64
 ) -> bool {
-    kind == EXPR_LITERAL_ZERO || kind == NEGATED_ZERO || kind == EXPR_INTEGER
+    kind == EXPR_LITERAL_ZERO || kind == NEGATED_ZERO || kind == LITERAL_ONE || kind == EXPR_INTEGER
+}
+
+machine positive_byte(
+    kind: u64
+) -> bool {
+    kind == LITERAL_ONE || kind == EXPR_INTEGER || (kind >= POSITIVE_BYTE_U8 && kind <= POSITIVE_BYTE_U64)
+}
+
+machine negative_i32(
+    kind: u64
+) -> bool {
+    kind == NEGATIVE_I32 || kind == BELOW_MINUS_ONE_I32 || kind == MINIMUM_I32
 }
 
 machine can_negate(
     kind: u64
 ) -> bool {
     small_literal(kind) || kind == WIDE_LITERAL || kind == BOUNDED_INTEGER || kind == NEGATABLE_I32 || kind == NEGATED_I32 || kind == ABOVE_BYTE_I32
+        || kind == POSITIVE_BYTE_I32 || kind == NEGATIVE_I32 || kind == BELOW_MINUS_ONE_I32
+}
+
+public machine negated_kind(
+    kind: u64
+) -> u64 {
+    transition {
+        kind == EXPR_LITERAL_ZERO -> NEGATED_ZERO,
+        kind == EXPR_I32_BOUNDARY -> MINIMUM_I32,
+        kind == EXPR_INTEGER || kind == WIDE_LITERAL || kind == ABOVE_BYTE_I32 -> BELOW_MINUS_ONE_I32,
+        kind == LITERAL_ONE || kind == POSITIVE_BYTE_I32 -> NEGATIVE_I32,
+        can_negate(kind) -> NEGATED_I32,
+        _ -> 0
+    }
 }
 
 machine negate_operand(
     st: @mutable CompilerState
 ) {
-    let kind: u64 = st.last_expr_kind;
     // Only a directly negated literal can use the extra unit of magnitude
     // in the signed minimum. A call's return type alone gives no lower bound.
-    transition {
-        kind == EXPR_LITERAL_ZERO -> {
-            st.last_expr_kind = NEGATED_ZERO;
-        },
-        kind == EXPR_I32_BOUNDARY -> {
-            st.last_expr_kind = MINIMUM_I32;
-        },
-        can_negate(kind) -> {
-            st.last_expr_kind = NEGATED_I32;
-        },
-        _ -> set_err(st, ERR_TYPING)
+    let result: u64 = negated_kind(st.last_expr_kind);
+    transition result == 0 {
+        true -> set_err(st, ERR_TYPING),
+        _ -> {
+            st.last_expr_kind = result;
+        }
     }
 }
 
@@ -1154,7 +1182,7 @@ public machine remember_integer_initializer(
         true -> {
             let index: u64 = count - 1;
             let slot: u64 = st.v_kind[index];
-            match slot >= SCALAR_I32 && slot <= SCALAR_U64 && st.v_mutable[index] == 0 {
+            match slot >= SCALAR_U8 && slot <= SCALAR_U64 && st.v_mutable[index] == 0 {
                 true -> {
                     st.v_kind[index] = cast_kind(slot, st.last_expr_kind);
                 },
@@ -1899,11 +1927,12 @@ public machine scalar_shape(
     kind: u64
 ) -> u64 {
     transition {
-        kind == EXPR_LITERAL_ZERO || kind == NEGATED_ZERO || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> EXPR_INTEGER,
+        small_literal(kind) || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> EXPR_INTEGER,
         kind == WIDE_LITERAL -> WIDE_INTEGER,
         kind == EXPR_I32_BOUNDARY -> UNSIGNED_WIDE,
-        kind == NEGATED_I32 || kind == MINIMUM_I32 || kind == NEGATABLE_I32 || kind == ABOVE_BYTE_I32 -> SCALAR_I32,
-        kind == ABOVE_BYTE_U32 || kind == ABOVE_I32_U32 -> SCALAR_U32,
+        kind == POSITIVE_BYTE_U8 -> SCALAR_U8,
+        kind == POSITIVE_BYTE_I32 || kind == NEGATED_I32 || negative_i32(kind) || kind == NEGATABLE_I32 || kind == ABOVE_BYTE_I32 -> SCALAR_I32,
+        kind == POSITIVE_BYTE_U32 || kind == ABOVE_BYTE_U32 || kind == ABOVE_I32_U32 -> SCALAR_U32,
         kind == POSITIVE_BYTE_U64 || kind == ABOVE_BYTE_U64 || kind == ABOVE_I32_U64 || kind == ABOVE_U32_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
         kind >= EXPR_INTEGER && kind <= SCALAR_BOOL -> kind,
         _ -> 0
@@ -2845,11 +2874,16 @@ machine emit_division(
     let dividend: u64 = scalar_shape(left);
     let divisor: u64 = scalar_shape(right);
     let wide: bool = dividend == SCALAR_U64 || divisor == SCALAR_U64;
-    let positive: bool = right == EXPR_INTEGER || right == POSITIVE_BYTE_U64 || minimum_carrier(right) != 0;
-    let lhs_ok: bool = dividend == SCALAR_U64 || small_literal(left) || left == WIDE_LITERAL || dividend == UNSIGNED_WIDE;
-    let rhs_ok: bool = divisor == SCALAR_U64 || right == EXPR_INTEGER || right == WIDE_LITERAL || divisor == UNSIGNED_WIDE;
+    let positive: bool = positive_byte(right) || minimum_carrier(right) != 0;
+    let compatible: bool = accepts_shape(dividend, divisor) || accepts_shape(divisor, dividend);
+    let wide_literal: bool = small_literal(left) || left == WIDE_LITERAL || dividend == UNSIGNED_WIDE;
+    // Alpha divides signed words. Its overflow check cannot detect the
+    // narrower i32 minimum paired with -1, including for remainder.
     transition {
-        right == EXPR_LITERAL_ZERO || right == NEGATED_ZERO -> set_err(st, ERR_TYPING),
+        !compatible -> set_err(st, ERR_TYPING),
+        !positive && !negative_i32(right) -> set_err(st, ERR_TYPING),
+        right == NEGATIVE_I32 && !can_negate(left) -> set_err(st, ERR_TYPING),
+        wide && dividend != SCALAR_U64 && !wide_literal -> set_err(st, ERR_TYPING),
         !wide -> {
             let opcode: u8 = match operation == OPK_DIV {
                 true -> OP_DIV,
@@ -2858,7 +2892,6 @@ machine emit_division(
             emit_rr(st, opcode, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
         },
-        !positive || !lhs_ok || !rhs_ok -> set_err(st, ERR_TYPING),
         _ -> {
             match st.unsigned_division_entry == 0 {
                 true -> emit_unsigned_division(st),
@@ -3189,14 +3222,18 @@ machine cast_kind(
     source: u64
 ) -> u64 {
     let minimum: u64 = minimum_carrier(source);
-    let signed: bool = source == NEGATED_I32 || source == MINIMUM_I32;
+    let signed: bool = source == NEGATED_I32 || negative_i32(source);
+    let positive: bool = positive_byte(source);
     transition {
         target == 0 -> WIDE_INTEGER,
         target == SCALAR_BOOL -> SCALAR_BOOL,
         signed && target != SCALAR_I32 -> 0,
         signed -> source,
         target < minimum || (target == SCALAR_U8 && source == WIDE_INTEGER) -> 0,
-        target == SCALAR_U64 && (source == EXPR_INTEGER || source == POSITIVE_BYTE_U64) -> POSITIVE_BYTE_U64,
+        target == SCALAR_U8 && positive -> POSITIVE_BYTE_U8,
+        target == SCALAR_I32 && positive -> POSITIVE_BYTE_I32,
+        target == SCALAR_U32 && positive -> POSITIVE_BYTE_U32,
+        target == SCALAR_U64 && positive -> POSITIVE_BYTE_U64,
         minimum == SCALAR_U64 -> ABOVE_U32_U64,
         minimum == SCALAR_U32 && target == SCALAR_U32 -> ABOVE_I32_U32,
         minimum == SCALAR_U32 -> ABOVE_I32_U64,
