@@ -645,12 +645,8 @@ public machine parse_type_reference_handle(
     mutable stack: [TypeFrame; 128];
     mutable pending: |args|::Pending;
     pending.used = 0;
-    let arguments: u64 = tables.type_references.argument_count;
-    let lifetimes: u64 = tables.type_references.lifetime_count;
-    let used: u64 = tables.type_references.used;
-    let count: u64 = tables.type_references.count;
+    let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
     let expressions: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
-    let constraints: u64 = tables.type_references.constraint_count;
     let first: Step = enter_type(source, stream, cursor, generation, @mutable tables.type_references, 0, position in TypePosition::BindingAnnotation);
     let result: TypeResult = run_type_parser(
         source,
@@ -667,11 +663,7 @@ public machine parse_type_reference_handle(
         TypeResult::Parsed { handle, rest } -> {},
         _ -> {
             |values|::rewind(@mutable tables.expressions, expressions);
-            tables.type_references.argument_count = arguments;
-            tables.type_references.lifetime_count = lifetimes;
-            tables.type_references.used = used;
-            tables.type_references.constraint_count = constraints;
-            tables.type_references.count = count;
+            |types|::rewind(@mutable tables.type_references, types_before);
         }
     };
     result

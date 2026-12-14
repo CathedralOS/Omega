@@ -1,4 +1,5 @@
 use expressions/values.omg;
+use identifiers.omg as ids;
 use relocation.omg as rel;
 
 public data DispatchPattern [copy] {
@@ -44,7 +45,18 @@ public data TableTransition [copy] {
     source_span: |rel|::SyntaxSourceSpan;
 }
 
+public data TableLocalData [copy] {
+    role: u8;
+    name: |ids|::Identifier;
+    type_reference: |rel|::PageHandle;
+    initial_value: |rel|::PageHandle;
+    is_mutable: bool;
+    relevance: u8;
+    pattern_fields: |rel|::PageHandleSpan;
+}
+
 public data StatementNode [copy] {
+    case LocalData(value: TableLocalData);
     case Transition(value: TableTransition);
     case Assignment(value: TableAssignment);
     case Call(value: TableCall);

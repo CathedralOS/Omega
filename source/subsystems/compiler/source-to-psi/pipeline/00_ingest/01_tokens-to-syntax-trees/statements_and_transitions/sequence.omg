@@ -1,6 +1,10 @@
 // statements/sequence.rs and statements/parse.rs. Stop at the body delimiter
 // and leave nested machine declarations to the declaration parser.
 use statements.omg as dispatch;
+use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
+use {stage01_parameters_and_properties}/callable.omg;
+use {syntax_trees_text}/types.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use compound_assignment.omg as compound;
 use {source_parser_expressions}/operators.omg;
 use {source_parser_expressions}/parse.omg as expressions;
@@ -17,6 +21,10 @@ use {syntax_trees_text}/expressions/values.omg;
 
 public data Issue [copy] {
     case Expected(code: u8);
+    case Binding(error: |callable|::Error);
+    case MissingLocalType;
+    case RetiredLetMutable;
+    case RetiredProofPackage;
     case UnknownCause(name: |tokens|::TokenSpan);
     case Expression(error: |expressions|::ExpressionError);
     case DiscardNonCall;
@@ -44,6 +52,7 @@ public machine parse_statements(
     crashes? Trap
 {
     let first: u32 = table.statements.count;
+    let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
     let expressions_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
     let target: u32 = table.statements.target_count;
     let parsed: Result = sequence(source, stream, cursor, generation, table, first, first);
@@ -52,6 +61,7 @@ public machine parse_statements(
         _ -> {
             table.statements.count = first;
             |values|::rewind(@mutable table.expressions, expressions_before);
+            |types|::rewind(@mutable table.type_references, types_before);
             table.statements.target_count = target;
         }
     };
@@ -117,7 +127,12 @@ machine sequence(
                 },
                 _ -> {
                     let step: ExpressionStep = match kind {
-                        |dispatch|::STATEMENT_WORD_EXPRESSION -> expression_statement(source, stream, cursor, generation, table),
+                        |dispatch|::STATEMENT_WORD_EXPRESSION -> {
+                            match code == |locals|::KW_LET || |keywords|::lexeme_equals(word, "mutable") {
+                                true -> local_or_expression(source, stream, cursor, generation, table),
+                                false -> expression_statement(source, stream, cursor, generation, table)
+                            }
+                        },
                         |dispatch|::STATEMENT_WORD_DISCARD_UNDERSCORE ->
                             assignment(
                                 source,
@@ -193,6 +208,77 @@ data ExpressionStep [copy] {
     case Stop(result: Result);
 }
 
+// statements/parse.rs checks data patterns before ordinary locals.
+// "mutable" remains a name when no binding follows it.
+machine local_or_expression(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> ExpressionStep {
+    transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        false -> ExpressionStep::Stop { result: Result::Incomplete },
+        true -> {
+            let name: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |locals|::classify_let_statement_head(source, stream, cursor.pos, cursor.end) {
+                |locals|::LET_FORM_NONE -> expression_statement(source, stream, cursor, generation, table),
+                |locals|::LET_FORM_RETIRED_PROOF_PACKAGE -> refused(Issue::RetiredProofPackage, cursor),
+                |locals|::LET_FORM_RETIRED_LET_MUTABLE -> refused(Issue::RetiredLetMutable, name),
+                |locals|::LET_FORM_ORDINARY_LOCAL ->
+                    parse_local_data(source, stream, name, generation, table, |input|::cursor_code(stream, cursor) != |locals|::KW_LET),
+                _ -> ExpressionStep::Stop { result: Result::Incomplete }
+            }
+        }
+    }
+}
+
+machine refused(
+    issue: Issue,
+    site: |input|::ParserCursor
+) -> ExpressionStep {
+    ExpressionStep::Stop { result: Result::Refused { issue: issue, site: site } }
+}
+
+// statements/local_data.rs. Mutability belongs to the binding, independent
+// of the access granted by a borrowed type.
+machine parse_local_data(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    name: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    writable: bool
+) -> ExpressionStep {
+    transition |input|::take_identifier(stream, name, generation) {
+        |input|::IdentifierResult::Refused { .. } -> refused(Issue::Expected { code: |tokens|::KIND_IDENTIFIER }, name),
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            transition |callable|::parse_binding_annotation(source, stream, rest, generation, table) {
+                |callable|::BindingAnnotation::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
+                |callable|::BindingAnnotation::Missing { site } -> refused(Issue::MissingLocalType, site),
+                |callable|::BindingAnnotation::Refused { error, site } -> refused(Issue::Binding { error: error }, site),
+                |callable|::BindingAnnotation::Parsed { handle, erased, rest as after } -> {
+                    let binding: |flow|::TableLocalData = |flow|::TableLocalData {
+                        role: |semantics|::ROLE_VALUE,
+                        name: member,
+                        type_reference: handle,
+                        is_mutable: writable,
+                        relevance: match erased {
+                            true -> |semantics|::RELEVANCE_ERASED,
+                            false -> |semantics|::RELEVANCE_RELEVANT
+                        },
+                        ..
+                    };
+                    transition |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
+                        true -> assignment(source, stream, after, generation, table, |spans|::PageHandle { .. }, Assignment::Initialize { binding: binding }),
+                        false -> terminated(stream, after, @mutable table.statements, |flow|::StatementNode::LocalData { value: binding })
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A semicolon records an expression statement. A closing brace instead
 // passes the expression to a value transition and stays on the cursor.
 machine expression_statement(
@@ -262,12 +348,13 @@ machine expression_statement(
 }
 
 data Assignment [copy] {
+    case Initialize(binding: |flow|::TableLocalData);
     case Direct;
     case Discard;
     case Compound(left: |spans|::PageHandle, infix: |operators|::Infix);
 }
 
-// statements/parse.rs and local_data.rs. Both forms require a semicolon
+// statements/parse.rs and local_data.rs. All forms require a semicolon
 // before the discard form checks that the right hand side was a call.
 machine assignment(
     source: @[u8],
@@ -290,9 +377,14 @@ machine assignment(
                 result: Result::Refused { issue: Issue::Expression { error: error }, site: site }
             },
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-            transition form in Assignment::Discard {
-                true -> expression_or_call(stream, rest, table, handle, start, true),
-                false -> {
+            transition form {
+                Assignment::Initialize { binding } -> {
+                    mutable local: |flow|::TableLocalData = binding;
+                    local.initial_value = handle;
+                    terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::LocalData { value: local })
+                },
+                Assignment::Discard -> expression_or_call(stream, rest, table, handle, start, true),
+                _ -> {
                     let value: |spans|::PageHandle = match form {
                         Assignment::Compound { left, infix } -> {
                             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, equal.pos);
