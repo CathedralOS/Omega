@@ -5,6 +5,7 @@ use relocation.omg as spans;
 
 public data StaticName [copy] {
     qualifier: |ids|::Identifier;
+    qualifier_offset: u64;
     path: |spans|::PageHandleSpan;
 }
 

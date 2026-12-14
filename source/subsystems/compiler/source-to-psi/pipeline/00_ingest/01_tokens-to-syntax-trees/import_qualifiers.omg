@@ -1,0 +1,158 @@
+// parser.rs::parse_input_items and declarations/imports.rs::mark_product_operand_imports.
+// Collect only committed type nodes. A failed or speculative parse leaves no uses.
+use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/import_qualifiers.omg as page;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/types.omg;
+use {psi_tokens}/keywords.omg;
+
+public data Pending {
+    rows: [|uses|::Occurrence; 128];
+    count: u64;
+}
+
+public data QualifierPage {
+    rows: [|page|::FileQualifier; 128];
+    used: u64;
+}
+
+public machine close_types(
+    pending: @mutable Pending,
+    table: @|types|::TypeReferenceTable,
+    first: u64,
+    region: |spans|::SyntaxSpan,
+    owner: |spans|::SyntaxSpan
+) -> bool {
+    let end: u64 = table.count;
+    let start: u64 = pending.count;
+    transition {
+        first > end || end > table.nodes.length || owner.start >= owner.end -> false,
+        !collect(pending, @table.nodes[first..end], 0) -> false,
+        _ -> {
+            let limit: u64 = pending.count;
+            transition start <= limit && limit <= pending.rows.length {
+                false -> false,
+                true -> {
+                    |uses|::close_declaration(@mutable pending.rows[start..limit], region, owner, |spans|::SyntaxSpan { .. });
+                    true
+                }
+            }
+        }
+    }
+
+    machine collect(
+        pending: @mutable Pending,
+        nodes: @[|types|::TypeReferenceNode],
+        index: u64
+    ) -> bool
+        requires index <= nodes.length
+        terminates by nodes.length - index
+    {
+        transition index == nodes.length {
+            true -> true,
+            false -> {
+                let node: |types|::TypeReferenceNode = nodes[index];
+                let accepted: bool = match node {
+                    |types|::TypeReferenceNode::Named { name } -> {
+                        let alias: |spans|::SyntaxSpan = name.qualifier.source_span.span;
+                        match name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                            false -> true,
+                            true -> alias.start < alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, name.qualifier_offset, alias)
+                        }
+                    },
+                    _ -> true
+                };
+                transition accepted {
+                    true -> collect(pending, nodes, index + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Resolve only after checking all aliases. An import may follow its uses.
+// Each bounded import gets a contiguous range directly in its syntax page.
+public machine attach(
+    source: @[u8],
+    generation: u32,
+    items: @mutable [|imports|::UseItem],
+    pending: @Pending,
+    output: @mutable QualifierPage
+) -> bool {
+    let count: u64 = pending.count;
+    transition count <= pending.rows.length {
+        true -> count == 0 || group(source, generation, items, @pending.rows[0..count], output, 0),
+        false -> false
+    }
+}
+
+machine group(
+    source: @[u8],
+    generation: u32,
+    items: @mutable [|imports|::UseItem],
+    rows: @[|uses|::Occurrence],
+    output: @mutable QualifierPage,
+    index: u64
+) -> bool
+    requires index <= items.length
+    terminates by items.length - index
+{
+    transition index == items.length {
+        true -> true,
+        false -> {
+            let alias: |spans|::SyntaxSpan = items[index].alias.source_span.span;
+            let first: u64 = output.used;
+            transition {
+                alias.start >= alias.end || alias.end > source.length -> false,
+                !append_matches(source, @source[alias.start..alias.end], rows, output, 0) -> false,
+                _ -> {
+                    let end: u64 = output.used;
+                    match first < end && end <= 128 {
+                        true -> {
+                            items[index].qualifiers = |spans|::PageHandleSpan {
+                                start: |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation },
+                                count: (end - first) as u32
+                            };
+                        },
+                        false -> {}
+                    };
+                    group(source, generation, items, rows, output, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine append_matches(
+    source: @[u8],
+    alias: @[u8],
+    rows: @[|uses|::Occurrence],
+    output: @mutable QualifierPage,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            let row: |uses|::Occurrence = rows[index];
+            let start: u64 = row.alias.start;
+            let end: u64 = row.alias.end;
+            let slot: u64 = output.used;
+            transition {
+                start >= end || end > source.length -> false,
+                !|keywords|::lexeme_equals(@source[start..end], alias) -> append_matches(source, alias, rows, output, index + 1),
+                slot >= output.rows.length -> false,
+                _ -> {
+                    output.rows[slot] = |uses|::file_qualifier(row, false, false, false);
+                    output.used = slot + 1;
+                    append_matches(source, alias, rows, output, index + 1)
+                }
+            }
+        }
+    }
+}
