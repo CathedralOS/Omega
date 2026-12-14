@@ -6,6 +6,7 @@ use error.omg as err;
 use wire.omg as w;
 use places.omg as pl;
 use structural_fields.omg as sf;
+use integer_values.omg as iv;
 
 public const LITERAL: u8 = 3;
 public const CURRENT_FIELD: u8 = 35;
@@ -113,10 +114,11 @@ machine literal(
                 _ -> {
                     let low: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
                     let high: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+                    let value: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: sign.value, low: low.value, high: high.value };
                     transition {
                         low.status != |err|::CODEC_OK -> low.status,
                         high.status != |err|::CODEC_OK -> high.status,
-                        !admits(integer.value, sign.value, low.value, high.value) -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
+                        !|iv|::admits(integer.value, value) -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
                         _ -> {
                             out.tag = LITERAL;
                             out.integer = integer.value;
@@ -128,42 +130,6 @@ machine literal(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-// A signed compact literal fits if every bit above its sign bit is a copy
-// of that bit. Complement a negative value so both signs use a zero test.
-machine admits(
-    integer: |pl|::ScalarTypeWire,
-    sign: u8,
-    low: u64,
-    high: u64
-) -> bool {
-    let signed: bool = sign == 1;
-    let width: u16 = integer.width_bits;
-    transition {
-        signed != (integer.sub_tag == 1 || integer.sub_tag == 4) -> false,
-        integer.sub_tag == 4 || integer.sub_tag == 5 || width >= 128 -> true,
-        width == 0 -> false,
-        _ -> {
-            let bits: u16 = match signed {
-                true -> width - 1,
-                false -> width
-            };
-            let negative: bool = signed && high >= 9223372036854775808u64;
-            let hi: u64 = match negative {
-                true -> ~high,
-                false -> high
-            };
-            let lo: u64 = match negative {
-                true -> ~low,
-                false -> low
-            };
-            transition {
-                bits < 64 -> (hi == 0 && (lo >>(bits as u32)) == 0),
-                _ -> ((hi >>((bits - 64) as u32)) == 0)
             }
         }
     }

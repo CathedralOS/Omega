@@ -338,11 +338,7 @@ machine span_in_bounds(
 ) -> bool {
     let start: u64 = s.start as u64;
     let length: u64 = s.len as u64;
-    let limit: u64 = match g.bytes_len <= SCHEMA_MAX_BYTES {
-        true -> g.bytes_len,
-        _ -> SCHEMA_MAX_BYTES
-    };
-    start <= limit && length <= limit - start
+    g.bytes_len <= SCHEMA_MAX_BYTES && start <= g.bytes_len && length <= g.bytes_len - start
 }
 
 machine span_bytes_cmp(
@@ -443,7 +439,7 @@ public machine schema_validate(
     g: @SchemaGraph
 ) -> u8 {
     let root_index: u64 = g.root as u64;
-    match g.node_count > SCHEMA_MAX_NODES || g.bytes_len > SCHEMA_MAX_BYTES {
+    match g.node_count > SCHEMA_MAX_NODES || g.bytes_len > SCHEMA_MAX_BYTES || g.handles_len > SCHEMA_MAX_HANDLES || g.u64s_len > SCHEMA_MAX_U64S {
         true -> SCHEMA_ERR_BAD_ROOT,
         _ -> {
             let node_count: u64 = g.node_count;
@@ -507,7 +503,7 @@ public machine schema_validate(
     {
         let start: u64 = refs.start as u64;
         let len: u64 = refs.len as u64;
-        match start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start {
+        match g.handles_len <= SCHEMA_MAX_HANDLES && start <= g.handles_len && len <= g.handles_len - start && start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start {
             true -> walk(g, node_count, start, len, 0u64, false, text_none(), 0u32, true),
             _ -> SCHEMA_ERR_BAD_PARAM_BINDER
         }
@@ -681,27 +677,32 @@ public machine schema_governed_fields(
         }
     };
     let root_index: u64 = g.root as u64;
-    let node_count: u64 = match g.node_count <= SCHEMA_MAX_NODES {
-        true -> g.node_count,
-        _ -> SCHEMA_MAX_NODES
-    };
-    match root_index == 0u64 || root_index >= node_count || g.nodes[root_index].kind != NODE_DECLARATION {
+    match g.node_count > SCHEMA_MAX_NODES || g.handles_len > SCHEMA_MAX_HANDLES {
         true -> {
             state.output.status = SCHEMA_ERR_BAD_ROOT;
             state.output
         },
         _ -> {
-            let mems: RangeSpan = g.nodes[root_index].handles_a;
-            let start: u64 = mems.start as u64;
-            let len: u64 = mems.len as u64;
-            match start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start {
+            let node_count: u64 = g.node_count;
+            match root_index == 0u64 || root_index >= node_count || g.nodes[root_index].kind != NODE_DECLARATION {
                 true -> {
-                    state.output.status = walk_members(g, node_count, start, len, 0u64, @mutable state);
+                    state.output.status = SCHEMA_ERR_BAD_ROOT;
                     state.output
                 },
                 _ -> {
-                    state.output.status = SCHEMA_ERR_BAD_MEMBER;
-                    state.output
+                    let mems: RangeSpan = g.nodes[root_index].handles_a;
+                    let start: u64 = mems.start as u64;
+                    let len: u64 = mems.len as u64;
+                    match start <= g.handles_len && len <= g.handles_len - start && start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start {
+                        true -> {
+                            state.output.status = walk_members(g, node_count, start, len, 0u64, @mutable state);
+                            state.output
+                        },
+                        _ -> {
+                            state.output.status = SCHEMA_ERR_BAD_MEMBER;
+                            state.output
+                        }
+                    }
                 }
             }
         }
@@ -718,11 +719,7 @@ public machine schema_governed_fields(
         match (state.seen_mask & bit) != 0u64 {
             true -> SCHEMA_ERR_DUP_FIELD,
             _ -> {
-                let field_count: u64 = match
-                state.output.count <= 32u64 {
-                    true -> state.output.count, _ -> 32u64
-                }
-                ;
+                let field_count: u64 = state.output.count;
                 match field_count < 32u64 {
                     true -> {
                         state.seen_mask = state.seen_mask | bit;
@@ -767,7 +764,8 @@ public machine schema_governed_fields(
                                     true -> {
                                         let pstart: u64 = nd.handles_a.start as u64;
                                         let plen: u64 = nd.handles_a.len as u64;
-                                        match pstart <= SCHEMA_MAX_HANDLES && plen <= SCHEMA_MAX_HANDLES - pstart {
+                                        match g.handles_len <= SCHEMA_MAX_HANDLES && pstart <= g.handles_len && plen <= g.handles_len - pstart
+                                                && pstart <= SCHEMA_MAX_HANDLES && plen <= SCHEMA_MAX_HANDLES - pstart {
                                             true -> {
                                                 let cst: u8 = walk_payloads(g, node_count, member_handle, pstart, plen, 0u64, state);
                                                 match cst != SCHEMA_OK {

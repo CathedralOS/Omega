@@ -80,8 +80,7 @@ machine zero_prefix(
                 buf[byte_index] = 0u8;
                 walk(buf, byte_index + 1u64, byte_count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -115,8 +114,7 @@ machine append_bytes(
                 buf[base + byte_index] = src[byte_index];
                 copy(buf, src, base, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -139,7 +137,7 @@ machine write_text_span(
     let ok: bool = match ln == 0u64 {
         true -> true,
         _ ->
-            match st <= |n|::SCHEMA_MAX_BYTES && ln <= |n|::SCHEMA_MAX_BYTES - st {
+            match g.bytes_len <= |n|::SCHEMA_MAX_BYTES && st <= g.bytes_len && ln <= g.bytes_len - st && st <= |n|::SCHEMA_MAX_BYTES && ln <= |n|::SCHEMA_MAX_BYTES - st {
                 true -> append_bytes(buf, len, @g.bytes[st..(st + ln)]),
                 _ -> false
             }
@@ -159,7 +157,8 @@ machine write_handle_span(
     let start: u64 = $len;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
-    let ok: bool = match st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st {
+    let ok: bool = match g.handles_len <= |n|::SCHEMA_MAX_HANDLES && st <= g.handles_len && ln <= g.handles_len - st && st <= |n|::SCHEMA_MAX_HANDLES
+            && ln <= |n|::SCHEMA_MAX_HANDLES - st {
         true -> walk(buf, len, g, st, ln, 0u64),
         _ -> false
     };
@@ -206,7 +205,7 @@ machine write_u64_span(
     let start: u64 = $len;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
-    let ok: bool = match st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st {
+    let ok: bool = match g.u64s_len <= |n|::SCHEMA_MAX_U64S && st <= g.u64s_len && ln <= g.u64s_len - st && st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st {
         true -> walk(buf, len, g, st, ln, 0u64),
         _ -> false
     };
@@ -244,6 +243,7 @@ machine write_u64_span(
 machine encode_node_record(
     g: @|n|::SchemaGraph,
     nd: |n|::SchemaNode,
+    allow_invalid_sentinel: bool,
     scratch: @mutable [u8]
 ) -> ImageEncodeResult {
     let hdr_bytes: u64 = SCHEMA_NODE_WORDS * 8u64;
@@ -252,7 +252,7 @@ machine encode_node_record(
         _ -> {
             mutable len: u64 = hdr_bytes;
             let ok: bool = match nd.kind {
-                0u8 -> true,
+                0u8 -> allow_invalid_sentinel,
                 1u8 -> {
                     let p_ok: bool = match nd.shape == |n|::SHAPE_PRIMITIVE {
                         true ->
@@ -334,7 +334,7 @@ machine encode_node_record(
                         g,
                         nd.text_b
                     ) && write_text_span(scratch, @mutable len, 14u64, g, nd.text_c) && write_text_span(scratch, @mutable len, 16u64, g, nd.text_f),
-                _ ->
+                5u8 ->
                     put_word(scratch, 0u64, 5u64) && put_word(scratch, 1u64, nd.declaration_position as u64) && write_text_span(
                         scratch,
                         @mutable len,
@@ -342,9 +342,16 @@ machine encode_node_record(
                         g,
                         nd.text_a
                     ) && write_text_span(scratch, @mutable len, 10u64, g, nd.text_b) && write_text_span(scratch, @mutable len, 16u64, g, nd.text_c)
-                        && write_text_span(scratch, @mutable len, 18u64, g, nd.text_d) && write_text_span(scratch, @mutable len, 20u64, g, nd.text_e)
+                        && write_text_span(scratch, @mutable len, 18u64, g, nd.text_d) && write_text_span(scratch, @mutable len, 20u64, g, nd.text_e),
+                _ -> false
             };
-            ImageEncodeResult { ok: ok, len: len }
+            ImageEncodeResult {
+                ok: ok,
+                len: match ok {
+                    true -> len,
+                    _ -> 0u64
+                }
+            }
         }
     }
 }
@@ -356,38 +363,49 @@ public machine schema_encode_image(
     output: @mutable [u8],
     scratch: @mutable [u8]
 ) -> ImageEncodeResult {
-    let node_count: u64 = match g.node_count <= |n|::SCHEMA_MAX_NODES {
-        true -> g.node_count,
-        _ -> |n|::SCHEMA_MAX_NODES
-    };
-    let table_bytes: u64 = (SCHEMA_HEADER_WORDS * 8u64) + (node_count * 16u64);
-    match !zero_prefix(output, table_bytes) {
+    match g.node_count > |n|::SCHEMA_MAX_NODES || g.bytes_len > |n|::SCHEMA_MAX_BYTES || g.handles_len > |n|::SCHEMA_MAX_HANDLES || g.u64s_len > |n|::SCHEMA_MAX_U64S {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
         _ -> {
-            mutable len: u64 = table_bytes;
-            let hdr_ok: bool = put_word(output, 0u64, SCHEMA_IMAGE_VERSION) && put_word(output, 1u64, node_count) && put_word(output, 2u64, g.root as u64)
-                && put_word(output, 3u64, g.revision) && put_word(output, 4u64, g.authority_kind as u64) && write_text_span(
-                output,
-                @mutable len,
-                5u64,
-                g,
-                g.requester
-            );
-            let nodes_ok: bool = hdr_ok && write_nodes(g, output, @mutable len, scratch, 0u64, node_count);
-            let sr_len: u64 = match g.source_revision.some {
-                true -> g.source_revision.len as u64,
-                _ -> 0u64
-            };
-            let sr_st: u64 = g.source_revision.start as u64;
-            let sr_ok: bool = nodes_ok && put_word(output, 7u64, sr_len) && match sr_len == 0u64 {
-                true -> true,
-                _ ->
-                    match sr_st <= |n|::SCHEMA_MAX_BYTES && sr_len <= |n|::SCHEMA_MAX_BYTES - sr_st {
-                        true -> append_bytes(output, @mutable len, @g.bytes[sr_st..(sr_st + sr_len)]),
-                        _ -> false
+            let node_count: u64 = g.node_count;
+            let table_bytes: u64 = (SCHEMA_HEADER_WORDS * 8u64) + (node_count * 16u64);
+            match !zero_prefix(output, table_bytes) {
+                true -> ImageEncodeResult { ok: false, len: 0u64 },
+                _ -> {
+                    mutable len: u64 = table_bytes;
+                    let hdr_ok: bool = put_word(output, 0u64, SCHEMA_IMAGE_VERSION) && put_word(output, 1u64, node_count) && put_word(
+                        output,
+                        2u64,
+                        g.root as u64
+                    ) && put_word(output, 3u64, g.revision) && put_word(output, 4u64, g.authority_kind as u64) && write_text_span(
+                        output,
+                        @mutable len,
+                        5u64,
+                        g,
+                        g.requester
+                    );
+                    let nodes_ok: bool = hdr_ok && write_nodes(g, output, @mutable len, scratch, 0u64, node_count);
+                    let sr_len: u64 = match g.source_revision.some {
+                        true -> g.source_revision.len as u64,
+                        _ -> 0u64
+                    };
+                    let sr_st: u64 = g.source_revision.start as u64;
+                    let sr_ok: bool = nodes_ok && put_word(output, 7u64, sr_len) && match sr_len == 0u64 {
+                        true -> true,
+                        _ ->
+                            match sr_st <= g.bytes_len && sr_len <= g.bytes_len - sr_st && sr_st <= |n|::SCHEMA_MAX_BYTES && sr_len <= |n|::SCHEMA_MAX_BYTES - sr_st {
+                                true -> append_bytes(output, @mutable len, @g.bytes[sr_st..(sr_st + sr_len)]),
+                                _ -> false
+                            }
+                    };
+                    ImageEncodeResult {
+                        ok: sr_ok,
+                        len: match sr_ok {
+                            true -> len,
+                            _ -> 0u64
+                        }
                     }
-            };
-            ImageEncodeResult { ok: sr_ok, len: len }
+                }
+            }
         }
     }
 
@@ -404,7 +422,7 @@ public machine schema_encode_image(
     {
         transition node_index < node_count {
             true -> {
-                let rec: ImageEncodeResult = encode_node_record(g, g.nodes[node_index], scratch);
+                let rec: ImageEncodeResult = encode_node_record(g, g.nodes[node_index], node_index == 0u64, scratch);
                 let start: u64 = $len;
                 let ok: bool = rec.ok && rec.len <= scratch.length && append_bytes(output, len, @scratch[0u64..rec.len]) && put_word(
                     output,

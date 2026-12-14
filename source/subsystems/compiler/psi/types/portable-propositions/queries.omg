@@ -152,7 +152,14 @@ machine sum_block_ops_step(
 {
     transition block_index == block_count {
         true -> total_operations,
-        false -> sum_block_ops_step(block_op_counts, block_index + 1u64, block_count, total_operations +% block_op_counts[block_index])
+        false -> {
+            let op_count: u64 = block_op_counts[block_index];
+            let next_total: u64 = match op_count > 18446744073709551615u64 - total_operations {
+                true -> 18446744073709551615u64,
+                false -> total_operations + op_count
+            };
+            sum_block_ops_step(block_op_counts, block_index + 1u64, block_count, next_total)
+        }
     }
 }
 
