@@ -85,21 +85,44 @@ public machine test_source_v4_and_callback_validation(
     // Rejects missing requirement identity.
     require_true(!|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 0u64, c1.report_fingerprint, c1.commitment, @preimage[..]));
     // Opaque representation selected commitment differs by copy disposition.
-    let o_place: [u8; 32] = |orep|::selected_application_commitment(
+    let o_place: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
         @mutable bufs.dde,
         c1.commitment,
         |orep|::OPAQUE_LIFECYCLE_INERT,
         |orep|::OPAQUE_COPY_PLACEMENT_ONLY,
         |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
     );
-    let o_copy: [u8; 32] = |orep|::selected_application_commitment(
+    let o_copy: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
         @mutable bufs.dde,
         c1.commitment,
         |orep|::OPAQUE_LIFECYCLE_INERT,
         |orep|::OPAQUE_COPY_CHECKED_SEMANTIC,
         |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
     );
-    require_true(!digest_eq(o_place, o_copy));
+    require_true(o_place.ok && o_copy.ok && !digest_eq(o_place.commitment, o_copy.commitment));
+    // Negative twins: unknown lifecycle, copy disposition, or origin fail closed.
+    let o_bad_life: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
+        @mutable bufs.dde,
+        c1.commitment,
+        99u8,
+        |orep|::OPAQUE_COPY_PLACEMENT_ONLY,
+        |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
+    );
+    let o_bad_copy: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
+        @mutable bufs.dde,
+        c1.commitment,
+        |orep|::OPAQUE_LIFECYCLE_INERT,
+        99u8,
+        |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
+    );
+    let o_bad_orig: |orep|::OpaqueCommitmentResult = |orep|::selected_application_commitment(
+        @mutable bufs.dde,
+        c1.commitment,
+        |orep|::OPAQUE_LIFECYCLE_INERT,
+        |orep|::OPAQUE_COPY_PLACEMENT_ONLY,
+        99u8
+    );
+    require_true(!o_bad_life.ok && !o_bad_copy.ok && !o_bad_orig.ok);
 }
 
 public machine test_requirement_application_commitments(

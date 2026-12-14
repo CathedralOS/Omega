@@ -557,51 +557,50 @@ public machine admit_memberships(
 ) -> AdmitMembershipsResult
     requires out_offset <= out.length && source_required.length <= MAX_QUALIFICATIONS
 {
-    let src_count: u64 = match source_module.domain_count <= MAX_DOMAINS {
-        true -> source_module.domain_count,
-        _ -> MAX_DOMAINS
-    };
-    let dst_count: u64 = match target_module.domain_count <= MAX_DOMAINS {
-        true -> target_module.domain_count,
-        _ -> MAX_DOMAINS
-    };
-    let out_len: u64 = out.length;
-    let dst: @mutable [|comp|::MembershipMapEntry] = @mutable out[out_offset..out_len];
-    let res: AdmitMembershipsResult = collect_bindings(
-        source_module,
-        src_count,
-        source_type,
-        target_module,
-        dst_count,
-        target_type,
-        input_index,
-        dst,
-        0u64,
-        0u64
-    );
-    match res.status != MEM_OK {
-        true -> res,
-        _ ->
-            match source_required.length == 0u64 && target_required.length == 0u64 {
+    match source_module.domain_count > MAX_DOMAINS || target_module.domain_count > MAX_DOMAINS {
+        true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
+        false -> {
+            let src_count: u64 = source_module.domain_count;
+            let dst_count: u64 = target_module.domain_count;
+            let out_len: u64 = out.length;
+            let dst: @mutable [|comp|::MembershipMapEntry] = @mutable out[out_offset..out_len];
+            let res: AdmitMembershipsResult = collect_bindings(
+                source_module,
+                src_count,
+                source_type,
+                target_module,
+                dst_count,
+                target_type,
+                input_index,
+                dst,
+                0u64,
+                0u64
+            );
+            match res.status != MEM_OK {
                 true -> res,
-                _ -> {
-                    mutable mapped: [u32; 8];
-                    let mapped_ok: bool = map_required(source_required, @dst[0u64..res.binding_count], @mutable mapped[..], 0u64);
-                    match !mapped_ok {
-                        true -> AdmitMembershipsResult { status: MEM_ERR_THEORIES_DIFFER, binding_count: 0u64 },
+                _ ->
+                    match source_required.length == 0u64 && target_required.length == 0u64 {
+                        true -> res,
                         _ -> {
-                            match source_required.length > 1u64 && !is_sorted_u32(@mapped[..], source_required.length, 1u64) {
-                                true -> sort_u32_heapsort(@mutable mapped[..], source_required.length),
-                                _ -> {}
-                            };
-                            match u32_slices_equal(@mapped[0u64..source_required.length], target_required, 0u64) {
-                                true -> res,
-                                _ -> AdmitMembershipsResult { status: MEM_ERR_REQUIREMENTS_DIFFER, binding_count: 0u64 }
+                            mutable mapped: [u32; 8];
+                            let mapped_ok: bool = map_required(source_required, @dst[0u64..res.binding_count], @mutable mapped[..], 0u64);
+                            match !mapped_ok {
+                                true -> AdmitMembershipsResult { status: MEM_ERR_THEORIES_DIFFER, binding_count: 0u64 },
+                                _ -> {
+                                    match source_required.length > 1u64 && !is_sorted_u32(@mapped[..], source_required.length, 1u64) {
+                                        true -> sort_u32_heapsort(@mutable mapped[..], source_required.length),
+                                        _ -> {}
+                                    };
+                                    match u32_slices_equal(@mapped[0u64..source_required.length], target_required, 0u64) {
+                                        true -> res,
+                                        _ -> AdmitMembershipsResult { status: MEM_ERR_REQUIREMENTS_DIFFER, binding_count: 0u64 }
+                                    }
+                                }
                             }
                         }
                     }
-                }
             }
+        }
     }
 
     machine find_target_match(
@@ -912,36 +911,29 @@ public machine admit_input_memberships(
             true -> {
                 let left: StructuralParamSpec = required_params[idx];
                 let right: StructuralParamSpec = supplied_params[idx];
-                let l_len: u64 = match left.qualification_count <= MAX_QUALIFICATIONS {
-                    true -> left.qualification_count,
-                    _ -> MAX_QUALIFICATIONS
-                };
-                let r_len: u64 = match right.qualification_count <= MAX_QUALIFICATIONS {
-                    true -> right.qualification_count,
-                    _ -> MAX_QUALIFICATIONS
-                };
-                let idx_u32: u32 = match idx <= 4294967295u64 {
-                    true -> idx as u32,
-                    _ -> 0u32
-                };
-                let step: AdmitMembershipsResult = admit_memberships(
-                    receiver,
-                    left.structural_type,
-                    @left.qualifications[0u64..l_len],
-                    provider,
-                    right.structural_type,
-                    @right.qualifications[0u64..r_len],
-                    idx_u32,
-                    out,
-                    total
-                );
-                match step.status != MEM_OK {
-                    true -> step,
-                    _ ->
-                        match step.binding_count <= out.length - total {
-                            true -> loop_params(receiver, required_params, provider, supplied_params, out, idx + 1u64, total + step.binding_count),
-                            _ -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 }
+                match left.qualification_count > MAX_QUALIFICATIONS || right.qualification_count > MAX_QUALIFICATIONS || idx > 4294967295u64 {
+                    true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
+                    false -> {
+                        let step: AdmitMembershipsResult = admit_memberships(
+                            receiver,
+                            left.structural_type,
+                            @left.qualifications[0u64..left.qualification_count],
+                            provider,
+                            right.structural_type,
+                            @right.qualifications[0u64..right.qualification_count],
+                            idx as u32,
+                            out,
+                            total
+                        );
+                        match step.status != MEM_OK {
+                            true -> step,
+                            _ ->
+                                match step.binding_count <= out.length - total {
+                                    true -> loop_params(receiver, required_params, provider, supplied_params, out, idx + 1u64, total + step.binding_count),
+                                    _ -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 }
+                                }
                         }
+                    }
                 }
             },
             _ -> AdmitMembershipsResult { status: MEM_OK, binding_count: total }
@@ -969,27 +961,22 @@ public machine admit_result_memberships(
                                         status: MEM_ERR_PROJECTED_RESULT_TRANSFER,
                                         binding_count: 0u64
                                     },
-                                _ -> {
-                                    let s_len: u64 = match supplied.qualification_count <= MAX_QUALIFICATIONS {
-                                        true -> supplied.qualification_count,
-                                        _ -> MAX_QUALIFICATIONS
-                                    };
-                                    let r_len: u64 = match required.qualification_count <= MAX_QUALIFICATIONS {
-                                        true -> required.qualification_count,
-                                        _ -> MAX_QUALIFICATIONS
-                                    };
-                                    admit_memberships(
-                                        provider,
-                                        supplied.structural_type,
-                                        @supplied.qualifications[0u64..s_len],
-                                        receiver,
-                                        required.structural_type,
-                                        @required.qualifications[0u64..r_len],
-                                        0u32,
-                                        out,
-                                        0u64
-                                    )
-                                }
+                                _ ->
+                                    match supplied.qualification_count > MAX_QUALIFICATIONS || required.qualification_count > MAX_QUALIFICATIONS {
+                                        true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
+                                        false ->
+                                            admit_memberships(
+                                                provider,
+                                                supplied.structural_type,
+                                                @supplied.qualifications[0u64..supplied.qualification_count],
+                                                receiver,
+                                                required.structural_type,
+                                                @required.qualifications[0u64..required.qualification_count],
+                                                0u32,
+                                                out,
+                                                0u64
+                                            )
+                                    }
                             },
                         _ -> AdmitMembershipsResult { status: MEM_ERR_RESULT_KIND_MISMATCH, binding_count: 0u64 }
                     }

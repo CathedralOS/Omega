@@ -802,7 +802,49 @@ public machine test_component_memberships_admission_and_denial_distinction(
     );
     require_true(r_struct_ok.status == |mem|::MEM_OK && r_struct_ok.binding_count == 2u64 && bufs.mem_out[0u64].source_domain == 8u32 && bufs.mem_out[0u64].target_domain == 2u32);
 
-    // 4. Cyclic required-membership closure is rejected.
+    // 4. Oversized qualification_count and domain_count fail closed with MEM_ERR_CAPACITY_EXCEEDED.
+    let bad_r_params: [|mem|::StructuralParamSpec; 1] = [|mem|::StructuralParamSpec { structural_type: 3u32, qualification_count: |mem|::MAX_QUALIFICATIONS + 1u64, qualifications: r_quals }];
+    let r_over_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships(
+        @bufs.recv_dom,
+        @bad_r_params[..],
+        @bufs.prov_dom,
+        @p_params[..],
+        @mutable bufs.mem_out[..]
+    );
+    require_true(r_over_in.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
+    let bad_recv_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+        kind: |mem|::RESULT_STRUCTURAL,
+        scalar_contract_hash: 0u64,
+        structural_type: 3u32,
+        has_projected_qualifications: false,
+        qualification_count: |mem|::MAX_QUALIFICATIONS + 1u64,
+        qualifications: r_quals
+    };
+    let r_over_res: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships(
+        @bufs.recv_dom,
+        bad_recv_res,
+        @bufs.prov_dom,
+        clean_prov_res,
+        @mutable bufs.mem_out[..]
+    );
+    require_true(r_over_res.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
+    let saved_dom_count: u64 = bufs.recv_dom.domain_count;
+    bufs.recv_dom.domain_count = |mem|::MAX_DOMAINS + 1u64;
+    let r_over_dom: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+        @bufs.recv_dom,
+        3u32,
+        @recv_req[..],
+        @bufs.prov_dom,
+        11u32,
+        @prov_req[..],
+        0u32,
+        @mutable bufs.mem_out[..],
+        0u64
+    );
+    require_true(r_over_dom.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
+    bufs.recv_dom.domain_count = saved_dom_count;
+
+    // 5. Cyclic required-membership closure is rejected.
     bufs.recv_dom.domains[1u64].required_count = 1u64;
     bufs.recv_dom.domains[1u64].required_semantic_domains[0u64] = 2u32;
     require_true(!|mem|::has_valid_required_closure(@bufs.recv_dom, 0u64));

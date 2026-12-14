@@ -180,13 +180,13 @@ machine compare_canonical_path_ref(
 ) -> i8
     reaches none
 {
-    let left_length: u64 = clamp_path_length(left.length);
-    let right_length: u64 = clamp_path_length(right.length);
-    let shared_length: u64 = match left_length <= right_length {
-        true -> left_length,
-        false -> right_length
+    let left_clamped: u64 = clamp_path_length(left.length);
+    let right_clamped: u64 = clamp_path_length(right.length);
+    let shared_length: u64 = match left_clamped <= right_clamped {
+        true -> left_clamped,
+        false -> right_clamped
     };
-    compare_segments(left, right, left_length, right_length, shared_length, 0u64)
+    compare_segments(left, right, left.length, right.length, shared_length, 0u64)
 
     machine compare_segments(
         left: @CanonicalPath,
@@ -228,11 +228,9 @@ machine path_starts_with_ref(
 ) -> bool
     reaches none
 {
-    let full_length: u64 = clamp_path_length(full_path.length);
-    let prefix_length: u64 = clamp_path_length(prefix_path.length);
-    transition prefix_length > full_length {
+    transition full_path.length > MAX_PATH_SEGMENTS || prefix_path.length > MAX_PATH_SEGMENTS || prefix_path.length > full_path.length {
         true -> false,
-        _ -> check_prefix_segments(full_path, prefix_path, prefix_length, 0u64)
+        _ -> check_prefix_segments(full_path, prefix_path, prefix_path.length, 0u64)
     }
 
     machine check_prefix_segments(
@@ -336,8 +334,7 @@ machine shift_qualified_fields_right(
             state.fields[move_index] = state.fields[move_index - 1u64];
             shift_qualified_fields_right(state, insert_index, move_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -352,8 +349,7 @@ public machine decomposition_protect(
     reaches none
 {
     transition state.kind == DECOMPOSITION_QUALIFIED_ROOT {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let path_length: u64 = clamp_path_length(path.length);
             transition (!has_path) || path_length == 0u64 {
@@ -381,8 +377,7 @@ public machine decomposition_protect(
                                 false -> false
                             };
                             transition already_present {
-                                true -> {
-                                },
+                                true -> {},
                                 _ -> {
                                     transition count >= MAX_QUALIFIED_FIELDS {
                                         true -> {
@@ -395,8 +390,7 @@ public machine decomposition_protect(
                                                 true -> {
                                                     shift_qualified_fields_right(state, insert_index, count);
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             state.fields[insert_index] = normalized;
                                             state.field_count = count + 1u64;
@@ -622,8 +616,7 @@ machine shift_live_positions_right(
             residence.live_positions[move_index] = residence.live_positions[move_index - 1u64];
             shift_live_positions_right(residence, insert_index, move_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -653,8 +646,7 @@ public machine residence_insert_position(
                         true -> {
                             shift_live_positions_right(residence, insert_index, count);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     residence.live_positions[insert_index] = position;
                     residence.live_count = count + 1u64;
@@ -874,8 +866,7 @@ machine shift_backing_entries_right(
             table.entries[move_index] = table.entries[move_index - 1u64];
             shift_backing_entries_right(table, insert_index, move_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -923,8 +914,7 @@ machine shift_places_right(
             entry.places[move_index] = entry.places[move_index - 1u64];
             shift_places_right(entry, insert_index, move_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -953,8 +943,7 @@ machine insert_unique_place(
                         true -> {
                             shift_places_right(entry, insert_index, count);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     entry.places[insert_index] = place_id;
                     entry.place_count = count + 1u64;
@@ -992,8 +981,7 @@ public machine reference_backing_record(
                         true -> {
                             shift_backing_entries_right(table, slot_index, count);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     table.entries[slot_index].position = position;
                     table.entries[slot_index].places[0u64] = place_id;

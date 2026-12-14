@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -280,6 +279,16 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     delegated_paths[1u64] = path_field_two;
     assert_true(|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_field_one_child));
     assert_true(!|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_sibling));
+
+    // Oversized path lengths do not alias valid MAX_PATH_SEGMENTS paths or match prefixes.
+    mutable path_max: |residence_decomposition|::CanonicalPath;
+    path_max.length = |residence_decomposition|::MAX_PATH_SEGMENTS;
+    mutable path_over: |residence_decomposition|::CanonicalPath;
+    path_over.length = |residence_decomposition|::MAX_PATH_SEGMENTS + 1u64;
+    assert_true(|residence_decomposition|::compare_canonical_path(path_max, path_over) < 0i8);
+    assert_true(|residence_decomposition|::compare_canonical_path(path_over, path_max) > 0i8);
+    assert_true(!|residence_decomposition|::path_starts_with(path_over, path_max));
+    assert_true(!|residence_decomposition|::path_starts_with(path_over, path_over));
 
     // Missing inline path fails closed to whole-root protection.
     |residence_decomposition|::decomposition_protect(@mutable decomposition, false, path_sibling);

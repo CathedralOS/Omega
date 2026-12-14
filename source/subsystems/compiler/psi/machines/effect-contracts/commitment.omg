@@ -164,16 +164,21 @@ public machine hash_portable_write_path(
             |dde|::dde_u64(enc, path.authored_parameter as u64);
             true
         },
-        false ->
-            match path.fields_start <= field_steps.length && path.fields_len <= field_steps.length - path.fields_start {
+        false -> {
+            transition path.kind == PWE_STRUCTURAL {
                 false -> false,
-                true -> {
-                    |dde|::dde_byte(enc, 0u8);
-                    |dde|::dde_u64(enc, path.authored_parameter as u64);
-                    |dde|::dde_len(enc, path.fields_len);
-                    hash_portable_field_steps_loop(enc, field_steps, path.fields_start, 0u64, path.fields_len, text_pool)
-                }
+                true ->
+                    match path.fields_start <= field_steps.length && path.fields_len <= field_steps.length - path.fields_start {
+                        false -> false,
+                        true -> {
+                            |dde|::dde_byte(enc, 0u8);
+                            |dde|::dde_u64(enc, path.authored_parameter as u64);
+                            |dde|::dde_len(enc, path.fields_len);
+                            hash_portable_field_steps_loop(enc, field_steps, path.fields_start, 0u64, path.fields_len, text_pool)
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -253,23 +258,33 @@ machine hash_portable_mappings_loop(
                     hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
                 },
                 false -> {
-                    |dde|::dde_byte(enc, 1u8);
-                    |dde|::dde_u64(enc, m.binder as u64);
-                    |dde|::dde_u64(enc, m.callee_formal as u64);
-                    transition m.target.kind == PWT_OPAQUE {
+                    transition m.kind == PWM_FORMAL {
+                        false -> false,
                         true -> {
-                            |dde|::dde_byte(enc, 0u8);
-                            hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
-                        },
-                        false -> {
-                            let tag: u8 = match m.target.kind == PWT_EXACT {
-                                true -> 1u8,
-                                _ -> 2u8
-                            };
-                            |dde|::dde_byte(enc, tag);
-                            transition !hash_portable_write_path(enc, m.target.entry, field_steps, text_pool) {
-                                true -> false,
-                                false -> hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                            |dde|::dde_byte(enc, 1u8);
+                            |dde|::dde_u64(enc, m.binder as u64);
+                            |dde|::dde_u64(enc, m.callee_formal as u64);
+                            transition m.target.kind == PWT_OPAQUE {
+                                true -> {
+                                    |dde|::dde_byte(enc, 0u8);
+                                    hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                                },
+                                false -> {
+                                    transition m.target.kind == PWT_EXACT || m.target.kind == PWT_WHOLE {
+                                        false -> false,
+                                        true -> {
+                                            let tag: u8 = match m.target.kind == PWT_EXACT {
+                                                true -> 1u8,
+                                                false -> 2u8
+                                            };
+                                            |dde|::dde_byte(enc, tag);
+                                            transition !hash_portable_write_path(enc, m.target.entry, field_steps, text_pool) {
+                                                true -> false,
+                                                false -> hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -148,11 +148,9 @@ machine path_eq(
     b_len: u64,
     b: @[u64; 4]
 ) -> bool {
-    let al: u64 = clamp_u64(a_len, MAX_PATH_LEN);
-    let bl: u64 = clamp_u64(b_len, MAX_PATH_LEN);
-    match al != bl {
+    match a_len != b_len || a_len > MAX_PATH_LEN {
         true -> false,
-        _ -> cmp(a, b, al, 0)
+        _ -> cmp(a, b, a_len, 0)
     }
 
     machine cmp(
@@ -186,10 +184,12 @@ machine return_inputs_eq(
     a: @ReturnInputs,
     b: @ReturnInputs
 ) -> bool {
-    let pc: u64 = clamp_u64(a.parameter_count, MAX_FORMALS);
-    let sc: u64 = clamp_u64(a.storage_count, MAX_STORAGE_INPUTS);
-    a.expired == b.expired && a.exact == b.exact && a.opaque == b.opaque && a.parameter_count == b.parameter_count && a.storage_count == b.storage_count
-        && params_eq(@a.parameters, @b.parameters, pc, 0) && storages_eq(@a.storage, @b.storage, sc, 0)
+    match a.parameter_count > MAX_FORMALS || b.parameter_count > MAX_FORMALS || a.storage_count > MAX_STORAGE_INPUTS || b.storage_count > MAX_STORAGE_INPUTS {
+        true -> false,
+        _ ->
+            a.expired == b.expired && a.exact == b.exact && a.opaque == b.opaque && a.parameter_count == b.parameter_count && a.storage_count == b.storage_count
+                && params_eq(@a.parameters, @b.parameters, a.parameter_count, 0) && storages_eq(@a.storage, @b.storage, a.storage_count, 0)
+    }
 
     machine params_eq(
         pa: @[u64; 8],
@@ -240,17 +240,15 @@ public machine project_storage(
         true -> base,
         _ -> {
             mutable out: ReturnedStorage = base;
-            let bl: u64 = clamp_u64(base.path_len, MAX_PATH_LEN);
-            let sl: u64 = clamp_u64(suffix_len, MAX_PATH_LEN);
-            match bl + sl > MAX_PATH_LEN {
+            match base.path_len > MAX_PATH_LEN || suffix_len > MAX_PATH_LEN || base.path_len > MAX_PATH_LEN - suffix_len {
                 true -> {
                     out.kind = STORAGE_OPAQUE;
                     out.exact = false;
                     out
                 },
                 _ -> {
-                    append_path(@mutable out.path, bl, suffix, sl, 0);
-                    out.path_len = bl + sl;
+                    append_path(@mutable out.path, base.path_len, suffix, suffix_len, 0);
+                    out.path_len = base.path_len + suffix_len;
                     out
                 }
             }
