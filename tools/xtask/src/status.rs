@@ -599,7 +599,7 @@ fn pack_reports(
                     "partial"
                 }
             }),
-            note: "Requires build-declarations and source-acquisition nextest + doctest runs."
+            note: "Requires project-build, package-compilation, package-manager, review-evidence, and sibling build crate nextest + doctest runs."
                 .to_owned(),
         },
         GateRow {

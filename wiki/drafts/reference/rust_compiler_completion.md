@@ -69,8 +69,8 @@ publication, and diagnostics), and remember nextest skips doctests. Run package
 and Build tests plus doctests with:
 
 ```text
-mbx nextest run -p build-declarations -p source-acquisition --no-fail-fast
-mbx test --doc -p build-declarations -p source-acquisition
+mbx nextest run -p project-build -p build-time-evaluation -p build-providers -p build-model -p product-publication -p build-consent -p build-program-launch -p package-compilation -p package-manager -p review-evidence --no-fail-fast
+mbx test --doc -p project-build -p build-time-evaluation -p build-providers -p build-model -p product-publication -p build-consent -p build-program-launch -p package-compilation -p package-manager -p review-evidence
 ```
 
 On each hosted target machine:

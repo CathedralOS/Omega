@@ -1304,7 +1304,7 @@ fn wasm_foreign_locators_validate_and_reject_mismatched_targets() {
 
     // Positive: WasmExport and WasmImport succeed on Wasm targets.
     let valid_wasm = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
@@ -1343,7 +1343,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 1: empty WasmExport name rejects.
     let empty_export = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
@@ -1358,7 +1358,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 2: WasmExport on non-Wasm target rejects.
     let wasm_on_linux = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
@@ -1373,7 +1373,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 3: ELF locator on Wasm target rejects.
     let elf_on_wasm = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };

@@ -110,7 +110,12 @@ fn imports_of(text: &str) -> Vec<(String, bool)> {
 
 fn owning_build_root(file: &Path) -> Option<PathBuf> {
     file.parent()?.ancestors().find_map(|dir| {
-        if dir.join("build.omg").is_file() {
+        let build = dir.join("build.omg");
+        if build.is_file()
+            && !fs::read_to_string(&build)
+                .map(|text| text.contains("BuildProduct::Workspace"))
+                .unwrap_or(false)
+        {
             Some(dir.to_path_buf())
         } else {
             None

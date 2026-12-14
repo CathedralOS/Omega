@@ -173,6 +173,7 @@ const LINUX_DUP_BETWEEN_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 0
 fn linux_x86_64_and_arm64_classify_bounded_close_and_refuse_unproved_twins() {
     let linux_extras = [
         "calling.omg",
+        "entry_shapes.omg",
         "families/darwin/calling.omg",
         "families/posix/byte_view_calling.omg",
     ];
