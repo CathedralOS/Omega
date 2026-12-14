@@ -51,8 +51,10 @@ use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/saved_psi.omg as saved;
+use cli/saved_psi_input.omg as saved_input;
 use cli/saved_psi_profile.omg as profile;
 use cli/scalar_psi_report.omg as report;
+use {omega}/language/core/memory/run.omg;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
@@ -2855,30 +2857,59 @@ public machine os_handle_psi_inspect_artifact(
     crashes? Trap
     crashes? Abort
 {
-    mutable workspace: |saved|::Workspace;
-    match blocks? |saved|::read(art_path, arguments, plan, @mutable workspace) {
-        |saved|::SavedInput::InterpreterModule { used, digest } ->
-            match plan.profile_len == 0 {
-                true -> print_art(art_path, used, @workspace.interpreter, digest),
-                _ -> reject(art_path, "invalid interpreter module or unsupported profile request")
-            },
-        |saved|::SavedInput::Portable { program } -> {
-            let profile_ok: bool = blocks? |profile|::apply(arguments, plan, @program, @workspace.parameters[..]);
-            transition {
-                !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
-                |report|::write_program("artifact", @program, @workspace.parameters[..], @workspace.operations[..], @workspace.arguments[..]) -> 0,
-                _ -> reject(art_path, "saved Psi exceeds inspector resources")
-            }
+    match |vm|::VirtualMemoryHost::try_allocate(|saved|::MODULE_REPORT_BUFFER_BYTES) {
+        |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
+            mutable report_storage: |saved_input|::Bytes in |run|::Run::Live<u8 in |saved_input|::FileBytes, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in |saved_input|::FileBytes>(move pages);
+            let status: i32 = blocks? inspect_with_report(art_path, arguments, plan, @mutable report_storage);
+            |saved_input|::release(move report_storage);
+            status
         },
-        |saved|::SavedInput::ModuleReport { written } ->
-            match written > 0 && written <= workspace.report.length {
-                true -> {
-                    |console|::Console::write(@workspace.report[0..written]);
-                    0
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> |saved|::report("psi inspect", art_path, |saved|::Refusal::NoMemory)
+    }
+
+    machine inspect_with_report(
+        art_path: @[u8],
+        arguments: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        report_storage: @mutable |saved_input|::Bytes in |run|::Run::Live<u8 in |saved_input|::FileBytes, u8>
+    ) -> i32
+        blocks?
+        reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let report_out: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |saved_input|::FileBytes, u8>(report_storage);
+        mutable workspace: |saved|::Workspace;
+        match blocks? |saved|::read_with_report(art_path, arguments, plan, @mutable workspace, report_out) {
+            |saved|::SavedInput::InterpreterModule { used, digest } ->
+                match plan.profile_len == 0 {
+                    true -> print_art(art_path, used, @workspace.interpreter, digest),
+                    _ -> reject(art_path, "invalid interpreter module or unsupported profile request")
                 },
-                _ -> reject(art_path, "saved Psi exceeds inspector resources")
+            |saved|::SavedInput::Portable { program } -> {
+                let profile_ok: bool = blocks? |profile|::apply(arguments, plan, @program, @workspace.parameters[..]);
+                transition {
+                    !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
+                    |report|::write_program("artifact", @program, @workspace.parameters[..], @workspace.operations[..], @workspace.arguments[..]) -> 0,
+                    _ -> reject(art_path, "saved Psi exceeds inspector resources")
+                }
             },
-        |saved|::SavedInput::Refused { reason } -> |saved|::report("psi inspect", art_path, reason)
+            |saved|::SavedInput::ModuleReport { written } ->
+                match written > 0 && written <= report_out.length {
+                    true ->
+                        match |console|::Console::write_stdout_bytes(@report_out[0..written]) {
+                            |fs|::IoResult::Ok { count } ->
+                                match count == written {
+                                    true -> 0,
+                                    _ -> reject(art_path, "cannot write inspection report")
+                                },
+                            _ -> reject(art_path, "cannot write inspection report")
+                        },
+                    _ -> reject(art_path, "saved Psi exceeds inspector resources")
+                },
+            |saved|::SavedInput::Refused { reason } -> |saved|::report("psi inspect", art_path, reason)
+        }
     }
     machine reject(
         path: @[u8],
