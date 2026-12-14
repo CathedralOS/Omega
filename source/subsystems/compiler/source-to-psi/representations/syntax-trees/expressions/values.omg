@@ -1,6 +1,21 @@
-// Match subjects are captured once in the current expression page.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use identifiers.omg;
 use relocation.omg as rel;
 
+public data MatchFieldAction [copy] {
+    case Waive;
+    case Bind(binding: |identifiers|::Identifier);
+    case Equal(value: |rel|::PageHandle);
+}
+
+public data TableMatchField [copy] {
+    component: u8;
+    selector: |semantics|::PatternSelector;
+    member: |identifiers|::Identifier;
+    action: MatchFieldAction;
+}
+
+// Match subjects are captured once in the current expression page.
 public data SubjectCapturePurpose [copy] {
     case Match;
     case Transition;

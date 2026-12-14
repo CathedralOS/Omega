@@ -109,6 +109,17 @@ impl ExpressionTable {
         self.match_fields.get(field)
     }
 
+    pub(crate) fn set_match_field_equality(
+        &mut self,
+        field: Handle<TableMatchField>,
+        value: ExpressionHandle,
+    ) {
+        let MatchFieldAction::Equal(operand) = &mut self.match_fields.get_mut(field).action else {
+            unreachable!("only equality fields have an expression to remap");
+        };
+        *operand = value;
+    }
+
     pub fn match_fields(&self, fields: HandleSpan<TableMatchField>) -> &[TableMatchField] {
         self.match_fields.span_or_empty(fields)
     }

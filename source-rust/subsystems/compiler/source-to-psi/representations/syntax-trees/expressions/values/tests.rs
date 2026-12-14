@@ -199,3 +199,106 @@ fn rejected_call_acknowledgement_leaves_shared_page_untouched() {
         ExpressionNode::Boolean(true)
     ));
 }
+
+#[test]
+fn copied_match_fields_keep_their_row_across_nested_equalities() {
+    use crate::expression::{
+        ExpressionHandle, ExpressionTable, MatchFieldAction, MatchPattern, TableDestructurePattern,
+        TableMatchArm, TableMatchExpression, TableMatchField,
+    };
+    use language_core::{PatternComponent, PatternSelector};
+
+    fn dispatch(
+        table: &mut ExpressionTable,
+        fields: impl IntoIterator<Item = TableMatchField>,
+    ) -> ExpressionHandle {
+        let fields = table.insert_match_fields(fields);
+        let patterns =
+            table.insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
+                fields,
+                ..Default::default()
+            })]);
+        let arms = table.insert_match_arms([TableMatchArm {
+            patterns,
+            ..Default::default()
+        }]);
+        table.insert(ExpressionNode::Match(TableMatchExpression {
+            arms,
+            ..Default::default()
+        }))
+    }
+
+    fn fields(table: &ExpressionTable, root: ExpressionHandle) -> &[TableMatchField] {
+        let ExpressionNode::Match(dispatch) = table.expression(root) else {
+            panic!("expected match");
+        };
+        let arm = &table.match_arms(dispatch.arms)[0];
+        let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
+            panic!("expected destructure");
+        };
+        table.match_fields(pattern.fields)
+    }
+
+    let mut source = crate::SyntaxTrees::default();
+    let nested = dispatch(
+        &mut source.expressions,
+        [TableMatchField {
+            selector: PatternSelector::Position(0),
+            action: MatchFieldAction::Bind("inner".into()),
+            ..Default::default()
+        }],
+    );
+    let outer = dispatch(
+        &mut source.expressions,
+        [
+            TableMatchField {
+                member: "key".into(),
+                component: PatternComponent::Case,
+                action: MatchFieldAction::Equal(nested),
+                ..Default::default()
+            },
+            TableMatchField {
+                member: "value".into(),
+                action: MatchFieldAction::Bind("outer".into()),
+                ..Default::default()
+            },
+            TableMatchField {
+                member: "other".into(),
+                action: MatchFieldAction::Equal(nested),
+                ..Default::default()
+            },
+            TableMatchField {
+                selector: PatternSelector::Rest,
+                member: "..".into(),
+                ..Default::default()
+            },
+        ],
+    );
+    let mut destination = crate::SyntaxTrees::default();
+    destination
+        .expressions
+        .insert(ExpressionNode::Boolean(false));
+    let copied = destination.copy_expression_from(&source, outer);
+    let [key, value, other, rest] = fields(&destination.expressions, copied) else {
+        panic!("the nested row must stay separate");
+    };
+    assert_eq!(key.component, PatternComponent::Case);
+    assert_eq!(key.member.as_str(&destination), "key");
+    let MatchFieldAction::Equal(operand) = key.action else {
+        panic!("expected equality");
+    };
+    assert_ne!(operand, nested);
+    assert!(matches!(other.action, MatchFieldAction::Equal(second) if second == operand));
+    assert!(
+        matches!(&value.action, MatchFieldAction::Bind(name) if name.as_str(&destination) == "outer")
+    );
+    assert_eq!(rest.selector, PatternSelector::Rest);
+    assert!(matches!(rest.action, MatchFieldAction::Waive));
+    let [inner] = fields(&destination.expressions, operand) else {
+        panic!("expected one nested binding");
+    };
+    assert_eq!(inner.selector, PatternSelector::Position(0));
+    assert!(
+        matches!(&inner.action, MatchFieldAction::Bind(name) if name.as_str(&destination) == "inner")
+    );
+}

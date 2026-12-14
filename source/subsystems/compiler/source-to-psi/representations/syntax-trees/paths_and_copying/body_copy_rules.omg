@@ -1,3 +1,6 @@
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+
 public data SuppliedTypeDisposition [copy] {
     case ReuseActualDirect;
     case FreshOccurrenceAndRetainOrigins;
@@ -71,4 +74,88 @@ public machine name_expression_needs_application_remap(
     has_application: bool
 ) -> bool {
     has_application
+}
+
+// Indexed by the one-based source expression index. Another page can reuse
+// an index, so the complete source handle must agree.
+public data ExpressionCopy [copy] {
+    source: |rel|::PageHandle;
+    copied: |rel|::PageHandle;
+}
+
+// The caller retains the identifier text and supplies the expression copies
+// for this row. Only a complete span advances the caller's field frontier.
+public machine copy_match_fields(
+    source: @[|values|::TableMatchField],
+    destination: @mutable [|values|::TableMatchField],
+    used: u32,
+    generation: u32,
+    expression_copies: @[ExpressionCopy]
+) -> |rel|::PageHandleSpan {
+    let base: u64 = used as u64;
+    transition {
+        source.length == 0u64 || base > destination.length || used == 4294967295u32 -> |rel|::PageHandleSpan { .. },
+        source.length > destination.length - base || source.length > 4294967295u64 - base -> |rel|::PageHandleSpan { .. },
+        _ -> {
+            let row: @mutable [|values|::TableMatchField] = @mutable destination[base..base + source.length];
+            transition write_fields(source, row, expression_copies, 0u64) {
+                false -> |rel|::PageHandleSpan { .. },
+                true -> |rel|::PageHandleSpan {
+                        start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
+                        count: source.length as u32
+                    }
+            }
+        }
+    }
+
+    machine write_fields(
+        source: @[|values|::TableMatchField],
+        row: @mutable [|values|::TableMatchField],
+        expression_copies: @[ExpressionCopy],
+        index: u64
+    ) -> bool
+        requires index <= source.length && source.length <= row.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            false -> true,
+            true -> {
+                mutable field: |values|::TableMatchField = source[index];
+                let resolved: bool = match field.action {
+                    |values|::MatchFieldAction::Equal { value } -> {
+                        let copied: |rel|::PageHandle = copied_expression(expression_copies, value);
+                        // The binding reads field.action, so check the source before replacing it.
+                        let valid: bool = value.arena_index == 0u32 || copied.arena_index != 0u32;
+                        field.action = |values|::MatchFieldAction::Equal { value: copied };
+                        valid
+                    },
+                    _ -> true
+                };
+                transition resolved {
+                    false -> false,
+                    true -> {
+                        row[index] = field;
+                        write_fields(source, row, expression_copies, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copied_expression(
+        copies: @[ExpressionCopy],
+        value: |rel|::PageHandle
+    ) -> |rel|::PageHandle {
+        let slot: u64 = value.arena_index as u64;
+        transition {
+            slot == 0u64 || slot >= copies.length -> |rel|::PageHandle { .. },
+            _ -> {
+                let entry: ExpressionCopy = copies[slot];
+                match entry.source.arena_index == value.arena_index && entry.source.generation == value.generation {
+                    true -> entry.copied,
+                    false -> |rel|::PageHandle { .. }
+                }
+            }
+        }
+    }
 }
