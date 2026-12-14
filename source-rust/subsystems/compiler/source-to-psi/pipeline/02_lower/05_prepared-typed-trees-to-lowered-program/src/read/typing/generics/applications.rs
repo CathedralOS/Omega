@@ -754,9 +754,19 @@ impl<'source> Program<'source> {
                 }
                 records.push((parameter.symbol, operand.symbol, actual_ref));
             } else {
-                if let Some(reference) = reference {
+                let type_reference = if let Some(reference) = reference {
+                    let carrier = typed_trees::static_operand_binding::applied_array_carrier(
+                        typed,
+                        type_reference,
+                        reference,
+                        type_sources.iter().chain(&const_sources).copied(),
+                    )
+                    .map_err(|reason| foreign(id, reason))?;
                     const_sources.push((parameter.symbol, reference));
-                }
+                    carrier
+                } else {
+                    type_reference
+                };
                 values.push(self.application_value(
                     id,
                     caller,

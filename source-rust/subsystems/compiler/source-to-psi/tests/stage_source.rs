@@ -1205,6 +1205,33 @@ fn requirement_lengths_can_compute_with_trait_and_method_inputs() {
 }
 
 #[test]
+fn a_specialization_publishes_the_bound_array_carrier() {
+    let package = PackageKeyIdentity::from_digest([0x75; 32]).unwrap();
+    let source = "machine take<const N: u64, const A: [u64; N]>() {}
+    machine probe<const N: u64>() { take::<2, ([N, 5])>(); }
+    public machine published() { probe::<4>(); }";
+    let named = source.replace("([N, 5])", "ITEMS");
+    for valid in [
+        source.to_owned(),
+        source.replace("; N]", "; 2]"),
+        format!("const ITEMS: [u64; 2] = [4, 5]; {named}"),
+    ] {
+        let (files, root) = captured(package, &valid);
+        compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    }
+
+    let short = source.replace("take::<2,", "take::<3,");
+    let (files, root) = captured(package, &short);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("supplies 2 elements, but the declared length is 3")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn computed_array_lengths_are_available_to_const_binders() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
     let source = "machine f<const N: u64, const A: [u8; N + 1]>() {}
