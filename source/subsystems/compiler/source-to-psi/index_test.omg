@@ -1044,6 +1044,74 @@ machine index_expression_operators(
     }
 }
 
+machine index_generic_and_cast_syntax(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::parse_file("machine f() { f::<T>(a) }", ts, prog));
+    require_true(|index|::parse_file("machine f() { f::<T> }", ts, prog));
+    require_true(|index|::parse_file("machine f() { f::<T> { a: 1 } }", ts, prog));
+    require_true(|index|::parse_file("machine f() { f::<T,>() }", ts, prog));
+    require_true(|index|::parse_file("machine f() { f::<(1 < 2)>() }", ts, prog));
+    require_true(|index|::parse_file("const V: bool = f::<[u8; 2]>(x);", ts, prog));
+    require_true(|index|::parse_file("machine f() { f::<(Foo {x: 1})>() }", ts, prog));
+    require_true(|index|::parse_file("machine f() { x as T +D }", ts, prog));
+    require_true(|index|::parse_file("machine f() { x as +D }", ts, prog));
+    require_true(|index|::parse_file("const V: bool = x as [-D];", ts, prog));
+    require_true(|index|::parse_file("const V: bool = x as T +D +E;", ts, prog));
+    require_true(|index|::parse_file("machine f() { x as @T in D }", ts, prog));
+    require_true(|index|::parse_file("machine f() { (x as T) - y }", ts, prog));
+    require_true(|index|::parse_file("const V: bool = x as @mutable [T; 2];", ts, prog));
+    require_true(|index|::parse_file("machine f() { x as T | y - z }", ts, prog));
+    require_true(|index|::parse_file("machine f() { x as T | y < z }", ts, prog));
+    require_true(|index|::parse_file("machine f() { x as |m|::T + |m|::D }", ts, prog));
+    require_true(|index|::parse_file("const X: u8 = x as [+D] + 1;", ts, prog));
+    require_true(|index|::parse_file("machine f() { f::<foo()>() }", ts, prog));
+    reject("machine f() { f::<()>() }", |tables|::PARSE_GENERIC_CALL, 15, 2, ts, prog);
+    reject("machine f() { x as T[0] }", |tables|::PARSE_TYPE_BRACKETS, 20, 1, ts, prog);
+    reject("machine f() { x as |m|::T - D }", |tables|::PARSE_REMOVE_AFTER_TYPE, 26, 1, ts, prog);
+    reject("machine f() { f::<{2}>(a) }", |tables|::PARSE_GENERIC_CALL, 15, 2, ts, prog);
+    reject("const V: bool = f::<T,{2}>(a);", |tables|::PARSE_GENERIC_CALL, 17, 2, ts, prog);
+    reject("machine f() { f::<>() }", |tables|::PARSE_GENERIC_CALL, 15, 2, ts, prog);
+    reject("machine f() { f::<,T>() }", |tables|::PARSE_GENERIC_CALL, 15, 2, ts, prog);
+    reject("const V: bool = f::<T,,U>();", |tables|::PARSE_GENERIC_CALL, 17, 2, ts, prog);
+    reject("machine f() { f::<T }", |tables|::PARSE_GENERIC_CALL, 15, 2, ts, prog);
+    reject("machine f() { a[f::<{2}>(x)] }", |tables|::PARSE_GENERIC_CALL, 17, 2, ts, prog);
+    reject("machine f() { x as T =D }", |tables|::PARSE_KEEP_AFTER_TYPE, 21, 1, ts, prog);
+    reject("machine f() { x as T + 2 }", |tables|::PARSE_ADD_PATH, 23, 1, ts, prog);
+    reject("machine f() { x as - 2 }", |tables|::PARSE_REMOVE_PATH, 21, 1, ts, prog);
+    reject("machine f() { x as = 2 }", |tables|::PARSE_KEEP_PATH, 21, 1, ts, prog);
+    reject("machine f() { x as Foo<T> -D }", |tables|::PARSE_REMOVE_AFTER_TYPE, 26, 1, ts, prog);
+    reject("const V: bool = x as Foo<T> =D;", |tables|::PARSE_KEEP_AFTER_TYPE, 28, 1, ts, prog);
+    reject("machine f() { x as T < y }", |tables|::PARSE_RANGLE, 25, 1, ts, prog);
+    reject("machine f() { x as T < 2 }", |tables|::PARSE_STATIC_ARGUMENT, 23, 1, ts, prog);
+    reject("machine f() { x as }", |tables|::PARSE_IDENTIFIER, 19, 1, ts, prog);
+    reject("machine f() { x as (T) }", |tables|::PARSE_RPAREN, 20, 1, ts, prog);
+    reject("machine f() { x as T in D }", |tables|::PARSE_RETIRED_CAST_IN, 21, 2, ts, prog);
+    reject("machine f() { x as @T +D }", |tables|::PARSE_RECAST_ENTRY, 22, 1, ts, prog);
+    reject("machine f() { x as [u8; 2] =D }", |tables|::PARSE_KEEP_AFTER_TYPE, 27, 1, ts, prog);
+    reject("machine f() { foo(x as T < y) }", |tables|::PARSE_RANGLE, 28, 1, ts, prog);
+    require_true(!|index|::scan_file("machine f() { x as T -D }", ts, prog) && prog.err_parse == |tables|::PARSE_REMOVE_AFTER_TYPE);
+
+    machine reject(
+        src: @[u8],
+        detail: u8,
+        pos: u64,
+        length: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    )
+        crashes? Trap
+        terminates?
+    {
+        require_true(!|index|::parse_file(src, ts, prog) && prog.err_parse == detail && prog.err_pos == pos && prog.err_len == length);
+    }
+}
+
 machine index_comparison_chains(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1708,6 +1776,25 @@ machine index_operands_between_windows(
     write(@mutable source[4102..4119], "g(0);let x=1;   }", 0);
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4112
         && program.err_len == 1);
+}
+
+machine index_casts_between_windows(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // The sign is the last token in the first window.
+    write(@mutable source[4106..4119], "x as + 1    }", 0);
+    require_true(!|index|::parse_file(@source[..], ts, prog) && prog.err_parse == |tables|::PARSE_ADD_PATH && prog.err_pos == 4113);
+    source[4113] = 68;
+    require_true(|index|::parse_file(@source[..], ts, prog));
+    write(@mutable source[4106..4119], "f::<{1}>(x) }", 0);
+    require_true(!|index|::parse_file(@source[..], ts, prog) && prog.err_parse == |tables|::PARSE_GENERIC_CALL && prog.err_pos == 4107);
 }
 
 machine index_comparisons_between_windows(
