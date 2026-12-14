@@ -3814,7 +3814,7 @@ machine proves_scaled_step(
 // Lift bounded, exact unsigned arithmetic into the integer ring. Shift
 // immutable parameters by their current lower bounds so a nonnegative
 // coefficient difference proves the order directly.
-machine proves_product_premise(
+machine proves_order_premise(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -3858,8 +3858,16 @@ machine proves_product_premise(
                     && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CMP_LE;
                 let proved: bool = match usable && definition < |psi|::MAX_INSTS {
                     true ->
-                        (goal_low.status == |polynomial|::POLY_OK && bridges_premise(prog, ir, cs, ir.insts[definition], definition, goal_high, goal_low.form))
-                            || (bound.place > 0 && proves_weighted_bound(prog, ir, cs, ir.insts[definition], definition, bound)) || (before < |psi|::MAX_INSTS
+                        (goal_low.status == |polynomial|::POLY_OK && bridges_premise(
+                            prog,
+                            ir,
+                            cs,
+                            ir.insts[definition],
+                            definition,
+                            goal_high,
+                            goal_low.form,
+                            before
+                        )) || (bound.place > 0 && proves_weighted_bound(prog, ir, cs, ir.insts[definition], definition, bound)) || (before < |psi|::MAX_INSTS
                             && proves_scaled_step(ir, cs, ir.insts[definition], definition, ir.insts[before], before)),
                     _ -> false
                 };
@@ -3871,6 +3879,9 @@ machine proves_product_premise(
             _ -> false
         }
     }
+    // Given L <= H, the goal l <= h follows when
+    // (L - l) + (h - H) is nonnegative. Keep both endpoints in the
+    // integer ring, even if an intermediate difference would be negative.
     machine bridges_premise(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -3878,21 +3889,29 @@ machine proves_product_premise(
         premise: |psi|::Inst,
         definition: u64,
         goal_high: u64,
-        goal_low: |polynomial|::PolyNormalForm
+        goal_low: |polynomial|::PolyNormalForm,
+        before: u64
     ) -> bool {
-        transition |crel|::same_integer_value(ir, cs, premise.arg1, goal_high) || (|cint|::is_const_int_val(ir, cs, premise.arg1) && |cint|::is_const_int_val(
-                ir,
-                cs,
-                goal_high
-            ) && proves_live_unsigned_order(cs, premise.arg1, goal_high)) {
+        let low: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, premise.arg0, definition, |psi|::TY_U64);
+        transition low.status == |polynomial|::POLY_OK {
             true -> {
-                let low: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, premise.arg0, definition, |psi|::TY_U64);
-                match low.status == |polynomial|::POLY_OK {
-                    true -> {
-                        let difference: |polynomial|::PolyResult = |polynomial|::poly_merge(low.form, goal_low, true, 0i64);
-                        difference.status == |polynomial|::POLY_OK && nonnegative_coefficients(difference.form, 0)
-                    },
-                    _ -> false
+                let left: |polynomial|::PolyResult = |polynomial|::poly_merge(low.form, goal_low, true, 0i64);
+                transition {
+                    left.status != |polynomial|::POLY_OK -> false,
+                    |crel|::same_integer_value(ir, cs, premise.arg1, goal_high) || (|cint|::is_const_int_val(ir, cs, premise.arg1) && |cint|::is_const_int_val(ir, cs, goal_high) && proves_live_unsigned_order(cs, premise.arg1, goal_high)) ->
+                        nonnegative_coefficients(left.form, 0),
+                    _ -> {
+                        let high: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, premise.arg1, definition, |psi|::TY_U64);
+                        let target: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, goal_high, before, |psi|::TY_U64);
+                        transition high.status == |polynomial|::POLY_OK && target.status == |polynomial|::POLY_OK {
+                            true -> {
+                                let right: |polynomial|::PolyResult = |polynomial|::poly_merge(target.form, high.form, true, 0i64);
+                                let gap: |polynomial|::PolyResult = |polynomial|::poly_merge(left.form, right.form, false, 0i64);
+                                right.status == |polynomial|::POLY_OK && gap.status == |polynomial|::POLY_OK && nonnegative_coefficients(gap.form, 0)
+                            },
+                            _ -> false
+                        }
+                    }
                 }
             },
             _ -> false
@@ -4569,7 +4588,7 @@ public machine check_assert_inst(
                         cs,
                         cv
                     ) || proves_live_integer_order(prog, ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
-                        || (is_req && proves_product_premise(prog, ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
+                        || (is_req && proves_order_premise(prog, ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
                         ir,
                         cs,
                         cv,
