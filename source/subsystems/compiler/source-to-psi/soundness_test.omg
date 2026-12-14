@@ -1524,3 +1524,49 @@ public machine soundness_nested_unit_alternatives(
         }
     );
 }
+
+public machine soundness_saved_recast_parent_access(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let restored: bool = |drv|::check_source(
+        "machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let v: @mutable i8 = p as @mutable i8; $v = 6i8; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let suspended: bool = !|drv|::check_source(
+        "machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let v: @mutable i8 = p as @mutable i8; let before: u8 = $p; $v = 6i8; before }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
+    let initialized: bool = |drv|::check_source(
+        "data Packet [copy] requires count >= 5 { count: u8; } machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let v: @write Packet = p as @write Packet; $v = Packet { count: 6u8 }; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let overlapping: bool = !|drv|::check_source(
+        "data Packet [copy] requires count >= 5 { count: u8; } machine f() -> u8 { mutable b: u8 = 0u8; let p: @mutable u8 = @mutable b; let v: @write Packet = p as @write Packet; $p = 1u8; $v = Packet { count: 6u8 }; $p }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
+    require_zero(
+        match restored && suspended && initialized && overlapping {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
