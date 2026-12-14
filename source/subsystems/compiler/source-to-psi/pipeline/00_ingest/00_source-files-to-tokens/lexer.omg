@@ -1,0 +1,271 @@
+// Stage 00. Fill the parser's compact stream in source order, as in
+// source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs::lex_unit_reusing.
+// Input is admitted UTF-8. The next token start (or EOF) closes each span.
+use {omega_source}/lexer.omg as numbers;
+use {psi_tokens}/compact.omg as tokens_ir;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {source_lexer_literals}/quoted_bytes.omg as quoted;
+use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as tables;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
+
+public const OK: u8 = |quoted|::QUOTED_OK;
+public const OUTSIDE_LEXICAL_PROFILE: u8 = |quoted|::QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE;
+public const UNTERMINATED_BLOCK_COMMENT: u8 = 7u8;
+public const STREAM_FULL: u8 = 8u8;
+
+public data LexResult [copy] {
+    status: u8;
+    span_start: u64;
+    span_end: u64;
+}
+
+public machine lex_unit_reusing(
+    source: @[u8],
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult {
+    transition source.length > 4294967295u64 {
+        true -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+            LexResult {
+                status: OUTSIDE_LEXICAL_PROFILE,
+                span_start: 0u64,
+                span_end: 0u64
+            }
+        },
+        false -> {
+            |tokens_ir|::stream_init(tokens, source.length as u32);
+            let result: LexResult = fill_tokens(source, 0u64, tokens);
+            match result.status == OK {
+                true -> {
+                    |tokens_ir|::stream_finish(tokens);
+                },
+                false -> {
+                    |tokens_ir|::stream_init(tokens, 0u32);
+                }
+            };
+            result
+        }
+    }
+
+    machine fill_tokens(
+        source: @[u8],
+        position: u64,
+        tokens: @mutable |tokens_ir|::CompactTokenStream
+    ) -> LexResult
+        requires position <= source.length, source.length <= 4294967295u64
+        terminates by source.length - position
+    {
+        transition position < source.length {
+            false -> LexResult { status: OK, span_start: 0u64, span_end: position },
+            true -> {
+                let step: LexResult = scan_token(source, position, tokens);
+                let next: u64 = step.span_end;
+                transition {
+                    step.status != OK -> step,
+                    next > position && next <= source.length && source.length - next < source.length - position -> fill_tokens(source, next, tokens),
+                    _ -> LexResult {
+                            status: OUTSIDE_LEXICAL_PROFILE,
+                            span_start: position,
+                            span_end: position + 1u64
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine push(
+    tokens: @mutable |tokens_ir|::CompactTokenStream,
+    code: u8,
+    start: u64,
+    end: u64
+) -> LexResult
+    requires start <= 4294967295u64
+{
+    let ok: bool = |tokens_ir|::stream_push_raw(tokens, code, start as u32);
+    LexResult {
+        status: match ok {
+            true -> OK,
+            false -> STREAM_FULL
+        },
+        span_start: start,
+        span_end: end
+    }
+}
+
+machine scan_token(
+    source: @[u8],
+    start: u64,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    requires start < source.length, source.length <= 4294967295u64
+{
+    let first: u8 = source[start];
+    let byte_class: u8 = |tables|::BYTE_CLASS[first as u64];
+    let position: u64 = start + 1u64;
+    transition {
+        first == 34u8 -> {
+            let base: u64 = tokens.decoded_byte_len;
+            transition base <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
+                false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
+                true -> {
+                    let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted_bytes(source, start, @mutable tokens.decoded_bytes[base..]);
+                    transition {
+                        literal.status != OK -> LexResult {
+                                status: literal.status,
+                                span_start: literal.span_start,
+                                span_end: literal.span_end
+                            },
+                        |tokens_ir|::stream_finish_string_literal(tokens, start as u32, literal.decoded_len) ->
+                            LexResult { status: OK, span_start: start, span_end: literal.span_end },
+                        _ -> LexResult {
+                                status: STREAM_FULL,
+                                span_start: start,
+                                span_end: literal.span_end
+                            }
+                    }
+                }
+            }
+        },
+        byte_class == 2u8 -> push(tokens, |tokens_ir|::KIND_WHITESPACE, start, run_end(source, position, true)),
+        first == 47u8 && position < source.length && source[position] == 47u8 ->
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan|::find_nl_simd(source, position + 1u64, source.length)),
+        first == 47u8 && position < source.length && source[position] == 42u8 -> {
+            let after: u64 = block_comment_end(source, position + 1u64);
+            transition after == 0u64 {
+                true -> LexResult {
+                        status: UNTERMINATED_BLOCK_COMMENT,
+                        span_start: start,
+                        span_end: source.length
+                    },
+                false -> push(tokens, |tokens_ir|::KIND_COMMENT_BLOCK, start, after)
+            }
+        },
+        byte_class == 0u8 -> {
+            let raw: u64 = match first == 114u8 {
+                true -> raw_quote_end(source, position),
+                false -> 0u64
+            };
+            transition raw != 0u64 {
+                true -> LexResult {
+                        status: OUTSIDE_LEXICAL_PROFILE,
+                        span_start: start,
+                        span_end: raw
+                    },
+                false -> {
+                    let end: u64 = run_end(source, position, false);
+                    let keyword: |keywords|::KeywordMatch = |keywords|::keyword_from_lexeme(@source[start..end]);
+                    let code: u8 = match keyword.found {
+                        true -> |tokens_ir|::compact_encode_keyword(keyword.kind),
+                        false -> |tokens_ir|::KIND_IDENTIFIER
+                    };
+                    push(tokens, code, start, end)
+                }
+            }
+        },
+        byte_class == 1u8 || (first == 46u8 && position < source.length && source[position] >= 48u8 && source[position] <= 57u8) -> {
+            let number: |numbers|::NumericSpan = |numbers|::scan_number(source, start);
+            let suffix: bool = number.suffix_start < number.end_offset;
+            let base: u8 = match number.radix {
+                2u8 -> |tokens_ir|::NUM_BASE_BINARY,
+                8u8 -> |tokens_ir|::NUM_BASE_OCTAL,
+                16u8 -> |tokens_ir|::NUM_BASE_HEXADECIMAL,
+                _ -> |tokens_ir|::NUM_BASE_DECIMAL
+            };
+            let code: u8 = match number.kind == |numbers|::TOK_FLOAT {
+                true -> |tokens_ir|::compact_encode_float(number.has_exponent, number.empty_exponent, suffix),
+                false -> |tokens_ir|::compact_encode_int(base, number.empty_digits, suffix)
+            };
+            push(tokens, code, start, number.end_offset)
+        },
+        _ -> {
+            let punctuation_match: |punctuation|::PunctuationMatch = |punctuation|::punctuation_matching_prefix(@source[start..]);
+            transition punctuation_match.found && punctuation_match.len <= source.length - start {
+                true -> push(tokens, |tokens_ir|::compact_encode_punctuation(punctuation_match.kind), start, start + punctuation_match.len),
+                false -> LexResult {
+                        status: OUTSIDE_LEXICAL_PROFILE,
+                        span_start: start,
+                        span_end: |quoted|::character_end(source, start)
+                    }
+            }
+        }
+    }
+}
+
+machine run_end(
+    source: @[u8],
+    position: u64,
+    whitespace: bool
+) -> u64
+    requires position <= source.length
+    ensures result >= position, result <= source.length
+    terminates by source.length - position
+{
+    transition position < source.length {
+        false -> position,
+        true -> {
+            let byte_class: u8 = |tables|::BYTE_CLASS[source[position] as u64];
+            transition (whitespace && byte_class == 2u8) || (!whitespace && byte_class <= 1u8) {
+                true -> run_end(source, position + 1u64, whitespace),
+                false -> position
+            }
+        }
+    }
+}
+
+machine raw_quote_end(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    terminates by source.length - position
+{
+    transition {
+        position < source.length && source[position] == 35u8 -> raw_quote_end(source, position + 1u64),
+        position < source.length && source[position] == 34u8 -> position + 1u64,
+        _ -> 0u64
+    }
+}
+
+// Start after the opener. A closed comment can never end at byte zero.
+public machine block_comment_end(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position >= 2u64, position <= source.length
+{
+    nested(source, position, 1u64)
+
+    machine nested(
+        source: @[u8],
+        position: u64,
+        depth: u64
+    ) -> u64
+        requires position <= source.length, depth <= position, depth > 0u64
+        terminates by source.length - position
+    {
+        let hit: u64 = |scan|::find_blk_cmt_stop_simd(source, position, source.length);
+        transition hit < source.length && hit + 1u64 < source.length {
+            false -> 0u64,
+            true -> {
+                let opens: bool = source[hit] == 47u8 && source[hit + 1u64] == 42u8;
+                let closes: bool = source[hit] == 42u8 && source[hit + 1u64] == 47u8;
+                let next: u64 = match opens || closes {
+                    true -> hit + 2u64,
+                    false -> hit + 1u64
+                };
+                let level: u64 = match {
+                    opens -> depth + 1u64,
+                    closes -> depth - 1u64,
+                    _ -> depth
+                };
+                transition {
+                    level == 0u64 -> next,
+                    level <= next && next <= source.length && source.length - next < source.length - position -> nested(source, next, level),
+                    _ -> 0u64
+                }
+            }
+        }
+    }
+}
