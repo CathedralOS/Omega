@@ -277,6 +277,8 @@ public machine test_rust_folded_self_call()
 // into left's frame. Declaration 2553..2616 and machine 4256..5175
 // are byte offsets in the package artifact with SHA-256
 // 22e81b62ce91f28a9f330c73c9aee059e4bd2d0f1f4a5206666c3dfdd27c9c37.
+// The current wire omits two legacy flags per call, leaving 63 declaration
+// bytes and 915 machine bytes from that artifact.
 public machine test_rust_folded_mutual_call()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -335,7 +337,7 @@ public machine test_rust_folded_mutual_call()
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
         887,
-        "\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     mutable heads: [u64; 5] = [0, 0, 0, 0, 0];
     mutable standalone: [u64; 0];
