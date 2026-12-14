@@ -7,6 +7,8 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
+use {wire}/codec_bytes.omg as wire_bytes;
+use {wire}/cursor.omg as wire_cursor;
 use native_provider_abi.omg as provider_abi;
 use scalar-operations/boolean_and_float_ops.omg as comparisons;
 use scalar-operations/float_result_policy.omg as floats;
@@ -751,127 +753,53 @@ public machine is_valid_psi_term_tag(
 
 // --- Low-level wire writers ---
 
+machine finish_write(
+    buf: @mutable PsiBuffer,
+    write_result: |wire_bytes|::WriteResult
+) -> bool {
+    transition write_result.ok {
+        true -> {
+            buf.len = write_result.next_pos;
+            true
+        },
+        _ -> {
+            buf.err_code = PSI_ERR_LIMIT;
+            buf.ok = false;
+            false
+        }
+    }
+}
+
 public machine w_u8(
     buf: @mutable PsiBuffer,
     v: u8
 ) -> bool {
-    transition buf.len < PSI_MAX_BYTES {
-        true -> do_w(buf, v),
-        _ -> fail_w(buf)
-    }
-    machine do_w(
-        buf: @mutable PsiBuffer,
-        v: u8
-    ) -> bool
-        requires buf.len < PSI_MAX_BYTES
-    {
-        let p: u64 = buf.len;
-        buf.bytes[p] = v;
-        buf.len = p + 1;
-        true
-    }
-    machine fail_w(
-        buf: @mutable PsiBuffer
-    ) -> bool {
-        buf.err_code = PSI_ERR_LIMIT;
-        buf.ok = false;
-        false
-    }
+    let write_result: |wire_bytes|::WriteResult = |wire_bytes|::write_byte(@mutable buf.bytes[..], buf.len, v);
+    finish_write(buf, write_result)
 }
 
 public machine w_u16(
     buf: @mutable PsiBuffer,
     v: u16
 ) -> bool {
-    transition buf.len <= 131070 {
-        true -> do_w(buf, v),
-        _ -> fail_w(buf)
-    }
-    machine do_w(
-        buf: @mutable PsiBuffer,
-        v: u16
-    ) -> bool
-        requires buf.len <= 131070
-    {
-        let p: u64 = buf.len;
-        buf.bytes[p] = (v & 255) as u8;
-        buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
-        buf.len = p + 2;
-        true
-    }
-    machine fail_w(
-        buf: @mutable PsiBuffer
-    ) -> bool {
-        buf.err_code = PSI_ERR_LIMIT;
-        buf.ok = false;
-        false
-    }
+    let write_result: |wire_bytes|::WriteResult = |wire_bytes|::write_u16(@mutable buf.bytes[..], buf.len, v);
+    finish_write(buf, write_result)
 }
 
 public machine w_u32(
     buf: @mutable PsiBuffer,
     v: u32
 ) -> bool {
-    transition buf.len <= 131068 {
-        true -> do_w(buf, v),
-        _ -> fail_w(buf)
-    }
-    machine do_w(
-        buf: @mutable PsiBuffer,
-        v: u32
-    ) -> bool
-        requires buf.len <= 131068
-    {
-        let p: u64 = buf.len;
-        buf.bytes[p] = (v & 255) as u8;
-        buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
-        buf.bytes[p + 2] = ((v >> 16) & 255) as u8;
-        buf.bytes[p + 3] = ((v >> 24) & 255) as u8;
-        buf.len = p + 4;
-        true
-    }
-    machine fail_w(
-        buf: @mutable PsiBuffer
-    ) -> bool {
-        buf.err_code = PSI_ERR_LIMIT;
-        buf.ok = false;
-        false
-    }
+    let write_result: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(@mutable buf.bytes[..], buf.len, v);
+    finish_write(buf, write_result)
 }
 
 public machine w_u64(
     buf: @mutable PsiBuffer,
     v: u64
 ) -> bool {
-    transition buf.len <= 131064 {
-        true -> do_w(buf, v),
-        _ -> fail_w(buf)
-    }
-    machine do_w(
-        buf: @mutable PsiBuffer,
-        v: u64
-    ) -> bool
-        requires buf.len <= 131064
-    {
-        let p: u64 = buf.len;
-        buf.bytes[p] = (v & 255) as u8;
-        buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
-        buf.bytes[p + 2] = ((v >> 16) & 255) as u8;
-        buf.bytes[p + 3] = ((v >> 24) & 255) as u8;
-        buf.bytes[p + 4] = ((v >> 32) & 255) as u8;
-        buf.bytes[p + 5] = ((v >> 40) & 255) as u8;
-        buf.bytes[p + 6] = ((v >> 48) & 255) as u8;
-        buf.bytes[p + 7] = ((v >> 56) & 255) as u8;
-        buf.len = p + 8;
-        true
-    }
-    machine fail_w(
-        buf: @mutable PsiBuffer
-    ) -> bool {
-        buf.err_code = PSI_ERR_LIMIT;
-        buf.ok = false;
-        false
-    }
+    let write_result: |wire_bytes|::WriteResult = |wire_bytes|::write_u64(@mutable buf.bytes[..], buf.len, v);
+    finish_write(buf, write_result)
 }
 
 // --- Checked low-level wire readers ---
@@ -893,39 +821,35 @@ public data ReadU64 [copy] {
     val: u64;
 }
 
+machine fail_read(
+    buf: @mutable PsiBuffer
+) {
+    buf.err_code = PSI_ERR_TRUNCATED;
+    buf.ok = false;
+}
+
 public machine r_u8(
     buf: @mutable PsiBuffer
 ) -> ReadU8 {
-    transition buf.pos < buf.len {
-        true -> check_cap(buf),
-        _ -> fail_r(buf)
-    }
-    machine check_cap(
-        buf: @mutable PsiBuffer
-    ) -> ReadU8
-        requires buf.pos < buf.len
-    {
-        transition buf.pos < PSI_MAX_BYTES {
-            true -> do_r(buf),
-            _ -> fail_r(buf)
+    transition buf.len <= PSI_MAX_BYTES && buf.pos <= buf.len {
+        true -> {
+            mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: buf.pos };
+            let read_result: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(@buf.bytes[..buf.len], @mutable cursor);
+            transition read_result.ok {
+                true -> {
+                    buf.pos = cursor.offset;
+                    ReadU8 { ok: true, val: read_result.value }
+                },
+                _ -> {
+                    fail_read(buf);
+                    ReadU8 { ok: false, val: 0 }
+                }
+            }
+        },
+        _ -> {
+            fail_read(buf);
+            ReadU8 { ok: false, val: 0 }
         }
-    }
-    machine do_r(
-        buf: @mutable PsiBuffer
-    ) -> ReadU8
-        requires buf.pos < PSI_MAX_BYTES
-    {
-        let p: u64 = buf.pos;
-        let v: u8 = buf.bytes[p];
-        buf.pos = p + 1;
-        ReadU8 { ok: true, val: v }
-    }
-    machine fail_r(
-        buf: @mutable PsiBuffer
-    ) -> ReadU8 {
-        buf.err_code = PSI_ERR_TRUNCATED;
-        buf.ok = false;
-        ReadU8 { ok: false, val: 0 }
     }
 }
 
@@ -933,36 +857,24 @@ public machine r_u16(
     buf: @mutable PsiBuffer
 ) -> ReadU16 {
     transition buf.len <= PSI_MAX_BYTES && buf.pos <= buf.len {
-        true -> check_rem(buf),
-        _ -> fail_r(buf)
-    }
-    machine check_rem(
-        buf: @mutable PsiBuffer
-    ) -> ReadU16
-        requires buf.len <= PSI_MAX_BYTES, buf.pos <= buf.len
-    {
-        transition buf.len - buf.pos >= 2 && buf.pos <= 131070 {
-            true -> do_r(buf),
-            _ -> fail_r(buf)
+        true -> {
+            mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: buf.pos };
+            let read_result: |wire_cursor|::ReadU16Result = |wire_cursor|::cursor_u16(@buf.bytes[..buf.len], @mutable cursor);
+            transition read_result.ok {
+                true -> {
+                    buf.pos = cursor.offset;
+                    ReadU16 { ok: true, val: read_result.value }
+                },
+                _ -> {
+                    fail_read(buf);
+                    ReadU16 { ok: false, val: 0 }
+                }
+            }
+        },
+        _ -> {
+            fail_read(buf);
+            ReadU16 { ok: false, val: 0 }
         }
-    }
-    machine do_r(
-        buf: @mutable PsiBuffer
-    ) -> ReadU16
-        requires buf.pos <= 131070
-    {
-        let p: u64 = buf.pos;
-        let b0: u16 = buf.bytes[p] as u16;
-        let b1: u16 = buf.bytes[p + 1] as u16;
-        buf.pos = p + 2;
-        ReadU16 { ok: true, val: b0 | (b1 << 8) }
-    }
-    machine fail_r(
-        buf: @mutable PsiBuffer
-    ) -> ReadU16 {
-        buf.err_code = PSI_ERR_TRUNCATED;
-        buf.ok = false;
-        ReadU16 { ok: false, val: 0 }
     }
 }
 
@@ -970,57 +882,48 @@ public machine r_u32(
     buf: @mutable PsiBuffer
 ) -> ReadU32 {
     transition buf.len <= PSI_MAX_BYTES && buf.pos <= buf.len {
-        true -> check_rem(buf),
-        _ -> fail_r(buf)
-    }
-    machine check_rem(
-        buf: @mutable PsiBuffer
-    ) -> ReadU32
-        requires buf.len <= PSI_MAX_BYTES, buf.pos <= buf.len
-    {
-        transition buf.len - buf.pos >= 4 && buf.pos <= 131068 {
-            true -> do_r(buf),
-            _ -> fail_r(buf)
+        true -> {
+            mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: buf.pos };
+            let read_result: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(@buf.bytes[..buf.len], @mutable cursor);
+            transition read_result.ok {
+                true -> {
+                    buf.pos = cursor.offset;
+                    ReadU32 { ok: true, val: read_result.value }
+                },
+                _ -> {
+                    fail_read(buf);
+                    ReadU32 { ok: false, val: 0 }
+                }
+            }
+        },
+        _ -> {
+            fail_read(buf);
+            ReadU32 { ok: false, val: 0 }
         }
-    }
-    machine do_r(
-        buf: @mutable PsiBuffer
-    ) -> ReadU32
-        requires buf.pos <= 131068
-    {
-        let p: u64 = buf.pos;
-        let b0: u32 = buf.bytes[p] as u32;
-        let b1: u32 = buf.bytes[p + 1] as u32;
-        let b2: u32 = buf.bytes[p + 2] as u32;
-        let b3: u32 = buf.bytes[p + 3] as u32;
-        buf.pos = p + 4;
-        ReadU32 { ok: true, val: b0 | (b1 << 8) | (b2 << 16) | (b3 << 24) }
-    }
-    machine fail_r(
-        buf: @mutable PsiBuffer
-    ) -> ReadU32 {
-        buf.err_code = PSI_ERR_TRUNCATED;
-        buf.ok = false;
-        ReadU32 { ok: false, val: 0 }
     }
 }
 
 public machine r_u64(
     buf: @mutable PsiBuffer
 ) -> ReadU64 {
-    let lo: ReadU32 = r_u32(buf);
-    transition lo.ok {
-        true -> read_hi(buf, lo.val),
-        _ -> ReadU64 { ok: false, val: 0 }
-    }
-    machine read_hi(
-        buf: @mutable PsiBuffer,
-        lo: u32
-    ) -> ReadU64 {
-        let hi: ReadU32 = r_u32(buf);
-        transition hi.ok {
-            true -> ReadU64 { ok: true, val: (lo as u64) | ((hi.val as u64) << 32) },
-            _ -> ReadU64 { ok: false, val: 0 }
+    transition buf.len <= PSI_MAX_BYTES && buf.pos <= buf.len {
+        true -> {
+            mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: buf.pos };
+            let read_result: |wire_cursor|::ReadU64Result = |wire_cursor|::cursor_u64(@buf.bytes[..buf.len], @mutable cursor);
+            transition read_result.ok {
+                true -> {
+                    buf.pos = cursor.offset;
+                    ReadU64 { ok: true, val: read_result.value }
+                },
+                _ -> {
+                    fail_read(buf);
+                    ReadU64 { ok: false, val: 0 }
+                }
+            }
+        },
+        _ -> {
+            fail_read(buf);
+            ReadU64 { ok: false, val: 0 }
         }
     }
 }
@@ -2075,44 +1978,12 @@ public machine mem_read_le(
     addr: u64,
     sz: u64
 ) -> u64 {
-    let n: u64 = match sz == 1 || sz == 2 || sz == 4 || sz == 8 {
-        true -> sz,
-        _ -> 8
-    };
-    transition addr <= PSI_MAX_MEM && addr <= PSI_MAX_MEM - n {
-        true -> walk(st, addr, n, 0, 0),
-        _ -> 0
-    }
-    machine walk(
-        st: @PsiExecState,
-        pos: u64,
-        n: u64,
-        k: u64,
-        acc: u64
-    ) -> u64
-        requires n <= 8, k <= 8
-        terminates by 2 * (8 - k) + 1
-    {
-        transition k < n && k < 8 && pos < PSI_MAX_MEM {
-            true -> step(st, pos, n, k, acc),
-            _ -> acc
-        }
-    }
-    machine step(
-        st: @PsiExecState,
-        pos: u64,
-        n: u64,
-        k: u64,
-        acc: u64
-    ) -> u64
-        requires pos < PSI_MAX_MEM, k < n, k < 8, n <= 8
-        terminates by 2 * (8 - k)
-    {
-        let b: u64 = st.mem[pos] as u64;
-        let next_acc: u64 = acc | shl_w(b, k * 8);
-        transition {
-            _ -> walk(st, pos + 1, n, k + 1, next_acc)
-        }
+    mutable cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: addr };
+    match sz {
+        1 -> |wire_cursor|::cursor_byte(@st.mem[..], @mutable cursor).value as u64,
+        2 -> |wire_cursor|::cursor_u16(@st.mem[..], @mutable cursor).value as u64,
+        4 -> |wire_cursor|::cursor_u32(@st.mem[..], @mutable cursor).value as u64,
+        _ -> |wire_cursor|::cursor_u64(@st.mem[..], @mutable cursor).value
     }
 }
 
@@ -2122,44 +1993,24 @@ public machine mem_write_le(
     sz: u64,
     v: u64
 ) {
-    let n: u64 = match sz == 1 || sz == 2 || sz == 4 || sz == 8 {
+    let width: u64 = match sz == 1 || sz == 2 || sz == 4 || sz == 8 {
         true -> sz,
         _ -> 8
     };
-    match addr <= PSI_MAX_MEM && addr <= PSI_MAX_MEM - n {
-        true -> walk(st, addr, n, 0, v),
-        _ -> {}
+    match width {
+        1 -> {
+            _ = |wire_bytes|::write_byte(@mutable st.mem[..], addr, (v & 255) as u8);
+        },
+        2 -> {
+            _ = |wire_bytes|::write_u16(@mutable st.mem[..], addr, (v & 65535) as u16);
+        },
+        4 -> {
+            _ = |wire_bytes|::write_u32(@mutable st.mem[..], addr, (v & 4294967295) as u32);
+        },
+        _ -> {
+            _ = |wire_bytes|::write_u64(@mutable st.mem[..], addr, v);
+        }
     };
-    machine walk(
-        st: @mutable PsiExecState,
-        pos: u64,
-        n: u64,
-        k: u64,
-        v: u64
-    )
-        requires n <= 8, k <= 8
-        terminates by 2 * (8 - k) + 1
-    {
-        transition k < n && k < 8 && pos < PSI_MAX_MEM {
-            true -> step(st, pos, n, k, v),
-            _ -> {}
-        }
-    }
-    machine step(
-        st: @mutable PsiExecState,
-        pos: u64,
-        n: u64,
-        k: u64,
-        v: u64
-    )
-        requires pos < PSI_MAX_MEM, k < n, k < 8, n <= 8
-        terminates by 2 * (8 - k)
-    {
-        st.mem[pos] = ((v >>(k * 8)) & 255) as u8;
-        transition {
-            _ -> walk(st, pos + 1, n, k + 1, v)
-        }
-    }
 }
 
 public machine mem_copy_n(
@@ -3404,10 +3255,7 @@ public machine link_psi_packages_into_output(
         let next_pc: u64 in |numeric_policy|::Wrapping = (patch_pos as + |numeric_policy|::Wrapping) + (4u64 as + |numeric_policy|::Wrapping);
         let tgt_w: u64 in |numeric_policy|::Wrapping = tgt_off as + |numeric_policy|::Wrapping;
         let rel: u32 = (((tgt_w - next_pc) as - |numeric_policy|::Wrapping) & 4294967295) as u32;
-        out_bytes[patch_pos] = (rel & 255) as u8;
-        out_bytes[patch_pos + 1] = ((rel >> 8) & 255) as u8;
-        out_bytes[patch_pos + 2] = ((rel >> 16) & 255) as u8;
-        out_bytes[patch_pos + 3] = ((rel >> 24) & 255) as u8;
+        _ = |wire_bytes|::write_u32(out_bytes, patch_pos, rel);
         0
     }
 }
