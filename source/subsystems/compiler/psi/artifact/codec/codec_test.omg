@@ -9,11 +9,14 @@ use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/structural_domain_catalog.omg as sdomain;
 use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
 use inspection_records.omg as records;
 use module_inspection.omg as mi;
+use module_psi_report.omg as mrep;
 use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
@@ -2806,6 +2809,555 @@ public machine test_canonical_publish_domains_and_services(
     bufs.input.entry = |prefix|::CallableEntry::None;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+
+    // Restored fixture still publishes cleanly.
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+machine contains_slice(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool {
+    transition needle.length > haystack.length {
+        true -> false,
+        _ -> scan(haystack, needle, 0u64, haystack.length - needle.length)
+    }
+
+    machine scan(
+        haystack: @[u8],
+        needle: @[u8],
+        pos: u64,
+        limit: u64
+    ) -> bool
+        requires pos <= limit, limit <= haystack.length, needle.length <= haystack.length - limit
+        terminates by limit - pos
+    {
+        transition pos <= haystack.length && needle.length <= haystack.length - pos {
+            false -> false,
+            _ -> {
+                let end: u64 = pos + needle.length;
+                transition slices_eq(@haystack[pos..end], needle) {
+                    true -> true,
+                    _ ->
+                        match pos == limit {
+                            true -> false,
+                            _ -> scan(haystack, needle, pos + 1u64, limit)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine test_canonical_publish_boundary_machines(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let unit: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() };
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(19u8),
+        promises: |canon|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: unit
+    };
+    bufs.input.machine_count = 1u64;
+
+    // Structural types: PrimU32 (id=1), RecordCarrier (id=2).
+    let n_u32: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::PrimU32");
+    let n_rec: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::RecordCarrier");
+    let n_f_x: u64 = |canon|::push_name_bytes(@mutable bufs.input, "x");
+    let wire_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    bufs.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_f_x,
+        name_len: 1u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
+    };
+    bufs.input.structural_field_count = 1u64;
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: n_u32,
+        name_len: 12u64,
+        multiplicity: 1u8,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
+        first_field: 0u64,
+        field_count: 0u64,
+        first_case: 0u64,
+        case_count: 0u64,
+        target_type: 0u64,
+        target_access: 0u8,
+        has_target_access: false,
+        array_length: 0u64,
+        primitive_scalar: wire_u32
+    };
+    bufs.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        name_start: n_rec,
+        name_len: 18u64,
+        multiplicity: 1u8,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 1u64,
+        first_case: 0u64,
+        case_count: 0u64,
+        target_type: 0u64,
+        target_access: 0u8,
+        has_target_access: false,
+        array_length: 0u64,
+        primitive_scalar: wire_u32
+    };
+    bufs.input.structural_type_count = 2u64;
+
+    // Domains: DomRecord (id=1, carrier=2), DomPrim (id=2, carrier=1).
+    let n_dom_rec: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::DomRecord");
+    let n_dom_prim: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::DomPrim");
+    bufs.input.structural_domains[0] = |canon|::PublishedStructuralDomainSpec {
+        id: 1u64,
+        semantic_domain: 100u64,
+        name_start: n_dom_rec,
+        name_len: 14u64,
+        carrier: 2u64,
+        has_subject_identity: false,
+        subject_name_start: 0u64,
+        subject_name_len: 0u64,
+        has_required_memberships: false,
+        first_prereq: 0u64,
+        prereq_count: 0u64,
+        byte_predicate_mask: |sdomain|::BYTE_PREDICATE_NONE,
+        has_establishment_routes: false,
+        first_route: 0u64,
+        route_count: 0u64
+    };
+    bufs.input.structural_domains[1] = |canon|::PublishedStructuralDomainSpec {
+        id: 2u64,
+        semantic_domain: 101u64,
+        name_start: n_dom_prim,
+        name_len: 12u64,
+        carrier: 1u64,
+        has_subject_identity: false,
+        subject_name_start: 0u64,
+        subject_name_len: 0u64,
+        has_required_memberships: false,
+        first_prereq: 0u64,
+        prereq_count: 0u64,
+        byte_predicate_mask: |sdomain|::BYTE_PREDICATE_NONE,
+        has_establishment_routes: false,
+        first_route: 0u64,
+        route_count: 0u64
+    };
+    bufs.input.structural_domain_count = 2u64;
+
+    // Services: SvcBase (id=1, parents=[]), SvcChild (id=2, parents=[1]).
+    let n_svc_base: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcBase");
+    let n_svc_child: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcChild");
+    bufs.input.service_parents[0] = 1u64;
+    bufs.input.service_parent_count = 1u64;
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: n_svc_base,
+        name_len: 12u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    bufs.input.services[1] = |canon|::PublishedServiceSpec {
+        id: 2u64,
+        name_start: n_svc_child,
+        name_len: 13u64,
+        first_parent: 0u64,
+        parent_count: 1u64
+    };
+    bufs.input.service_count = 2u64;
+
+    // Stage 7 boundary machines:
+    //   0: attached Machine boundary (id=1) with scalar+structural params, domain requirement, structural result, fixed_service_reach=[1, 2], ceiling=[1, 2], sync=[2].
+    //   1: installation-bound Trait boundary (id=2) with owning_service=2, ceiling=[1, 2], scalar result.
+    let n_bm_step: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::RecordCarrier::step");
+    let n_trait_owner: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::TraitSvc");
+    let n_bm_invoke: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::TraitSvc::invoke");
+    let n_bm_alpha: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::AlphaTrait::run");
+    let n_bm_missing: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::NoSuchBoundary");
+
+    bufs.input.boundary_param_order[0] = |acall|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order[1] = |acall|::PARAMETER_KIND_STRUCTURAL;
+    bufs.input.boundary_param_order_count = 2u64;
+
+    bufs.input.boundary_scalar_params[0] = wire_u32;
+    bufs.input.boundary_scalar_param_count = 1u64;
+
+    bufs.input.boundary_struct_params[0] = |canon|::PublishedBoundaryStructuralParam {
+        place_id: 10u64,
+        position: 0u32,
+        structural_type: 2u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        access: |decl_tags|::ACCESS_SHARED_BORROW
+    };
+    bufs.input.boundary_struct_param_count = 1u64;
+
+    bufs.input.boundary_requires[0] = |canon|::PublishedBoundaryDomainReq { argument_index: 0u32, domain: 1u64 };
+    bufs.input.boundary_require_count = 1u64;
+
+    bufs.input.boundary_service_ids[0] = 1u64;
+    bufs.input.boundary_service_ids[1] = 2u64;
+    bufs.input.boundary_service_id_count = 2u64;
+
+    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+        id: 1u64,
+        name_start: n_bm_step,
+        name_len: 24u64,
+        owner_start: n_rec,
+        owner_len: 18u64,
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_MACHINE,
+        completion: |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: true,
+        has_attachment: true,
+        attachment: 2u64,
+        first_param_order: 0u64,
+        param_order_count: 2u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 1u64,
+        first_struct_param: 0u64,
+        struct_param_count: 1u64,
+        result: |acall|::BoundaryCallResultWire {
+            tag: |decl_tags|::CALL_RESULT_STRUCTURAL,
+            scalar_type: wire_u32,
+            structural_type: 2u64,
+            multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED
+        },
+        first_require: 0u64,
+        require_count: 1u64,
+        first_fixed_reach: 0u64,
+        fixed_reach_count: 2u64,
+        service_reach_is_installation_bound: false,
+        has_owning_service: false,
+        owning_service: 0u64,
+        first_service_ceiling: 0u64,
+        service_ceiling_count: 2u64,
+        first_sync_entry: 1u64,
+        sync_entry_count: 1u64
+    };
+    bufs.input.boundary_machines[1] = |canon|::PublishedBoundaryMachineSpec {
+        id: 2u64,
+        name_start: n_bm_invoke,
+        name_len: 21u64,
+        owner_start: n_trait_owner,
+        owner_len: 13u64,
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: false,
+        has_attachment: false,
+        attachment: 0u64,
+        first_param_order: 0u64,
+        param_order_count: 0u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 0u64,
+        first_struct_param: 0u64,
+        struct_param_count: 0u64,
+        result: |acall|::BoundaryCallResultWire {
+            tag: |decl_tags|::CALL_RESULT_SCALAR,
+            scalar_type: wire_u32,
+            structural_type: 0u64,
+            multiplicity: 0u8
+        },
+        first_require: 0u64,
+        require_count: 0u64,
+        first_fixed_reach: 0u64,
+        fixed_reach_count: 0u64,
+        service_reach_is_installation_bound: true,
+        has_owning_service: true,
+        owning_service: 2u64,
+        first_service_ceiling: 0u64,
+        service_ceiling_count: 2u64,
+        first_sync_entry: 0u64,
+        sync_entry_count: 0u64
+    };
+    bufs.input.boundary_machine_count = 2u64;
+
+    // root_service_reach with BOTH concrete=[1] and installation_dependencies=[(pkg::TraitSvc::invoke, [1, 2])].
+    bufs.input.root_service_reach_concrete[0] = 1u64;
+    bufs.input.root_service_reach_concrete_count = 1u64;
+    bufs.input.root_reach_dep_bounds[0] = 1u64;
+    bufs.input.root_reach_dep_bounds[1] = 2u64;
+    bufs.input.root_reach_dep_bound_count = 2u64;
+    bufs.input.root_reach_deps[0] = |canon|::PublishedRootReachDependencySpec {
+        req_name_start: n_bm_invoke,
+        req_name_len: 21u64,
+        first_bound: 0u64,
+        bound_count: 2u64
+    };
+    bufs.input.root_reach_dep_count = 1u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 8192u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK && decoded_env.slices.marker == 4u16 && decoded_env.slices.has_publication);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+
+    // 1. Verify full wire decode through module_catalog::decode_semantic_module.
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(module.counts.boundary_machine_count == 2u64 && module.counts.concrete_reach_count == 1u64 && module.counts.reach_dependency_count == 1u64
+        && module.counts.reach_upper_bound_count == 2u64 && module.counts.machine_count == 1u64);
+    require_ok(tables.boundary_machines[0].boundary_id == 1u64 && tables.boundary_machines[0].has_attachment && tables.boundary_machines[0].attachment == 2u64
+        && tables.boundary_machines[0].parameter_count == 2u64 && tables.boundary_machines[0].scalar_parameter_count == 1u64 && tables.boundary_machines[0].structural_parameter_count == 1u64
+        && tables.boundary_machines[0].result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && !tables.boundary_machines[0].service_reach_is_installation_bound
+        && !tables.boundary_machines[0].has_owning_service);
+    require_ok(tables.boundary_machines[1].boundary_id == 2u64 && !tables.boundary_machines[1].has_attachment && tables.boundary_machines[1].requirement_kind == |acall|::BOUNDARY_REQUIREMENT_TRAIT
+        && tables.boundary_machines[1].result_tag == |decl_tags|::CALL_RESULT_SCALAR && tables.boundary_machines[1].service_reach_is_installation_bound
+        && tables.boundary_machines[1].has_owning_service && tables.boundary_machines[1].owning_service == 2u64);
+    require_ok(tables.concrete_reach[0] == 1u64 && tables.reach_dependencies[0].upper_bound_start == 0u64 && tables.reach_dependencies[0].upper_bound_count == 2u64
+        && tables.reach_upper_bounds[0] == 1u64 && tables.reach_upper_bounds[1] == 2u64);
+
+    // 2 & 3. Verify end-to-end admission through module_inspection::read AND report rendering through module_psi_report::format_module_summary.
+    mutable report_buf: [u8; 4096];
+    let inspected_and_reported: bool = match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.scratch.identity_slots[..],
+            @mutable bufs.scratch.pub_bytes[..],
+            @mutable bufs.scratch.metadata,
+            @mutable tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let counts_ok: bool = summary.counts.boundary_machine_count == 2u64 && summary.counts.concrete_reach_count == 1u64 && summary.counts.reach_dependency_count == 1u64
+                && summary.counts.reach_upper_bound_count == 2u64;
+            let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
+                sem_bytes,
+                @bufs.scratch.identity_slots[..],
+                @summary,
+                @tables,
+                @mutable report_buf[..]
+            );
+            let rep_len: u64 = rep.written;
+            match counts_ok && rep.ok && rep_len <= 4096u64 {
+                true -> {
+                    let text: @[u8] = @report_buf[0u64..rep_len];
+                    let expected_bm1: @[u8] = "boundary id=boundary:1 identity=pkg::RecordCarrier::step attachment=pkg::RecordCarrier services=[service:1:pkg::SvcBase,service:2:pkg::SvcChild] requirements=[argument:0:domain:1:path:[]]\n";
+                    let expected_bm2: @[u8] = "boundary id=boundary:2 identity=pkg::TraitSvc::invoke attachment=none services=[service:1:pkg::SvcBase,service:2:pkg::SvcChild] requirements=[]\n";
+                    contains_slice(text, expected_bm1) && contains_slice(text, expected_bm2)
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    };
+    require_ok(inspected_and_reported);
+
+    // Negative twin 1a: unknown attachment type refuses.
+    bufs.input.boundary_machines[0].attachment = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[0].attachment = 2u64;
+
+    // Negative twin 1b: attachment on Trait boundary refuses.
+    bufs.input.boundary_machines[1].has_attachment = true;
+    bufs.input.boundary_machines[1].attachment = 2u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[1].has_attachment = false;
+    bufs.input.boundary_machines[1].attachment = 0u64;
+
+    // Negative twin 2a: parameter_order lane count mismatch refuses.
+    bufs.input.boundary_param_order[1] = |acall|::PARAMETER_KIND_SCALAR;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    // Negative twin 2b: invalid parameter_order tag refuses.
+    bufs.input.boundary_param_order[1] = 2u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_param_order[1] = |acall|::PARAMETER_KIND_STRUCTURAL;
+
+    // Negative twin 2c: non-dense structural parameter position refuses.
+    bufs.input.boundary_struct_params[0].position = 1u32;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_struct_params[0].position = 0u32;
+
+    // Negative twin 2d: invalid structural parameter access tag refuses.
+    bufs.input.boundary_struct_params[0].access = 0u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_struct_params[0].access = |decl_tags|::ACCESS_SHARED_BORROW;
+
+    // Negative twin 2e: unknown structural parameter type refuses.
+    bufs.input.boundary_struct_params[0].structural_type = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_struct_params[0].structural_type = 2u64;
+
+    // Negative twin 3a: domain requirement out-of-range argument index refuses.
+    bufs.input.boundary_requires[0].argument_index = 1u32;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_requires[0].argument_index = 0u32;
+
+    // Negative twin 3b: domain requirement wrong carrier (domain 2 has carrier 1, param 0 has type 2) refuses.
+    bufs.input.boundary_requires[0].domain = 2u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    // Negative twin 3c: domain requirement unknown domain refuses.
+    bufs.input.boundary_requires[0].domain = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_requires[0].domain = 1u64;
+
+    // Negative twin 3d: duplicate / non-increasing requires order refuses.
+    bufs.input.boundary_requires[1] = |canon|::PublishedBoundaryDomainReq { argument_index: 0u32, domain: 1u64 };
+    bufs.input.boundary_require_count = 2u64;
+    bufs.input.boundary_machines[0].require_count = 2u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[0].require_count = 1u64;
+    bufs.input.boundary_require_count = 1u64;
+
+    // Negative twin 4a: non-trait boundary naming an owning_service refuses.
+    bufs.input.boundary_machines[0].has_owning_service = true;
+    bufs.input.boundary_machines[0].owning_service = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[0].has_owning_service = false;
+    bufs.input.boundary_machines[0].owning_service = 0u64;
+
+    // Negative twin 4b: trait boundary naming an unknown owning_service refuses.
+    bufs.input.boundary_machines[1].owning_service = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[1].owning_service = 2u64;
+
+    // Negative twin 5a: installation_bound with non-empty fixed_service_reach refuses.
+    bufs.input.boundary_machines[1].fixed_reach_count = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[1].fixed_reach_count = 0u64;
+
+    // Negative twin 5b: installation_bound on Machine boundary refuses.
+    bufs.input.boundary_machines[0].service_reach_is_installation_bound = true;
+    bufs.input.boundary_machines[0].fixed_reach_count = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[0].service_reach_is_installation_bound = false;
+    bufs.input.boundary_machines[0].fixed_reach_count = 2u64;
+
+    // Negative twin 6a: non-increasing boundary machine IDs refuse.
+    bufs.input.boundary_machines[1].id = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[1].id = 2u64;
+
+    // Negative twin 6b: unknown structural result type refuses.
+    bufs.input.boundary_machines[0].result.structural_type = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[0].result.structural_type = 2u64;
+
+    // Negative twin 7a: installation_dependencies out-of-order lexical text ("pkg::TraitSvc::invoke" before "pkg::AlphaTrait::run") refuses,
+    // while canonical lexical order ("pkg::AlphaTrait::run" before "pkg::TraitSvc::invoke") succeeds.
+    bufs.input.boundary_machines[2] = |canon|::PublishedBoundaryMachineSpec {
+        id: 3u64,
+        name_start: n_bm_alpha,
+        name_len: 20u64,
+        owner_start: n_trait_owner,
+        owner_len: 13u64,
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: true,
+        has_attachment: false,
+        attachment: 0u64,
+        first_param_order: 0u64,
+        param_order_count: 0u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 0u64,
+        first_struct_param: 0u64,
+        struct_param_count: 0u64,
+        result: |acall|::BoundaryCallResultWire {
+            tag: |decl_tags|::CALL_RESULT_UNIT,
+            scalar_type: wire_u32,
+            structural_type: 0u64,
+            multiplicity: 0u8
+        },
+        first_require: 0u64,
+        require_count: 0u64,
+        first_fixed_reach: 0u64,
+        fixed_reach_count: 0u64,
+        service_reach_is_installation_bound: true,
+        has_owning_service: false,
+        owning_service: 0u64,
+        first_service_ceiling: 0u64,
+        service_ceiling_count: 1u64,
+        first_sync_entry: 0u64,
+        sync_entry_count: 0u64
+    };
+    bufs.input.boundary_machine_count = 3u64;
+    bufs.input.root_reach_deps[1] = |canon|::PublishedRootReachDependencySpec {
+        req_name_start: n_bm_alpha,
+        req_name_len: 20u64,
+        first_bound: 0u64,
+        bound_count: 1u64
+    };
+    bufs.input.root_reach_dep_count = 2u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    // Swap to canonical lexical order -> succeeds.
+    let saved_dep_0: |canon|::PublishedRootReachDependencySpec = bufs.input.root_reach_deps[0];
+    bufs.input.root_reach_deps[0] = bufs.input.root_reach_deps[1];
+    bufs.input.root_reach_deps[1] = saved_dep_0;
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.root_reach_deps[0] = saved_dep_0;
+    bufs.input.root_reach_dep_count = 1u64;
+    bufs.input.boundary_machine_count = 2u64;
+
+    // Negative twin 7b: installation dependency naming unknown boundary refuses.
+    bufs.input.root_reach_deps[0].req_name_start = n_bm_missing;
+    bufs.input.root_reach_deps[0].req_name_len = 19u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    // Negative twin 7c: installation dependency naming a fixed (non-installation-bound) boundary refuses.
+    bufs.input.root_reach_deps[0].req_name_start = n_bm_step;
+    bufs.input.root_reach_deps[0].req_name_len = 24u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.root_reach_deps[0].req_name_start = n_bm_invoke;
+    bufs.input.root_reach_deps[0].req_name_len = 21u64;
+
+    // Negative twin 7d: installation dependency upper_bound differs from boundary's published_service_ceiling refuses.
+    bufs.input.root_reach_deps[0].bound_count = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.root_reach_deps[0].bound_count = 2u64;
+
+    // Negative twin 7e: non-empty installation_dependencies with CallableEntry::None (even when concrete is empty) refuses.
+    bufs.input.root_service_reach_concrete_count = 0u64;
+    bufs.input.entry = |prefix|::CallableEntry::None;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.input.root_service_reach_concrete_count = 1u64;
 
     // Restored fixture still publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
