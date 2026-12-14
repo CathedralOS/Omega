@@ -3,7 +3,8 @@
 data OmegaConstantImage {
     length: i32;
     address: i32;
-    offsets: [i32; 8192];
+    shape_count: i32;
+    offsets: [i32; 16384];
     bytes: [u8; 16777212];
 }
 
@@ -66,7 +67,7 @@ machine OmegaConstantImage::decode_quoted(@mutable self, source: @[u8], literal:
 }
 
 machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8], index: i32,
-    row: OmegaConstSyntax) -> i32 {
+    row: OmegaConstSyntax, slot: i32) -> i32 {
     let array: OmegaTypeReferenceSyntax = self.parser.type_references[row.type_reference];
     let scalar: i32 = self.primitive_type(source, array.payload0);
     transition omega_plain_zero_scalar(scalar) {
@@ -118,8 +119,8 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         transition count >= 0 { true -> layout(scalar, count) _ -> unsupported() }
     }
     machine layout(scalar: i32, count: i32) {
-        self.construction.arrays[49152 + index].element = scalar;
-        self.construction.arrays[49152 + index].count = count;
+        self.construction.arrays[49152 + slot].element = scalar;
+        self.construction.arrays[49152 + slot].count = count;
         let value: OmegaExpressionSyntax = self.parser.expressions[row.value_expression];
         transition value.kind {
             OmegaExpressionKind::ArrayLiteral -> shape(scalar, count, value)
@@ -136,7 +137,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     }
     machine quoted_length(count: i32, literal: OmegaExpressionSyntax) {
         transition count == literal.payload2 {
-            true -> quoted_size(literal, self.type_size(source, omega_fixed_array_type(65536 + index, 0)))
+            true -> quoted_size(literal, self.type_size(source, omega_fixed_array_type(65536 + slot, 0)))
             _ -> rejected(literal.payload0)
         }
     }
@@ -173,7 +174,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         }
     }
     machine compare_alias(target: i32) {
-        transition self.matches_array_or_value(source, omega_fixed_array_type(65536 + index, 0), self.const_types[target]) {
+        transition self.matches_array_or_value(source, omega_fixed_array_type(65536 + slot, 0), self.const_types[target]) {
             1 -> share(target)
             _ -> rejected(row.name.start)
         }
@@ -184,7 +185,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     }
     machine shape(scalar: i32, count: i32, literal: OmegaExpressionSyntax) {
         transition count == literal.payload1 {
-            true -> size_of(scalar, literal, self.type_size(source, omega_fixed_array_type(65536 + index, 0)))
+            true -> size_of(scalar, literal, self.type_size(source, omega_fixed_array_type(65536 + slot, 0)))
             _ -> rejected(literal.payload2)
         }
     }

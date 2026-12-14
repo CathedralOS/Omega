@@ -31,9 +31,19 @@ machine Main::main(@mutable self) {
     assert self.parser.consts[8191].is_mathematical_let == 1;
     assert self.parser.const_count == 8192;
     self.parser.append_unit(source, 0);
-    self.full(8192);
+    self.complete();
+    assert self.parser.consts[8192].name.start == 13;
+    assert self.parser.roots[1].item_index == 8192;
+    self.parser.root_count = 0;
+    self.parser.const_count = 16383;
     self.parser.append_unit(math, 0);
-    self.full(8192);
+    self.complete();
+    assert self.parser.consts[16383].is_mathematical_let == 1;
+    assert self.parser.const_count == 16384;
+    self.parser.append_unit(source, 0);
+    self.full(16384);
+    self.parser.append_unit(math, 0);
+    self.full(16384);
 
     self.parser.reset_syntax();
     self.parser.build_type_pool_active = 1;
