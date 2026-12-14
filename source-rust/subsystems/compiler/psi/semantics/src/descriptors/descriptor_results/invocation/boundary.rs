@@ -616,6 +616,35 @@ fn checked_candidate_body(
     }
     let mut bodies = module.machines.iter().filter(|body| body.id == candidate);
     let body = bodies.next()?;
+    let has_address_parameter = body
+        .parameters
+        .iter()
+        .any(|actual| matches!(actual.scalar_type, ScalarType::Integer(int) if int.is_address()));
+    let address_parameters_isolated = || {
+        use semantic_vocabulary::dependency_reach::UnsafeAtom::{
+            BorrowMutabilityUpgrade, RawMemoryWrite,
+        };
+        let reach = body.contract.published_service_ceiling.as_slice();
+        let no_native_write_reach = reach.is_empty()
+            || ![BorrowMutabilityUpgrade, RawMemoryWrite]
+                .iter()
+                .any(|atom| {
+                    module
+                        .core_unsafe_service(*atom)
+                        .ok()
+                        .is_some_and(|row| reach.binary_search(&row.id).is_ok())
+                });
+        no_native_write_reach
+            && body.operations().all(|operation| {
+                matches!(
+                    crate::storage::native_borrows::required_authority(module, operation),
+                    Ok(None)
+                ) && !matches!(
+                    operation.kind,
+                    OperationKind::PortWrite { .. } | OperationKind::RegisterAccess { .. }
+                )
+            })
+    };
     if bodies.next().is_some()
         || !declaration.result.matches_machine_result(&body.result)
         || body.parameters.len() != declaration.scalar_parameters.len()
@@ -623,13 +652,8 @@ fn checked_candidate_body(
             .parameters
             .iter()
             .zip(&declaration.scalar_parameters)
-            .all(|(actual, expected)| {
-                actual.scalar_type == *expected
-                    && !matches!(
-                        actual.scalar_type,
-                        ScalarType::Integer(int) if int.is_address()
-                    )
-            })
+            .all(|(actual, expected)| actual.scalar_type == *expected)
+        || (has_address_parameter && !address_parameters_isolated())
         || body.structural_parameters.len() != declaration.structural_parameters.len()
         || !body
             .structural_parameters

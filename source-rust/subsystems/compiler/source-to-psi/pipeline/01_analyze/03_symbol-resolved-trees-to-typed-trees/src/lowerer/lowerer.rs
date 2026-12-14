@@ -483,7 +483,7 @@ fn type_resolved_cohort(
     completions: &[SymbolHandle],
 ) -> Result<(), Diagnostic> {
     let source = lowerer.source_trees;
-    crate::expressions::runtime_callables::lower_contracts(lowerer)?;
+    let pending_contracts = crate::expressions::runtime_callables::reserve_contracts(lowerer)?;
     for declaration in source
         .const_declarations
         .iter()
@@ -536,6 +536,7 @@ fn type_resolved_cohort(
         &mut lowerer.typed_trees,
         cohort.domain_definitions,
     )?;
+    crate::expressions::runtime_callables::finish_contract_signatures(lowerer, pending_contracts)?;
     for proposition in source.propositions.iter().skip(cohort.propositions) {
         lowerer.typed_trees.begin_declaration_output();
         let proposition = lowerer.with_type_reference_exposure(
