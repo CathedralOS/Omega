@@ -177,14 +177,8 @@ pub(super) fn fold_boolean_branches(
     // Pass 1: Remove dead `MaterializeBoolean*` and dead `CompareI64*` (moving their
     // provenance onto the block terminator so work/operation accounting is preserved).
     let mut use_counts = collect_vreg_use_counts(function);
-    let mut protected_origin_insts = StampSet::new();
-    for r in &function.virtual_registers {
-        if use_counts.contains_key(r.id.0)
-            && let Some(inst) = r.origin.origin_instruction()
-        {
-            protected_origin_insts.insert(inst.0);
-        }
-    }
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
 
     for block in &mut function.blocks {
         let can_transfer_to_term = !matches!(
@@ -212,7 +206,7 @@ pub(super) fn fold_boolean_branches(
                 let dst = inst.operands[0].virtual_register;
                 if use_counts.get(dst.0).copied().unwrap_or(0) == 0
                     && !is_multi_def(dst)
-                    && !protected_origin_insts.contains(inst.id.0)
+                    && !origin_index.has_other(inst.id, dst)
                     && inst.provenance.edges.is_empty()
                     && inst.provenance.obligations.is_empty()
                     && (can_transfer_to_term || inst.provenance.work.is_empty())
@@ -223,7 +217,7 @@ pub(super) fn fold_boolean_branches(
                 nzcv_live = true;
             } else if is_scalar_compare(&inst.kind) {
                 if !nzcv_live
-                    && !protected_origin_insts.contains(inst.id.0)
+                    && !origin_index.has_any(inst.id)
                     && inst.provenance.edges.is_empty()
                     && inst.provenance.obligations.is_empty()
                     && (can_transfer_to_term || inst.provenance.work.is_empty())
@@ -410,6 +404,7 @@ pub(super) fn fold_boolean_branches(
                         };
                         if !cmp_final.provenance.edges.is_empty()
                             || !cmp_final.provenance.obligations.is_empty()
+                            || origin_index.has_any(cmp_final.id)
                         {
                             break;
                         }
@@ -456,6 +451,8 @@ pub(super) fn fold_boolean_branches(
                     || !cset_not.provenance.obligations.is_empty()
                     || !cmp_not.provenance.edges.is_empty()
                     || !cmp_not.provenance.obligations.is_empty()
+                    || origin_index.has_any(cmp_not.id)
+                    || origin_index.has_other(cset_not.id, v_out)
                 {
                     break;
                 }
@@ -490,6 +487,7 @@ pub(super) fn fold_boolean_branches(
                 || is_multi_def(cur_vreg)
                 || !cset_base.provenance.edges.is_empty()
                 || !cset_base.provenance.obligations.is_empty()
+                || origin_index.has_other(cset_base.id, cur_vreg)
             {
                 break;
             }

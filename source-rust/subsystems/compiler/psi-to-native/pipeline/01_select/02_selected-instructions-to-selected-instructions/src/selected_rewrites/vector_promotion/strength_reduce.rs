@@ -1827,6 +1827,8 @@ fn fold_branch_range_checks(
         }
 
         let mut folded_one = false;
+        let origin_index =
+            selected_instructions::compaction::OriginInstructionIndex::from_function(function);
         let mut dead_blocks = vec![false; block_count];
         for b1_idx in 0..block_count {
             if dead_blocks[b1_idx] {
@@ -1892,13 +1894,16 @@ fn fold_branch_range_checks(
                     || cmp2.operands[0].virtual_register != x
                     || !cmp2.provenance.obligations.is_empty()
                     || (has_mem_accesses && mem_access_insts.contains(cmp2.id.0))
+                    || origin_index.has_any(cmp2.id)
                 {
                     continue;
                 }
                 let Some(v2) = decompose_cmp_branch(&function.blocks[b2_idx].terminator) else {
                     continue;
                 };
-                if !v2.instruction.provenance.obligations.is_empty() {
+                if !v2.instruction.provenance.obligations.is_empty()
+                    || origin_index.has_any(v2.instruction.id)
+                {
                     continue;
                 }
 
@@ -2288,6 +2293,8 @@ fn fold_select_range_checks(
         mem_access_insts.insert(access.instruction.0);
     }
     let has_mem_accesses = !function.memory_accesses.is_empty();
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let global_consts = collect_single_def_constants(function);
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
     let mut any_changed = false;
@@ -2369,6 +2376,9 @@ fn fold_select_range_checks(
                     i,
                     flag_units,
                 )
+                && !origin_index.has_any(function.blocks[block_idx].instructions[cmp1_idx].id)
+                && !origin_index
+                    .has_other(function.blocks[block_idx].instructions[mat1_idx].id, b1_reg)
             {
                 // Verify no instruction between `cmp1_idx` and `i` redefines `x1`
                 // or `b1_reg` (after `mat1_idx`), and no other instruction reads
@@ -2629,6 +2639,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
 
     let (is_gpr64, defs, mut uses, pinned_or_tied) =
         collect_vreg_gpr_and_uses(function, gpr64_class);
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let vreg_count = is_gpr64.len();
     let mut mem_inst_ids: Vec<SelectedInstructionId> = function
         .memory_accesses
@@ -2708,6 +2720,18 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 };
                 if let Some(fold) = fold
                     && folder.can_move(&fold, k)
+                    && fold.removed.iter().flatten().all(|&pos| {
+                        let removed_inst = &block.instructions[pos];
+                        let defined_vreg = removed_inst
+                            .operands
+                            .iter()
+                            .find(|op| op.access == RegisterOperandAccess::Def)
+                            .map(|op| op.virtual_register);
+                        match defined_vreg {
+                            Some(def_reg) => !origin_index.has_other(removed_inst.id, def_reg),
+                            None => !origin_index.has_any(removed_inst.id),
+                        }
+                    })
                     && (!has_settlements
                         || !settlement_positions
                             .iter()
@@ -2835,6 +2859,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         .copied()
                                         .unwrap_or(false)
                                     && mem_inst_ids.binary_search(&inst.id).is_err()
+                                    && !origin_index.has_other(inst.id, sh_reg)
                                 {
                                     let has_work_or_obl = !inst.provenance.work.is_empty()
                                         || !inst.provenance.obligations.is_empty();
@@ -2999,6 +3024,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                 .copied()
                                 .unwrap_or(false)
                             && mem_inst_ids.binary_search(&inst.id).is_err()
+                            && !origin_index.has_other(inst.id, sh_reg)
                         {
                             let valid_for_target = match alu_op {
                                 None if is_aarch64 => true,

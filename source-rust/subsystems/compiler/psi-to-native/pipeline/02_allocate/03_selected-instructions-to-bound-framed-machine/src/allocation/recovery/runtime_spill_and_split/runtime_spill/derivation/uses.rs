@@ -1292,6 +1292,28 @@ fn pure_self_copy_chain(
                 }
             }
         }
+        // Ensure no other surviving virtual register anchors its origin to `def_inst`.
+        let has_other_live_origin = function.virtual_registers.iter().any(|reg| {
+            reg.id != current
+                && reg.origin.origin_instruction() == Some(def_inst.id)
+                && ((0..function.blocks.len())
+                    .any(|block_idx| function.blocks.block_references_register(block_idx, reg.id))
+                    || function.virtual_registers.iter().any(|spill_reg| {
+                        matches!(
+                            spill_reg.origin,
+                            VirtualRegisterOrigin::SpillAddress {
+                                register: target, ..
+                            } if target == reg.id
+                        ) && (0..function.blocks.len()).any(|block_idx| {
+                            function
+                                .blocks
+                                .block_references_register(block_idx, spill_reg.id)
+                        })
+                    }))
+        });
+        if has_other_live_origin {
+            return None;
+        }
         removed.push(def_inst.id);
         if src_op.virtual_register == victim_id {
             return Some(removed);
