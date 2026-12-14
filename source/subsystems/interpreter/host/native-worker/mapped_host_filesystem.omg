@@ -133,7 +133,7 @@ public machine close_mapped_descriptor(
     match guest_descriptor >= 0i64 {
         true -> {
             let slot_index: u64 = guest_descriptor as u64;
-            match slot_index < 3u64 && is_modeled_standard_descriptor(table_state.modeled_standard_mask, slot_index) && slot_index < slots.length {
+            match slot_index < 3u64 && is_modeled_standard_descriptor(table_state.modeled_standard_mask, slot_index) {
                 true -> {
                     let bit_mask: u8 = match slot_index == 0u64 {
                         true -> 1u8,

@@ -134,8 +134,8 @@ public machine validate_install_request(
                             match result_marker != 0u8 && result_marker != 1u8 {
                                 true -> INSTALL_ERR_INVALID_RESULT_MARKER,
                                 false ->
-                                    match result_marker == 1u8 && (result_referent_kind == REFERENT_BYTE_VIEW || (result_referent_kind == REFERENT_FIXED
-                                            && result_referent_extent == 0u64)) {
+                                    match result_marker == 1u8 && !(result_referent_kind == REFERENT_NONE || (result_referent_kind == REFERENT_FIXED
+                                            && result_referent_extent > 0u64)) {
                                         true -> INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT,
                                         false -> INSTALL_OK
                                     }

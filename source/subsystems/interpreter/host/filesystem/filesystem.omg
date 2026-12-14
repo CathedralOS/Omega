@@ -1572,20 +1572,20 @@ public machine translate_libc_arguments(
                                                             has_translation: true
                                                         },
                                                     true ->
-                                                        match lookup.state == DESCRIPTOR_SLOT_UNCERTAIN {
+                                                        match lookup.state == DESCRIPTOR_SLOT_OPEN {
                                                             true ->
-                                                                LibcArgumentTranslation {
-                                                                    status: LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR,
-                                                                    translated_index: descriptor_index,
-                                                                    translated_descriptor: -1i64,
-                                                                    has_translation: false
-                                                                },
-                                                            false ->
                                                                 LibcArgumentTranslation {
                                                                     status: LIBC_ARG_OK,
                                                                     translated_index: descriptor_index,
                                                                     translated_descriptor: lookup.native_descriptor,
                                                                     has_translation: true
+                                                                },
+                                                            false ->
+                                                                LibcArgumentTranslation {
+                                                                    status: LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR,
+                                                                    translated_index: descriptor_index,
+                                                                    translated_descriptor: -1i64,
+                                                                    has_translation: false
                                                                 }
                                                         }
                                                 }

@@ -239,8 +239,7 @@ public machine normalize_windows_guest_path(
     match effective_length == 0u64 {
         true -> WindowsPathNormResult { error_code: WIN32_ERROR_PATH_NOT_FOUND, output_length: 0u64 },
         false -> {
-            let starts_with_double_sep: bool = effective_length >= 2u64 && ((raw_bytes[0u64] == 92u8 && raw_bytes[1u64] == 92u8) || (raw_bytes[0u64] == 47u8
-                && raw_bytes[1u64] == 47u8));
+            let starts_with_double_sep: bool = effective_length >= 2u64 && is_windows_path_separator(raw_bytes[0u64]) && is_windows_path_separator(raw_bytes[1u64]);
             match starts_with_double_sep || contains_colon_loop(raw_bytes, effective_length, 0u64) {
                 true -> WindowsPathNormResult { error_code: WIN32_ERROR_ACCESS_DENIED, output_length: 0u64 },
                 false -> {

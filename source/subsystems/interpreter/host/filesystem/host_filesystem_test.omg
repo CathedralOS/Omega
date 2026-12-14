@@ -673,4 +673,43 @@ public machine test_windows_contracts_handles_and_mapped()
     mutable extracted_units: [u16; 3];
     require_true(|win_mapped|::extract_sorted_utf16_path_units(@sorted_units[..], 3u64, 3u64, @mutable extracted_units[..]));
     require_true(extracted_units[0u64] == 97u16 && extracted_units[2u64] == 99u16);
+
+    // Negative twin: unknown guest descriptor slot state fails closed as uncertain in filesystem.omg.
+    mutable bad_fd_slots: [|fs_core|::GuestDescriptorSlot; 2];
+    bad_fd_slots[0u64] = |fs_core|::GuestDescriptorSlot { state: 99u8, native_descriptor: 77i64 };
+    let close_call: |fs_core|::LibcFilesystemCallState = |fs_core|::LibcFilesystemCallState {
+        admit_status: |fs_core|::LIBC_ADMIT_OK,
+        call_kind: |fs_core|::LIBC_CALL_CLOSE,
+        descriptor_effect: |fs_core|::DESCRIPTOR_EFFECT_CLOSE,
+        descriptor_scalar_index: 0u64,
+        allows_current_directory: false,
+        namespace_admission_status: |fs_core|::NAMESPACE_STATUS_OK,
+        path_argument_mask: 0u64,
+        flags_without_mode_index: |fs_core|::NO_FLAGS_WITHOUT_MODE
+    };
+    let close_fd3: [i64; 1] = [3i64];
+    require_true(|fs_core|::translate_libc_arguments(close_call, @bad_fd_slots[..], 1u64, @close_fd3[..]).status == |fs_core|::LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR);
+
+    // Bit-31 Darwin open flags preserved without masking; unknown open_variant rejected.
+    let bit31_flags: i64 = 2147483648i64 | 2i64;
+    let d_two: |fs_darwin|::DarwinMappedOpenRequest = |fs_darwin|::build_darwin_mapped_open_request(|fs_darwin|::DARWIN_OPEN_MODE_TWO_ARG, bit31_flags, 0i64);
+    require_true(d_two.valid && !d_two.is_create_only && d_two.open_flags == (-2147483647i32 + 1i32) && d_two.open_mode == 0u16);
+    let d_bad: |fs_darwin|::DarwinMappedOpenRequest = |fs_darwin|::build_darwin_mapped_open_request(99u8, 0i64, 0i64);
+    require_true(!d_bad.valid);
+    let priv_open: |fs_priv|::PrivatePosixOpenArgs = |fs_priv|::translate_darwin_open_call(false, false, bit31_flags, 0i64);
+    require_true((priv_open.linux_flags & 3i64) == 2i64);
+
+    // Full Windows handle table cannot silently drop an uncertain-close tombstone.
+    mutable tiny_win_slots: [|win_mapped|::WindowsHandleSlot; 1];
+    let tiny_win_state: |win_mapped|::WindowsHandleTableState = |win_mapped|::WindowsHandleTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let bad_mark: |win_mapped|::WindowsMarkUncertainResult = |win_mapped|::mark_windows_handle_uncertain(@mutable tiny_win_slots[..], tiny_win_state, 4i64);
+    require_true(!bad_mark.succeeded);
+    let close_fail_outcome: |win_mapped|::WindowsCallResultOutcome = |win_mapped|::translate_windows_call_result(
+        |win_contracts|::WIN_EFFECT_CLOSE,
+        @mutable tiny_win_slots[..],
+        tiny_win_state,
+        4i64,
+        0i64
+    );
+    require_true(close_fail_outcome.status == |win_mapped|::WIN_CALL_ERR_HANDLE_EXHAUSTED);
 }

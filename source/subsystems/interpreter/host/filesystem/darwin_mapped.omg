@@ -101,6 +101,7 @@ public data DarwinMappedGetdirentriesOutcome [copy] {
 }
 
 public data DarwinMappedOpenRequest [copy] {
+    valid: bool;
     is_create_only: bool;
     open_flags: i32;
     open_mode: u16;
@@ -662,6 +663,16 @@ public machine evaluate_darwin_mapped_getdirentries64(
     }
 }
 
+machine truncate_i64_to_i32(
+    value: i64
+) -> i32 {
+    let low: i64 = value & 4294967295i64;
+    match low >= 2147483648i64 {
+        true -> (low - 4294967296i64) as i32,
+        false -> low as i32
+    }
+}
+
 // Mirrors `DarwinOp::Open` dispatch parameters (`create` vs `open_cwd` with/without mode).
 public machine build_darwin_mapped_open_request(
     open_variant: u8,
@@ -670,6 +681,7 @@ public machine build_darwin_mapped_open_request(
 ) -> DarwinMappedOpenRequest {
     match open_variant == DARWIN_OPEN_MODE_CREATE_ONLY {
         true -> DarwinMappedOpenRequest {
+                valid: true,
                 is_create_only: true,
                 open_flags: 0i32,
                 open_mode: (first_scalar & 65535i64) as u16
@@ -678,14 +690,25 @@ public machine build_darwin_mapped_open_request(
             match open_variant == DARWIN_OPEN_MODE_THREE_ARG {
                 true ->
                     DarwinMappedOpenRequest {
+                        valid: true,
                         is_create_only: false,
-                        open_flags: (first_scalar & 2147483647i64) as i32,
+                        open_flags: truncate_i64_to_i32(first_scalar),
                         open_mode: (second_scalar & 65535i64) as u16
                     },
-                false -> DarwinMappedOpenRequest {
-                        is_create_only: false,
-                        open_flags: (first_scalar & 2147483647i64) as i32,
-                        open_mode: 0u16
+                false ->
+                    match open_variant == DARWIN_OPEN_MODE_TWO_ARG {
+                        true -> DarwinMappedOpenRequest {
+                                valid: true,
+                                is_create_only: false,
+                                open_flags: truncate_i64_to_i32(first_scalar),
+                                open_mode: 0u16
+                            },
+                        false -> DarwinMappedOpenRequest {
+                                valid: false,
+                                is_create_only: false,
+                                open_flags: 0i32,
+                                open_mode: 0u16
+                            }
                     }
             }
     }

@@ -113,43 +113,37 @@ public machine darwin_open_flags(
         true -> {
             out = out | O_APPEND;
         },
-        false -> {
-        }
+        false -> {}
     };
     match (flags & 512i32) != 0i32 {
         true -> {
             out = out | O_CREAT;
         },
-        false -> {
-        }
+        false -> {}
     };
     match (flags & 1024i32) != 0i32 {
         true -> {
             out = out | O_TRUNC;
         },
-        false -> {
-        }
+        false -> {}
     };
     match (flags & 2048i32) != 0i32 {
         true -> {
             out = out | O_EXCL;
         },
-        false -> {
-        }
+        false -> {}
     };
     match (flags & 256i32) != 0i32 {
         true -> {
             out = out | O_NOFOLLOW_X64;
         },
-        false -> {
-        }
+        false -> {}
     };
     match (flags & 1048576i32) != 0i32 {
         true -> {
             out = out | O_DIRECTORY_X64;
         },
-        false -> {
-        }
+        false -> {}
     };
     out
 }
@@ -163,15 +157,13 @@ public machine darwin_at_flags(
         true -> {
             out = out | AT_SYMLINK_NOFOLLOW;
         },
-        false -> {
-        }
+        false -> {}
     };
     match (flags & 128i32) != 0i32 {
         true -> {
             out = out | AT_REMOVEDIR;
         },
-        false -> {
-        }
+        false -> {}
     };
     out
 }
@@ -180,9 +172,11 @@ public machine darwin_at_flags(
 public machine stat_record_size(
     abi: u8
 ) -> u64 {
-    match abi == ABI_LINUX_ARM64 {
-        true -> 128u64,
-        false -> 144u64
+    match abi {
+        0u8 -> 144u64,
+        1u8 -> 128u64,
+        2u8 -> 144u64,
+        _ -> 0u64
     }
 }
 
@@ -195,8 +189,7 @@ machine zero_bytes(
     terminates by buf.length - idx
 {
     transition idx < count && idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = 0u8;
             zero_bytes(buf, count, idx + 1u64)
@@ -213,8 +206,7 @@ machine copy_bytes_loop(
     terminates by src.length - idx
 {
     transition idx < src.length && idx < dst.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[idx];
             copy_bytes_loop(dst, src, idx + 1u64)
@@ -229,12 +221,10 @@ machine put_slice_at(
     _idx: u64
 ) {
     transition src.length <= buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             transition offset <= buf.length - src.length {
-                false -> {
-                },
+                false -> {},
                 true -> copy_bytes_loop(@mutable buf[offset..offset + src.length], src, 0u64)
             }
         }
@@ -284,7 +274,7 @@ public machine encode_stat_record(
     buf: @mutable [u8]
 ) -> i64 {
     let needed: u64 = stat_record_size(abi);
-    transition buf.length < needed {
+    transition needed == 0u64 || buf.length < needed {
         true -> EINVAL,
         false -> {
             zero_bytes(buf, needed, 0u64);

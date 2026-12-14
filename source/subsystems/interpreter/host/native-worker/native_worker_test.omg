@@ -216,6 +216,8 @@ public machine test_private_fs_abi_and_paths()
         stat_buf[102u64],
         stat_buf[103u64]
     ) == 1234i64);
+    require_true(|fs|::stat_record_size(99u8) == 0u64);
+    require_true(|fs|::encode_stat_record(99u8, st, @mutable stat_buf[..]) == |fs|::EINVAL);
 
     // 3. Dirent64 serialization alignment (Linux + Darwin).
     let fname: [u8; 3] = [102u8, 111u8, 111u8];
@@ -332,9 +334,14 @@ public machine test_private_fs_freelists_resize_lseek_flock_and_ancestry()
     let a1: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s0, @free_stack[..], 4u64);
     let a2: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(a1.state, @free_stack[..], 4u64);
     require_true(a1.slot_index == 1u64 && a2.slot_index == 2u64);
-    let s_freed: |pfo|::FreeListState = |pfo|::recycle_slot_to_free_list(a2.state, @mutable free_stack[..], 1u64);
-    let a3: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s_freed, @free_stack[..], 4u64);
+    let s_freed: |pfo|::SlotRecycleResult = |pfo|::recycle_slot_to_free_list(a2.state, @mutable free_stack[..], 1u64);
+    require_true(s_freed.ok);
+    let a3: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s_freed.state, @free_stack[..], 4u64);
     require_true(a3.slot_index == 1u64 && a3.state.allocated_slot_count == 3u64 && a3.state.free_count == 0u64);
+    // Negative twins: recycling out-of-range slot or into full free_stack fails closed.
+    require_true(!|pfo|::recycle_slot_to_free_list(a3.state, @mutable free_stack[..], 3u64).ok);
+    let full_free: |pfo|::FreeListState = |pfo|::FreeListState { allocated_slot_count: 4u64, free_count: 4u64 };
+    require_true(!|pfo|::recycle_slot_to_free_list(full_free, @mutable free_stack[..], 1u64).ok);
 
     // 2. 64 MiB tmpfs capacity accounting (EFBIG vs ENOSPC).
     let r_ok: |pfo|::ResizeResult = |pfo|::evaluate_file_resize(1000u64, 400u64, 1400u64);
@@ -374,6 +381,15 @@ public machine test_private_fs_freelists_resize_lseek_flock_and_ancestry()
     ];
     require_true(|pfo|::directory_is_ancestor_of(@tree[..], 4u64, 1u64, 2u64));
     require_true(!|pfo|::directory_is_ancestor_of(@tree[..], 4u64, 1u64, 3u64));
+    // Negative twins: corrupt node_count, OOB parent link, and cyclic parent chain fail closed (true).
+    require_true(|pfo|::directory_is_ancestor_of(@tree[..], 5u64, 1u64, 3u64));
+    require_true(|pfo|::directory_is_ancestor_of(@tree[..], 4u64, 1u64, 99u64));
+    let cyclic_tree: [|pfo|::DirectoryParentEntry; 3] = [
+        |pfo|::DirectoryParentEntry { is_directory: true, parent_node_id: 0u64 },
+        |pfo|::DirectoryParentEntry { is_directory: true, parent_node_id: 2u64 },
+        |pfo|::DirectoryParentEntry { is_directory: true, parent_node_id: 1u64 }
+    ];
+    require_true(|pfo|::directory_is_ancestor_of(@cyclic_tree[..], 3u64, 0u64, 2u64));
 }
 
 public machine test_mapped_host_filesystem_descriptors_guards_and_fd_format()
@@ -404,6 +420,10 @@ public machine test_mapped_host_filesystem_descriptors_guards_and_fd_format()
     // Next issue skips modeled stderr (2), Uncertain (3), Open (4) and allocates 5.
     let i3: |mhf|::MappedIssueResult = |mhf|::issue_mapped_descriptor(@mutable slots[..], i2.table_state, true);
     require_true(i3.errno == |mhf|::MAPPED_OK && i3.guest_descriptor == 5i64);
+    // Closing modeled stderr (2) succeeds even when backing slots slice is smaller than 3.
+    mutable tiny_slots: [u8; 1] = [0u8];
+    let c_tiny_std: |mhf|::MappedCloseResult = |mhf|::close_mapped_descriptor(@mutable tiny_slots[..], st0, 2i64, true);
+    require_true(c_tiny_std.errno == |mhf|::MAPPED_OK && !|mhf|::is_modeled_standard_descriptor(c_tiny_std.table_state.modeled_standard_mask, 2u64));
 
     // 2. Mount mutation, cross-mount, and fstatat symlink policy guards.
     require_true(|mhf|::check_entry_mutable_name(true, false) == |mhf|::MAPPED_EACCES);
@@ -456,11 +476,15 @@ public machine test_windows_mapped_filesystem_paths_access_and_policy()
     let raw_parent: [u8; 4] = [97u8, 47u8, 46u8, 46u8];
     let raw_drive: [u8; 4] = [67u8, 58u8, 92u8, 120u8];
     let raw_unc: [u8; 4] = [92u8, 92u8, 115u8, 120u8];
+    let raw_unc_mix_a: [u8; 4] = [92u8, 47u8, 115u8, 120u8];
+    let raw_unc_mix_b: [u8; 4] = [47u8, 92u8, 115u8, 120u8];
     let raw_double_sep: [u8; 4] = [97u8, 47u8, 47u8, 98u8];
     let raw_empty: [u8; 1] = [0u8];
     require_true(|wmf|::normalize_windows_guest_path(@raw_parent[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
     require_true(|wmf|::normalize_windows_guest_path(@raw_drive[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
     require_true(|wmf|::normalize_windows_guest_path(@raw_unc[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::normalize_windows_guest_path(@raw_unc_mix_a[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::normalize_windows_guest_path(@raw_unc_mix_b[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
     require_true(|wmf|::normalize_windows_guest_path(@raw_double_sep[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_INVALID_NAME);
     require_true(|wmf|::normalize_windows_guest_path(@raw_empty[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_PATH_NOT_FOUND);
 
@@ -719,6 +743,37 @@ public machine test_host_filesystem_linux_trampoline()
         }
     );
 
+    let corrupt_slots: [|hfs|::GuestSlotEntry; 4] = [
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry { slot_state: 99u8, native_descriptor: 77i32 }
+    ];
+    let ops_corrupt: [|hfs|::LinuxOperandInput; 1] = [|hfs|::LinuxOperandInput { kind: |hfs|::LinuxOperandKind::Descriptor, primary_value: 3i64, secondary_length: 0i64 }];
+    let corrupt_status: |hfs|::SyscallPackStatus = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        false,
+        -1i32,
+        @corrupt_slots[..],
+        @ops_corrupt[..],
+        @mutable packed_arguments[..]
+    ).status;
+    require_true(
+        match corrupt_status {
+            |hfs|::SyscallPackStatus::UncertainDescriptor -> true,
+            _ -> false
+        }
+    );
+
     let ops_many: [|hfs|::LinuxOperandInput; 4] = [
         |hfs|::LinuxOperandInput {
             kind: |hfs|::LinuxOperandKind::ByteView,
@@ -900,6 +955,7 @@ public machine test_worker_loop_channel_and_native_code_loader()
     require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 2u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_INVALID_RESULT_MARKER);
     require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 1u8, |wlcl|::REFERENT_BYTE_VIEW, 8u64) == |wlcl|::INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT);
     require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 1u8, |wlcl|::REFERENT_FIXED, 0u64) == |wlcl|::INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 1u8, 99u8, 8u64) == |wlcl|::INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT);
 
     require_true(|wlcl|::validate_attach_request(1u64, 0u64, 4096u64) == |wlcl|::ATTACH_OK);
     require_true(|wlcl|::validate_attach_request(2u64, 0u64, 4096u64) == |wlcl|::ATTACH_ERR_STALE_ORDINAL);

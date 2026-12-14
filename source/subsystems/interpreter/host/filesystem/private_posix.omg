@@ -779,6 +779,16 @@ public machine translate_darwin_at_flags(
     }
 }
 
+machine truncate_i64_to_i32(
+    value: i64
+) -> i32 {
+    let low: i64 = value & 4294967295i64;
+    match low >= 2147483648i64 {
+        true -> (low - 4294967296i64) as i32,
+        false -> low as i32
+    }
+}
+
 // Mirrors `PrivatePosixOp::DarwinOpen` flag/mode resolution.
 public machine translate_darwin_open_call(
     has_mode: bool,
@@ -792,7 +802,7 @@ public machine translate_darwin_open_call(
                 mode: first_scalar
             },
         false -> {
-            let truncated_flags: i32 = (first_scalar & 2147483647i64) as i32;
+            let truncated_flags: i32 = truncate_i64_to_i32(first_scalar);
             match has_mode {
                 true -> PrivatePosixOpenArgs {
                         linux_flags: translate_darwin_open_flags(truncated_flags),
