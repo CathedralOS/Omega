@@ -4224,85 +4224,6 @@ public machine resolve_layout_storage_with_subst(
     }
 }
 
-// Populate `out` with `sat_did`'s own generic parameters evaluated at `args_s..args_e`
-// under `cur_subst`, for checking `satisfies Trait<...>`. Mutates `out` in place to avoid copying `TypeSubst`.
-public machine fill_sat_impl_subst(
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    sat_did: u64,
-    has_args: bool,
-    args_s: u64,
-    args_e: u64,
-    cur_subst: @TypeSubst,
-    out: @mutable TypeSubst
-) {
-    out.template_decl = sat_did;
-    transition has_args && sat_did > 0 && sat_did < |arena|::MAX_DECLS && args_s <= args_e && args_e <= src.length {
-        true -> fill(src, prog, sat_did, args_s, args_e, cur_subst, 0, out),
-        _ -> {}
-    }
-    machine fill(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        sat_did: u64,
-        cur: u64,
-        end: u64,
-        cur_subst: @TypeSubst,
-        nl_k: u64,
-        out: @mutable TypeSubst
-    )
-        requires sat_did < |arena|::MAX_DECLS, cur <= end, end <= src.length, nl_k <= 16
-        terminates by end - cur
-    {
-        let s: u64 = trim_start(src, cur, end);
-        transition s < end && nl_k < 16 {
-            true -> {
-                let comma: u64 = find_top_byte(src, s, end, 44);
-                let ae: u64 = trim_end(src, s, comma);
-                let next_c: u64 = match comma < end {
-                    true -> comma + 1,
-                    _ -> end
-                };
-                let al: u64 = match ae > s {
-                    true -> ae - s,
-                    _ -> 0
-                };
-                let is_lt: bool = al > 0 && src[s] == 39;
-                transition {
-                    is_lt && next_c <= end && (end - next_c) < (end - cur) -> fill(src, prog, sat_did, next_c, end, cur_subst, nl_k, out),
-                    !is_lt && al > 0 && next_c <= end && (end - next_c) < (end - cur) -> {
-                        let gp: |ptab|::GenericParam = get_non_lt_gparam(prog, sat_did, nl_k);
-                        match {
-                            gp.kind == |arena|::GPARAM_CONST && (gp.const_ty_id == |psi|::TY_ARRAY || record_carrier(prog, gp.const_ty_id)) -> {
-                                let aggregate: u64 = aggregate_argument(src, prog, gp, s, al, cur_subst);
-                                out.arg_kinds[nl_k] = ARG_STATIC_AGGREGATE;
-                                out.arg_consts[nl_k] = aggregate;
-                                out.arg_count = (nl_k + 1) as u8;
-                            },
-                            gp.kind == |arena|::GPARAM_CONST || gp.kind == |arena|::GPARAM_RUNTIME_VAL -> {
-                                let cv: ConstEvalRes = eval_const_garg(src, prog, s, al, cur_subst);
-                                out.arg_kinds[nl_k] = |arena|::GPARAM_CONST;
-                                out.arg_consts[nl_k] = cv.val;
-                                out.arg_count = (nl_k + 1) as u8;
-                            },
-                            gp.kind == |arena|::GPARAM_TYPE -> {
-                                let tid: u16 = resolve_sat_type_arg(src, prog, s, al, cur_subst);
-                                out.arg_kinds[nl_k] = |arena|::GPARAM_TYPE;
-                                out.arg_types[nl_k] = tid;
-                                out.arg_count = (nl_k + 1) as u8;
-                            },
-                            _ -> {}
-                        };
-                        fill(src, prog, sat_did, next_c, end, cur_subst, nl_k + 1, out)
-                    },
-                    _ -> {}
-                }
-            },
-            _ -> {}
-        }
-    }
-}
-
 machine resolve_sat_type_arg(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -4387,19 +4308,22 @@ machine resolve_sat_type_arg(
     }
 }
 
-// Validate generic/lifetime arguments on a `DECL_SATISFIES` implementation (e.g. `Choice<'environment, 7u64>`),
-// returning a non-zero 16-bit canonical tag preserving both lifetime region identity and evaluated const/type args.
-public machine eval_sat_impl_args_tag(
+// Bind a provider's arguments and compute its identity in one pass. Each
+// array carrier can refer to scalar parameters already bound on the left.
+public machine bind_sat_impl_args(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     sat_did: u64,
     has_args: bool,
     args_s: u64,
     args_e: u64,
-    cur_subst: @TypeSubst
+    cur_subst: @TypeSubst,
+    out: @mutable TypeSubst
 ) -> SatArgsTagRes {
+    out.template_decl = sat_did;
+    out.arg_count = 0;
     transition sat_did > 0 && sat_did < |arena|::MAX_DECLS {
-        true -> check_hdr(src, prog, sat_did, has_args, args_s, args_e, cur_subst),
+        true -> check_hdr(src, prog, sat_did, has_args, args_s, args_e, cur_subst, out),
         _ -> SatArgsTagRes { ok: false, tag: 0 }
     }
     machine check_hdr(
@@ -4409,7 +4333,8 @@ public machine eval_sat_impl_args_tag(
         has_args: bool,
         args_s: u64,
         args_e: u64,
-        cur_subst: @TypeSubst
+        cur_subst: @TypeSubst,
+        out: @mutable TypeSubst
     ) -> SatArgsTagRes
         requires sat_did < |arena|::MAX_DECLS
     {
@@ -4418,7 +4343,8 @@ public machine eval_sat_impl_args_tag(
         transition {
             !has_args && want_nl == 0 && want_lt == 0 -> SatArgsTagRes { ok: true, tag: 0 },
             !has_args -> SatArgsTagRes { ok: false, tag: 0 },
-            args_s <= args_e && args_e <= src.length -> walk(src, prog, sat_did, args_s, args_e, cur_subst, 0, 0, want_lt, want_nl, 14695981039346656037u64),
+            args_s <= args_e && args_e <= src.length ->
+                walk(src, prog, sat_did, args_s, args_e, cur_subst, 0, 0, want_lt, want_nl, 14695981039346656037u64, out),
             _ -> SatArgsTagRes { ok: false, tag: 0 }
         }
     }
@@ -4433,7 +4359,8 @@ public machine eval_sat_impl_args_tag(
         nl_k: u64,
         want_lt: u64,
         want_nl: u64,
-        h: u64
+        h: u64,
+        out: @mutable TypeSubst
     ) -> SatArgsTagRes
         requires sat_did < |arena|::MAX_DECLS, end <= src.length, lt_k <= 16, nl_k <= 16
         terminates by 32u64 - (lt_k + nl_k)
@@ -4469,17 +4396,20 @@ public machine eval_sat_impl_args_tag(
                             _ -> |arena|::fnv1a_span(src, s, al)
                         };
                         let nh: u64 = |arena|::fnv1a_mix_u64(|arena|::fnv1a_mix_u64(h, 1u64), lt_key);
-                        walk(src, prog, sat_did, next_c, end, cur_subst, lt_k + 1, nl_k, want_lt, want_nl, nh)
+                        walk(src, prog, sat_did, next_c, end, cur_subst, lt_k + 1, nl_k, want_lt, want_nl, nh, out)
                     },
                     is_lt -> SatArgsTagRes { ok: false, tag: 0 },
                     al > 0 && nl_k < want_nl && nl_k < 16 -> {
                         let gp: |ptab|::GenericParam = get_non_lt_gparam(prog, sat_did, nl_k);
                         transition {
                             gp.kind == |arena|::GPARAM_CONST && (gp.const_ty_id == |psi|::TY_ARRAY || record_carrier(prog, gp.const_ty_id)) -> {
-                                let aggregate: u64 = aggregate_argument(src, prog, gp, s, al, cur_subst);
+                                let aggregate: u64 = aggregate_argument(src, prog, gp, s, al, cur_subst, out);
+                                out.arg_kinds[nl_k] = ARG_STATIC_AGGREGATE;
+                                out.arg_consts[nl_k] = aggregate;
+                                out.arg_count = (nl_k + 1) as u8;
                                 let key: u64 = |arena|::fnv1a_mix_u64(|arena|::fnv1a_mix_u64(h, 5u64), aggregate);
                                 transition aggregate > 0 {
-                                    true -> walk(src, prog, sat_did, next_c, end, cur_subst, lt_k, nl_k + 1, want_lt, want_nl, key),
+                                    true -> walk(src, prog, sat_did, next_c, end, cur_subst, lt_k, nl_k + 1, want_lt, want_nl, key, out),
                                     _ -> SatArgsTagRes { ok: false, tag: 0 }
                                 }
                             },
@@ -4490,21 +4420,30 @@ public machine eval_sat_impl_args_tag(
                                     true -> cv.val,
                                     _ -> |arena|::fnv1a_span(src, s, al)
                                 };
+                                out.arg_kinds[nl_k] = match cv.ok {
+                                    true -> |arena|::GPARAM_CONST,
+                                    _ -> |arena|::GPARAM_RUNTIME_VAL
+                                };
+                                out.arg_consts[nl_k] = val;
+                                out.arg_count = (nl_k + 1) as u8;
                                 let ktag: u64 = match cv.ok {
                                     true -> 2u64,
                                     _ -> 3u64
                                 };
                                 let nh: u64 = |arena|::fnv1a_mix_u64(|arena|::fnv1a_mix_u64(h, ktag), val);
                                 transition cv.ok || ok_rt {
-                                    true -> walk(src, prog, sat_did, next_c, end, cur_subst, lt_k, nl_k + 1, want_lt, want_nl, nh),
+                                    true -> walk(src, prog, sat_did, next_c, end, cur_subst, lt_k, nl_k + 1, want_lt, want_nl, nh, out),
                                     _ -> SatArgsTagRes { ok: false, tag: 0 }
                                 }
                             },
                             gp.kind == |arena|::GPARAM_TYPE -> {
                                 let tid: u16 = resolve_sat_type_arg(src, prog, s, al, cur_subst);
+                                out.arg_kinds[nl_k] = |arena|::GPARAM_TYPE;
+                                out.arg_types[nl_k] = tid;
+                                out.arg_count = (nl_k + 1) as u8;
                                 let nh: u64 = |arena|::fnv1a_mix_u64(|arena|::fnv1a_mix_u64(h, 4u64), tid as u64);
                                 transition tid != 0 {
-                                    true -> walk(src, prog, sat_did, next_c, end, cur_subst, lt_k, nl_k + 1, want_lt, want_nl, nh),
+                                    true -> walk(src, prog, sat_did, next_c, end, cur_subst, lt_k, nl_k + 1, want_lt, want_nl, nh, out),
                                     _ -> SatArgsTagRes { ok: false, tag: 0 }
                                 }
                             },
@@ -5199,7 +5138,8 @@ public machine aggregate_binding(
 public machine aggregate_shape(
     src: @[u8],
     prog: @|pops|::ProgramArena,
-    parameter: |ptab|::GenericParam
+    parameter: |ptab|::GenericParam,
+    bindings: @TypeSubst
 ) -> |pops|::StaticAggregate {
     let carrier: u16 = parameter.const_ty_id;
     let owner: u64 = |psi|::data_decl_id(carrier);
@@ -5215,7 +5155,7 @@ public machine aggregate_shape(
             let last: u64 = trim_end(src, first, split);
             transition end < src.length && src[start] == 91 && src[end] == 93 && split < end && last > first {
                 true -> {
-                    let extent: ConstEvalRes = array_extent(src, prog, split, end);
+                    let extent: ConstEvalRes = array_extent(src, prog, split, end, bindings);
                     let element: u16 = resolve_fast_builtin(src, first, last - first);
                     match extent.ok && |psi|::int_bit_width(element) > 0 {
                         true -> |pops|::StaticAggregate { carrier: carrier, element: element, count: extent.val, .. },
@@ -5231,12 +5171,40 @@ public machine aggregate_shape(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         split: u64,
-        end: u64
+        end: u64,
+        bindings: @TypeSubst
     ) -> ConstEvalRes
         requires split < end, end < src.length
     {
-        let empty: TypeSubst = empty_subst();
-        eval_const_u64(src, prog, split + 1, end - (split + 1), @empty)
+        mutable lengths: TypeSubst = $bindings;
+        retain_lengths(prog, @mutable lengths, 0);
+        eval_const_u64(src, prog, split + 1, end - (split + 1), @lengths)
+    }
+    // Keep the declaration for name shadowing, even when a slot cannot
+    // supply a length. Scalar evaluation would otherwise accept booleans.
+    machine retain_lengths(
+        prog: @|pops|::ProgramArena,
+        lengths: @mutable TypeSubst,
+        index: u64
+    )
+        requires index <= 16
+        terminates by 16u64 - index
+    {
+        transition index < 16 && index < (lengths.arg_count as u64) {
+            true -> {
+                let gp: |ptab|::GenericParam = get_non_lt_gparam(prog, lengths.template_decl, index);
+                let ty: u16 = gp.const_ty_id;
+                let width: u64 = |psi|::int_bit_width(ty);
+                match gp.kind != |arena|::GPARAM_CONST || ty == |psi|::TY_BOOL || |psi|::is_signed_type(ty) || width == 0 || width > 64 {
+                    true -> {
+                        lengths.arg_kinds[index] = 0;
+                    },
+                    _ -> {}
+                };
+                retain_lengths(prog, lengths, index + 1)
+            },
+            _ -> {}
+        }
     }
 }
 
@@ -5247,17 +5215,18 @@ public machine same_aggregate_shape(
     left.count > 0 && left.count <= 16 && left.count == right.count && left.carrier == right.carrier && left.element == right.element
 }
 
-// Evaluate under the enclosing application exactly once. Intern the full
-// value so equality never depends on a source span or a folded hash.
+// The formal shape belongs to the callee. Literal elements and forwarded
+// values still refer to names in the caller.
 public machine aggregate_argument(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     parameter: |ptab|::GenericParam,
     start: u64,
     length: u64,
-    enclosing: @TypeSubst
+    enclosing: @TypeSubst,
+    bindings: @TypeSubst
 ) -> u64 {
-    mutable value: |pops|::StaticAggregate = aggregate_shape(src, prog, parameter);
+    mutable value: |pops|::StaticAggregate = aggregate_shape(src, prog, parameter, bindings);
     let forwarded: u64 = aggregate_binding(src, prog, enclosing, start, length);
     transition {
         value.count == 0 || value.count > 16 -> 0,

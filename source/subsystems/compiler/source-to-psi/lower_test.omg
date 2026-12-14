@@ -3391,6 +3391,71 @@ machine lower_scalar_identity_carrier(
     require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
 }
 
+machine lower_dependent_const_arrays(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct: @[u8] = "machine take<const N: u64, const A: [u64; N]>() {} machine probe() { take::<2, ([4, 5])>(); }";
+    require_true(|index|::scan_file(direct, ts, prog));
+    let caller: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(direct, prog, mono, caller, ts, ir) && ir.ok);
+    require_true(prog.static_aggregate_count == 1 && prog.static_aggregates[1].count == 2);
+
+    // The callee's N determines the length. The caller's N supplies element zero.
+    let computed: @[u8] = "machine take<const N: u64, const A: [u64; N + 1]>() {} machine forward<const N: u64>() { take::<1, ([N, 5])>(); }";
+    require_true(|index|::scan_file(computed, ts, prog));
+    |mono|::reset_mono(mono);
+    mutable outer: |mcor|::TypeSubst = |mono|::empty_subst();
+    outer.template_decl = find_last_machine_did(prog);
+    outer.arg_count = 1;
+    outer.arg_kinds[0] = |arena|::GPARAM_CONST;
+    outer.arg_consts[0] = 4;
+    require_true(|lower|::lower_machine_mono(computed, prog, mono, outer.template_decl, @outer, 0, ts, ir) && ir.ok);
+    require_true(prog.static_aggregate_count == 1 && prog.static_aggregates[1].count == 2 && prog.static_aggregates[1].values[0] == 4);
+
+    let mismatch: @[u8] = "const N: u64 = 2; machine take<const N: u64, const A: [u64; N]>() {} machine probe() { take::<3, ([4, 5])>(); }";
+    require_true(|index|::scan_file(mismatch, ts, prog));
+    let wrong: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(mismatch, prog, mono, wrong, ts, ir) && prog.static_aggregate_count == 0);
+
+    let signed: @[u8] = "machine take<const N: i32, const A: [u64; N + 1]>() {} machine probe() { take::<1, ([4, 5])>(); }";
+    require_true(|index|::scan_file(signed, ts, prog));
+    let invalid: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(signed, prog, mono, invalid, ts, ir) && prog.static_aggregate_count == 0);
+}
+
+machine lower_dependent_array_applications(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let applied: @[u8] = "data Box<const N: u64, const A: [u64; N]> [copy] { value: u64; } machine ex() -> u64 { let v: Box<2, ([4, 5])> = Box { value: 42u64 }; v.value }";
+    require_true(|index|::scan_file(applied, ts, prog));
+    let user: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(applied, prog, mono, user, ts, ir) && ir.ok && prog.static_aggregate_count == 1);
+
+    let provider: @[u8] = "trait Tag { machine mark(); } Choice<const N: u64, const A: [u64; N]> satisfies Tag { machine mark() {} } data Holder<const Implementation: Tag> [copy] { value: u64; } machine ex() -> u64 { let v: Holder<Choice<2, ([4, 5])>> = Holder { value: 42u64 }; v.value }";
+    require_true(|index|::scan_file(provider, ts, prog));
+    let valid: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(provider, prog, mono, valid, ts, ir) && ir.ok && prog.static_aggregate_count == 1);
+
+    let short: @[u8] = "trait Tag { machine mark(); } Choice<const N: u64, const A: [u64; N]> satisfies Tag { machine mark() {} } data Holder<const Implementation: Tag> [copy] { value: u64; } machine ex() -> u64 { let v: Holder<Choice<3, ([4, 5])>> = Holder { value: 42u64 }; v.value }";
+    require_true(|index|::scan_file(short, ts, prog));
+    let invalid: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(short, prog, mono, invalid, ts, ir) && prog.static_aggregate_count == 0);
+}
+
 machine lower_specialized_call_const_contract(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

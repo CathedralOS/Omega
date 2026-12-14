@@ -6411,7 +6411,12 @@ machine resolve_atom(
             && args_len > 0 && args_len <= src.length - args_s;
         transition direct && start <= src.length && extent <= src.length - start && args_s <= src.length && args_len <= src.length - args_s {
             true -> {
-                let matched: bool = forwards_const_arguments(src, prog, sat, trait_id, start, start + extent, count, 0);
+                mutable supplied: |mcor|::TypeSubst = |mono|::empty_subst();
+                let depth: u64 = mono.cur_depth;
+                let parsed: bool = |mono|::parse_explicit_gargs(src, prog, mono, trait_id, args_s, args_s + args_len, caller, depth, @mutable supplied);
+                mutable provided: |mcor|::TypeSubst = supplied;
+                provided.template_decl = sat;
+                let matched: bool = parsed && forwards_const_arguments(src, prog, @provided, @supplied, start, start + extent, count, 0);
                 let row_slot: u64 = |lcor|::find_sat_row_for_op(src, prog, sat, op_s, op_l);
                 let operation: u64 = match row_slot > 0 && row_slot < |arena|::MAX_SAT_ROWS && prog.sat_rows[row_slot].row_kind == |arena|::SAT_ROW_INLINE {
                     true -> prog.sat_rows[row_slot].impl_decl,
@@ -6419,25 +6424,7 @@ machine resolve_atom(
                 };
                 transition {
                     matched && operation > 0 && operation < |arena|::MAX_DECLS && prog.decls[operation].parent_decl == sat && (prog.decls[operation].gparam_count == 0 || prog.decls[operation].first_gparam == sd.first_gparam) ->
-                        instantiate_open_evidence_call(
-                            src,
-                            prog,
-                            mono,
-                            prov,
-                            ts,
-                            caller,
-                            trait_id,
-                            sat,
-                            operation,
-                            args_s,
-                            args_s + args_len,
-                            pos,
-                            len,
-                            arg_i,
-                            base,
-                            expected_ty,
-                            ir
-                        ),
+                        instantiate_open_evidence_call(src, prog, mono, prov, ts, @supplied, sat, operation, pos, len, arg_i, base, expected_ty, ir),
                     _ -> |lcor|::err_expr_d(ir, 157, pos)
                 }
             },
@@ -6450,8 +6437,8 @@ machine resolve_atom(
     machine forwards_const_arguments(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        sat: u64,
-        trait_id: u64,
+        provided: @|mcor|::TypeSubst,
+        supplied: @|mcor|::TypeSubst,
         start: u64,
         end: u64,
         count: u64,
@@ -6463,7 +6450,7 @@ machine resolve_atom(
         let cursor: u64 = |mcor|::trim_start(src, start, end);
         transition {
             index == count -> (cursor == end),
-            index < count && index < 16 && cursor < end -> match_const_argument(src, prog, sat, trait_id, cursor, end, count, index),
+            index < count && index < 16 && cursor < end -> match_const_argument(src, prog, provided, supplied, cursor, end, count, index),
             _ -> false
         }
     }
@@ -6471,8 +6458,8 @@ machine resolve_atom(
     machine match_const_argument(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        sat: u64,
-        trait_id: u64,
+        provided: @|mcor|::TypeSubst,
+        supplied: @|mcor|::TypeSubst,
         start: u64,
         end: u64,
         count: u64,
@@ -6481,17 +6468,17 @@ machine resolve_atom(
         requires start < end, end <= src.length, index < 16
         terminates?
     {
-        let conformance: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, sat, index);
-        let requirement: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, trait_id, index);
+        let conformance: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, provided.template_decl, index);
+        let requirement: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, supplied.template_decl, index);
         let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
         let finish: u64 = |mcor|::trim_end(src, start, comma);
-        let provided_shape: |pops|::StaticAggregate = |mcor|::aggregate_shape(src, prog, conformance);
-        let required_shape: |pops|::StaticAggregate = |mcor|::aggregate_shape(src, prog, requirement);
+        let provided_shape: |pops|::StaticAggregate = |mcor|::aggregate_shape(src, prog, conformance, provided);
+        let required_shape: |pops|::StaticAggregate = |mcor|::aggregate_shape(src, prog, requirement, supplied);
         let same: bool = conformance.kind == |arena|::GPARAM_CONST && requirement.kind == |arena|::GPARAM_CONST && (|psi|::int_bit_width(conformance.const_ty_id) > 0
             || |mcor|::same_aggregate_shape(@provided_shape, @required_shape)) && conformance.const_ty_id == requirement.const_ty_id && finish > start
             && |lcor|::spans_equal(src, start, finish - start, conformance.name_start, conformance.name_len);
         transition {
-            same && comma >= start && comma < end -> forwards_const_arguments(src, prog, sat, trait_id, comma + 1, end, count, index + 1),
+            same && comma >= start && comma < end -> forwards_const_arguments(src, prog, provided, supplied, comma + 1, end, count, index + 1),
             same && comma == end -> (index + 1 == count),
             _ -> false
         }
@@ -6503,12 +6490,9 @@ machine resolve_atom(
         mono: @mutable |mcor|::MonoTable,
         prov: @|ptab|::ProviderTable,
         ts: @|lex|::TokenStream,
-        caller: @|mcor|::TypeSubst,
-        trait_id: u64,
+        supplied: @|mcor|::TypeSubst,
         sat: u64,
         operation: u64,
-        args_s: u64,
-        args_e: u64,
         pos: u64,
         len: u64,
         arg_i: u64,
@@ -6523,12 +6507,7 @@ machine resolve_atom(
             true -> depth + 1,
             _ -> 64
         };
-        mutable supplied: |mcor|::TypeSubst = |mono|::empty_subst();
-        let parsed: bool = |mono|::parse_explicit_gargs(src, prog, mono, trait_id, args_s, args_e, caller, depth, @mutable supplied);
-        let concrete: u64 = match parsed {
-            true -> |mono|::instantiate_sat_op(src, prog, mono, operation, sat, sat, @supplied, next),
-            _ -> 0
-        };
+        let concrete: u64 = |mono|::instantiate_sat_op(src, prog, mono, operation, sat, sat, supplied, next);
         transition concrete > 0 && concrete < |arena|::MAX_DECLS && prog.decls[concrete].mono_origin_decl == operation {
             true -> {
                 let invoke: u8 = |arena|::intern_invoke_bit(src, @mutable prog.effects, pos, len);

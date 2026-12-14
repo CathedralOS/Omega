@@ -184,7 +184,7 @@ machine tws_step_app_args(
     )
         requires top < 24, idx < 16
     {
-        let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, parent_sub);
+        let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, parent_sub, @stk.app_subs[top]);
         transition argument.kind != 0 {
             true -> store_val_arg(stk, top, idx, argument.kind, argument.value),
             _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, a_s)
@@ -1361,6 +1361,8 @@ machine tws_step_resolve(
                 |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: desc_tid, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
             target > 0 && target < |arena|::MAX_DECLS && want_cnt <= 16 && app_slot < 24 && |mcor|::tws_push(stk, pf) -> {
                 stk.app_subs[app_slot] = |mcor|::empty_subst();
+                stk.app_subs[app_slot].template_decl = target;
+                stk.app_subs[app_slot].arg_count = want_cnt as u8;
                 stk.mode = 1;
                 stk.val = |mcor|::ResolvedType {
                     type_id: 0,
@@ -1783,13 +1785,21 @@ machine tws_step_deliver(
             true -> {
                 let declaration: |ptab|::Decl = prog.decls[selected];
                 let requirement: u64 = declaration.const_val;
-                let tag: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, selected, policy.has_args, policy.args_s, policy.args_e, @frame.sub);
+                mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
+                let tag: |mcor|::SatArgsTagRes = |mcor|::bind_sat_impl_args(
+                    src,
+                    prog,
+                    selected,
+                    policy.has_args,
+                    policy.args_s,
+                    policy.args_e,
+                    @frame.sub,
+                    @mutable arguments
+                );
                 transition tag.ok && requirement > 0 && requirement < |arena|::MAX_DECLS && prog.decls[requirement].kind == |arena|::DECL_TRAIT
                         && |mcor|::span_eq_lit(src, prog.decls[requirement].name_start, prog.decls[requirement].name_len, "FixedLayout") && declaration.alias_type_len > 0
                         && !|mcor|::sat_drops_trait_crash(src, prog, selected) {
                     true -> {
-                        mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
-                        |mcor|::fill_sat_impl_subst(src, prog, selected, policy.has_args, policy.args_s, policy.args_e, @frame.sub, @mutable arguments);
                         stk.frames[top].kind = |mcor|::TFRM_LAYOUT_POLICY;
                         stk.frames[top].u2 = concrete;
                         stk.frames[top].u3 = selected;
@@ -2758,9 +2768,23 @@ machine trait_matches_or_inherits_tws(
                     anc.did[head] == want_trait && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, start, length, @enclosing) -> true,
                     head + 1 < anc.count && start <= src.length && length <= src.length - start -> {
                         mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
-                        |mcor|::fill_sat_impl_subst(src, prog, anc.did[head], length > 0, start, start + length, @enclosing, @mutable arguments);
-                        environments[head] = arguments;
-                        walk(src, prog, mono, act_subst, environments, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
+                        let bound: |mcor|::SatArgsTagRes = |mcor|::bind_sat_impl_args(
+                            src,
+                            prog,
+                            anc.did[head],
+                            length > 0,
+                            start,
+                            start + length,
+                            @enclosing,
+                            @mutable arguments
+                        );
+                        transition bound.ok {
+                            true -> {
+                                environments[head] = arguments;
+                                walk(src, prog, mono, act_subst, environments, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
+                            },
+                            _ -> false
+                        }
                     },
                     _ -> false
                 }
@@ -2816,9 +2840,8 @@ machine resolve_trait_impl_arg_tws(
         requires sat_did < |arena|::MAX_DECLS
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
-        let tag_r: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, sat_did, has_args, args_s, args_e, cur_subst);
         mutable sat_sub: |mcor|::TypeSubst = |mcor|::empty_subst();
-        |mcor|::fill_sat_impl_subst(src, prog, sat_did, tag_r.ok && has_args, args_s, args_e, cur_subst, @mutable sat_sub);
+        let tag_r: |mcor|::SatArgsTagRes = |mcor|::bind_sat_impl_args(src, prog, sat_did, has_args, args_s, args_e, cur_subst, @mutable sat_sub);
         let ok: bool = tag_r.ok && !|mcor|::sat_drops_trait_crash(src, prog, sat_did) && trait_matches_or_inherits_tws(
             src,
             prog,
@@ -2974,9 +2997,8 @@ public machine resolve_trait_impl_arg(
         requires sat_did < |arena|::MAX_DECLS
     {
         let sd: |ptab|::Decl = prog.decls[sat_did];
-        let tag_r: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, sat_did, has_args, args_s, args_e, cur_subst);
         mutable sat_sub: |mcor|::TypeSubst = |mcor|::empty_subst();
-        |mcor|::fill_sat_impl_subst(src, prog, sat_did, tag_r.ok && has_args, args_s, args_e, cur_subst, @mutable sat_sub);
+        let tag_r: |mcor|::SatArgsTagRes = |mcor|::bind_sat_impl_args(src, prog, sat_did, has_args, args_s, args_e, cur_subst, @mutable sat_sub);
         let ok: bool = tag_r.ok && !|mcor|::sat_drops_trait_crash(src, prog, sat_did) && trait_matches_or_inherits(
             src,
             prog,
@@ -3255,8 +3277,17 @@ machine resolve_sat_callable(
         let is_req_trait: bool = req_trait > 0 && req_trait < |arena|::MAX_DECLS && (prog.decls[req_trait].kind == |arena|::DECL_TRAIT || prog.decls[req_trait].kind == |arena|::DECL_BOUNDARY);
         let sd: |ptab|::Decl = prog.decls[sat_did];
         mutable sat_sub_r: |mcor|::TypeSubst = |mcor|::empty_subst();
-        |mcor|::fill_sat_impl_subst(src, prog, sat_did, is_req_trait && has_args, args_s, args_e, cur_subst, @mutable sat_sub_r);
-        let tr_ok: bool = !is_req_trait || trait_matches_or_inherits(
+        let bound: |mcor|::SatArgsTagRes = |mcor|::bind_sat_impl_args(
+            src,
+            prog,
+            sat_did,
+            is_req_trait && has_args,
+            args_s,
+            args_e,
+            cur_subst,
+            @mutable sat_sub_r
+        );
+        let tr_ok: bool = !is_req_trait || bound.ok && trait_matches_or_inherits(
             src,
             prog,
             mono,
@@ -4167,7 +4198,7 @@ machine parse_one_explicit_garg(
     ) -> bool
         requires idx < 16
     {
-        let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, cur_subst);
+        let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, cur_subst, out_subst);
         transition argument.kind != 0 {
             true -> write_v(argument.kind, argument.value, idx, out_subst),
             _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, a_s)
@@ -6366,11 +6397,12 @@ machine resolve_value_argument(
     parameter: |ptab|::GenericParam,
     start: u64,
     length: u64,
-    enclosing: @|mcor|::TypeSubst
+    enclosing: @|mcor|::TypeSubst,
+    bindings: @|mcor|::TypeSubst
 ) -> ValueArgument {
     let carrier: u16 = parameter.const_ty_id;
     let aggregate: u64 = match carrier == |psi|::TY_ARRAY || |mcor|::record_carrier(prog, carrier) {
-        true -> |mcor|::aggregate_argument(src, prog, parameter, start, length, enclosing),
+        true -> |mcor|::aggregate_argument(src, prog, parameter, start, length, enclosing, bindings),
         _ -> 0
     };
     transition {
