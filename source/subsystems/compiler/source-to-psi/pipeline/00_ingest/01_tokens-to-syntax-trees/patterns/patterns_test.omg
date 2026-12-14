@@ -63,6 +63,61 @@ machine push_tok(
     };
 }
 
+public machine test_positional_refusal_sites_and_resume_after_trivia(
+    bufs: @mutable PatternsTestBufs
+)
+    satisfies PatternsTests::run
+    crashes? Trap
+{
+    // Incomplete groups end at the input boundary even after a comment.
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32, 1u32);
+    check_pattern(bufs, |pos|::POS_ERR_EXPECTED_CLOSE, 1u64);
+    bufs.src[1u64] = 97u8;
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32, 2u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 2u32, 3u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 3u32, 8u32);
+    check_pattern(bufs, |pos|::POS_ERR_EXPECTED_CLOSE, 4u64);
+
+    // (a,/*x*/) -> resumes at the arrow.
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 8u32, 9u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 9u32, 10u32);
+    push_tok(@mutable bufs.stream, |pos|::PUNCT_ARROW, 10u32, 12u32);
+    check_pattern(bufs, |pos|::POS_OK, 6u64);
+    require_true(bufs.pos_out.row_len == 1u64 && bufs.pos_out.rows[0u64].action_kind == |pos|::ACTION_BIND);
+
+    // (a b) refuses the invalid binding, (_ b) needs a separator at b.
+    bufs.stream.token_len = 2u64;
+    bufs.src[3u64] = 98u8;
+    push_tok(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 2u32, 3u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 3u32, 4u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 4u32, 5u32);
+    check_pattern(bufs, |pos|::POS_ERR_INVALID_COMPONENT, 1u64);
+    bufs.src[1u64] = 95u8;
+    check_pattern(bufs, |pos|::POS_ERR_EXPECTED_COMMA_OR_CLOSE, 3u64);
+
+    // (..) -> retains exactly the two bytes of the rest marker.
+    bufs.stream.token_len = 1u64;
+    push_tok(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 1u32, 3u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32, 4u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 4u32, 5u32);
+    push_tok(@mutable bufs.stream, |pos|::PUNCT_ARROW, 5u32, 7u32);
+    check_pattern(bufs, |pos|::POS_OK, 4u64);
+    require_true(bufs.pos_out.row_len == 1u64 && bufs.pos_out.has_rest);
+    require_true(bufs.pos_out.rows[0u64].written.start == 1u32 && bufs.pos_out.rows[0u64].written.end == 3u32);
+
+    machine check_pattern(
+        bufs: @mutable PatternsTestBufs,
+        expected_status: u8,
+        expected_position: u64
+    )
+        crashes? Trap
+    {
+        |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
+        require_true(bufs.pos_out.status == expected_status && bufs.pos_out.next_pos == expected_position);
+    }
+}
+
 public machine test_starts_positional_arm_and_parse(
     bufs: @mutable PatternsTestBufs
 )
@@ -97,6 +152,7 @@ public machine test_starts_positional_arm_and_parse(
     require_true(bufs.pos_out.rows[0u64].action_kind == |pos|::ACTION_BIND);
     require_true(bufs.pos_out.rows[0u64].position == 0u32);
     require_true(bufs.pos_out.rows[1u64].action_kind == |pos|::ACTION_WAIVE);
+    require_true(bufs.pos_out.rows[1u64].written.start == 1u32 && bufs.pos_out.rows[1u64].written.end == 2u32);
     require_true(bufs.pos_out.rows[1u64].position == 1u32);
     require_true(bufs.pos_out.rows[2u64].selector_kind == |pos|::SELECTOR_REST);
     require_true(bufs.pos_out.next_pos == 7u64);
@@ -110,6 +166,7 @@ public machine test_starts_positional_arm_and_parse(
     require_true(!|pos|::starts_positional_arm(@bufs.stream, 0u64));
     |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
     require_true(bufs.pos_out.status == |pos|::POS_ERR_SINGLE_NAME_NO_COMMA);
+    require_true(bufs.pos_out.next_pos == 0u64);
 
     // Case 3: `(a, a)` rejects duplicate binding name.
     bufs.stream.token_len = 0u64;
@@ -120,6 +177,7 @@ public machine test_starts_positional_arm_and_parse(
     push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 1u32, 1u32);
     |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
     require_true(bufs.pos_out.status == |pos|::POS_ERR_DUPLICATE_BINDING);
+    require_true(bufs.pos_out.next_pos == 3u64);
 
     // Case 4: `(true, b)` rejects boolean literal in positional pattern.
     bufs.stream.token_len = 0u64;
@@ -140,6 +198,7 @@ public machine test_starts_positional_arm_and_parse(
     push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32, 3u32);
     |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
     require_true(bufs.pos_out.status == |pos|::POS_ERR_REST_NOT_LAST);
+    require_true(bufs.pos_out.next_pos == 2u64);
 }
 
 public machine test_type_properties(
