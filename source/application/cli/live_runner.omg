@@ -316,15 +316,15 @@ machine dispatch_project(
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
-    mutable ts: |lex|::TokenStream;
     transition {
         plan.cmd == |cli_spec|::SCMD_BATCH_CHECK -> blocks? |lr_stm|::os_handle_batch_check_manifest(path, plan, workspace),
         !|bytes|::no_nul(path) -> {
             |lr_hlp|::report_err_simple("cli", path, "path contains NUL");
             1
         },
-        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable workspace.pool, @mutable ts, @mutable workspace.tables.program),
-        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable workspace.pool, @mutable ts, @mutable workspace.tables)
+        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE ->
+            blocks? do_source_parse(path, @mutable workspace.pool, @mutable workspace.tokens, @mutable workspace.tables.program),
+        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable workspace.pool, @mutable workspace.tokens, @mutable workspace.tables)
     }
 
     machine do_source_parse(
