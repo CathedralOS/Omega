@@ -2242,3 +2242,71 @@ fn adjacent_domains_without_a_separator_keep_their_own_predicates() {
     let tree = crate::tests::parse_source(&source);
     assert_eq!(crate::tests::root_domains(&tree).len(), 12);
 }
+
+#[test]
+fn long_domain_conjunction_preserves_one_subject_and_the_authored_span() {
+    let authored = "self in A & B & C & D & E & F::<T>";
+    let source = format!("domain Value::Allowed requires {authored}, self.count in lo & 7 ..= hi");
+    let parsed = crate::tests::parse_source(&source);
+    let facts = crate::tests::root_domains(&parsed)[0].facts;
+    let rows = parsed.items.proof_facts(facts);
+    assert_eq!(rows.len(), 7);
+    let mut subject = None;
+    for ((handle, fact), name) in facts
+        .handles()
+        .zip(rows)
+        .zip(["A", "B", "C", "D", "E", "F"])
+    {
+        let ProofFact::Membership(test) = fact else {
+            panic!("expected a standalone membership for {name}");
+        };
+        assert_eq!(test.value, *subject.get_or_insert(test.value));
+        assert_eq!(
+            parsed.items.identifier_path_members(test.domain)[0].as_str(&parsed),
+            name
+        );
+        assert_eq!(test.domain_arguments.is_empty(), name != "F");
+        let span = parsed.items.proof_fact_source_span(handle).unwrap();
+        assert_eq!(&source[span.span.start..span.span.end], authored);
+    }
+    assert!(matches!(rows[6], ProofFact::Expression(_)));
+}
+
+#[test]
+fn late_domain_alternative_keeps_source_order_and_indices() {
+    use syntax_trees::expression::BinaryOperator;
+    let (parsed, facts) = parse_domain_facts(
+        "domain Value::Allowed requires self in A & B & C & D & E<T> | F::<U> & G",
+    );
+    let [ProofFact::Expression(root)] = facts.as_slice() else {
+        panic!("an alternative keeps the whole chain as a single fact");
+    };
+    let mut current = *root;
+    let mut subject = None;
+    for name in ["G", "F", "E", "D", "C", "B", "A"] {
+        let operand = if name == "A" {
+            current
+        } else {
+            let ExpressionNode::Binary(binary) = parsed.expressions.expression(current) else {
+                panic!("expected a binary operation for {name}");
+            };
+            let operator = if name == "F" {
+                BinaryOperator::Or
+            } else {
+                BinaryOperator::And
+            };
+            assert_eq!(binary.operator, operator);
+            current = binary.left;
+            binary.right
+        };
+        let ExpressionNode::Membership(test) = parsed.expressions.expression(operand) else {
+            panic!("expected {name} membership");
+        };
+        assert_eq!(test.value, *subject.get_or_insert(test.value));
+        assert_eq!(
+            parsed.expressions.identifier_path_members(test.domain)[0].as_str(&parsed),
+            name
+        );
+        assert_eq!(test.domain_arguments.is_empty(), !matches!(name, "E" | "F"));
+    }
+}
