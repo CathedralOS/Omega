@@ -949,7 +949,7 @@ public machine eval_scalar_const(
             groups[0] = ScalarGroup { .. };
             let result: |scalars|::Operand = walk(src, prog, subst, start, start + len, @mutable groups[..], 0, |scalars|::Operand { .. }, len);
             let landed: |scalars|::Operand = |scalars|::land(result, carrier, |literals|::LANDING_IMPLICIT);
-            ConstEvalRes { ok: landed.ok, val: landed.val }
+            ConstEvalRes { ok: landed.ok, val: |scalars|::word(landed) }
         },
         _ -> ConstEvalRes { .. }
     }
@@ -999,11 +999,18 @@ public machine eval_scalar_const(
                         walk(src, prog, subst, at + 1, end, groups, depth + 1, atom, remaining - 1)
                     },
                     !atom.ok -> {
-                        let after: u64 = word_end(src, at, end);
-                        transition after > at && after <= end {
+                        let first: u64 = match byte == 45 {
+                            true -> trim_start(src, at + 1, end),
+                            _ -> at
+                        };
+                        let after: u64 = match first >= at && first < end {
+                            true -> word_end(src, first, end),
+                            _ -> at
+                        };
+                        transition first >= at && after > first && after <= end {
                             true -> {
-                                let value: |scalars|::Operand = try_lit(src, prog, at, after - at, subst);
-                                transition value.ok && |scalars|::fits(value.val, value.carrier) {
+                                let value: |scalars|::Operand = try_lit(src, prog, first, after - first, subst, byte == 45);
+                                transition value.ok {
                                     true -> walk(src, prog, subst, after, end, groups, depth, value, remaining - 1),
                                     _ -> |scalars|::Operand { .. }
                                 }
@@ -1095,12 +1102,20 @@ public machine eval_scalar_const(
         prog: @|pops|::ProgramArena,
         s: u64,
         l: u64,
-        subst: @TypeSubst
+        subst: @TypeSubst,
+        negate: bool
     ) -> |scalars|::Operand {
         let p: |lex|::ParsedInt = |lex|::parse_int_span(src, s, l);
         transition p.ok && (p.suf_kind == |lex|::INT_SUF_NONE || suffix_type(p.suf_kind) != 0) {
-            true -> |scalars|::Operand { ok: true, val: p.val, carrier: suffix_type(p.suf_kind), .. },
-            _ -> try_subst(src, prog, s, l, subst)
+            true -> |scalars|::integer(p.val, negate, suffix_type(p.suf_kind)),
+            _ -> {
+                let value: |scalars|::Operand = try_subst(src, prog, s, l, subst);
+                match {
+                    !negate || !value.ok -> value,
+                    |psi|::is_signed_type(value.carrier) -> |scalars|::integer(value.val, !value.negative, value.carrier),
+                    _ -> |scalars|::Operand { .. }
+                }
+            }
         }
     }
     machine try_subst(
@@ -1130,11 +1145,10 @@ public machine eval_scalar_const(
         requires k < 16
     {
         let declared: u16 = get_non_lt_gparam(prog, subst.template_decl, k).const_ty_id;
-        |scalars|::Operand {
-            ok: declared != 0,
-            val: subst.arg_consts[k],
-            carrier: declared,
-            ..
+        let bits: u64 = subst.arg_consts[k];
+        match declared != 0 {
+            true -> |scalars|::from_word(bits, |psi|::is_signed_type(declared) && bits >= 0x8000000000000000u64, declared),
+            _ -> |scalars|::Operand { .. }
         }
     }
     machine try_decl_const(
@@ -1186,11 +1200,9 @@ public machine eval_scalar_const(
             true -> d.byte_size as u16,
             _ -> |arena|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
         };
-        |scalars|::Operand {
-            ok: ready && declared != 0 && (declared != |psi|::TY_BOOL || d.const_val <= 1),
-            val: d.const_val,
-            carrier: declared,
-            ..
+        match ready && declared != 0 {
+            true -> |scalars|::from_word(d.const_val, (d.flags & |ptab|::FLAG_CONST_NEGATIVE) != 0, declared),
+            _ -> |scalars|::Operand { .. }
         }
     }
 }
