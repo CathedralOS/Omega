@@ -85,6 +85,7 @@ public data WitnessRow [copy] {
 public data CalleeSavedFilter [copy] {
     low_mask: u64;
     high_count: u64;
+    overflow: bool;
 }
 
 public data WorkUsage [copy] {
@@ -246,9 +247,9 @@ machine build_filter_loop(
                 true -> {
                     sort_u16_heapsort(high_out, high_len);
                     let dedup_len: u64 = dedup_u16_loop(high_out, high_len, 0u64, 0u64);
-                    CalleeSavedFilter { low_mask: low_mask, high_count: dedup_len }
+                    CalleeSavedFilter { low_mask: low_mask, high_count: dedup_len, overflow: false }
                 },
-                false -> CalleeSavedFilter { low_mask: low_mask, high_count: high_len }
+                false -> CalleeSavedFilter { low_mask: low_mask, high_count: high_len, overflow: false }
             }
         },
         true -> {
@@ -261,7 +262,7 @@ machine build_filter_loop(
                             high_out[high_len] = u;
                             build_filter_loop(callee_saved, len, idx + 1u64, low_mask, high_out, high_len + 1u64)
                         },
-                        false -> build_filter_loop(callee_saved, len, idx + 1u64, low_mask, high_out, high_len)
+                        false -> CalleeSavedFilter { low_mask: low_mask, high_count: high_len, overflow: true }
                     }
                 }
             }
@@ -1180,34 +1181,49 @@ machine walk_functions_loop(
 {
     transition (fn_idx < fn_count) {
         false -> {
-            let safe_extent: u64 = match fn_count <= 1000000000000u64 && block_total <= 1000000000000u64 && inst_total <= 1000000000000u64 && op_total <= 1000000000000u64
-                    && write_total <= 1000000000000u64 {
-                true -> fn_count + block_total + inst_total + op_total + write_total,
-                false -> 0u64
-            };
-            let safe_commits: u64 = match fn_count <= 1000000000000u64 && modified_unit_total <= 1000000000000u64 && witness_total <= 1000000000000u64 {
-                true -> 1u64 + fn_count + modified_unit_total + witness_total,
-                false -> 0u64
-            };
-            let rule_evals: u64 = match fn_count <= 1000000000000u64 {
-                true -> fn_count + 1u64,
-                false -> fn_count
-            };
-            PreservationResult {
-                status: PRES_OK,
-                function_count: fn_count,
-                block_count: block_total,
-                instruction_count: inst_total,
-                operand_count: op_total,
-                write_count: write_total,
-                witness_count: witness_total,
-                modified_unit_count: modified_unit_total,
-                usage: WorkUsage {
-                    rule_evaluations: rule_evals,
-                    candidates: modified_unit_total,
-                    validation_steps: safe_extent,
-                    commits: safe_commits,
-                    iterations: safe_extent
+            let extent_ok: bool = fn_count <= 1000000000000u64 && block_total <= 1000000000000u64 && inst_total <= 1000000000000u64 && op_total <= 1000000000000u64
+                && write_total <= 1000000000000u64;
+            let commits_ok: bool = fn_count <= 1000000000000u64 && modified_unit_total <= 1000000000000u64 && witness_total <= 1000000000000u64;
+            transition extent_ok && commits_ok {
+                false ->
+                    PreservationResult {
+                        status: PRES_ERR_WORK_OVERFLOW,
+                        function_count: fn_count,
+                        block_count: block_total,
+                        instruction_count: inst_total,
+                        operand_count: op_total,
+                        write_count: write_total,
+                        witness_count: witness_total,
+                        modified_unit_count: modified_unit_total,
+                        usage: WorkUsage {
+                            rule_evaluations: 0u64,
+                            candidates: 0u64,
+                            validation_steps: 0u64,
+                            commits: 0u64,
+                            iterations: 0u64
+                        }
+                    },
+                true -> {
+                    let safe_extent: u64 = fn_count + block_total + inst_total + op_total + write_total;
+                    let safe_commits: u64 = 1u64 + fn_count + modified_unit_total + witness_total;
+                    let rule_evals: u64 = fn_count + 1u64;
+                    PreservationResult {
+                        status: PRES_OK,
+                        function_count: fn_count,
+                        block_count: block_total,
+                        instruction_count: inst_total,
+                        operand_count: op_total,
+                        write_count: write_total,
+                        witness_count: witness_total,
+                        modified_unit_count: modified_unit_total,
+                        usage: WorkUsage {
+                            rule_evaluations: rule_evals,
+                            candidates: modified_unit_total,
+                            validation_steps: safe_extent,
+                            commits: safe_commits,
+                            iterations: safe_extent
+                        }
+                    }
                 }
             }
         },
@@ -1380,9 +1396,17 @@ machine walk_functions_loop(
                                                             );
                                                             match fs.status != PRES_OK || fs.witness_count > witness_out.length || modified_unit_total > 1000000000000u64
                                                                     || fs.fn_unit_count > 1000000000000u64 {
-                                                                true ->
+                                                                true -> {
+                                                                    let fail_status: u32 = match fs.status != PRES_OK {
+                                                                        true -> fs.status,
+                                                                        false ->
+                                                                            match fs.witness_count > witness_out.length {
+                                                                                true -> PRES_ERR_CAPACITY_EXCEEDED,
+                                                                                false -> PRES_ERR_WORK_OVERFLOW
+                                                                            }
+                                                                    };
                                                                     PreservationResult {
-                                                                        status: fs.status,
+                                                                        status: fail_status,
                                                                         function_count: fn_idx,
                                                                         block_count: block_total + f.block_count,
                                                                         instruction_count: fs.instruction_count,
@@ -1397,7 +1421,8 @@ machine walk_functions_loop(
                                                                             commits: 0u64,
                                                                             iterations: 0u64
                                                                         }
-                                                                    },
+                                                                    }
+                                                                },
                                                                 false ->
                                                                     walk_functions_loop(
                                                                         functions,
@@ -1510,42 +1535,58 @@ public machine derive_callee_saved_requirements(
                             },
                         false -> {
                             let filter: CalleeSavedFilter = build_callee_saved_filter(callee_saved_units, callee_saved_count, high_units_scratch);
-                            let res: PreservationResult = walk_functions_loop(
-                                functions,
-                                selected_fn_count,
-                                0u64,
-                                insts,
-                                operands,
-                                implicit_units,
-                                homes,
-                                views,
-                                view_write_units,
-                                filter,
-                                high_units_scratch,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                home_scratch,
-                                witness_out,
-                                fn_units_scratch
-                            );
-                            match res.status == PRES_OK && res.usage.commits > max_commits_budget {
+                            match filter.overflow {
                                 true ->
                                     PreservationResult {
-                                        status: PRES_ERR_BUDGET_EXCEEDED,
-                                        function_count: res.function_count,
-                                        block_count: res.block_count,
-                                        instruction_count: res.instruction_count,
-                                        operand_count: res.operand_count,
-                                        write_count: res.write_count,
-                                        witness_count: res.witness_count,
-                                        modified_unit_count: res.modified_unit_count,
-                                        usage: res.usage
+                                        status: PRES_ERR_CAPACITY_EXCEEDED,
+                                        function_count: 0u64,
+                                        block_count: 0u64,
+                                        instruction_count: 0u64,
+                                        operand_count: 0u64,
+                                        write_count: 0u64,
+                                        witness_count: 0u64,
+                                        modified_unit_count: 0u64,
+                                        usage: zero_usage
                                     },
-                                false -> res
+                                false -> {
+                                    let res: PreservationResult = walk_functions_loop(
+                                        functions,
+                                        selected_fn_count,
+                                        0u64,
+                                        insts,
+                                        operands,
+                                        implicit_units,
+                                        homes,
+                                        views,
+                                        view_write_units,
+                                        filter,
+                                        high_units_scratch,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        home_scratch,
+                                        witness_out,
+                                        fn_units_scratch
+                                    );
+                                    match res.status == PRES_OK && res.usage.commits > max_commits_budget {
+                                        true ->
+                                            PreservationResult {
+                                                status: PRES_ERR_BUDGET_EXCEEDED,
+                                                function_count: res.function_count,
+                                                block_count: res.block_count,
+                                                instruction_count: res.instruction_count,
+                                                operand_count: res.operand_count,
+                                                write_count: res.write_count,
+                                                witness_count: res.witness_count,
+                                                modified_unit_count: res.modified_unit_count,
+                                                usage: res.usage
+                                            },
+                                        false -> res
+                                    }
+                                }
                             }
                         }
                     }

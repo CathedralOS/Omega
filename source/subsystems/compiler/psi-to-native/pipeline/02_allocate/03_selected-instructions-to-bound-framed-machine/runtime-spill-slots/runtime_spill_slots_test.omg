@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -49,7 +48,7 @@ public machine test_reaching_definitions_and_union_find_windows()
         0u64,
         0u64
     ];
-    |sl|::compute_reaching_entries(
+    require_ok(|sl|::compute_reaching_entries(
         @last_def[..],
         @succ_offsets[..],
         @succ_targets[..],
@@ -57,14 +56,74 @@ public machine test_reaching_definitions_and_union_find_windows()
         @mutable queued[..],
         @mutable queue[..],
         32u64
-    );
+    ));
     require_ok(entry_masks[0u64] == 0u64);
     require_ok(entry_masks[1u64] == 1u64);
     require_ok(entry_masks[2u64] == 1u64);
     require_ok(entry_masks[3u64] == 3u64);
     require_ok(entry_masks[4u64] == 3u64);
 
+    // Ring-buffer wraparound: queue of length 5 handles > 5 enqueues across a cyclic CFG.
+    let cyc_def: [u32; 5] = [0u32, 1u32, |sl|::NO_DEF, |sl|::NO_DEF, |sl|::NO_DEF];
+    let cyc_off: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
+    let cyc_tgt: [u64; 5] = [2u64, 2u64, 3u64, 4u64, 2u64];
+    mutable small_q: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    require_ok(|sl|::compute_reaching_entries(
+        @cyc_def[..],
+        @cyc_off[..],
+        @cyc_tgt[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable small_q[..],
+        32u64
+    ));
+    require_ok(entry_masks[2u64] == 3u64 && entry_masks[3u64] == 3u64 && entry_masks[4u64] == 3u64);
+
+    // Fail-closed: def_id >= 64 (not NO_DEF) must return false instead of dropping kill.
+    let bad_def: [u32; 5] = [0u32, 64u32, |sl|::NO_DEF, |sl|::NO_DEF, |sl|::NO_DEF];
+    require_ok(!|sl|::compute_reaching_entries(
+        @bad_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
+
+    // Fail-closed: queue too small for seeded defs returns false.
+    mutable tiny_q: [u64; 1] = [0u64];
+    require_ok(!|sl|::compute_reaching_entries(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable tiny_q[..],
+        32u64
+    ));
+
+    // Fail-closed: budget exhaustion before convergence returns false.
+    require_ok(!|sl|::compute_reaching_entries(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        1u64
+    ));
+
     // Union-find merges defs 0 and 1 at B3 while keeping independent def 2 separate.
+    require_ok(|sl|::compute_reaching_entries(
+        @last_def[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable entry_masks[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    ));
     mutable parent: [u64; 3] = [0u64, 1u64, 2u64];
     let rep: u64 = |sl|::merge_reaching_mask(@mutable parent[..], entry_masks[3u64]);
     require_ok(rep == 0u64);

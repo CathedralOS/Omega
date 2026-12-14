@@ -369,11 +369,12 @@ public machine verify_ipra_plan(
                 },
             _ -> (plan.clobber_mask | plan.all_calls_clobber_gpr)
         };
+        let legacy_fp_clob: bool = is_fp && (plan.clobber_mask & 2147483648u32) != 0;
         let cs_ok: bool = match is_fp {
             true -> (!|ra|::is_fp_callee_saved(plan.arch, r) || (plan.callee_saved_fp_mask & b) != 0),
             _ -> (!|ra|::is_callee_saved(plan.arch, r) || (plan.callee_saved_mask & b) != 0)
         };
-        let ok: bool = r == |ra|::REG_NONE || ((call_clob & b) == 0 && cs_ok);
+        let ok: bool = r == |ra|::REG_NONE || (!legacy_fp_clob && (call_clob & b) == 0 && cs_ok);
         transition ok {
             true -> check_places(ir, plan, place_id + 1),
             _ -> false
@@ -442,6 +443,7 @@ public machine verify_ipra_plan(
             true -> |ra|::clobbered_fp_across(plan, d, u, !is_scalar_fp),
             _ -> (plan.clobber_mask | |ra|::clobbered_gpr_across(plan, d, u))
         };
+        let legacy_fp_clob: bool = is_fp && (plan.clobber_mask & 2147483648u32) != 0;
         let cs_ok: bool = match is_fp {
             true -> (!|ra|::is_fp_callee_saved(plan.arch, r) || (plan.callee_saved_fp_mask & b) != 0),
             _ -> (!|ra|::is_callee_saved(plan.arch, r) || (plan.callee_saved_mask & b) != 0)
@@ -464,7 +466,7 @@ public machine verify_ipra_plan(
                     cm,
                     0
                 )),
-            _ -> (r == |ra|::REG_NONE || ((call_clob & b) == 0 && cs_ok))
+            _ -> (r == |ra|::REG_NONE || (!legacy_fp_clob && (call_clob & b) == 0 && cs_ok))
         };
         transition ok {
             true -> check_vals(ir, plan, value_id + 1),

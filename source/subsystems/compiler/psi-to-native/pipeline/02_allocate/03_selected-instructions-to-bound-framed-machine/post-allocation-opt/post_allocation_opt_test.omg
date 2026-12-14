@@ -13,8 +13,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -782,4 +781,85 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
     require_ok(run_no_exec.status == |opt|::OPT_ERR_NO_EXECUTOR && run_arch.status == |opt|::OPT_ERR_TARGET_MISMATCH && run_arch.error_required_architecture == |opt|::ARCH_X86_64
         && run_arch.error_actual_architecture == |opt|::ARCH_AARCH64 && run_empty.status == |opt|::OPT_STATUS_OK && run_empty.usage.iterations == 1u64
         && run_empty.usage.rule_evaluations == 0u64 && run_budget.status == |opt|::OPT_ERR_BUDGET_EXHAUSTED);
+}
+
+public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    // 1. Out-of-bounds CFG successor is treated fail-closed as live (true).
+    let live_in: [bool; 2] = [false, false];
+    let oob_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 99u32 }];
+    require_ok(|ul|::is_live_after_instruction(0u32, |ul|::EFFECT_TRANSPARENT, @oob_edges[..], @live_in[..]));
+    // Positive twin: in-bounds dead successor returns false.
+    let ok_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 1u32 }];
+    require_ok(!|ul|::is_live_after_instruction(0u32, |ul|::EFFECT_TRANSPARENT, @ok_edges[..], @live_in[..]));
+
+    // 2. Exceeding MAX_ACTIONS (16) returns OPT_ERR_CAPACITY_EXCEEDED without mutating the 17th instruction.
+    let flags_bit: u64 = 1u64;
+    mutable plan: |opt|::PostAllocationPlan;
+    mutable effects: |opt|::PreAllocationEffectPlan;
+    plan.target_architecture = |opt|::ARCH_X86_64;
+    plan.function_count = 1u64;
+    plan.functions[0u64].machine_id = 1u32;
+    plan.functions[0u64].block_count = 3u64;
+    plan.functions[0u64].successor_block_count = 3u64;
+    effects.function_count = 1u64;
+    effects.functions[0u64].machine_id = 1u32;
+    effects.functions[0u64].block_count = 3u64;
+    plan.functions[0u64].blocks[0u64].block_id = 0u32;
+    plan.functions[0u64].blocks[0u64].instruction_count = 6u64;
+    effects.functions[0u64].blocks[0u64].block_id = 0u32;
+    effects.functions[0u64].blocks[0u64].instruction_count = 6u64;
+    plan.functions[0u64].blocks[1u64].block_id = 1u32;
+    plan.functions[0u64].blocks[1u64].instruction_count = 6u64;
+    effects.functions[0u64].blocks[1u64].block_id = 1u32;
+    effects.functions[0u64].blocks[1u64].instruction_count = 6u64;
+    plan.functions[0u64].blocks[2u64].block_id = 2u32;
+    plan.functions[0u64].blocks[2u64].instruction_count = 5u64;
+    effects.functions[0u64].blocks[2u64].block_id = 2u32;
+    effects.functions[0u64].blocks[2u64].instruction_count = 5u64;
+
+    fill_zero_mat_block(@mutable plan.functions[0u64].blocks[0u64], @mutable effects.functions[0u64].blocks[0u64], 6u64, 1u32, flags_bit, 0u64);
+    fill_zero_mat_block(@mutable plan.functions[0u64].blocks[1u64], @mutable effects.functions[0u64].blocks[1u64], 6u64, 7u32, flags_bit, 0u64);
+    fill_zero_mat_block(@mutable plan.functions[0u64].blocks[2u64], @mutable effects.functions[0u64].blocks[2u64], 5u64, 13u32, flags_bit, 0u64);
+
+    let rules: [u16; 4] = [
+        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        0u16,
+        0u16,
+        0u16
+    ];
+    let run_cap: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan,
+        @effects,
+        @rules,
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_cap.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED && run_cap.error_instruction_id == 17u32);
+    // 17th instruction (block 2, index 4) must remain at baseline variant 0 (not silently mutated).
+    require_ok(plan.functions[0u64].blocks[2u64].instructions[4u64].alternative_variant == 0u32);
+
+    machine fill_zero_mat_block(
+        blk: @mutable |opt|::PostAllocationBlock,
+        eblk: @mutable |opt|::BlockEffectsRow,
+        count: u64,
+        base_id: u32,
+        flags_bit: u64,
+        idx: u64
+    )
+        requires count <= |opt|::MAX_INSTRUCTIONS && idx <= count && base_id <= 100u32
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                let id: u32 = base_id + (idx as u32);
+                blk.instructions[idx] = make_opt_instruction(id, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
+                eblk.instructions[idx] = make_opt_effect_row(id, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
+                fill_zero_mat_block(blk, eblk, count, base_id, flags_bit, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }

@@ -21,18 +21,14 @@ public trait AllocateIpraTests {
 machine require_true(
     ok: bool
 )
+    ensures ok
     crashes? Trap
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-    machine pass() {
-    }
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
     }
 }
 
@@ -880,6 +876,155 @@ machine g6_true_cold_call_live_range_splitting()
     require_true(pos_ok && neg_ok);
 }
 
+machine g7_frame_fp_sizing_and_ipra_legacy_fp_clobber()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+{
+    mutable prog_buf: |pops|::ProgramArena;
+    mutable ir_buf: |psi|::TerminalMachine;
+    let prog: @mutable |pops|::ProgramArena = @mutable prog_buf;
+    let ir: @mutable |psi|::TerminalMachine = @mutable ir_buf;
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    prog.decls[41].kind = |arena|::DECL_MACHINE;
+    ir.decl_id = 41;
+    ir.ret_type = |psi|::TY_F64;
+    ir.ok = true;
+    let p0: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_F64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 0
+        },
+        8,
+        8,
+        0
+    );
+    let v0: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_F64, def_inst: 1, src_tok: 0 }, 0);
+    require_true(p0 < 128u64 && v0 < 1024u64);
+    let i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_F64, dst: v0, arg0: p0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_F64, dst: 0, arg0: v0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: i1, inst_count: 2, term_inst: i2 }, 0);
+
+    // 1. verify_ipra_plan rejects FP place allocation when legacy SIMD/FP clobber bit 31 is set.
+    mutable plan: |ra|::RegAllocPlan;
+    plan.plan_ready = 1u8;
+    plan.arch = |ra|::ARCH_A64;
+    plan.clobber_mask = 0u32;
+    plan.all_calls_clobber_fp_lo = 0u32;
+    plan.all_calls_clobber_fp_hi = 0u32;
+    plan.place_reg[p0] = 8u8; // d8 (FP callee-saved on AArch64)
+    plan.place_flags[p0] = |ra|::PF_FLOAT;
+    plan.callee_saved_fp_mask = |ra|::bit_u32(8u8);
+    plan.callee_saved_fp_count = 1u8;
+    plan.val_reg[v0] = |ra|::REG_NONE;
+    let place_ok_clean: bool = |ipra|::verify_ipra_plan(ir, @plan);
+    plan.clobber_mask = 2147483648u32;
+    let place_rej_clob: bool = !|ipra|::verify_ipra_plan(ir, @plan);
+
+    // 2. verify_ipra_plan rejects non-cold-split FP value allocation when legacy SIMD/FP clobber bit 31 is set.
+    plan.place_reg[p0] = |ra|::REG_NONE;
+    plan.val_reg[v0] = 8u8;
+    plan.val_flags[v0] = |ra|::VF_FLOAT;
+    plan.val_def[v0] = 1u16;
+    plan.val_last_use[v0] = 2u16;
+    plan.clobber_mask = 0u32;
+    let val_ok_clean: bool = |ipra|::verify_ipra_plan(ir, @plan);
+    plan.clobber_mask = 2147483648u32;
+    let val_rej_clob: bool = !|ipra|::verify_ipra_plan(ir, @plan);
+
+    // 3. frame sizing includes callee_saved_fp_count on AArch64 when f64 values cross an opaque call.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    prog.decls[42].kind = |arena|::DECL_MACHINE;
+    ir.decl_id = 42;
+    ir.ret_type = |psi|::TY_F64;
+    ir.ok = true;
+    let fp0: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_F64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 0
+        },
+        8,
+        8,
+        0
+    );
+    let fp1: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_F64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 0
+        },
+        8,
+        8,
+        0
+    );
+    let fv0: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_F64, def_inst: 1, src_tok: 0 }, 0);
+    let fi1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_F64, dst: fv0, arg0: fp0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let fv1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_F64, def_inst: 2, src_tok: 0 }, 0);
+    let _fi2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_F64, dst: fv1, arg0: fp1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let cr: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let _fi3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_U64, dst: cr, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let fv2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_F64, def_inst: 4, src_tok: 0 }, 0);
+    let _fi4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FADD, type_id: |psi|::TY_F64, dst: fv2, arg0: fv0, arg1: fv1, imm: 0, src_tok: 0 }, 0);
+    let fi5: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_F64, dst: 0, arg0: fv2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _fb: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: fi1, inst_count: 5, term_inst: fi5 }, 0);
+
+    let hdr_a64: |tp|::TargetProgramHeader = |tp|::TargetProgramHeader {
+        ok: true,
+        err_code: |tp|::NATIVE_OK,
+        target_id: 2,
+        arch: 2,
+        regalloc_arch: |ra|::ARCH_A64,
+        decl_id: 42,
+        ..
+    };
+    mutable ipra_a64: |ra|::IpraClobberTable;
+    |ra|::ipra_clear(@mutable ipra_a64, |ra|::ARCH_A64);
+    mutable fp_plan: |ra|::RegAllocPlan;
+    let fp_sum: |tp|::MachineBodySummary = |frame|::allocate_machine_body_with_ipra(hdr_a64, prog, ir, @mutable ipra_a64, false, @mutable fp_plan);
+    let pc: u64 = ir.place_count;
+    let sc: u64 = fp_plan.spill_slot_count as u64;
+    let cg: u64 = fp_plan.callee_saved_count as u64;
+    let cf: u64 = fp_plan.callee_saved_fp_count as u64;
+    require_true(pc < 128u64 && sc < 1024u64 && cg < 64u64 && cf < 64u64);
+    let expected_raw: u64 = (pc + sc + cg + cf) * 8u64 + 16u64;
+    let expected_aligned: u64 = |psi|::align_up(expected_raw, 16);
+    let fp_frame_ok: bool = fp_sum.ok && fp_plan.callee_saved_fp_count >= 2 && (fp_sum.frame_bytes as u64) == expected_aligned;
+
+    require_true(place_ok_clean && place_rej_clob && val_ok_clean && val_rej_clob && fp_frame_ok);
+}
+
 public machine run_all_allocate_ipra_tests()
     crashes? Trap
 {
@@ -889,4 +1034,5 @@ public machine run_all_allocate_ipra_tests()
     g4_cold_call_loop_depth_discounting();
     g5_internal_arg_reg_preservation_arm64_and_x64();
     g6_true_cold_call_live_range_splitting();
+    g7_frame_fp_sizing_and_ipra_legacy_fp_clobber();
 }

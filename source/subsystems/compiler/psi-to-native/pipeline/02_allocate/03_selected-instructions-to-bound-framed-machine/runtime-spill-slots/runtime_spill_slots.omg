@@ -32,6 +32,26 @@ public data BlockSlotStepResult [copy] {
     exit_state: u8;
 }
 
+data QueuePushResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine ring_tail_index(
+    q_head: u64,
+    q_count: u64,
+    q_len: u64
+) -> u64
+    requires q_len > 0u64 && q_head < q_len && q_count < q_len
+    ensures result < q_len
+{
+    let rem: u64 = q_len - q_head;
+    match q_count < rem {
+        true -> q_head + q_count,
+        false -> q_count - rem
+    }
+}
+
 machine propagate_succs_loop(
     succ_targets: @[u64],
     edge_idx: u64,
@@ -41,34 +61,54 @@ machine propagate_succs_loop(
     entry_masks: @mutable [u64],
     queued: @mutable [bool],
     queue: @mutable [u64],
-    q_tail: u64
-) -> u64
+    q_head: u64,
+    q_count: u64
+) -> QueuePushResult
     requires edge_idx <= edge_end
         && edge_end <= succ_targets.length
         && last_def.length == entry_masks.length
         && queued.length == entry_masks.length
-        && q_tail <= queue.length
-    ensures result <= queue.length
+        && queue.length > 0u64
+        && q_head < queue.length
+        && q_count <= queue.length
+    ensures result.count <= queue.length
     terminates by edge_end - edge_idx
 {
     match edge_idx < edge_end {
-        false -> q_tail,
+        false -> QueuePushResult { ok: true, count: q_count },
         true -> {
             let dst: u64 = succ_targets[edge_idx];
             match dst < entry_masks.length {
-                false -> propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_tail),
+                false -> propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_head, q_count),
                 true -> {
                     let prev: u64 = entry_masks[dst];
                     let merged: u64 = prev | out_mask;
                     entry_masks[dst] = merged;
                     let changed: bool = merged != prev;
-                    match changed && last_def[dst] == NO_DEF && !queued[dst] && q_tail < queue.length {
+                    match changed && last_def[dst] == NO_DEF && !queued[dst] {
                         true -> {
-                            queued[dst] = true;
-                            queue[q_tail] = dst;
-                            propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_tail + 1u64)
+                            transition q_count < queue.length {
+                                true -> {
+                                    let slot: u64 = ring_tail_index(q_head, q_count, queue.length);
+                                    queued[dst] = true;
+                                    queue[slot] = dst;
+                                    propagate_succs_loop(
+                                        succ_targets,
+                                        edge_idx + 1u64,
+                                        edge_end,
+                                        out_mask,
+                                        last_def,
+                                        entry_masks,
+                                        queued,
+                                        queue,
+                                        q_head,
+                                        q_count + 1u64
+                                    )
+                                },
+                                false -> QueuePushResult { ok: false, count: q_count }
+                            }
                         },
-                        false -> propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_tail)
+                        false -> propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_head, q_count)
                     }
                 }
             }
@@ -84,41 +124,60 @@ machine reaching_worklist_loop(
     queued: @mutable [bool],
     queue: @mutable [u64],
     q_head: u64,
-    q_tail: u64,
-    limit: u64
-)
+    q_count: u64,
+    steps_left: u64
+) -> bool
     requires last_def.length == entry_masks.length
         && queued.length == entry_masks.length
         && succ_offsets.length > entry_masks.length
-        && q_head <= q_tail
-        && q_tail <= queue.length
-        && limit <= queue.length
-    terminates by queue.length - q_head
+        && queue.length > 0u64
+        && q_head < queue.length
+        && q_count <= queue.length
+    terminates by steps_left
 {
-    match q_head < q_tail && q_head < limit {
-        false -> {
-        },
-        true -> {
+    transition {
+        q_count == 0u64 -> true,
+        steps_left == 0u64 -> false,
+        _ -> {
             let blk: u64 = queue[q_head];
-            match blk < entry_masks.length {
-                false -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, q_head + 1u64, q_tail, limit),
+            let next_head: u64 = match q_head + 1u64 < queue.length {
+                true -> q_head + 1u64,
+                false -> 0u64
+            };
+            let rem_count: u64 = q_count - 1u64;
+            transition blk < entry_masks.length {
+                false -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, next_head, rem_count, steps_left - 1u64),
                 true -> {
                     queued[blk] = false;
                     let def_id: u32 = last_def[blk];
-                    let out_mask: u64 = match def_id != NO_DEF && def_id < 64u32 {
-                        true -> 1u64 << (def_id as u64),
-                        false -> entry_masks[blk]
-                    };
-                    let start: u64 = succ_offsets[blk];
-                    let end: u64 = succ_offsets[blk + 1u64];
-                    let next_tail: u64 = match start < end && end <= succ_targets.length {
-                        true -> propagate_succs_loop(succ_targets, start, end, out_mask, last_def, entry_masks, queued, queue, q_tail),
-                        false -> q_tail
-                    };
-                    let next_head: u64 = q_head + 1u64;
-                    match next_head <= next_tail {
-                        true -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, next_head, next_tail, limit),
+                    transition def_id != NO_DEF && def_id >= 64u32 {
+                        true -> false,
                         false -> {
+                            let out_mask: u64 = match def_id != NO_DEF {
+                                true -> 1u64 << (def_id as u64),
+                                false -> entry_masks[blk]
+                            };
+                            let start: u64 = succ_offsets[blk];
+                            let end: u64 = succ_offsets[blk + 1u64];
+                            let pushed: QueuePushResult = match start < end && end <= succ_targets.length {
+                                true -> propagate_succs_loop(succ_targets, start, end, out_mask, last_def, entry_masks, queued, queue, next_head, rem_count),
+                                false -> QueuePushResult { ok: true, count: rem_count }
+                            };
+                            transition pushed.ok {
+                                true ->
+                                    reaching_worklist_loop(
+                                        last_def,
+                                        succ_offsets,
+                                        succ_targets,
+                                        entry_masks,
+                                        queued,
+                                        queue,
+                                        next_head,
+                                        pushed.count,
+                                        steps_left - 1u64
+                                    ),
+                                false -> false
+                            }
                         }
                     }
                 }
@@ -133,32 +192,40 @@ machine seed_reaching_queue_loop(
     queued: @mutable [bool],
     queue: @mutable [u64],
     blk: u64,
-    q_tail: u64
-) -> u64
-    requires last_def.length == entry_masks.length && queued.length == entry_masks.length && blk <= last_def.length && q_tail <= queue.length
-    ensures result <= queue.length
+    q_count: u64
+) -> QueuePushResult
+    requires last_def.length == entry_masks.length && queued.length == entry_masks.length && blk <= last_def.length && q_count <= queue.length
+    ensures result.count <= queue.length
     terminates by last_def.length - blk
 {
     match blk < last_def.length {
-        false -> q_tail,
+        false -> QueuePushResult { ok: true, count: q_count },
         true -> {
             entry_masks[blk] = 0u64;
-            match last_def[blk] != NO_DEF && q_tail < queue.length {
+            let def_id: u32 = last_def[blk];
+            match def_id != NO_DEF {
                 true -> {
-                    queued[blk] = true;
-                    queue[q_tail] = blk;
-                    seed_reaching_queue_loop(last_def, entry_masks, queued, queue, blk + 1u64, q_tail + 1u64)
+                    transition def_id >= 64u32 || q_count >= queue.length {
+                        true -> QueuePushResult { ok: false, count: q_count },
+                        false -> {
+                            queued[blk] = true;
+                            queue[q_count] = blk;
+                            seed_reaching_queue_loop(last_def, entry_masks, queued, queue, blk + 1u64, q_count + 1u64)
+                        }
+                    }
                 },
                 false -> {
                     queued[blk] = false;
-                    seed_reaching_queue_loop(last_def, entry_masks, queued, queue, blk + 1u64, q_tail)
+                    seed_reaching_queue_loop(last_def, entry_masks, queued, queue, blk + 1u64, q_count)
                 }
             }
         }
     }
 }
 
-// Computes 64-bit reaching-definition entry masks via BFS worklist (`slot/reaching.rs`).
+// Computes 64-bit reaching-definition entry masks via ring-buffer BFS worklist
+// (`slot/reaching.rs`). Returns false (fail-closed) when a definition id exceeds
+// the 64-bit mask width, the worklist overflows, or `budget` expires before convergence.
 public machine compute_reaching_entries(
     last_def: @[u32],
     succ_offsets: @[u64],
@@ -167,22 +234,15 @@ public machine compute_reaching_entries(
     queued: @mutable [bool],
     queue: @mutable [u64],
     budget: u64
-)
+) -> bool
     requires last_def.length == entry_masks.length && queued.length == entry_masks.length && succ_offsets.length > entry_masks.length
 {
-    let q_len: u64 = queue.length;
-    let limit: u64 = match budget < q_len {
-        true -> budget,
-        false -> q_len
-    };
-    let q_tail: u64 = seed_reaching_queue_loop(last_def, entry_masks, queued, queue, 0u64, 0u64);
-    match q_tail > 0u64 {
-        true -> {
-            reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, 0u64, q_tail, limit);
-        },
-        false -> {
-        }
-    };
+    let seeded: QueuePushResult = seed_reaching_queue_loop(last_def, entry_masks, queued, queue, 0u64, 0u64);
+    transition {
+        !seeded.ok -> false,
+        seeded.count == 0u64 -> true,
+        _ -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, 0u64, seeded.count, budget)
+    }
 }
 
 // Union-find root lookup with explicit step budget (`slot/slot.rs::find`).
@@ -405,8 +465,7 @@ public machine bucket_window_positions(
         terminates by window_count - window_index
     {
         transition window_index < window_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 counts[window_index] = 0u64;
                 zero_counts(window_count, counts, window_index + 1u64)
@@ -436,8 +495,7 @@ public machine bucket_window_positions(
                             true -> {
                                 counts[member] = counts[member] + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         count_positions(window_count, positions, counts, pos_index + 1u64, valid_count + 1u64)
                     }
@@ -484,14 +542,12 @@ public machine bucket_window_positions(
         terminates by positions.length - pos_index
     {
         transition pos_index < positions.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let entry: WindowPositionEntry = positions[pos_index];
                 let member: u64 = entry.window_index as u64;
                 match member < window_count {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let write_slot: u64 = cursors[member];
                         match write_slot < bucketed_out.length {
@@ -499,8 +555,7 @@ public machine bucket_window_positions(
                                 bucketed_out[write_slot] = entry;
                                 cursors[member] = write_slot + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     }
                 };
@@ -626,8 +681,7 @@ public machine bucket_valid_slot_accesses(
         terminates by slot_count - slot_index
     {
         transition slot_index < slot_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 counts[slot_index] = 0u64;
                 zero_slot_counts(slot_count, counts, slot_index + 1u64)
@@ -662,8 +716,7 @@ public machine bucket_valid_slot_accesses(
                             true -> {
                                 counts[slot_index] = counts[slot_index] + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         count_valid_accesses(slot_count, invalid_slots, raw_accesses, counts, entry_index + 1u64, valid_count + 1u64)
                     }
@@ -711,14 +764,12 @@ public machine bucket_valid_slot_accesses(
         terminates by raw_accesses.length - entry_index
     {
         transition entry_index < raw_accesses.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let entry: RawSlotAccessEntry = raw_accesses[entry_index];
                 let slot_index: u64 = entry.slot_index as u64;
                 match slot_index < slot_count && !invalid_slots[slot_index] {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let write_slot: u64 = cursors[slot_index];
                         match write_slot < bucketed_out.length {
@@ -726,8 +777,7 @@ public machine bucket_valid_slot_accesses(
                                 bucketed_out[write_slot] = entry;
                                 cursors[slot_index] = write_slot + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     }
                 };
