@@ -2,6 +2,7 @@
 
 use {psi_tokens}/compact.omg as cm;
 use {source_parser_token_input}/token_input.omg as ti;
+use {psi_tokens}/punctuation.omg;
 use positional.omg as pos;
 use properties.omg as prop;
 
@@ -118,6 +119,122 @@ public machine test_positional_refusal_sites_and_resume_after_trivia(
     }
 }
 
+public machine test_starts_positional_arm_disambiguation(
+    bufs: @mutable PatternsTestBufs
+)
+    satisfies PatternsTests::run
+    crashes? Trap
+{
+    let pair: [u8; 6] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_COMMA,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |pos|::PUNCT_ARROW
+    ];
+    require_true(|pos|::starts_positional_arm(@pair[..]));
+    let rest: [u8; 3] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |pos|::PUNCT_DOT_DOT,
+        |ti|::PUNCT_RIGHT_PAREN
+    ];
+    require_true(|pos|::starts_positional_arm(@rest[..]));
+    let guard: [u8; 9] = [
+        |cm|::KIND_WHITESPACE,
+        |cm|::KIND_COMMENT_BLOCK,
+        |cm|::KIND_WHITESPACE,
+        |ti|::PUNCT_LEFT_PAREN,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |cm|::KIND_WHITESPACE,
+        |cm|::KIND_COMMENT_BLOCK,
+        |cm|::KIND_WHITESPACE,
+        |pos|::KW_IF
+    ];
+    require_true(|pos|::starts_positional_arm(@guard[..]));
+    let grouped: [u8; 4] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |pos|::PUNCT_ARROW
+    ];
+    require_true(!|pos|::starts_positional_arm(@grouped[..]));
+    let range: [u8; 6] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |pos|::PUNCT_DOT_DOT,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |pos|::PUNCT_ARROW
+    ];
+    require_true(!|pos|::starts_positional_arm(@range[..]));
+    let addition: [u8; 7] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_COMMA,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_PLUS,
+        |cm|::KIND_IDENTIFIER
+    ];
+    require_true(!|pos|::starts_positional_arm(@addition[..]));
+    let nested: [u8; 8] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |ti|::PUNCT_LEFT_BRACKET,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_COMMA,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_RIGHT_BRACKET,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |pos|::PUNCT_ARROW
+    ];
+    require_true(!|pos|::starts_positional_arm(@nested[..]));
+    let tuple: [u8; 10] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_COMMA,
+        |ti|::PUNCT_LEFT_BRACKET,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_COMMA,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_RIGHT_BRACKET,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |ti|::PUNCT_COMMA
+    ];
+    require_true(|pos|::starts_positional_arm(@tuple[..]));
+    let rest_in_tuple: [u8; 9] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_WHITESPACE,
+        |cm|::KIND_COMMENT_BLOCK,
+        |cm|::KIND_WHITESPACE,
+        |pos|::PUNCT_DOT_DOT,
+        |cm|::KIND_WHITESPACE,
+        |ti|::PUNCT_RIGHT_PAREN,
+        |cm|::KIND_WHITESPACE,
+        |ti|::PUNCT_RIGHT_PAREN
+    ];
+    require_true(|pos|::starts_positional_arm(@rest_in_tuple[..]));
+    let two_markers: [u8; 5] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |pos|::PUNCT_DOT_DOT,
+        |cm|::KIND_WHITESPACE,
+        |pos|::PUNCT_DOT_DOT,
+        |ti|::PUNCT_RIGHT_PAREN
+    ];
+    require_true(!|pos|::starts_positional_arm(@two_markers[..]));
+    let truncated_pair: [u8; 3] = [
+        |ti|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |ti|::PUNCT_COMMA
+    ];
+    require_true(|pos|::starts_positional_arm(@truncated_pair[..]));
+    let truncated_group: [u8; 2] = [|ti|::PUNCT_LEFT_PAREN, |cm|::KIND_IDENTIFIER];
+    require_true(!|pos|::starts_positional_arm(@truncated_group[..]));
+    // The slice ends before the operator, just as a parser input can end at an arm boundary.
+    require_true(|pos|::starts_positional_arm(@addition[..5u64]));
+    require_true(!|pos|::starts_positional_arm(@addition[..0u64]));
+}
+
 public machine test_starts_positional_arm_and_parse(
     bufs: @mutable PatternsTestBufs
 )
@@ -144,7 +261,7 @@ public machine test_starts_positional_arm_and_parse(
     push_tok(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 2u32, 2u32);
     push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 2u32, 2u32);
     push_tok(@mutable bufs.stream, |pos|::PUNCT_ARROW, 2u32, 2u32);
-    require_true(|pos|::starts_positional_arm(@bufs.stream, 0u64));
+    require_true(|pos|::starts_positional_arm(@bufs.stream.kinds[..8u64]));
     |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
     require_true(bufs.pos_out.status == |pos|::POS_OK);
     require_true(bufs.pos_out.has_rest);
@@ -163,7 +280,7 @@ public machine test_starts_positional_arm_and_parse(
     push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32, 1u32);
     push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 1u32, 1u32);
     push_tok(@mutable bufs.stream, |pos|::PUNCT_ARROW, 1u32, 1u32);
-    require_true(!|pos|::starts_positional_arm(@bufs.stream, 0u64));
+    require_true(!|pos|::starts_positional_arm(@bufs.stream.kinds[..4u64]));
     |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
     require_true(bufs.pos_out.status == |pos|::POS_ERR_SINGLE_NAME_NO_COMMA);
     require_true(bufs.pos_out.next_pos == 0u64);

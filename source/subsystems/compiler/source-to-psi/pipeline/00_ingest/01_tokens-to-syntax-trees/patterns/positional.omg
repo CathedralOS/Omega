@@ -168,110 +168,71 @@ machine is_arm_follow_code(
     code == PUNCT_ARROW || code == |ti|::PUNCT_COMMA || code == |ti|::PUNCT_RIGHT_PAREN || code == KW_IF
 }
 
-// Mirrors `patterns/positional.rs::starts_positional_arm`.
+data GroupContents [copy] {
+    case Empty;
+    case OnlyRest;
+    case Grouped;
+    case Separated;
+}
+
+// Borrow only the compact kind bytes in the current parser input. The input
+// may stop just before the arrow, even when the backing stream continues.
 public machine starts_positional_arm(
-    stream: @|cm|::CompactTokenStream,
-    start_pos: u64
+    kinds: @[u8]
 ) -> bool {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
-    let pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
-    transition pos < limit && pos < |cm|::COMPACT_MAX_TOKENS && stream.kinds[pos] == |ti|::PUNCT_LEFT_PAREN {
-        true -> scan(stream, pos, limit, 0u64, false, 0u64, 0u64),
-        _ -> false
+    let opening: u64 = next_semantic(kinds, 0u64);
+    transition opening < kinds.length && kinds[opening] == |ti|::PUNCT_LEFT_PAREN {
+        true -> scan(kinds, opening + 1u64, 0u64, GroupContents::Empty),
+        false -> false
     }
 
-    machine scan(
-        st: @|cm|::CompactTokenStream,
-        token_index: u64,
-        lim: u64,
-        depth: u64,
-        separated: bool,
-        rest_markers: u64,
-        semantic: u64
-    ) -> bool
-        requires token_index <= lim && lim <= |cm|::COMPACT_MAX_TOKENS
-        terminates by lim - token_index
+    machine next_semantic(
+        kinds: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= kinds.length
+        ensures result <= kinds.length
+        terminates by kinds.length - index
     {
-        transition token_index < lim {
-            true -> {
-                let code: u8 = st.kinds[token_index];
-                transition |cm|::compact_is_trivia(code) {
-                    true -> scan(st, token_index + 1u64, lim, depth, separated, rest_markers, semantic),
-                    _ -> {
-                        transition is_opener_code(code) {
-                            true -> {
-                                let next_depth: u64 = match depth < 1024u64 {
-                                    true -> depth + 1u64,
-                                    _ -> depth
-                                };
-                                let next_sem: u64 = match semantic < 1024u64 {
-                                    true -> semantic + 1u64,
-                                    _ -> semantic
-                                };
-                                scan(st, token_index + 1u64, lim, next_depth, separated, rest_markers, next_sem)
-                            },
-                            _ -> {
-                                transition is_closer_code(code) {
-                                    true -> {
-                                        let next_depth: u64 = match depth > 0u64 {
-                                            true -> depth - 1u64,
-                                            _ -> 0u64
-                                        };
-                                        transition next_depth == 0u64 {
-                                            true -> finish(st, token_index + 1u64, lim, separated, rest_markers, semantic),
-                                            _ -> {
-                                                let next_sem: u64 = match semantic < 1024u64 {
-                                                    true -> semantic + 1u64,
-                                                    _ -> semantic
-                                                };
-                                                scan(st, token_index + 1u64, lim, next_depth, separated, rest_markers, next_sem)
-                                            }
-                                        }
-                                    },
-                                    _ -> {
-                                        let next_sep: bool = separated || (depth == 1u64 && code == |ti|::PUNCT_COMMA);
-                                        let next_rest: u64 = match depth == 1u64 && code == PUNCT_DOT_DOT && rest_markers < 1024u64 {
-                                            true -> rest_markers + 1u64,
-                                            _ -> rest_markers
-                                        };
-                                        let next_sem: u64 = match semantic < 1024u64 {
-                                            true -> semantic + 1u64,
-                                            _ -> semantic
-                                        };
-                                        scan(st, token_index + 1u64, lim, depth, next_sep, next_rest, next_sem)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> finish(st, token_index, lim, separated, rest_markers, semantic)
+        transition index < kinds.length && |cm|::compact_is_trivia(kinds[index]) {
+            true -> next_semantic(kinds, index + 1u64),
+            false -> index
         }
     }
 
-    machine finish(
-        st: @|cm|::CompactTokenStream,
-        after_close: u64,
-        lim: u64,
-        separated: bool,
-        rest_markers: u64,
-        semantic: u64
+    machine scan(
+        kinds: @[u8],
+        index: u64,
+        depth: u64,
+        contents: GroupContents
     ) -> bool
-        requires after_close <= lim && lim <= |cm|::COMPACT_MAX_TOKENS
+        requires index <= kinds.length && depth <= index
+        terminates by kinds.length - index
     {
-        let empty: bool = semantic == 1u64;
-        let only_rest: bool = semantic == 2u64 && rest_markers == 1u64;
-        transition separated || empty || only_rest {
-            false -> false,
+        transition index < kinds.length {
+            false -> !(contents in GroupContents::Grouped),
             true -> {
-                let next: u64 = |ti|::skip_trivia_from(st, after_close);
-                match next < lim && next < |cm|::COMPACT_MAX_TOKENS {
-                    true -> is_arm_follow_code(st.kinds[next]),
-                    _ -> true
+                let code: u8 = kinds[index];
+                match {
+                    |cm|::compact_is_trivia(code) -> scan(kinds, index + 1u64, depth, contents),
+                    is_closer_code(code) && depth == 0u64 -> {
+                        let following: u64 = next_semantic(kinds, index + 1u64);
+                        !(contents in GroupContents::Grouped) && (following == kinds.length || is_arm_follow_code(kinds[following]))
+                    },
+                    code == |ti|::PUNCT_COMMA && depth == 0u64 -> scan(kinds, index + 1u64, depth, GroupContents::Separated),
+                    code == PUNCT_DOT_DOT && (contents in GroupContents::Empty) -> scan(kinds, index + 1u64, depth, GroupContents::OnlyRest),
+                    _ -> {
+                        let next_contents: GroupContents = match contents {
+                            GroupContents::Separated -> GroupContents::Separated,
+                            _ -> GroupContents::Grouped
+                        };
+                        let next_depth: u64 = match {
+                            is_opener_code(code) -> depth + 1u64,
+                            is_closer_code(code) && depth > 0u64 -> depth - 1u64,
+                            _ -> depth
+                        };
+                        scan(kinds, index + 1u64, next_depth, next_contents)
+                    }
                 }
             }
         }

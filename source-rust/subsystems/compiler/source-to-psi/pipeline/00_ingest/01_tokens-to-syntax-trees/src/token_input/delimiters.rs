@@ -1,15 +1,15 @@
 use crate::token_input::cursor::Input;
 use tokens::{CompactTokenKind, PunctuationKind};
 
-pub(super) const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
-pub(super) const RIGHT_PAREN: u8 =
+pub(crate) const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+pub(crate) const RIGHT_PAREN: u8 =
     CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
-pub(super) const LEFT_BRACKET: u8 =
+pub(crate) const LEFT_BRACKET: u8 =
     CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
-pub(super) const RIGHT_BRACKET: u8 =
+pub(crate) const RIGHT_BRACKET: u8 =
     CompactTokenKind::encode_punctuation(PunctuationKind::RightBracket);
-pub(super) const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
-pub(super) const RIGHT_BRACE: u8 =
+pub(crate) const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+pub(crate) const RIGHT_BRACE: u8 =
     CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
 
 /// Returns a raw token offset from the input cursor, counting intervening trivia.

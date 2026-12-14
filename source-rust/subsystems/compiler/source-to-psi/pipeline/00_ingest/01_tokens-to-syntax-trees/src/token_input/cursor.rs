@@ -28,11 +28,6 @@ pub(crate) struct TokenView {
 
 impl TokenView {
     #[inline(always)]
-    pub(crate) fn keyword(&self) -> Option<KeywordKind> {
-        self.kind.keyword()
-    }
-
-    #[inline(always)]
     pub(crate) fn punctuation(&self) -> Option<PunctuationKind> {
         self.kind.punctuation()
     }
@@ -111,7 +106,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
-    pub(super) fn compact_kinds(&self) -> &[u8] {
+    pub(crate) fn compact_kinds(&self) -> &[u8] {
         &self.stream.kinds_raw()[self.start as usize..self.end as usize]
     }
 

@@ -1,18 +1,5 @@
-// Stage 01 dispatch row routing, positional-arm lookahead, and flat binding subject tracking.
-// Mirrors `01_tokens-to-syntax-trees/src/patterns/{positional,rows}.rs`.
-
-public const TOK_OTHER: u8 = 0u8;
-public const TOK_TRIVIA: u8 = 1u8;
-public const TOK_LPAREN: u8 = 2u8;
-public const TOK_RPAREN: u8 = 3u8;
-public const TOK_LBRACKET: u8 = 4u8;
-public const TOK_RBRACKET: u8 = 5u8;
-public const TOK_LBRACE: u8 = 6u8;
-public const TOK_RBRACE: u8 = 7u8;
-public const TOK_COMMA: u8 = 8u8;
-public const TOK_DOT_DOT: u8 = 9u8;
-public const TOK_ARROW: u8 = 10u8;
-public const TOK_IF: u8 = 11u8;
+// Stage 01 dispatch row routing and flat binding subject tracking.
+// Mirrors `01_tokens-to-syntax-trees/src/patterns/rows.rs`.
 
 public const ROW_PATH_DECOMPOSITION: u8 = 1u8;
 public const ROW_PATH_TUPLE_PATTERN: u8 = 2u8;
@@ -30,108 +17,6 @@ public data RecordSubjectResult [copy] {
     is_duplicate: bool;
     existing_subject: u64;
     entry_count: u64;
-}
-
-machine find_next_semantic_token_loop(
-    tokens: @[u8],
-    token_index: u64
-) -> u64
-    requires token_index <= tokens.length
-    ensures result <= tokens.length
-    terminates by (tokens.length - token_index)
-{
-    transition token_index < tokens.length {
-        false -> tokens.length,
-        true ->
-            match tokens[token_index] == TOK_TRIVIA {
-                true -> find_next_semantic_token_loop(tokens, token_index + 1u64),
-                false -> token_index
-            }
-    }
-}
-
-machine is_positional_arm_follower(
-    token: u8
-) -> bool {
-    token == TOK_ARROW || token == TOK_COMMA || token == TOK_RPAREN || token == TOK_IF
-}
-
-machine scan_positional_arm_loop(
-    tokens: @[u8],
-    token_index: u64,
-    depth: u64,
-    separated: bool,
-    rest_markers: u64,
-    semantic_count: u64
-) -> bool
-    requires token_index <= tokens.length, depth <= token_index, rest_markers <= token_index, semantic_count <= token_index
-    terminates by (tokens.length - token_index)
-{
-    transition token_index < tokens.length {
-        false -> {
-            let empty_group: bool = semantic_count == 1u64;
-            let only_rest: bool = semantic_count == 2u64 && rest_markers == 1u64;
-            separated || empty_group || only_rest
-        },
-        true -> {
-            let token: u8 = tokens[token_index];
-            match token == TOK_TRIVIA {
-                true -> scan_positional_arm_loop(tokens, token_index + 1u64, depth, separated, rest_markers, semantic_count),
-                false ->
-                    match {
-                        token == TOK_LPAREN || token == TOK_LBRACKET || token == TOK_LBRACE ->
-                            scan_positional_arm_loop(tokens, token_index + 1u64, depth + 1u64, separated, rest_markers, semantic_count + 1u64),
-                        token == TOK_RPAREN || token == TOK_RBRACKET || token == TOK_RBRACE -> {
-                            let next_depth: u64 = match depth > 0u64 {
-                                true -> depth - 1u64,
-                                false -> 0u64
-                            };
-                            match next_depth == 0u64 {
-                                true -> {
-                                    let empty_group: bool = semantic_count == 1u64;
-                                    let only_rest: bool = semantic_count == 2u64 && rest_markers == 1u64;
-                                    match separated || empty_group || only_rest {
-                                        false -> false,
-                                        true -> {
-                                            let next_semantic: u64 = find_next_semantic_token_loop(tokens, token_index + 1u64);
-                                            match next_semantic < tokens.length {
-                                                false -> true,
-                                                true -> is_positional_arm_follower(tokens[next_semantic])
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> scan_positional_arm_loop(tokens, token_index + 1u64, next_depth, separated, rest_markers, semantic_count + 1u64)
-                            }
-                        },
-                        token == TOK_COMMA && depth == 1u64 ->
-                            scan_positional_arm_loop(tokens, token_index + 1u64, depth, true, rest_markers, semantic_count + 1u64),
-                        token == TOK_DOT_DOT && depth == 1u64 ->
-                            scan_positional_arm_loop(tokens, token_index + 1u64, depth, separated, rest_markers + 1u64, semantic_count + 1u64),
-                        _ -> scan_positional_arm_loop(tokens, token_index + 1u64, depth, separated, rest_markers, semantic_count + 1u64)
-                    }
-            }
-        }
-    }
-}
-
-// Mirrors `positional::starts_positional_arm`: distinguishes `(a, b)`, `(..)` and `()`
-// from parenthesized expressions like `(value)` or `(low..high)`.
-public machine starts_positional_arm(
-    tokens: @[u8],
-    start_index: u64
-) -> bool
-    requires start_index <= tokens.length
-{
-    let first_semantic: u64 = find_next_semantic_token_loop(tokens, start_index);
-    match first_semantic < tokens.length {
-        false -> false,
-        true ->
-            match tokens[first_semantic] == TOK_LPAREN {
-                false -> false,
-                true -> scan_positional_arm_loop(@tokens[first_semantic..tokens.length], 0u64, 0u64, false, 0u64, 0u64)
-            }
-    }
 }
 
 // Mirrors `parse_dispatch_row` fast-path routing without heap `Vec` allocation for single/subjectless arms.
