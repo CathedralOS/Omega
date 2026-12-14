@@ -86,25 +86,24 @@ machine compact_path_cmp_loop(
     }
 }
 
+public const PATH_CMP_INVALID: i8 = 2i8;
+
 public machine compact_path_cmp(
     a: |cr|::CompactPath,
     b: |cr|::CompactPath
 ) -> i8
     reaches none
 {
-    let a_len: u64 = match a.len > 4u64 {
-        true -> 4u64,
-        false -> a.len
-    };
-    let b_len: u64 = match b.len > 4u64 {
-        true -> 4u64,
-        false -> b.len
-    };
-    let min_len: u64 = match a_len < b_len {
-        true -> a_len,
-        false -> b_len
-    };
-    compact_path_cmp_loop(a, b, 0u64, min_len, a_len, b_len)
+    match a.len > 4u64 || b.len > 4u64 {
+        true -> PATH_CMP_INVALID,
+        false -> {
+            let min_len: u64 = match a.len < b.len {
+                true -> a.len,
+                false -> b.len
+            };
+            compact_path_cmp_loop(a, b, 0u64, min_len, a.len, b.len)
+        }
+    }
 }
 
 public machine compact_path_prefix(
@@ -113,15 +112,34 @@ public machine compact_path_prefix(
 ) -> |cr|::CompactPath
     reaches none
 {
-    let p_len: u64 = match p.len > 4u64 {
-        true -> 4u64,
-        false -> p.len
-    };
-    let final_len: u64 = match prefix_len > p_len {
-        true -> p_len,
-        false -> prefix_len
-    };
-    |cr|::CompactPath { len: final_len, segs: p.segs }
+    match p.len > 4u64 {
+        true -> p,
+        false -> {
+            let final_len: u64 = match prefix_len > p.len {
+                true -> p.len,
+                false -> prefix_len
+            };
+            |cr|::CompactPath { len: final_len, segs: p.segs }
+        }
+    }
+}
+
+machine facts_paths_valid(
+    entries: @[ResultFactEntry],
+    i: u64
+) -> bool
+    requires i <= entries.length
+    reaches none
+    terminates by entries.length - i
+{
+    transition i < entries.length {
+        false -> true,
+        true ->
+            match entries[i].path.len <= 4u64 {
+                true -> facts_paths_valid(entries, i + 1u64),
+                false -> false
+            }
+    }
 }
 
 machine fact_lower_bound(
@@ -167,8 +185,7 @@ machine fact_shift_right(
             cases.facts[cursor] = cases.facts[cursor - 1u64];
             fact_shift_right(cases, position, cursor - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -190,7 +207,7 @@ public machine flat_result_cases_get_fact(
 {
     let missing: FactLookup = FactLookup { found: false, case_mask: 0u64 };
     let count: u64 = cases.len;
-    transition cases.root_type != 0u64 && count <= RC_MAX_FACTS {
+    transition path.len <= 4u64 && cases.root_type != 0u64 && count <= RC_MAX_FACTS {
         true -> {
             let position: u64 = fact_lower_bound(@cases.facts[0u64..count], 0u64, count, path);
             transition position < count {
@@ -216,7 +233,7 @@ public machine flat_result_cases_insert_fact(
     reaches none
 {
     let count: u64 = cases.len;
-    transition cases.root_type != 0u64 && count <= RC_MAX_FACTS {
+    transition path.len <= 4u64 && cases.root_type != 0u64 && count <= RC_MAX_FACTS {
         true -> {
             let position: u64 = fact_lower_bound(@cases.facts[0u64..count], 0u64, count, path);
             let hit: bool = match position < count {
@@ -301,15 +318,19 @@ public machine flat_result_cases_join(
             joined.root_type = 0u64;
         },
         true -> {
-            joined.root_type = left.root_type;
             let left_count: u64 = left.len;
             let right_count: u64 = right.len;
-            transition left_count <= RC_MAX_FACTS && right_count <= RC_MAX_FACTS {
+            transition left_count <= RC_MAX_FACTS && right_count <= RC_MAX_FACTS && facts_paths_valid(@left.facts[..left_count], 0u64) && facts_paths_valid(
+                    @right.facts[..right_count],
+                    0u64
+                ) {
                 true -> {
+                    joined.root_type = left.root_type;
                     let count: u64 = join_facts_loop(@left.facts[..left_count], @right.facts[..right_count], @mutable joined.facts[..], 0u64, 0u64, 0u64);
                     joined.len = count;
                 },
                 false -> {
+                    joined.root_type = 0u64;
                 }
             }
         }
@@ -354,15 +375,9 @@ public machine flat_result_cases_excludes_payload(
 ) -> bool
     reaches none
 {
-    match cases.root_type == 0u64 || cases.root_type != root_type || cases.len == 0u64 {
+    match cases.root_type == 0u64 || cases.root_type != root_type || cases.len == 0u64 || path.len > 4u64 {
         true -> false,
-        false -> {
-            let path_length: u64 = match path.len > 4u64 {
-                true -> 4u64,
-                false -> path.len
-            };
-            excludes_payload_loop(cases, path, 0u64, path_length)
-        }
+        false -> excludes_payload_loop(cases, path, 0u64, path.len)
     }
 }
 

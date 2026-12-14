@@ -247,6 +247,16 @@ public machine test_flat_result_cases_and_graph_keys()
     // Wrong root_type never excludes
     assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 99u64, p_f1_case2_x));
 
+    // Negative twins: CompactPath with len > 4 fails closed instead of clamping to 4 and aliasing paths.
+    let p_over: |cr|::CompactPath = |cr|::CompactPath { len: 5u64, segs: p_f1_case2_x.segs };
+    let p_len4: |cr|::CompactPath = |cr|::CompactPath { len: 4u64, segs: p_f1_case2_x.segs };
+    assert_true(|frc|::compact_path_cmp(p_over, p_len4) == |frc|::PATH_CMP_INVALID);
+    assert_true(|frc|::compact_path_cmp(p_over, p_over) == |frc|::PATH_CMP_INVALID);
+    assert_true(|frc|::compact_path_prefix(p_over, 2u64).len == 5u64);
+    assert_true(!|frc|::flat_result_cases_insert_fact(@mutable joined, p_over, 1u64));
+    assert_true(!|frc|::flat_result_cases_get_fact(@joined, p_over).found);
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 12u64, p_over));
+
     let keys: [u64; 4] = [10u64, 20u64, 35u64, 50u64];
     mutable visited: [u64; 1] = [0u64];
     assert_true(|frc|::graph_keys_enter(@keys[..], @mutable visited[..], 20u64) == |frc|::GRAPH_ENTERED);
