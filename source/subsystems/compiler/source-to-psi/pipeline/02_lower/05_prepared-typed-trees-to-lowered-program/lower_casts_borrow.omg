@@ -2755,23 +2755,8 @@ public machine lower_borrow_expr(
         requires i < 4090
         terminates?
     {
-        let k1: u16 = |lcor|::tok_kind(ts, i + 1);
-        let access: u64 = match k1 == |lex|::TOK_MUTABLE {
-            true -> |psi|::ACCESS_MUT,
-            _ ->
-                match k1 == |lex|::TOK_WRITE {
-                    true -> |psi|::ACCESS_WRITE,
-                    _ -> |psi|::ACCESS_SHARED
-                }
-        };
-        let bty: u16 = match access == |psi|::ACCESS_MUT {
-            true -> |psi|::TY_BORROW_MUT,
-            _ ->
-                match access == |psi|::ACCESS_WRITE {
-                    true -> |psi|::TY_BORROW_WRITE,
-                    _ -> |psi|::TY_BORROW
-                }
-        };
+        let bty: u16 = |llfp|::borrow_type_after_at(|lcor|::tok_kind(ts, i + 1));
+        let access: u64 = |llfp|::borrow_access(bty);
         let tgt_i: u64 = match access != |psi|::ACCESS_SHARED {
             true -> i + 2,
             _ -> i + 1
@@ -4731,25 +4716,7 @@ public machine lower_borrow_arg(
                 },
             _ -> want_bty
         };
-        let acc: u64 = match base_w == |psi|::TY_BORROW_MUT {
-            true -> |psi|::ACCESS_MUT,
-            _ ->
-                match base_w == |psi|::TY_BORROW_WRITE {
-                    true -> |psi|::ACCESS_WRITE,
-                    _ -> |psi|::ACCESS_SHARED
-                }
-        };
-        let vid: u64 = |lcor|::emit_val_inst(|psi|::OP_REBORROW, rb_ty, pid, |psi|::FIELD_WHOLE, acc << 32, pos, ir);
-        match vid > 0 && vid < 1024 {
-            true -> {
-                ir.val_elem_types[vid] = ir.places[pid].elem_type;
-            },
-            _ -> {}
-        };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: rb_ty, next_tok: next_i },
-            _ -> |lcor|::err_expr_d(ir, 126, pos)
-        }
+        |llfp|::emit_whole_reborrow(next_i, pid, rb_ty, |llfp|::borrow_access(base_w), pos, ir)
     }
 }
 
@@ -6194,24 +6161,15 @@ public machine apply_cast(
         requires lhs.next_tok < 4093
         terminates?
     {
-        let is_mut: bool = lhs.next_tok + 2 < |lex|::TOK_LAST && |lcor|::tok_kind(ts, lhs.next_tok + 2) == |lex|::TOK_MUTABLE;
-        let is_wr: bool = !is_mut && lhs.next_tok + 2 < |lex|::TOK_LAST && |lcor|::tok_kind(ts, lhs.next_tok + 2) == |lex|::TOK_WRITE;
-        let t_i: u64 = match is_mut || is_wr {
+        let bty: u16 = |llfp|::borrow_type_after_at(|lcor|::tok_kind(ts, lhs.next_tok + 2));
+        let access: u64 = |llfp|::borrow_access(bty);
+        let exclusive: bool = access != |psi|::ACCESS_SHARED;
+        let t_i: u64 = match exclusive {
             true -> lhs.next_tok + 3,
             _ -> lhs.next_tok + 2
         };
-        let access: u64 = match {
-            is_mut -> |psi|::ACCESS_MUT,
-            is_wr -> |psi|::ACCESS_WRITE,
-            _ -> |psi|::ACCESS_SHARED
-        };
-        let bty: u16 = match {
-            is_mut -> |psi|::TY_BORROW_MUT,
-            is_wr -> |psi|::TY_BORROW_WRITE,
-            _ -> |psi|::TY_BORROW
-        };
         transition t_i < 4094 {
-            true -> dispatch_target(src, prog, ts, lhs, t_i, is_mut || is_wr, access, bty, pos, base, ir),
+            true -> dispatch_target(src, prog, ts, lhs, t_i, exclusive, access, bty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 163, pos)
         }
     }
@@ -6333,6 +6291,72 @@ public machine apply_cast(
         }
     }
 
+    // Only the fresh place operand belongs to this cast. A call, a projection
+    // or an existing reborrow has its own provenance and remains unchanged.
+    machine recast_operand(
+        lhs: |lcor|::ExprResult,
+        bty: u16,
+        access: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let value: u64 = lhs.val_id;
+        let def: u64 = ir.inst_count;
+        transition |psi|::is_borrow_type(lhs.type_id) && value > 0 && value == ir.val_count && value < |psi|::MAX_VALS && def > 0 && def < |psi|::MAX_INSTS
+                && ir.vals[value].def_inst == def && ir.vals[value].kind == |psi|::VAL_READ_PLACE {
+            true -> {
+                let leaf: |psi|::Inst = ir.insts[def];
+                let place: u64 = leaf.arg0;
+                let moved: bool = leaf.op == |psi|::OP_MOVE && leaf.arg1 == |psi|::FIELD_WHOLE;
+                let whole: bool = moved || leaf.op == |psi|::OP_READ;
+                transition {
+                    !whole || leaf.dst != value -> value,
+                    place > 0 && place < |psi|::MAX_PLACES && ir.places[place].type_id == lhs.type_id -> {
+                        // The cast borrows the referent. Replace the pending read
+                        // or move in the same slots, before any consumer exists.
+                        match moved {
+                            true -> {
+                                ir.place_consumed[place] = 0;
+                            },
+                            _ -> {}
+                        };
+                        ir.inst_count = def - 1;
+                        ir.val_count = value - 1;
+                        let child: |lcor|::ExprResult = |llfp|::emit_whole_reborrow(lhs.next_tok, place, bty, access, leaf.src_tok, ir);
+                        child.val_id
+                    },
+                    _ -> value
+                }
+            },
+            _ -> value
+        }
+    }
+
+    machine emit_storage_recast(
+        lhs: |lcor|::ExprResult,
+        bty: u16,
+        target: u16,
+        flags: u8,
+        access: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        transition target > 0 {
+            true -> {
+                let source_value: u64 = recast_operand(lhs, bty, access, ir);
+                let imm: u64 = ((flags as u64) << 8) | (access & 255);
+                transition source_value > 0 {
+                    true -> |lcor|::emit_val_inst(|psi|::OP_RECAST, bty, source_value, target as u64, imm, pos, ir),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
     machine emit_arr_recast(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -6361,11 +6385,7 @@ public machine apply_cast(
             true -> |psi|::RECAST_FLAG_SLICE_TO_ARR,
             _ -> 0
         };
-        let imm: u64 = (fl << 8) | (access & 255);
-        let vid: u64 = match arr_tid > 0 {
-            true -> |lcor|::emit_val_inst(|psi|::OP_RECAST, bty, lhs.val_id, arr_tid as u64, imm, pos, ir),
-            _ -> 0
-        };
+        let vid: u64 = emit_storage_recast(lhs, bty, arr_tid, fl as u8, access, pos, ir);
         match vid > 0 && vid < 1024 {
             true -> {
                 ir.val_elem_types[vid] = |psi|::TY_ARRAY;
@@ -6496,11 +6516,7 @@ public machine apply_cast(
                 _ -> 0
             }
         );
-        let imm: u64 = (fl << 8) | (access & 255);
-        let vid: u64 = match dst_pt > 0 {
-            true -> |lcor|::emit_val_inst(|psi|::OP_RECAST, bty, lhs.val_id, dst_pt as u64, imm, pos, ir),
-            _ -> 0
-        };
+        let vid: u64 = emit_storage_recast(lhs, bty, dst_pt, fl as u8, access, pos, ir);
         match vid > 0 && vid < 1024 && destination_type_index < |arena|::MAX_TYPES {
             true -> {
                 ir.val_elem_types[vid] = |lcor|::resolve_type_entry_to_psi(prog, destination_type_index);
