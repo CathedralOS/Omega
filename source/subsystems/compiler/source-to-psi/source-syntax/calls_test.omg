@@ -766,6 +766,7 @@ public machine test_call_modifiers_require_a_call_and_rewind()
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { blocks? wait().field }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.path_count == 0);
+    check(|syntax|::parse_text("machine f() { blocks()() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { block wait() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { blocks? suspends wait() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { suspends suspends? wait() }", @mutable file) in |syntax|::ParseResult::Parse);
