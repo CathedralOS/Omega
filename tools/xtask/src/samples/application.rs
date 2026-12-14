@@ -534,6 +534,7 @@ pub(super) fn compare(
                         "unprovided"
                     })
                     .arg(fixture.allows_memset.to_string())
+                    .arg(fixture.allows_host_audio.to_string())
                     .arg(fixture.retained_native_image.to_string())
                     .arg(
                         project

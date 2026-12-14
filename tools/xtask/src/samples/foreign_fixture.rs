@@ -14,7 +14,8 @@ pub(super) enum HostFixture {
     ArrayDivision,
     DarwinStat,
     NestedDivision,
-    LinuxAlsaPlayback,
+    #[serde(alias = "linux_alsa_playback")]
+    HostAudioPlayback,
     NestedRecordBacking,
     Memset,
     RetainedMutableBorrow,
@@ -28,7 +29,7 @@ impl HostFixture {
         Some(match self {
             Self::ArrayDivision => "build/foreign_scalar_record_result/arrays",
             Self::NestedDivision => "build/foreign_scalar_record_result/nested",
-            Self::LinuxAlsaPlayback => "build/linux_alsa_playback",
+            Self::HostAudioPlayback => "build/host_audio_playback",
             Self::NestedRecordBacking => "build/foreign_nested_record_backing",
             Self::RetainedMutableBorrow => "build/foreign_retained_mutable_borrow",
             Self::RetainedSharedBorrow => "build/foreign_retained_shared_borrow",
@@ -44,6 +45,7 @@ pub(super) struct Fixture {
     pub host_digest: String,
     pub scratch_filesystem: bool,
     pub allows_memset: bool,
+    pub allows_host_audio: bool,
     pub retained_native_image: bool,
     pub libraries: Vec<Library>,
 }
@@ -81,7 +83,8 @@ pub(super) fn prepare(
         .map(|project| &project.host_fixtures)
         .filter(|kinds| {
             !kinds.is_empty()
-                && (target == "linux_x86_64" || !kinds.contains(&HostFixture::LinuxAlsaPlayback))
+                && (matches!(target, "linux_x86_64" | "macos_arm64" | "windows_x86_64")
+                    || !kinds.contains(&HostFixture::HostAudioPlayback))
         })
         .collect();
     if selected.is_empty() {
@@ -95,6 +98,9 @@ pub(super) fn prepare(
     for kinds in selected {
         let mut group = Vec::with_capacity(kinds.len());
         for &kind in kinds {
+            if kind == HostFixture::HostAudioPlayback && target != "linux_x86_64" {
+                continue;
+            }
             let Some(family) = kind.family() else {
                 continue;
             };
@@ -105,7 +111,7 @@ pub(super) fn prepare(
                     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
                     let fixture = root.join("samples/spec").join(family).join("fixture");
                     entry.insert(match kind {
-                        HostFixture::LinuxAlsaPlayback => Library::locate_linux_alsa(&output)?,
+                        HostFixture::HostAudioPlayback => Library::locate_linux_alsa(&output)?,
                         HostFixture::ZeroLeafArrayStorage => {
                             Library::compile_c(&fixture, &output, "omega_zeroleaf_fixture")?
                         }
@@ -118,8 +124,10 @@ pub(super) fn prepare(
         let fixture = Fixture {
             host: host.clone(),
             host_digest: host_digest.clone(),
-            scratch_filesystem: kinds.contains(&HostFixture::LinuxAlsaPlayback),
+            scratch_filesystem: kinds.contains(&HostFixture::HostAudioPlayback),
             allows_memset: kinds.contains(&HostFixture::Memset),
+            allows_host_audio: kinds.contains(&HostFixture::HostAudioPlayback)
+                && target != "linux_x86_64",
             retained_native_image: kinds.contains(&HostFixture::RetainedNativeImage),
             libraries: group,
         };
@@ -263,6 +271,9 @@ impl Fixture {
     }
 
     pub fn configure_loader(&self, command: &mut Command) -> Result<(), String> {
+        if self.libraries.is_empty() {
+            return Ok(());
+        }
         let mut paths = self
             .libraries
             .iter()

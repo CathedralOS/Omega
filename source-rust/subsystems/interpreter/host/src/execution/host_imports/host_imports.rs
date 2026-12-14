@@ -53,6 +53,7 @@ mod embedding;
 #[path = "filesystem/filesystem.rs"]
 mod filesystem;
 mod io;
+mod macos_gui;
 #[path = "native_provider/native_provider.rs"]
 mod native_provider;
 mod numerics;
@@ -986,6 +987,12 @@ pub(super) fn bind<'host>(
                 bind_admitted!(process::LinuxProcessIdentityImport::admit(
                     declaration,
                     binding
+                ));
+                bind_admitted!(macos_gui::MacosGuiImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
                 ));
                 bind_admitted!(windows_gui::WindowsGuiImport::admit(
                     program,

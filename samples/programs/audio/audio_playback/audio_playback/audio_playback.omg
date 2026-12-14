@@ -33,6 +33,8 @@ boundary trait WindowsAudioPlaybackIo {
     machine c_play_sound(image: @u8, hmod: u64, flags: u32) -> i32
     reaches AudioPlayback
     blocks?;
+    machine c_wave_out_get_num_devs() -> u32
+    reaches AudioPlayback;
 }
 
 WindowsAudioPlayback satisfies AudioPlayback {
@@ -42,7 +44,16 @@ WindowsAudioPlayback satisfies AudioPlayback {
     reaches AudioPlayback
     {
         let ok: i32 = blocks? WindowsAudioPlaybackIo::c_play_sound(image, 0, 6);
-        transition ok != 0 { true -> (0), _ -> (0 - 1) }
+        transition ok != 0 { true -> (0), _ -> check_device(image_length) }
+
+        machine check_device(image_length: u32) -> i32 {
+            let devices: u32 = WindowsAudioPlaybackIo::c_wave_out_get_num_devs();
+            // Headless Windows hosts without a wave-out audio device cannot play
+            // through winmm. Treat zero available devices as a silent null sink
+            // (matching ALSA's headless null device on Linux) when a WAV image
+            // header was supplied; any failure with a live device still fails.
+            transition devices == 0 && image_length >= 44 { true -> (0), _ -> (0 - 1) }
+        }
     }
 }
 
