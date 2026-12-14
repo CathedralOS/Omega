@@ -86,3 +86,53 @@ fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
     assert_eq!(segment.path[0].as_str(&parsed), "Value");
     assert!(segment.application.is_none());
 }
+
+#[test]
+fn an_applied_pattern_retains_each_selected_member_and_the_full_span() {
+    use syntax_trees::expression::MatchPattern;
+    use syntax_trees::types::TypeReferenceNode;
+
+    let source = "machine inspect(input: T) -> u8 {
+        match input { Envelope::<u32>::Body::<bool>::Value { item } -> item, _ -> 0 }
+    }";
+    let parsed = crate::tests::parse_source(source);
+    let table = &parsed.expressions;
+    let dispatch = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(dispatch),
+            _ => None,
+        })
+        .expect("match expression");
+    let arm = &table.match_arms(dispatch.arms)[0];
+    let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
+        panic!("expected a record pattern");
+    };
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = table.expression(pattern.head)
+    else {
+        panic!("the pattern head holds the selected identifiers");
+    };
+    assert!(
+        table
+            .identifier_path_members(*members)
+            .iter()
+            .map(|member| member.as_str(&parsed))
+            .eq(["Envelope", "Body", "Value"])
+    );
+    let TypeReferenceNode::ConstructorCarrier(selection) = parsed
+        .type_references
+        .type_reference(pattern.application_type)
+    else {
+        panic!("expected the applied pattern carrier");
+    };
+    let name = selection.selected_name(&parsed).unwrap();
+    assert_eq!(name.as_str(&parsed), "Envelope::Body::Value");
+    let span = name.source_span().span;
+    assert_eq!(
+        &source[span.start..span.end],
+        "Envelope::<u32>::Body::<bool>::Value"
+    );
+}

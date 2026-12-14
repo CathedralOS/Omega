@@ -139,13 +139,7 @@ pub(crate) fn retain_applied_head(
     syntax: &mut SyntaxTrees,
     path: StaticMachineArgument,
 ) -> (HandleSpan<Identifier>, TypeReferenceHandle) {
-    let members = path.selected_members(syntax).cloned().collect::<Vec<_>>();
-    let mut span = HandleSpan::empty();
-    for member in members {
-        syntax
-            .expressions
-            .append_identifier_path_member_to_span(&mut span, member);
-    }
+    let span = syntax.expressions.insert_selected_members(&path);
     let carrier = syntax
         .type_references
         .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
