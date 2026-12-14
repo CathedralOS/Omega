@@ -14,6 +14,8 @@ carries the Rust command synopses.
 The hosted entry currently handles top-level help, `--version` / `-V`, source help, source
 command errors, `source parse`, live
 `source format [--check] [--] <path>...` (for files and recursive directories),
+live `source analyze --artifact <file> [--target <name>] [--padding | --sparse-access | --allocations | --all] [--summary | --details | --finding <number>] [--wire <new-file>] [--max-psi-input-bytes <bytes>]`
+saved-Psi layout, cycle, and binary wire analysis,
 live `psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <file> | --verify-observation-profile <file>]`
 artifact validation, observation profile derivation/verification, and reporting,
 and live `run [--max-psi-input-bytes <bytes>] [--psi-work-budget <positive-u64>] [--trusted-artifact <manifest-id>] <program.psi>`
@@ -23,9 +25,10 @@ UTF-8. The [single-file parser](../subsystems/compiler/source-to-psi/source-synt
 then lexes the input into the compact stream and passes it to Stage 01.
 Encoding and lexical errors report the byte range, line and byte column.
 [commands/format.omg](commands/format.omg),
+[commands/analyze.omg](commands/analyze.omg),
 [commands/inspect.omg](commands/inspect.omg), and
 [commands/run.omg](commands/run.omg) allocate their working tables in
-OS virtual memory so all three commands run cleanly under Linux's default 8 MiB
+OS virtual memory so all four commands run cleanly under Linux's default 8 MiB
 stack limit.
 
 Only a complete parse succeeds. Stage 01 currently accepts package declarations,
@@ -42,6 +45,8 @@ omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/
 /tmp/omega-app/omega-program --version
 /tmp/omega-app/omega-program source parse --help
 /tmp/omega-app/omega-program source format --check source/application/main.omg
+/tmp/omega-app/omega-program source analyze --help
+/tmp/omega-app/omega-program source analyze --artifact <saved.psi>
 /tmp/omega-app/omega-program psi inspect --help
 /tmp/omega-app/omega-program psi inspect --artifact <saved.psi>
 /tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --emit-observation-profile /tmp/out.obs

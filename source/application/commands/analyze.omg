@@ -1,0 +1,3246 @@
+// Hosted console adapter for `omega source analyze --artifact <file>`.
+// Mirrors `source-rust/application/src/commands/analyze/analyze.rs`:
+// reads a saved `.psi` artifact bounded by `--max-psi-input-bytes`, validates the
+// closed module via `module_inspection::read`, extracts structural layouts,
+// constraint roots, control-flow cycles (Kosaraju SCCs), and loop allocation sites,
+// drives `source_analysis`, optionally writes `--wire <new-file>` (`OMANALY\0`),
+// and prints byte-exact stdout matching `render.rs`.
+// All large buffers live in OS virtual memory (`VirtualMemoryHost`) so default
+// Linux 8 MiB stack execution (`ulimit -s 8192`) succeeds cleanly.
+
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/module_inspection.omg as mi;
+use {psi_artifact_wire}/machine_body_catalog.omg as mbody;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as structural;
+use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
+use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_publication_records}/published_entry.omg as publication;
+use {source_analysis}/analysis.omg as sa;
+use {source_analysis}/allocation/allocation.omg as alloc_rule;
+use {source_analysis}/allocation/lifetime.omg as alloc_lt;
+use {source_analysis}/allocation/visits.omg as alloc_vis;
+use {source_analysis}/layout/constraints.omg;
+use {source_analysis}/layout/layout.omg;
+use {source_analysis}/layout/ordering.omg;
+use {source_analysis}/model.omg;
+use {source_analysis}/wire/encode.omg as wire_enc;
+use {source_analysis}/wire/wire.omg as sa_wire;
+use {system}/arguments.omg as argv;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vmem;
+use arguments/arguments.omg as args;
+use commands/analyze_render.omg as render;
+
+const MAX_ARTIFACT_INPUT_BYTES: u64 = 8388608u64;
+const WRITE_CHUNK_BYTES: u64 = 16384u64;
+const MAX_TYPES: u64 = 256u64;
+const MAX_FIELDS: u64 = 2048u64;
+const MAX_SEEDS: u64 = 2048u64;
+const MAX_BLOCKS: u64 = 1024u64;
+const MAX_EDGES: u64 = 4096u64;
+
+public domain AnalyzeWorkspace::AnalyzeMemory;
+
+data TypeShape [copy] {
+    state: u8; // 0=unknown, 1=visiting, 2=resolved, 3=unresolved
+    size: u32;
+    alignment: u32;
+}
+
+public data AnalyzeWorkspace {
+    artifact_bytes: [u8; 8388608];
+    scratch: AnalyzeScratch;
+}
+
+public data AnalyzeScratch {
+    identities: [|prefix|::IdentitySlot; 16384];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+    // Geometry & padding inputs
+    type_shapes: [TypeShape; 256];
+    declarations: [|layout|::RecordDeclSpec; 256];
+    field_specs: [|layout|::FieldSpec; 2048];
+    constraint_nodes: [|constraints|::ConstraintNode; 256];
+    constraint_field_refs: [|constraints|::ConstraintFieldRef; 2048];
+    external_seeds: [u64; 2048];
+    machine_metas: [|sa|::MachineDedupMeta; 512];
+    machine_names: [|model|::TextSlice; 512];
+    // Layout / constraint / padding scratch
+    records_scratch: [|layout|::MeasuredRecord; 256];
+    placements_scratch: [|ordering|::Placement; 2048];
+    pending_scratch: [u64; 2048];
+    visited_scratch: [bool; 256];
+    constrained_scratch: [bool; 16384];
+    placement_work: [|ordering|::Placement; 256];
+    order_work: [u32; 256];
+    dp_work: [|ordering|::SubsetBest; 4096];
+    // Control-flow cycle (Kosaraju SCC) scratch
+    blk_ids: [u64; 1024];
+    blk_offsets: [u64; 1024];
+    blk_ops_starts: [u64; 1024];
+    blk_op_counts: [u64; 1024];
+    edge_offsets: [u64; 1025];
+    edge_targets: [u64; 4096];
+    in_offsets: [u64; 1025];
+    in_cursors: [u64; 1024];
+    in_sources: [u64; 4096];
+    dfs_state: [u8; 1024];
+    dfs_stack_node: [u64; 1024];
+    dfs_stack_pos: [u64; 1024];
+    finished: [u64; 1024];
+    assigned: [bool; 1024];
+    comp_queue: [u64; 1024];
+    comp_members: [u64; 1024];
+    // Allocation rule scratch
+    claims: [|alloc_rule|::ActivationClaim; 512];
+    sites: [|alloc_rule|::AllocationSiteOp; 512];
+    call_args: [u64; 2048];
+    literals: [|alloc_vis|::ScalarLiteral; 2048];
+    empty_lt_blocks: [|alloc_lt|::LifetimeBlock; 1];
+    empty_lt_ops: [|alloc_lt|::LifetimeOp; 1];
+    empty_lt_edges: [|alloc_lt|::LifetimeEdge; 1];
+    empty_lt_args: [|alloc_lt|::LifetimeEdgeArg; 1];
+    // Report & wire buffers
+    text_pool: [u8; 262144];
+    findings: [|model|::Finding; 512];
+    padding_fields: [|model|::Field; 4096];
+    padding_orders: [u32; 4096];
+    sparse_fields: [|model|::TextSlice; 2048];
+    wire_strings: [|model|::TextSlice; 4096];
+    wire_identities: [|sa_wire|::WireIdentityEntry; 1024];
+    wire_buf: [u8; 1048576];
+    render_buf: [u8; 2097152];
+    path_buf: [u8; 4096];
+    wire_path_buf: [u8; 4096];
+    target_buf: [u8; 128];
+}
+
+// ============================================================================
+// File I/O & stdout helpers
+// ============================================================================
+
+data FileReadOutcome [copy] {
+    case Ok(length: u64);
+    case InvalidPath;
+    case OpenFailed;
+    case ReadFailed;
+    case ExceedsLimit;
+}
+
+data FileCreateOutcome [copy] {
+    case Ok;
+    case InvalidPath;
+    case AlreadyExists;
+    case OpenFailed;
+    case WriteFailed;
+    case CloseFailed;
+}
+
+machine chunk_len(
+    rem: u64,
+    cap: u64
+) -> u64
+    requires rem > 0u64, cap > 0u64
+    ensures result > 0u64, result <= rem, result <= cap
+{
+    transition rem > cap {
+        true -> cap,
+        false -> rem
+    }
+}
+
+machine read_all_bounded(
+    file: |fs|::File,
+    buf: @mutable [u8],
+    limit: u64,
+    pos: u64
+) -> FileReadOutcome
+    reaches |fsauth|::FilesystemContentRead
+    blocks?
+    terminates?
+    requires limit <= buf.length, pos <= limit
+{
+    transition pos == limit {
+        true -> {
+            mutable probe: [u8; 1];
+            match blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64) {
+                |fs|::IoResult::Ok { count } ->
+                    match count == 0u64 {
+                        true -> FileReadOutcome::Ok { length: pos },
+                        false -> FileReadOutcome::ExceedsLimit
+                    },
+                |fs|::IoResult::Error { kind as _ } -> FileReadOutcome::ReadFailed
+            }
+        },
+        false -> {
+            let remaining: u64 = limit - pos;
+            let step: u64 = chunk_len(remaining, 65536u64);
+            match blocks? |fs|::Filesystem::read(file, @mutable buf[pos..pos + step], step) {
+                |fs|::IoResult::Ok { count } -> {
+                    transition {
+                        count == 0u64 -> FileReadOutcome::Ok { length: pos },
+                        count <= step && count <= remaining -> blocks? read_all_bounded(file, buf, limit, pos + count),
+                        _ -> FileReadOutcome::ReadFailed
+                    }
+                },
+                |fs|::IoResult::Error { kind as _ } -> FileReadOutcome::ReadFailed
+            }
+        }
+    }
+}
+
+machine open_and_read_artifact(
+    path: @[u8],
+    buf: @mutable [u8],
+    limit: u64
+) -> FileReadOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path), limit <= buf.length
+{
+    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> FileReadOutcome::OpenFailed,
+        |fs|::OpenResult::Ok { file } -> {
+            let result: FileReadOutcome = blocks? read_all_bounded(file, buf, limit, 0u64);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        }
+    }
+}
+
+machine read_artifact_file(
+    path: @[u8],
+    buf: @mutable [u8],
+    limit: u64
+) -> FileReadOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires limit <= buf.length
+{
+    transition |bytes|::no_nul(path) {
+        false -> FileReadOutcome::InvalidPath,
+        true -> blocks? open_and_read_artifact(path, buf, limit)
+    }
+}
+
+machine write_file_loop(
+    file: |fs|::File,
+    data: @[u8],
+    pos: u64
+) -> bool
+    reaches |fsauth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires pos <= data.length
+{
+    transition pos == data.length {
+        true -> true,
+        false -> {
+            let remaining: u64 = data.length - pos;
+            let step: u64 = chunk_len(remaining, WRITE_CHUNK_BYTES);
+            match blocks? |fs|::Filesystem::write(file, @data [pos..pos + step]) {
+                |fs|::IoResult::Ok { count } -> {
+                    transition {
+                        count == 0u64 -> false,
+                        count <= step && count <= remaining -> blocks? write_file_loop(file, data, pos + count),
+                        _ -> false
+                    }
+                },
+                |fs|::IoResult::Error { kind as _ } -> false
+            }
+        }
+    }
+}
+
+machine write_new_file(
+    path: @[u8],
+    data: @[u8]
+) -> FileCreateOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
+        |fs|::OpenResult::Ok { file } -> {
+            _ = blocks? |fs|::Filesystem::close(file);
+            FileCreateOutcome::AlreadyExists
+        },
+        |fs|::OpenResult::Error { kind as _ } ->
+            match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
+                |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
+                |fs|::OpenResult::Ok { file } -> {
+                    let wrote: bool = blocks? write_file_loop(file, data, 0u64);
+                    match blocks? |fs|::Filesystem::close(file) {
+                        |fs|::UnitResult::Ok ->
+                            match wrote {
+                                true -> FileCreateOutcome::Ok,
+                                false -> FileCreateOutcome::WriteFailed
+                            },
+                        |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
+                    }
+                }
+            }
+    }
+}
+
+machine create_new_file(
+    path: @[u8],
+    data: @[u8]
+) -> FileCreateOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> FileCreateOutcome::InvalidPath,
+        true -> blocks? write_new_file(path, data)
+    }
+}
+
+machine write_stdout_chunked(
+    data: @[u8],
+    pos: u64
+)
+    reaches |process|::StandardOutput
+    terminates?
+    requires pos <= data.length
+{
+    transition pos == data.length {
+        true -> {},
+        false -> {
+            let remaining: u64 = data.length - pos;
+            let step: u64 = chunk_len(remaining, WRITE_CHUNK_BYTES);
+            |console|::Console::write(@data [pos..pos + step]);
+            write_stdout_chunked(data, pos + step)
+        }
+    }
+}
+
+// ============================================================================
+// Target name resolution
+// ============================================================================
+
+data TargetParsed [copy] {
+    ok: bool;
+    family: u8;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length != b.length {
+        true -> false,
+        false -> bytes_eq_loop(a, b, 0u64)
+    }
+}
+
+machine bytes_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length, idx <= a.length
+    terminates by a.length - idx
+{
+    match idx < a.length {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> bytes_eq_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine bytes_starts_with(
+    hay: @[u8],
+    pfx: @[u8]
+) -> bool {
+    match hay.length < pfx.length {
+        true -> false,
+        false -> bytes_eq(@hay[0..pfx.length], pfx)
+    }
+}
+
+machine parse_target_name(
+    name: @[u8]
+) -> TargetParsed {
+    transition {
+        bytes_eq(name, "linux_x86_64") || bytes_eq(name, "linux_arm64") -> TargetParsed { ok: true, family: |layout|::TARGET_LINUX },
+        bytes_eq(name, "macos_arm64") || bytes_eq(name, "macos_x86_64") -> TargetParsed { ok: true, family: |layout|::TARGET_MACOS },
+        bytes_eq(name, "windows_x86_64") || bytes_eq(name, "windows_arm64") -> TargetParsed { ok: true, family: |layout|::TARGET_WINDOWS },
+        bytes_eq(name, "wasm32") || bytes_eq(name, "uefi_x86_64") || bytes_eq(name, "uefi_arm64") || bytes_eq(name, "freestanding_x86_64") || bytes_eq(name, "freestanding_arm64") ->
+            TargetParsed { ok: true, family: |layout|::TARGET_WASM },
+        _ -> TargetParsed { ok: false, family: 0u8 }
+    }
+}
+
+// ============================================================================
+// Identity text extraction
+// ============================================================================
+
+machine append_identity_raw(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    id_idx: u32,
+    pool: @mutable [u8],
+    used: u32
+) -> |model|::AppendTextOutcome
+    terminates?
+{
+    let idx: u64 = id_idx as u64;
+    transition idx >= identities.length {
+        true -> |model|::AppendTextOutcome {
+                ok: true,
+                slice: |model|::TextSlice { offset: used, length: 0u32 },
+                next_used: used
+            },
+        false -> {
+            let slot: |prefix|::IdentitySlot = identities[idx];
+            match slot.start <= slot.end && slot.end <= semantic.length {
+                true -> |model|::append_text_bytes(pool, used, @semantic[slot.start..slot.end]),
+                false -> |model|::AppendTextOutcome {
+                        ok: true,
+                        slice: |model|::TextSlice { offset: used, length: 0u32 },
+                        next_used: used
+                    }
+            }
+        }
+    }
+}
+
+machine identity_is_toolchain_contract(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    id_idx: u32
+) -> bool {
+    let idx: u64 = id_idx as u64;
+    match idx < identities.length {
+        false -> false,
+        true -> {
+            let slot: |prefix|::IdentitySlot = identities[idx];
+            match slot.start <= slot.end && slot.end <= semantic.length {
+                true -> bytes_starts_with(@semantic[slot.start..slot.end], "toolchain-contract::"),
+                false -> false
+            }
+        }
+    }
+}
+
+machine append_u64_text(
+    pool: @mutable [u8],
+    used: u32,
+    prefix_bytes: @[u8],
+    val: u64
+) -> |model|::AppendTextOutcome
+    terminates?
+{
+    let start: u32 = used;
+    let p_res: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, used, prefix_bytes);
+    transition !p_res.ok {
+        true -> p_res,
+        false -> {
+            mutable digits: [u8; 24];
+            let count: u64 = match val == 0u64 {
+                true -> {
+                    digits[0u64] = 48u8;
+                    1u64
+                },
+                false -> u64_to_rev_digits(val, @mutable digits[..], 0u64)
+            };
+            mutable ordered: [u8; 24];
+            match count <= 24u64 {
+                true -> {
+                    reverse_digits(@digits[..], @mutable ordered[..], 0u64, count);
+                    let d_res: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, p_res.next_used, @ordered[0..count]);
+                    match d_res.ok && d_res.next_used >= start {
+                        true ->
+                            |model|::AppendTextOutcome {
+                                ok: true,
+                                slice: |model|::TextSlice { offset: start, length: d_res.next_used - start },
+                                next_used: d_res.next_used
+                            },
+                        false -> d_res
+                    }
+                },
+                false -> |model|::AppendTextOutcome {
+                        ok: false,
+                        slice: |model|::TextSlice { offset: start, length: 0u32 },
+                        next_used: start
+                    }
+            }
+        }
+    }
+}
+
+machine u64_to_rev_digits(
+    val: u64,
+    digits: @mutable [u8],
+    count: u64
+) -> u64
+    requires count <= digits.length
+    terminates by digits.length - count
+{
+    transition val == 0u64 || count >= digits.length {
+        true -> count,
+        false -> {
+            digits[count] = 48u8 + ((val % 10u64) as u8);
+            u64_to_rev_digits(val / 10u64, digits, count + 1u64)
+        }
+    }
+}
+
+machine reverse_digits(
+    src: @[u8],
+    dst: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires count <= src.length, count <= dst.length, idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            dst[idx] = src[count - 1u64 - idx];
+            reverse_digits(src, dst, idx + 1u64, count)
+        }
+    }
+}
+
+// ============================================================================
+// NativeGeometry layout resolver (mirrors calling-conventions/terminal_layout.rs)
+// ============================================================================
+
+data ShapeResult [copy] {
+    ok: bool;
+    size: u32;
+    alignment: u32;
+}
+
+machine scalar_wire_shape(
+    s: |places|::ScalarTypeWire
+) -> ShapeResult {
+    transition {
+        s.tag == |places|::SCALAR_BOOLEAN -> ShapeResult { ok: true, size: 1u32, alignment: 1u32 },
+        s.tag == |places|::SCALAR_CALLABLE -> ShapeResult { ok: true, size: 8u32, alignment: 8u32 },
+        s.tag == |places|::SCALAR_IEEE_FLOAT ->
+            match s.sub_tag == |places|::FLOAT_BINARY32 {
+                true -> ShapeResult { ok: true, size: 4u32, alignment: 4u32 },
+                false -> ShapeResult { ok: true, size: 8u32, alignment: 8u32 }
+            },
+        s.tag == |places|::SCALAR_INTEGER -> {
+            transition {
+                s.sub_tag == |places|::INT_WIRE_ADDRESS -> ShapeResult { ok: true, size: 8u32, alignment: 8u32 },
+                s.sub_tag == |places|::INT_WIRE_SIGNED || s.sub_tag == |places|::INT_WIRE_UNSIGNED -> {
+                    let bits: u16 = s.width_bits;
+                    transition {
+                        bits == 0u16 -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                        bits <= 8u16 -> ShapeResult { ok: true, size: 1u32, alignment: 1u32 },
+                        bits <= 16u16 -> ShapeResult { ok: true, size: 2u32, alignment: 2u32 },
+                        bits <= 32u16 -> ShapeResult { ok: true, size: 4u32, alignment: 4u32 },
+                        bits <= 64u16 -> ShapeResult { ok: true, size: 8u32, alignment: 8u32 },
+                        bits <= 128u16 -> ShapeResult { ok: true, size: 16u32, alignment: 16u32 },
+                        _ -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+                    }
+                },
+                _ -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            }
+        },
+        _ -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+    }
+}
+
+machine byte_seq_shape(
+    carrier: |sfield|::ByteSequenceCarrierRecord
+) -> ShapeResult {
+    transition {
+        carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW -> ShapeResult { ok: true, size: 16u32, alignment: 8u32 },
+        carrier.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW -> ShapeResult { ok: true, size: 8u32, alignment: 8u32 },
+        carrier.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED ->
+            match carrier.capacity <= 4294967287u64 {
+                true -> ShapeResult {
+                        ok: true,
+                        size: (carrier.capacity + 8u64) as u32,
+                        alignment: 8u32
+                    },
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            },
+        _ -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+    }
+}
+
+machine find_type_index_loop(
+    rows: @[|structural|::StructuralRow],
+    idx: u64,
+    count: u64,
+    type_id: u64
+) -> u64
+    requires count <= rows.length, idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> count,
+        true ->
+            match rows[idx].header.type_id == type_id {
+                true -> idx,
+                false -> find_type_index_loop(rows, idx + 1u64, count, type_id)
+            }
+    }
+}
+
+machine lookup_field_type_shape(
+    ft: |sfield|::FieldType,
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[TypeShape]
+) -> ShapeResult
+    requires type_count <= rows.length, type_count <= shapes.length
+{
+    match ft {
+        |sfield|::FieldType::Scalar { value } -> scalar_wire_shape(value),
+        |sfield|::FieldType::Atomic { value } -> scalar_wire_shape(value),
+        |sfield|::FieldType::IeeeFloat { format } ->
+            match format == |places|::FLOAT_BINARY32 {
+                true -> ShapeResult { ok: true, size: 4u32, alignment: 4u32 },
+                false -> ShapeResult { ok: true, size: 8u32, alignment: 8u32 }
+            },
+        |sfield|::FieldType::ByteSequence { carrier } -> byte_seq_shape(carrier),
+        |sfield|::FieldType::PredicateByteSequence { value } -> byte_seq_shape(value.carrier),
+        |sfield|::FieldType::BoundedInteger { bounds } -> scalar_wire_shape(bounds.integer_type),
+        |sfield|::FieldType::AtomicBoundedInteger { bounds } -> scalar_wire_shape(bounds.integer_type),
+        |sfield|::FieldType::Structural { type_id } -> {
+            let idx: u64 = find_type_index_loop(rows, 0u64, type_count, type_id);
+            match idx < type_count && shapes[idx].state == 2u8 {
+                true -> ShapeResult {
+                        ok: true,
+                        size: shapes[idx].size,
+                        alignment: shapes[idx].alignment
+                    },
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            }
+        },
+        _ -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+    }
+}
+
+machine resolve_packed_record_fields_loop(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[TypeShape],
+    offset: u64,
+    remaining: u64,
+    cur_size: u32,
+    cur_align: u32
+) -> ShapeResult
+    requires type_count <= rows.length, type_count <= shapes.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {
+            let aligned: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(cur_size, cur_align);
+            match aligned.ok {
+                true -> ShapeResult { ok: true, size: aligned.value, alignment: cur_align },
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            }
+        },
+        false -> {
+            mutable fdecl: |sfield|::FieldDeclaration;
+            let st_code: u8 = |sfield|::decode_field(semantic, offset, @mutable fdecl);
+            transition st_code != |codec|::CODEC_OK {
+                true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                false -> {
+                    let is_erased: bool = fdecl.header.relevance == |sfield|::TAG_RELEVANCE_ERASED || match fdecl.field_type {
+                        |sfield|::FieldType::Erased { identity as _ } -> true,
+                        |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> true,
+                        _ -> false
+                    };
+                    transition is_erased {
+                        true -> resolve_packed_record_fields_loop(semantic, rows, type_count, shapes, fdecl.end, remaining - 1u64, cur_size, cur_align),
+                        false -> {
+                            let fs: ShapeResult = lookup_field_type_shape(fdecl.field_type, rows, type_count, shapes);
+                            transition !fs.ok || fs.alignment == 0u32 {
+                                true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                                false -> {
+                                    let al: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(cur_size, fs.alignment);
+                                    let ad: |ordering|::CheckedU32 = match al.ok {
+                                        true -> |ordering|::checked_add_u32(al.value, fs.size),
+                                        false -> al
+                                    };
+                                    let next_align: u32 = match fs.alignment > cur_align {
+                                        true -> fs.alignment,
+                                        false -> cur_align
+                                    };
+                                    match ad.ok {
+                                        true ->
+                                            resolve_packed_record_fields_loop(
+                                                semantic,
+                                                rows,
+                                                type_count,
+                                                shapes,
+                                                fdecl.end,
+                                                remaining - 1u64,
+                                                ad.value,
+                                                next_align
+                                            ),
+                                        false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data SumPayloadResult [copy] {
+    ok: bool;
+    next_offset: u64;
+    size: u32;
+    alignment: u32;
+    live_fields: u64;
+    first_is_nonzero_ref: bool;
+}
+
+machine resolve_sum_fields_loop(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[TypeShape],
+    offset: u64,
+    remaining: u64,
+    cur_size: u32,
+    cur_align: u32,
+    live_fields: u64,
+    first_nonzero_ref: bool
+) -> SumPayloadResult
+    requires type_count <= rows.length, type_count <= shapes.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true ->
+            SumPayloadResult {
+                ok: true,
+                next_offset: offset,
+                size: cur_size,
+                alignment: cur_align,
+                live_fields: live_fields,
+                first_is_nonzero_ref: first_nonzero_ref
+            },
+        false -> {
+            mutable fdecl: |sfield|::FieldDeclaration;
+            let st_code: u8 = |sfield|::decode_field(semantic, offset, @mutable fdecl);
+            transition st_code != |codec|::CODEC_OK {
+                true -> SumPayloadResult {
+                        ok: false,
+                        next_offset: offset,
+                        size: 0u32,
+                        alignment: 1u32,
+                        live_fields: 0u64,
+                        first_is_nonzero_ref: false
+                    },
+                false -> {
+                    let is_erased: bool = fdecl.header.relevance == |sfield|::TAG_RELEVANCE_ERASED || match fdecl.field_type {
+                        |sfield|::FieldType::Erased { identity as _ } -> true,
+                        |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> true,
+                        _ -> false
+                    };
+                    transition is_erased {
+                        true ->
+                            resolve_sum_fields_loop(
+                                semantic,
+                                rows,
+                                type_count,
+                                shapes,
+                                fdecl.end,
+                                remaining - 1u64,
+                                cur_size,
+                                cur_align,
+                                live_fields,
+                                first_nonzero_ref
+                            ),
+                        false -> {
+                            let fs: ShapeResult = lookup_field_type_shape(fdecl.field_type, rows, type_count, shapes);
+                            transition !fs.ok || fs.alignment == 0u32 {
+                                true ->
+                                    SumPayloadResult {
+                                        ok: false,
+                                        next_offset: fdecl.end,
+                                        size: 0u32,
+                                        alignment: 1u32,
+                                        live_fields: 0u64,
+                                        first_is_nonzero_ref: false
+                                    },
+                                false -> {
+                                    let is_ref: bool = match fdecl.field_type {
+                                        |sfield|::FieldType::Structural { type_id } -> {
+                                            let tidx: u64 = find_type_index_loop(rows, 0u64, type_count, type_id);
+                                            match tidx < type_count {
+                                                true -> rows[tidx].header.shape.shape_tag == |stype|::TAG_REFERENCE,
+                                                false -> false
+                                            }
+                                        },
+                                        _ -> false
+                                    };
+                                    let al: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(cur_size, fs.alignment);
+                                    let ad: |ordering|::CheckedU32 = match al.ok {
+                                        true -> |ordering|::checked_add_u32(al.value, fs.size),
+                                        false -> al
+                                    };
+                                    let next_align: u32 = match fs.alignment > cur_align {
+                                        true -> fs.alignment,
+                                        false -> cur_align
+                                    };
+                                    let next_ref: bool = match live_fields == 0u64 {
+                                        true -> is_ref,
+                                        false -> first_nonzero_ref
+                                    };
+                                    let next_live: u64 = match live_fields < 2u64 {
+                                        true -> live_fields + 1u64,
+                                        false -> 2u64
+                                    };
+                                    match ad.ok {
+                                        true ->
+                                            resolve_sum_fields_loop(
+                                                semantic,
+                                                rows,
+                                                type_count,
+                                                shapes,
+                                                fdecl.end,
+                                                remaining - 1u64,
+                                                ad.value,
+                                                next_align,
+                                                next_live,
+                                                next_ref
+                                            ),
+                                        false ->
+                                            SumPayloadResult {
+                                                ok: false,
+                                                next_offset: fdecl.end,
+                                                size: 0u32,
+                                                alignment: 1u32,
+                                                live_fields: 0u64,
+                                                first_is_nonzero_ref: false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_sum_cases_loop(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[TypeShape],
+    offset: u64,
+    case_idx: u64,
+    case_count: u64,
+    common_size: u32,
+    common_align: u32,
+    common_live: u64,
+    max_payload_size: u32,
+    max_payload_align: u32,
+    c0_empty: bool,
+    c1_single_ref: bool,
+    c1_size: u32,
+    c1_align: u32
+) -> ShapeResult
+    requires type_count <= rows.length, type_count <= shapes.length, case_idx <= case_count
+    terminates by case_count - case_idx
+{
+    transition case_idx == case_count {
+        true -> {
+            transition common_live == 0u64 && case_count == 2u64 && c0_empty && c1_single_ref {
+                true -> ShapeResult { ok: true, size: c1_size, alignment: c1_align },
+                false -> {
+                    let disc_size: u32 = match case_count <= 256u64 {
+                        true -> 1u32,
+                        false ->
+                            match case_count <= 65536u64 {
+                                true -> 2u32,
+                                false -> 4u32
+                            }
+                    };
+                    let a1: u32 = match common_align > disc_size {
+                        true -> common_align,
+                        false -> disc_size
+                    };
+                    let overall_align: u32 = match max_payload_align > a1 {
+                        true -> max_payload_align,
+                        false -> a1
+                    };
+                    let after_common: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(common_size, disc_size);
+                    let after_disc: |ordering|::CheckedU32 = match after_common.ok {
+                        true -> |ordering|::checked_add_u32(after_common.value, disc_size),
+                        false -> after_common
+                    };
+                    let payload_off: |ordering|::CheckedU32 = match after_disc.ok {
+                        true -> |ordering|::checked_align_up_u32(after_disc.value, max_payload_align),
+                        false -> after_disc
+                    };
+                    let payload_end: |ordering|::CheckedU32 = match payload_off.ok {
+                        true -> |ordering|::checked_add_u32(payload_off.value, max_payload_size),
+                        false -> payload_off
+                    };
+                    let final_size: |ordering|::CheckedU32 = match payload_end.ok {
+                        true -> |ordering|::checked_align_up_u32(payload_end.value, overall_align),
+                        false -> payload_end
+                    };
+                    match final_size.ok {
+                        true -> ShapeResult { ok: true, size: final_size.value, alignment: overall_align },
+                        false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+                    }
+                }
+            }
+        },
+        false -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
+            let cid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+            let id_res: |wire|::ReadU32Result = match cid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable r, semantic),
+                false -> |wire|::ReadU32Result { status: cid.status, value: 0u32 }
+            };
+            let fcnt: |wire|::ReadU64Result = match id_res.status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(@mutable r, semantic, 1u64),
+                false -> |wire|::ReadU64Result { status: id_res.status, value: 0u64 }
+            };
+            transition fcnt.status != |codec|::CODEC_OK {
+                true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                false -> {
+                    let pr: SumPayloadResult = resolve_sum_fields_loop(semantic, rows, type_count, shapes, r.offset, fcnt.value, 0u32, 1u32, 0u64, false);
+                    transition !pr.ok {
+                        true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                        false -> {
+                            let aligned_p: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(pr.size, pr.alignment);
+                            transition !aligned_p.ok {
+                                true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                                false -> {
+                                    let next_max_s: u32 = match aligned_p.value > max_payload_size {
+                                        true -> aligned_p.value,
+                                        false -> max_payload_size
+                                    };
+                                    let next_max_a: u32 = match pr.alignment > max_payload_align {
+                                        true -> pr.alignment,
+                                        false -> max_payload_align
+                                    };
+                                    let next_c0: bool = match case_idx == 0u64 {
+                                        true -> pr.live_fields == 0u64,
+                                        false -> c0_empty
+                                    };
+                                    let next_c1: bool = match case_idx == 1u64 {
+                                        true -> pr.live_fields == 1u64 && pr.first_is_nonzero_ref,
+                                        false -> c1_single_ref
+                                    };
+                                    let next_c1_s: u32 = match case_idx == 1u64 {
+                                        true -> aligned_p.value,
+                                        false -> c1_size
+                                    };
+                                    let next_c1_a: u32 = match case_idx == 1u64 {
+                                        true -> pr.alignment,
+                                        false -> c1_align
+                                    };
+                                    resolve_sum_cases_loop(
+                                        semantic,
+                                        rows,
+                                        type_count,
+                                        shapes,
+                                        pr.next_offset,
+                                        case_idx + 1u64,
+                                        case_count,
+                                        common_size,
+                                        common_align,
+                                        common_live,
+                                        next_max_s,
+                                        next_max_a,
+                                        next_c0,
+                                        next_c1,
+                                        next_c1_s,
+                                        next_c1_a
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_type_shape_tag(
+    row: |structural|::StructuralRow,
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[TypeShape]
+) -> ShapeResult
+    requires type_count <= rows.length, type_count <= shapes.length
+{
+    let tag: u8 = row.header.shape.shape_tag;
+    transition {
+        tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let sr: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable r, semantic);
+            match sr.status == |codec|::CODEC_OK {
+                true -> scalar_wire_shape(sr.value),
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            }
+        },
+        tag == |stype|::TAG_REFERENCE -> {
+            let ref_idx: u64 = find_type_index_loop(rows, 0u64, type_count, row.target_type);
+            match ref_idx < type_count {
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                true -> {
+                    let rt: u8 = rows[ref_idx].header.shape.shape_tag;
+                    let sz: u32 = match rt == |stype|::TAG_PRIMITIVE_SCALAR || rt == |stype|::TAG_PRIMITIVE_RESTRICTED {
+                        true -> 16u32,
+                        false -> 8u32
+                    };
+                    ShapeResult { ok: true, size: sz, alignment: 8u32 }
+                }
+            }
+        },
+        tag == |stype|::TAG_ELEMENT_VIEW ->
+            match row.target_access != 0u8 {
+                true -> ShapeResult { ok: true, size: 16u32, alignment: 8u32 },
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            },
+        tag == |stype|::TAG_BYTE_SEQUENCE -> {
+            let dec: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(semantic, row.header.shape.offset);
+            match dec.code == |sfield|::OK {
+                true -> byte_seq_shape(dec.value),
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            }
+        },
+        tag == |stype|::TAG_ATOMIC_CELL -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let ctag: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
+            match ctag.status != |codec|::CODEC_OK {
+                true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                false ->
+                    match ctag.value == 3u8 {
+                        true -> ShapeResult { ok: true, size: 16u32, alignment: 16u32 },
+                        false -> {
+                            let sr: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable r, semantic);
+                            match sr.status == |codec|::CODEC_OK {
+                                true -> scalar_wire_shape(sr.value),
+                                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+                            }
+                        }
+                    }
+            }
+        },
+        tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR ->
+            match row.byte_size <= 4294967295u64 && row.byte_alignment > 0u64 && row.byte_alignment <= 65535u64 {
+                true -> ShapeResult {
+                        ok: true,
+                        size: row.byte_size as u32,
+                        alignment: row.byte_alignment as u32
+                    },
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            },
+        tag == |stype|::TAG_RECORD_PACKED -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let fcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
+            match fcnt.status == |codec|::CODEC_OK {
+                true -> resolve_packed_record_fields_loop(semantic, rows, type_count, shapes, r.offset, fcnt.value, 0u32, 1u32),
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            }
+        },
+        tag == |stype|::TAG_FIXED_ARRAY -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let elem_r: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+            let ext_tag: |wire|::ReadU8Result = match elem_r.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable r, semantic),
+                false -> |wire|::ReadU8Result { status: elem_r.status, value: 0u8 }
+            };
+            match ext_tag.status == |codec|::CODEC_OK && ext_tag.value == |stype|::EXTENT_LITERAL {
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                true -> {
+                    let len_r: |wire|::ReadU64Result = |wire|::read_u64(@mutable r, semantic);
+                    let eidx: u64 = find_type_index_loop(rows, 0u64, type_count, elem_r.value);
+                    match len_r.status == |codec|::CODEC_OK && eidx < type_count && shapes[eidx].state == 2u8 {
+                        false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                        true -> {
+                            let es_sz: u32 = shapes[eidx].size;
+                            let es_al: u32 = shapes[eidx].alignment;
+                            let stride: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(es_sz, es_al);
+                            match stride.ok && len_r.value <= 4294967295u64 {
+                                true -> {
+                                    let prod: u64 = (stride.value as u64) * len_r.value;
+                                    match prod <= 4294967295u64 {
+                                        true -> {
+                                            let total_sz: u32 = prod as u32;
+                                            let arr_al: u32 = match len_r.value == 0u64 {
+                                                true -> 1u32,
+                                                false -> es_al
+                                            };
+                                            ShapeResult { ok: true, size: total_sz, alignment: arr_al }
+                                        },
+                                        false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+                                    }
+                                },
+                                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        tag == |stype|::TAG_SUM -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let ccnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
+            match ccnt.status == |codec|::CODEC_OK && ccnt.value > 0u64 {
+                true ->
+                    resolve_sum_cases_loop(
+                        semantic,
+                        rows,
+                        type_count,
+                        shapes,
+                        r.offset,
+                        0u64,
+                        ccnt.value,
+                        0u32,
+                        1u32,
+                        0u64,
+                        0u32,
+                        1u32,
+                        false,
+                        false,
+                        0u32,
+                        1u32
+                    ),
+                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+            }
+        },
+        tag == |stype|::TAG_MIXED -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let fcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
+            match fcnt.status != |codec|::CODEC_OK {
+                true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                false -> {
+                    let cm: SumPayloadResult = resolve_sum_fields_loop(semantic, rows, type_count, shapes, r.offset, fcnt.value, 0u32, 1u32, 0u64, false);
+                    match !cm.ok {
+                        true -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 },
+                        false -> {
+                            mutable r2: |wire|::WireReader = |wire|::WireReader { offset: cm.next_offset };
+                            let ccnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r2, semantic, 1u64);
+                            match ccnt.status == |codec|::CODEC_OK && ccnt.value > 0u64 {
+                                true ->
+                                    resolve_sum_cases_loop(
+                                        semantic,
+                                        rows,
+                                        type_count,
+                                        shapes,
+                                        r2.offset,
+                                        0u64,
+                                        ccnt.value,
+                                        cm.size,
+                                        cm.alignment,
+                                        cm.live_fields,
+                                        0u32,
+                                        1u32,
+                                        false,
+                                        false,
+                                        0u32,
+                                        1u32
+                                    ),
+                                false -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ShapeResult { ok: false, size: 0u32, alignment: 1u32 }
+    }
+}
+
+machine resolve_shapes_pass_loop(
+    idx: u64,
+    type_count: u64,
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    shapes: @mutable [TypeShape],
+    progress: bool
+) -> bool
+    requires type_count <= rows.length, type_count <= shapes.length, idx <= type_count
+    terminates by type_count - idx
+{
+    transition idx >= type_count {
+        true -> progress,
+        false -> {
+            let next_prog: bool = match shapes[idx].
+            state == 0u8 {
+                false -> progress, true -> {
+                    let res: ShapeResult = compute_type_shape_tag(rows[idx], semantic, rows, type_count, @shapes[..]);
+                    match res.ok {
+                        true -> {
+                            shapes[idx] = TypeShape { state: 2u8, size: res.size, alignment: res.alignment };
+                            true
+                        },
+                        false -> progress
+                    }
+                }
+            }
+            ;
+            resolve_shapes_pass_loop(idx + 1u64, type_count, semantic, rows, shapes, next_prog)
+        }
+    }
+}
+
+machine resolve_shapes_fixed_point(
+    rem_passes: u64,
+    type_count: u64,
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    shapes: @mutable [TypeShape]
+)
+    requires type_count <= rows.length, type_count <= shapes.length
+    terminates by rem_passes
+{
+    transition rem_passes == 0u64 {
+        true -> {},
+        false -> {
+            let progressed: bool = resolve_shapes_pass_loop(0u64, type_count, semantic, rows, shapes, false);
+            match progressed {
+                true -> resolve_shapes_fixed_point(rem_passes - 1u64, type_count, semantic, rows, shapes),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine resolve_all_shapes_loop(
+    idx: u64,
+    type_count: u64,
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    shapes: @mutable [TypeShape]
+)
+    requires type_count <= MAX_TYPES, type_count <= rows.length, type_count <= shapes.length, idx <= type_count
+{
+    resolve_shapes_fixed_point(type_count + 1u64, type_count, semantic, rows, shapes)
+}
+
+// ============================================================================
+// Build RecordDeclSpec, FieldSpec, ConstraintNode, ConstraintFieldRef
+// ============================================================================
+
+data ExtractState [copy] {
+    text_used: u32;
+    field_used: u64;
+    cfield_used: u64;
+}
+
+machine shape_kind_from_tag(
+    tag: u8
+) -> u8 {
+    transition {
+        tag == |stype|::TAG_RECORD_PACKED -> |constraints|::SHAPE_PACKED_RECORD,
+        tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR ->
+            |constraints|::SHAPE_OTHER_RECORD,
+        tag == |stype|::TAG_TARGET_SUM -> |constraints|::SHAPE_TARGET_SUM,
+        tag == |stype|::TAG_REFERENCE -> |constraints|::SHAPE_REFERENCE,
+        tag == |stype|::TAG_FIXED_ARRAY -> |constraints|::SHAPE_FIXED_ARRAY,
+        tag == |stype|::TAG_ELEMENT_VIEW -> |constraints|::SHAPE_ELEMENT_VIEW,
+        _ -> |constraints|::SHAPE_OTHER
+    }
+}
+
+machine extract_case_field_refs_loop(
+    semantic: @[u8],
+    offset: u64,
+    remaining_cases: u64,
+    scratch: @mutable AnalyzeScratch,
+    st: @mutable ExtractState
+)
+    terminates?
+{
+    transition remaining_cases == 0u64 {
+        true -> {},
+        false -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
+            let cid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+            let id_res: |wire|::ReadU32Result = match cid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable r, semantic),
+                false -> |wire|::ReadU32Result { status: cid.status, value: 0u32 }
+            };
+            let fcnt: |wire|::ReadU64Result = match id_res.status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(@mutable r, semantic, 1u64),
+                false -> |wire|::ReadU64Result { status: id_res.status, value: 0u64 }
+            };
+            transition fcnt.status != |codec|::CODEC_OK {
+                true -> {},
+                false -> {
+                    let after: u64 = extract_case_fields_only_loop(semantic, r.offset, fcnt.value, scratch, st);
+                    extract_case_field_refs_loop(semantic, after, remaining_cases - 1u64, scratch, st)
+                }
+            }
+        }
+    }
+}
+
+machine extract_case_fields_only_loop(
+    semantic: @[u8],
+    offset: u64,
+    remaining: u64,
+    scratch: @mutable AnalyzeScratch,
+    st: @mutable ExtractState
+) -> u64
+    terminates?
+{
+    transition remaining == 0u64 {
+        true -> offset,
+        false -> {
+            mutable fdecl: |sfield|::FieldDeclaration;
+            let code: u8 = |sfield|::decode_field(semantic, offset, @mutable fdecl);
+            transition code != |codec|::CODEC_OK {
+                true -> offset,
+                false -> {
+                    let struct_ref: u64 = match fdecl.field_type {
+                        |sfield|::FieldType::Structural { type_id } -> type_id,
+                        _ -> 0u64
+                    };
+                    match st.cfield_used < MAX_FIELDS {
+                        true -> {
+                            scratch.constraint_field_refs[st.cfield_used] = |constraints|::ConstraintFieldRef {
+                                has_structural_type: struct_ref != 0u64,
+                                structural_type_id: struct_ref
+                            };
+                            st.cfield_used = st.cfield_used + 1u64;
+                        },
+                        false -> {}
+                    };
+                    extract_case_fields_only_loop(semantic, fdecl.end, remaining - 1u64, scratch, st)
+                }
+            }
+        }
+    }
+}
+
+machine extract_decl_fields_for_row(
+    row: |structural|::StructuralRow,
+    tag: u8,
+    semantic: @[u8],
+    id_count: u64,
+    type_count: u64,
+    scratch: @mutable AnalyzeScratch,
+    st: @mutable ExtractState
+)
+    requires type_count <= MAX_TYPES, id_count <= 16384u64
+    terminates?
+{
+    transition {
+        tag == |stype|::TAG_RECORD_PACKED || tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let fcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
+            match fcnt.status == |codec|::CODEC_OK {
+                true ->
+                    extract_record_fields_scratch(semantic, id_count, type_count, r.offset, 0u64, fcnt.value, tag == |stype|::TAG_RECORD_PACKED, scratch, st),
+                false -> {}
+            }
+        },
+        tag == |stype|::TAG_SUM -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let ccnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
+            match ccnt.status == |codec|::CODEC_OK {
+                true -> extract_case_field_refs_loop(semantic, r.offset, ccnt.value, scratch, st),
+                false -> {}
+            }
+        },
+        tag == |stype|::TAG_MIXED || tag == |stype|::TAG_TARGET_SUM -> {
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let fcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
+            match fcnt.status == |codec|::CODEC_OK {
+                true -> {
+                    let after_common: u64 = extract_case_fields_only_loop(semantic, r.offset, fcnt.value, scratch, st);
+                    mutable r2: |wire|::WireReader = |wire|::WireReader { offset: after_common };
+                    let ccnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r2, semantic, 1u64);
+                    match ccnt.status == |codec|::CODEC_OK {
+                        true -> extract_case_field_refs_loop(semantic, r2.offset, ccnt.value, scratch, st),
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine build_decl_specs_loop(
+    idx: u64,
+    type_count: u64,
+    semantic: @[u8],
+    id_count: u64,
+    scratch: @mutable AnalyzeScratch,
+    st: @mutable ExtractState
+)
+    requires type_count <= MAX_TYPES, id_count <= 16384u64, idx <= type_count
+    terminates?
+{
+    transition idx >= type_count {
+        true -> {},
+        false -> {
+            let row: |structural|::StructuralRow = scratch.tables.structural_types[idx];
+            let tag: u8 = row.header.shape.shape_tag;
+            let shape_kind: u8 = shape_kind_from_tag(tag);
+            // Record display name
+            let id_slot_ok: bool = (row.header.identity as u64) < id_count && (row.header.identity as u64) < scratch.identities.length;
+            let rname: |model|::TextSlice = match id_slot_ok {
+                true -> {
+                    let sl: |prefix|::IdentitySlot = scratch.identities[row.header.identity as u64];
+                    match sl.start < sl.end && sl.end <= semantic.length {
+                        true -> {
+                            let res: |model|::AppendTextOutcome = |render|::append_display_type(
+                                @mutable scratch.text_pool[..],
+                                st.text_used,
+                                @semantic[sl.start..sl.end]
+                            );
+                            st.text_used = res.next_used;
+                            res.slice
+                        },
+                        false -> {
+                            let fb: |model|::AppendTextOutcome = append_u64_text(@mutable scratch.text_pool[..], st.text_used, "record #", row.header.type_id);
+                            st.text_used = fb.next_used;
+                            fb.slice
+                        }
+                    }
+                },
+                false -> {
+                    let fb: |model|::AppendTextOutcome = append_u64_text(@mutable scratch.text_pool[..], st.text_used, "record #", row.header.type_id);
+                    st.text_used = fb.next_used;
+                    fb.slice
+                }
+            };
+            let f_start: u64 = st.field_used;
+            let cf_start: u64 = st.cfield_used;
+            extract_decl_fields_for_row(row, tag, semantic, id_count, type_count, scratch, st);
+            let f_count: u64 = match st.field_used >= f_start {
+                true -> st.field_used - f_start,
+                false -> 0u64
+            };
+            let cf_count: u64 = match st.cfield_used >= cf_start {
+                true -> st.cfield_used - cf_start,
+                false -> 0u64
+            };
+            let has_decl_id: bool = row.header.declaration_identity != 0u32;
+            let is_tc: bool = identity_is_toolchain_contract(semantic, @scratch.identities[..id_count], row.header.declaration_identity);
+            scratch.declarations[idx] = |layout|::RecordDeclSpec {
+                type_id: row.header.type_id,
+                name: rname,
+                has_declaration_identity: has_decl_id,
+                declaration_identity: row.header.declaration_identity,
+                has_location: false,
+                location: |model|::Location {
+                    path: |model|::TextSlice { offset: 0u32, length: 0u32 },
+                    line: 0u32,
+                    column: 0u32
+                },
+                shape_kind: shape_kind,
+                fields_start: f_start,
+                fields_count: f_count
+            };
+            scratch.constraint_nodes[idx] = |constraints|::ConstraintNode {
+                type_id: row.header.type_id,
+                has_declaration_identity: has_decl_id,
+                declaration_identity: row.header.declaration_identity,
+                is_toolchain_contract: is_tc,
+                shape_kind: shape_kind,
+                child_type_id: row.target_type,
+                fields_start: cf_start,
+                fields_count: cf_count
+            };
+            build_decl_specs_loop(idx + 1u64, type_count, semantic, id_count, scratch, st)
+        }
+    }
+}
+
+machine extract_record_fields_scratch(
+    semantic: @[u8],
+    id_count: u64,
+    type_count: u64,
+    offset: u64,
+    ordinal: u64,
+    total_fields: u64,
+    is_packed: bool,
+    scratch: @mutable AnalyzeScratch,
+    st: @mutable ExtractState
+)
+    requires type_count <= MAX_TYPES, id_count <= 16384u64, ordinal <= total_fields
+    terminates?
+{
+    transition ordinal >= total_fields {
+        true -> {},
+        false -> {
+            mutable fdecl: |sfield|::FieldDeclaration;
+            let code: u8 = |sfield|::decode_field(semantic, offset, @mutable fdecl);
+            transition code != |codec|::CODEC_OK {
+                true -> {},
+                false -> {
+                    let is_erased: bool = fdecl.header.relevance == |sfield|::TAG_RELEVANCE_ERASED || match fdecl.field_type {
+                        |sfield|::FieldType::Erased { identity as _ } -> true,
+                        |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> true,
+                        _ -> false
+                    };
+                    let struct_ref: u64 = match fdecl.field_type {
+                        |sfield|::FieldType::Structural { type_id } -> type_id,
+                        _ -> 0u64
+                    };
+                    match st.cfield_used < MAX_FIELDS {
+                        true -> {
+                            scratch.constraint_field_refs[st.cfield_used] = |constraints|::ConstraintFieldRef {
+                                has_structural_type: struct_ref != 0u64,
+                                structural_type_id: struct_ref
+                            };
+                            st.cfield_used = st.cfield_used + 1u64;
+                        },
+                        false -> {}
+                    };
+                    match is_packed && st.field_used < MAX_FIELDS && ordinal <= 4294967295u64 {
+                        true -> {
+                            let fshape: ShapeResult = match is_erased {
+                                true -> ShapeResult { ok: true, size: 0u32, alignment: 1u32 },
+                                false ->
+                                    lookup_field_type_shape(
+                                        fdecl.field_type,
+                                        @scratch.tables.structural_types[..type_count],
+                                        type_count,
+                                        @scratch.type_shapes[..type_count]
+                                    )
+                            };
+                            let fname_raw: |model|::AppendTextOutcome = append_identity_raw(
+                                semantic,
+                                @scratch.identities[..id_count],
+                                fdecl.header.identity,
+                                @mutable scratch.text_pool[..],
+                                st.text_used
+                            );
+                            let fname: |model|::TextSlice = match fname_raw.ok && fname_raw.slice.length > 0u32 {
+                                true -> {
+                                    st.text_used = fname_raw.next_used;
+                                    fname_raw.slice
+                                },
+                                false -> {
+                                    let fb: |model|::AppendTextOutcome = append_u64_text(
+                                        @mutable scratch.text_pool[..],
+                                        st.text_used,
+                                        "field #",
+                                        ordinal + 1u64
+                                    );
+                                    st.text_used = fb.next_used;
+                                    fb.slice
+                                }
+                            };
+                            scratch.field_specs[st.field_used] = |layout|::FieldSpec {
+                                field_id: fdecl.header.field_id,
+                                ordinal: ordinal as u32,
+                                name: fname,
+                                is_erased: is_erased,
+                                has_explicit_storage: false,
+                                byte_size: match fshape.ok {
+                                    true -> fshape.size,
+                                    false -> 0u32
+                                },
+                                alignment: match fshape.ok {
+                                    true -> fshape.alignment,
+                                    false -> 0u32
+                                }
+                            };
+                            st.field_used = st.field_used + 1u64;
+                        },
+                        false -> {}
+                    };
+                    extract_record_fields_scratch(semantic, id_count, type_count, fdecl.end, ordinal + 1u64, total_fields, is_packed, scratch, st)
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// External constraint seeds (mirrors layout/constraints.rs)
+// ============================================================================
+
+machine push_seed(
+    seeds: @mutable [u64],
+    count: u64,
+    type_id: u64
+) -> u64
+    requires count <= seeds.length
+    ensures result <= seeds.length
+{
+    match type_id != 0u64 && count < seeds.length {
+        true -> {
+            seeds[count] = type_id;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine collect_external_seeds(
+    counts: |catalog|::ModuleSectionCounts,
+    scratch: @mutable AnalyzeScratch
+) -> u64
+    terminates?
+{
+    mutable n: u64 = 0u64;
+    n = seed_boundary_loop(0u64, counts.boundary_machine_count, scratch, n);
+    n = seed_abi_loop(0u64, counts.calling_abi_signature_count, scratch, n);
+    n = seed_tla_loop(0u64, counts.target_layout_application_count, scratch, n);
+    n = seed_native_layout_loop(0u64, counts.native_layout_record_count, scratch, n);
+    n = seed_access_view_loop(0u64, counts.access_view_plan_count, scratch, n);
+    n = seed_access_lifecycle_loop(0u64, counts.access_lifecycle_plan_count, scratch, n);
+    n = seed_opaque_loop(0u64, counts.opaque_representation_count, scratch, n);
+    n
+}
+
+machine seed_boundary_loop(
+    idx: u64,
+    count: u64,
+    scratch: @mutable AnalyzeScratch,
+    n: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
+        true -> n,
+        false -> {
+            let has_att: bool = scratch.tables.boundary_machines[idx].has_attachment;
+            let att: u64 = scratch.tables.boundary_machines[idx].attachment;
+            let n1: u64 = match has_att {
+                true -> push_seed(@mutable scratch.external_seeds[..], n, att),
+                false -> n
+            };
+            seed_boundary_loop(idx + 1u64, count, scratch, n1)
+        }
+    }
+}
+
+machine seed_abi_loop(
+    idx: u64,
+    count: u64,
+    scratch: @mutable AnalyzeScratch,
+    n: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
+        true -> n,
+        false -> {
+            let ok: bool = scratch.tables.calling_abi_signatures[idx].storage_ok && scratch.tables.calling_abi_signatures[idx].storage_has_result;
+            let rid: u64 = scratch.tables.calling_abi_signatures[idx].storage_result_id;
+            let n1: u64 = match ok {
+                true -> push_seed(@mutable scratch.external_seeds[..], n, rid),
+                false -> n
+            };
+            seed_abi_loop(idx + 1u64, count, scratch, n1)
+        }
+    }
+}
+
+machine seed_tla_loop(
+    idx: u64,
+    count: u64,
+    scratch: @mutable AnalyzeScratch,
+    n: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
+        true -> n,
+        false -> {
+            let rec_id: u64 = scratch.tables.target_layout_applications[idx].record_id;
+            let sch_id: u64 = scratch.tables.target_layout_applications[idx].schema_id;
+            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, rec_id);
+            let n2: u64 = push_seed(@mutable scratch.external_seeds[..], n1, sch_id);
+            seed_tla_loop(idx + 1u64, count, scratch, n2)
+        }
+    }
+}
+
+machine seed_native_layout_loop(
+    idx: u64,
+    count: u64,
+    scratch: @mutable AnalyzeScratch,
+    n: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
+        true -> n,
+        false -> {
+            let pol: u32 = scratch.tables.native_layouts[idx].policy_identity;
+            let rec_id: u64 = scratch.tables.native_layouts[idx].record_id;
+            let n1: u64 = match pol != 0u32 {
+                true -> push_seed(@mutable scratch.external_seeds[..], n, rec_id),
+                false -> n
+            };
+            seed_native_layout_loop(idx + 1u64, count, scratch, n1)
+        }
+    }
+}
+
+machine seed_access_view_loop(
+    idx: u64,
+    count: u64,
+    scratch: @mutable AnalyzeScratch,
+    n: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
+        true -> n,
+        false -> {
+            let car: u64 = scratch.tables.access_view_plans[idx].carrier;
+            let sch: u64 = scratch.tables.access_view_plans[idx].schema;
+            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, car);
+            let n2: u64 = push_seed(@mutable scratch.external_seeds[..], n1, sch);
+            seed_access_view_loop(idx + 1u64, count, scratch, n2)
+        }
+    }
+}
+
+machine seed_access_lifecycle_loop(
+    idx: u64,
+    count: u64,
+    scratch: @mutable AnalyzeScratch,
+    n: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
+        true -> n,
+        false -> {
+            let sch: u64 = scratch.tables.access_lifecycle_plans[idx].schema;
+            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, sch);
+            seed_access_lifecycle_loop(idx + 1u64, count, scratch, n1)
+        }
+    }
+}
+
+machine seed_opaque_loop(
+    idx: u64,
+    count: u64,
+    scratch: @mutable AnalyzeScratch,
+    n: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
+        true -> n,
+        false -> {
+            let car: u64 = scratch.tables.opaque_representations[idx].carrier;
+            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, car);
+            seed_opaque_loop(idx + 1u64, count, scratch, n1)
+        }
+    }
+}
+
+// ============================================================================
+// Machine metadata + Control-flow cyclic regions (Kosaraju SCC)
+// ============================================================================
+
+machine populate_machine_names_loop(
+    idx: u64,
+    mcount: u64,
+    semantic: @[u8],
+    id_count: u64,
+    scratch: @mutable AnalyzeScratch,
+    text_used: u32
+) -> u32
+    requires mcount <= 512u64, id_count <= 16384u64, idx <= mcount
+    terminates?
+{
+    transition idx >= mcount {
+        true -> text_used,
+        false -> {
+            let m: |catalog|::MachineEntryRow = scratch.tables.machines[idx];
+            let cid: u32 = m.contract.declaration_callable;
+            let name_res: |model|::AppendTextOutcome = match m.contract.has_declaration && (cid as u64) < id_count {
+                true -> {
+                    let sl: |prefix|::IdentitySlot = scratch.identities[cid as u64];
+                    match sl.start < sl.end && sl.end <= semantic.length {
+                        true -> |render|::append_callable_display_path(@mutable scratch.text_pool[..], text_used, @semantic[sl.start..sl.end]),
+                        false -> append_u64_text(@mutable scratch.text_pool[..], text_used, "machine #", m.body.machine_id)
+                    }
+                },
+                false -> append_u64_text(@mutable scratch.text_pool[..], text_used, "machine #", m.body.machine_id)
+            };
+            scratch.machine_names[idx] = name_res.slice;
+            scratch.machine_metas[idx] = |sa|::MachineDedupMeta {
+                machine_id: m.body.machine_id,
+                has_entry_jump_body: false,
+                entry_jump_target: 0u64,
+                tail_body_hash: 0u64
+            };
+            populate_machine_names_loop(idx + 1u64, mcount, semantic, id_count, scratch, name_res.next_used)
+        }
+    }
+}
+
+machine skip_opt_u32_flag(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> u8 {
+    let f: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition {
+        f.status != |codec|::CODEC_OK -> f.status,
+        f.value == 0u8 -> |codec|::CODEC_OK,
+        f.value == 1u8 -> |wire|::read_u32(reader, semantic).status,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine skip_opt_id_flag(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> u8 {
+    let f: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition {
+        f.status != |codec|::CODEC_OK -> f.status,
+        f.value == 0u8 -> |codec|::CODEC_OK,
+        f.value == 1u8 -> |wire|::read_id(reader, semantic).status,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine skip_one_value_decl(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> u8 {
+    let vid: u8 = |wire|::read_id(reader, semantic).status;
+    let ty: u8 = match vid == |codec|::CODEC_OK {
+        true -> |places|::decode_scalar_type_wire(reader, semantic).status,
+        false -> vid
+    };
+    match ty == |codec|::CODEC_OK {
+        true -> |wire|::read_u64(reader, semantic).status,
+        false -> ty
+    }
+}
+
+machine skip_op_result(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> u8 {
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition {
+        tag.status != |codec|::CODEC_OK -> tag.status,
+        tag.value == 0u8 -> |codec|::CODEC_OK,
+        tag.value == 1u8 -> skip_one_value_decl(reader, semantic),
+        tag.value == 2u8 -> |mbody|::skip_operation_structural_result_pub(reader, semantic),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine skip_one_op(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> u8 {
+    let oid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let r1: u8 = match oid.status == |codec|::CODEC_OK {
+        true -> skip_opt_u32_flag(reader, semantic),
+        false -> oid.status
+    };
+    let r2: u8 = match r1 == |codec|::CODEC_OK {
+        true -> skip_opt_id_flag(reader, semantic),
+        false -> r1
+    };
+    let r3: u8 = match r2 == |codec|::CODEC_OK {
+        true -> skip_op_result(reader, semantic),
+        false -> r2
+    };
+    let otag: |wire|::ReadU8Result = match r3 == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: r3, value: 0u8 }
+    };
+    let r4: u8 = match otag.status == |codec|::CODEC_OK {
+        true -> |mbody|::skip_operation_kind_payload_pub(reader, semantic, otag.value),
+        false -> otag.status
+    };
+    match r4 == |codec|::CODEC_OK {
+        true -> skip_opt_id_flag(reader, semantic),
+        false -> r4
+    }
+}
+
+machine skip_n_ops(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    rem: u64
+) -> u8
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let st: u8 = skip_one_op(reader, semantic);
+            match st != |codec|::CODEC_OK {
+                true -> st,
+                false -> skip_n_ops(reader, semantic, rem - 1u64)
+            }
+        }
+    }
+}
+
+data EdgeTargetRead [copy] {
+    status: u8;
+    target_block: u64;
+}
+
+machine read_successor_edge_target(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> EdgeTargetRead {
+    let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> eid
+    };
+    let s1: u8 = match tid.status == |codec|::CODEC_OK {
+        true -> |mbody|::skip_counted_ids_pub(reader, semantic),
+        false -> tid.status
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |mbody|::skip_scalar_terms_pub(reader, semantic),
+        false -> s1
+    };
+    let s3: u8 = match s2 == |codec|::CODEC_OK {
+        true -> |mbody|::skip_proof_terms_pub(reader, semantic),
+        false -> s2
+    };
+    let s4: u8 = match s3 == |codec|::CODEC_OK {
+        true -> |mbody|::skip_structural_arguments_pub(reader, semantic),
+        false -> s3
+    };
+    let s5: u8 = match s4 == |codec|::CODEC_OK {
+        true -> |mbody|::skip_cleanup_actions_pub(reader, semantic),
+        false -> s4
+    };
+    EdgeTargetRead { status: s5, target_block: tid.value }
+}
+
+machine read_case_targets_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    rem: u64,
+    edge_targets: @mutable [u64],
+    ecount: u64
+) -> u64
+    requires ecount <= edge_targets.length
+    terminates?
+{
+    transition rem == 0u64 {
+        true -> ecount,
+        false -> {
+            let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: eid.status, value: 0u64 }
+            };
+            let target_block: u64 = tid.value;
+            let cid: |wire|::ReadU64Result = match tid.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: tid.status, value: 0u64 }
+            };
+            let s1: u8 = match cid.status == |codec|::CODEC_OK {
+                true -> |mbody|::skip_counted_ids_pub(reader, semantic),
+                false -> cid.status
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |mbody|::skip_structural_arguments_pub(reader, semantic),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |mbody|::skip_cleanup_actions_pub(reader, semantic),
+                false -> s2
+            };
+            transition s3 != |codec|::CODEC_OK {
+                true -> ecount,
+                false -> {
+                    let next_e: u64 = match ecount < edge_targets.length {
+                        true -> {
+                            edge_targets[ecount] = target_block;
+                            ecount + 1u64
+                        },
+                        false -> ecount
+                    };
+                    read_case_targets_loop(reader, semantic, rem - 1u64, edge_targets, next_e)
+                }
+            }
+        }
+    }
+}
+
+data TermEdgeResult [copy] {
+    status: u8;
+    next_edge: u64;
+}
+
+machine decode_terminator_edges(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    ttag: u8,
+    edge_targets: @mutable [u64],
+    ecount: u64
+) -> TermEdgeResult
+    requires ecount <= edge_targets.length
+    terminates?
+{
+    transition {
+        ttag == 14u8 -> {
+            let er: EdgeTargetRead = read_successor_edge_target(reader, semantic);
+            let next_e: u64 = match er.status == |codec|::CODEC_OK && ecount < edge_targets.length {
+                true -> {
+                    edge_targets[ecount] = er.target_block;
+                    ecount + 1u64
+                },
+                false -> ecount
+            };
+            TermEdgeResult { status: er.status, next_edge: next_e }
+        },
+        ttag == 15u8 -> {
+            let cond: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            match cond.status != |codec|::CODEC_OK {
+                true -> TermEdgeResult { status: cond.status, next_edge: ecount },
+                false -> {
+                    let er1: EdgeTargetRead = read_successor_edge_target(reader, semantic);
+                    match er1.status != |codec|::CODEC_OK {
+                        true -> TermEdgeResult { status: er1.status, next_edge: ecount },
+                        false -> {
+                            let e1: u64 = match ecount < edge_targets.length {
+                                true -> {
+                                    edge_targets[ecount] = er1.target_block;
+                                    ecount + 1u64
+                                },
+                                false -> ecount
+                            };
+                            let er2: EdgeTargetRead = read_successor_edge_target(reader, semantic);
+                            let e2: u64 = match er2.status == |codec|::CODEC_OK && e1 < edge_targets.length {
+                                true -> {
+                                    edge_targets[e1] = er2.target_block;
+                                    e1 + 1u64
+                                },
+                                false -> e1
+                            };
+                            TermEdgeResult { status: er2.status, next_edge: e2 }
+                        }
+                    }
+                }
+            }
+        },
+        ttag == 16u8 -> {
+            let src_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let ps: u8 = match src_id.status == |codec|::CODEC_OK {
+                true -> |mbody|::skip_structural_path_pub(reader, semantic),
+                false -> src_id.status
+            };
+            let ccnt: |wire|::ReadU64Result = match ps == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(reader, semantic, 36u64),
+                false -> |wire|::ReadU64Result { status: ps, value: 0u64 }
+            };
+            match ccnt.status == |codec|::CODEC_OK {
+                true -> {
+                    let next_e: u64 = read_case_targets_loop(reader, semantic, ccnt.value, edge_targets, ecount);
+                    TermEdgeResult { status: |codec|::CODEC_OK, next_edge: next_e }
+                },
+                false -> TermEdgeResult { status: ccnt.status, next_edge: ecount }
+            }
+        },
+        _ -> {
+            let st: u8 = |mbody|::skip_terminator_payload_pub(reader, semantic, ttag);
+            TermEdgeResult { status: st, next_edge: ecount }
+        }
+    }
+}
+
+data MachineGraphResult [copy] {
+    ok: bool;
+    block_count: u64;
+    edge_count: u64;
+    entry_index: u64;
+}
+
+machine scan_machine_blocks_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    entry_block: u64,
+    idx: u64,
+    bcount: u64,
+    ecount: u64,
+    entry_idx: u64,
+    scratch: @mutable AnalyzeScratch
+) -> MachineGraphResult
+    requires bcount <= MAX_BLOCKS, idx <= bcount, ecount <= MAX_EDGES
+    terminates?
+{
+    transition idx == bcount {
+        true -> {
+            scratch.edge_offsets[bcount] = ecount;
+            MachineGraphResult {
+                ok: true,
+                block_count: bcount,
+                edge_count: ecount,
+                entry_index: entry_idx
+            }
+        },
+        false -> {
+            let blk_off: u64 = reader.offset;
+            let bid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            transition bid.status != |codec|::CODEC_OK {
+                true -> MachineGraphResult {
+                        ok: false,
+                        block_count: 0u64,
+                        edge_count: 0u64,
+                        entry_index: 0u64
+                    },
+                false -> {
+                    scratch.blk_ids[idx] = bid.value;
+                    scratch.blk_offsets[idx] = blk_off;
+                    scratch.edge_offsets[idx] = ecount;
+                    let is_entry: bool = bid.value == entry_block;
+                    let next_entry: u64 = match is_entry {
+                        true -> idx,
+                        false -> entry_idx
+                    };
+                    let s0: u8 = |mbody|::skip_value_declarations_pub(reader, semantic);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |mbody|::skip_value_declarations_pub(reader, semantic),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |mbody|::skip_proof_formals_pub(reader, semantic),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |mbody|::skip_block_structural_params_pub(reader, semantic, is_entry),
+                        false -> s2
+                    };
+                    let op_cnt: |wire|::ReadU64Result = match s3 == |codec|::CODEC_OK {
+                        true -> |wire|::read_bounded_count(reader, semantic, 12u64),
+                        false -> |wire|::ReadU64Result { status: s3, value: 0u64 }
+                    };
+                    transition op_cnt.status != |codec|::CODEC_OK {
+                        true -> MachineGraphResult {
+                                ok: false,
+                                block_count: 0u64,
+                                edge_count: 0u64,
+                                entry_index: 0u64
+                            },
+                        false -> {
+                            scratch.blk_ops_starts[idx] = reader.offset;
+                            scratch.blk_op_counts[idx] = op_cnt.value;
+                            let os: u8 = skip_n_ops(reader, semantic, op_cnt.value);
+                            let ttag: |wire|::ReadU8Result = match os == |codec|::CODEC_OK {
+                                true -> |wire|::read_u8(reader, semantic),
+                                false -> |wire|::ReadU8Result { status: os, value: 0u8 }
+                            };
+                            transition ttag.status != |codec|::CODEC_OK {
+                                true -> MachineGraphResult {
+                                        ok: false,
+                                        block_count: 0u64,
+                                        edge_count: 0u64,
+                                        entry_index: 0u64
+                                    },
+                                false -> {
+                                    let term_r: TermEdgeResult = decode_terminator_edges(
+                                        reader,
+                                        semantic,
+                                        ttag.value,
+                                        @mutable scratch.edge_targets[..],
+                                        ecount
+                                    );
+                                    let as_s: u8 = match term_r.status == |codec|::CODEC_OK {
+                                        true -> |mbody|::skip_optional_assembly_exit_pub(reader, semantic),
+                                        false -> term_r.status
+                                    };
+                                    match as_s == |codec|::CODEC_OK && term_r.next_edge <= MAX_EDGES {
+                                        true ->
+                                            scan_machine_blocks_loop(reader, semantic, entry_block, idx + 1u64, bcount, term_r.next_edge, next_entry, scratch),
+                                        false -> MachineGraphResult {
+                                                ok: false,
+                                                block_count: 0u64,
+                                                edge_count: 0u64,
+                                                entry_index: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_slot_loop(
+    blk_ids: @[u64],
+    idx: u64,
+    bcount: u64,
+    target_id: u64
+) -> u64
+    requires bcount <= blk_ids.length, idx <= bcount
+    terminates by bcount - idx
+{
+    match idx < bcount {
+        false -> bcount,
+        true ->
+            match blk_ids[idx] == target_id {
+                true -> idx,
+                false -> find_block_slot_loop(blk_ids, idx + 1u64, bcount, target_id)
+            }
+    }
+}
+
+machine resolve_edge_targets_to_slots(
+    idx: u64,
+    ecount: u64,
+    bcount: u64,
+    scratch: @mutable AnalyzeScratch
+)
+    requires ecount <= MAX_EDGES, bcount <= MAX_BLOCKS, idx <= ecount
+    terminates by ecount - idx
+{
+    match idx < ecount {
+        false -> {},
+        true -> {
+            let tid: u64 = scratch.edge_targets[idx];
+            let slot: u64 = find_block_slot_loop(@scratch.blk_ids[..bcount], 0u64, bcount, tid);
+            scratch.edge_targets[idx] = slot;
+            resolve_edge_targets_to_slots(idx + 1u64, ecount, bcount, scratch)
+        }
+    }
+}
+
+data DfsOutcome [copy] {
+    finished_count: u64;
+    has_back_edge: bool;
+}
+
+machine run_kosaraju_dfs(
+    bcount: u64,
+    entry_idx: u64,
+    scratch: @mutable AnalyzeScratch
+) -> DfsOutcome
+    requires bcount <= MAX_BLOCKS, entry_idx < bcount
+    terminates?
+{
+    clear_u8_loop(@mutable scratch.dfs_state[..], 0u64, bcount);
+    scratch.dfs_state[entry_idx] = 1u8;
+    scratch.dfs_stack_node[0u64] = entry_idx;
+    scratch.dfs_stack_pos[0u64] = scratch.edge_offsets[entry_idx];
+    kosaraju_dfs_loop(bcount, 1u64, 0u64, false, scratch)
+}
+
+machine clear_u8_loop(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length, idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u8;
+            clear_u8_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length, idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine clear_bool_loop(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length, idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bool_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine kosaraju_dfs_loop(
+    bcount: u64,
+    sp: u64,
+    fin_count: u64,
+    has_back: bool,
+    scratch: @mutable AnalyzeScratch
+) -> DfsOutcome
+    requires bcount <= MAX_BLOCKS, sp <= MAX_BLOCKS
+    terminates?
+{
+    transition sp == 0u64 {
+        true -> DfsOutcome { finished_count: fin_count, has_back_edge: has_back },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let cur: u64 = scratch.dfs_stack_node[top];
+            let pos: u64 = scratch.dfs_stack_pos[top];
+            transition cur >= bcount {
+                true -> kosaraju_dfs_loop(bcount, top, fin_count, has_back, scratch),
+                false -> {
+                    let end_pos: u64 = scratch.edge_offsets[cur + 1u64];
+                    transition pos >= end_pos || pos >= MAX_EDGES {
+                        true -> {
+                            scratch.dfs_state[cur] = 2u8;
+                            let next_fin: u64 = match fin_count < MAX_BLOCKS {
+                                true -> {
+                                    scratch.finished[fin_count] = cur;
+                                    fin_count + 1u64
+                                },
+                                false -> fin_count
+                            };
+                            kosaraju_dfs_loop(bcount, top, next_fin, has_back, scratch)
+                        },
+                        false -> {
+                            scratch.dfs_stack_pos[top] = pos + 1u64;
+                            let tgt: u64 = scratch.edge_targets[pos];
+                            transition tgt >= bcount {
+                                true -> kosaraju_dfs_loop(bcount, sp, fin_count, has_back, scratch),
+                                false -> {
+                                    let st: u8 = scratch.dfs_state[tgt];
+                                    transition {
+                                        st == 0u8 && sp < MAX_BLOCKS -> {
+                                            scratch.dfs_state[tgt] = 1u8;
+                                            scratch.dfs_stack_node[sp] = tgt;
+                                            scratch.dfs_stack_pos[sp] = scratch.edge_offsets[tgt];
+                                            kosaraju_dfs_loop(bcount, sp + 1u64, fin_count, has_back, scratch)
+                                        },
+                                        st == 1u8 -> kosaraju_dfs_loop(bcount, sp, fin_count, true, scratch),
+                                        _ -> kosaraju_dfs_loop(bcount, sp, fin_count, has_back, scratch)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_reverse_edges(
+    bcount: u64,
+    ecount: u64,
+    scratch: @mutable AnalyzeScratch
+)
+    requires bcount <= MAX_BLOCKS, ecount <= MAX_EDGES
+    terminates?
+{
+    clear_u64_loop(@mutable scratch.in_offsets[..], 0u64, bcount + 1u64);
+    count_in_degrees_loop(0u64, ecount, bcount, scratch);
+    prefix_sum_in_offsets_loop(0u64, bcount, scratch);
+    copy_in_cursors_loop(0u64, bcount, scratch);
+    fill_in_sources_block_loop(0u64, bcount, scratch);
+}
+
+machine count_in_degrees_loop(
+    idx: u64,
+    ecount: u64,
+    bcount: u64,
+    scratch: @mutable AnalyzeScratch
+)
+    requires ecount <= MAX_EDGES, bcount <= MAX_BLOCKS, idx <= ecount
+    terminates by ecount - idx
+{
+    match idx < ecount {
+        false -> {},
+        true -> {
+            let t: u64 = scratch.edge_targets[idx];
+            match t < bcount {
+                true -> {
+                    let cur: u64 = scratch.in_offsets[t + 1u64];
+                    match cur < MAX_EDGES {
+                        true -> {
+                            scratch.in_offsets[t + 1u64] = cur + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            count_in_degrees_loop(idx + 1u64, ecount, bcount, scratch)
+        }
+    }
+}
+
+machine prefix_sum_in_offsets_loop(
+    idx: u64,
+    bcount: u64,
+    scratch: @mutable AnalyzeScratch
+)
+    requires bcount <= MAX_BLOCKS, idx <= bcount
+    terminates by bcount - idx
+{
+    match idx < bcount {
+        false -> {},
+        true -> {
+            let a: u64 = scratch.in_offsets[idx + 1u64];
+            let b: u64 = scratch.in_offsets[idx];
+            match a <= MAX_EDGES && b <= MAX_EDGES {
+                true -> {
+                    scratch.in_offsets[idx + 1u64] = a + b;
+                },
+                false -> {}
+            };
+            prefix_sum_in_offsets_loop(idx + 1u64, bcount, scratch)
+        }
+    }
+}
+
+machine copy_in_cursors_loop(
+    idx: u64,
+    bcount: u64,
+    scratch: @mutable AnalyzeScratch
+)
+    requires bcount <= MAX_BLOCKS, idx <= bcount
+    terminates by bcount - idx
+{
+    match idx < bcount {
+        false -> {},
+        true -> {
+            scratch.in_cursors[idx] = scratch.in_offsets[idx];
+            copy_in_cursors_loop(idx + 1u64, bcount, scratch)
+        }
+    }
+}
+
+machine fill_in_sources_edge_loop(
+    src: u64,
+    pos: u64,
+    end_pos: u64,
+    bcount: u64,
+    scratch: @mutable AnalyzeScratch
+)
+    requires end_pos <= MAX_EDGES, pos <= end_pos, bcount <= MAX_BLOCKS
+    terminates by end_pos - pos
+{
+    match pos < end_pos {
+        false -> {},
+        true -> {
+            let t: u64 = scratch.edge_targets[pos];
+            match t < bcount {
+                true -> {
+                    let slot: u64 = scratch.in_cursors[t];
+                    match slot < MAX_EDGES {
+                        true -> {
+                            scratch.in_sources[slot] = src;
+                            scratch.in_cursors[t] = slot + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            fill_in_sources_edge_loop(src, pos + 1u64, end_pos, bcount, scratch)
+        }
+    }
+}
+
+machine fill_in_sources_block_loop(
+    src: u64,
+    bcount: u64,
+    scratch: @mutable AnalyzeScratch
+)
+    requires bcount <= MAX_BLOCKS, src <= bcount
+    terminates?
+{
+    match src < bcount {
+        false -> {},
+        true -> {
+            let start: u64 = scratch.edge_offsets[src];
+            let end_p: u64 = scratch.edge_offsets[src + 1u64];
+            match start <= end_p && end_p <= MAX_EDGES {
+                true -> fill_in_sources_edge_loop(src, start, end_p, bcount, scratch),
+                false -> {}
+            };
+            fill_in_sources_block_loop(src + 1u64, bcount, scratch)
+        }
+    }
+}
+
+machine has_self_loop(
+    node: u64,
+    pos: u64,
+    end_pos: u64,
+    scratch: @AnalyzeScratch
+) -> bool
+    requires end_pos <= MAX_EDGES, pos <= end_pos
+    terminates by end_pos - pos
+{
+    match pos < end_pos {
+        false -> false,
+        true ->
+            match scratch.edge_targets[pos] == node {
+                true -> true,
+                false -> has_self_loop(node, pos + 1u64, end_pos, scratch)
+            }
+    }
+}
+
+machine drain_scc_preds_loop(
+    pos: u64,
+    end_pos: u64,
+    bcount: u64,
+    q_len: u64,
+    m_len: u64,
+    scratch: @mutable AnalyzeScratch
+) -> u64
+    requires end_pos <= MAX_EDGES, pos <= end_pos, bcount <= MAX_BLOCKS
+    terminates by end_pos - pos
+{
+    match pos < end_pos {
+        false -> q_len,
+        true -> {
+            let pred: u64 = scratch.in_sources[pos];
+            let next_q: u64 = match pred < bcount && !scratch.assigned[pred] && q_len < MAX_BLOCKS {
+                true -> {
+                    scratch.assigned[pred] = true;
+                    scratch.comp_queue[q_len] = pred;
+                    q_len + 1u64
+                },
+                false -> q_len
+            };
+            drain_scc_preds_loop(pos + 1u64, end_pos, bcount, next_q, m_len, scratch)
+        }
+    }
+}
+
+machine expand_scc_bfs_loop(
+    head: u64,
+    tail: u64,
+    bcount: u64,
+    scratch: @mutable AnalyzeScratch
+) -> u64
+    requires bcount <= MAX_BLOCKS
+    terminates?
+{
+    transition head >= tail || head >= MAX_BLOCKS {
+        true -> tail,
+        false -> {
+            let node: u64 = scratch.comp_queue[head];
+            transition node >= bcount {
+                true -> expand_scc_bfs_loop(head + 1u64, tail, bcount, scratch),
+                false -> {
+                    let s: u64 = scratch.in_offsets[node];
+                    let e: u64 = scratch.in_offsets[node + 1u64];
+                    let next_tail: u64 = match s <= e && e <= MAX_EDGES {
+                        true -> drain_scc_preds_loop(s, e, bcount, tail, tail, scratch),
+                        false -> tail
+                    };
+                    expand_scc_bfs_loop(head + 1u64, next_tail, bcount, scratch)
+                }
+            }
+        }
+    }
+}
+
+machine count_machine_cycles_loop(
+    rem: u64,
+    bcount: u64,
+    acc: u64,
+    scratch: @mutable AnalyzeScratch
+) -> u64
+    requires bcount <= MAX_BLOCKS, rem <= MAX_BLOCKS
+    terminates?
+{
+    transition rem == 0u64 {
+        true -> acc,
+        false -> {
+            let root: u64 = scratch.finished[rem - 1u64];
+            transition root >= bcount || scratch.assigned[root] {
+                true -> count_machine_cycles_loop(rem - 1u64, bcount, acc, scratch),
+                false -> {
+                    scratch.assigned[root] = true;
+                    scratch.comp_queue[0u64] = root;
+                    let comp_size: u64 = expand_scc_bfs_loop(0u64, 1u64, bcount, scratch);
+                    let is_cyclic: bool = match comp_size > 1u64 {
+                        true -> true,
+                        false -> {
+                            let es: u64 = scratch.edge_offsets[root];
+                            let ee: u64 = scratch.edge_offsets[root + 1u64];
+                            match es <= ee && ee <= MAX_EDGES {
+                                true -> has_self_loop(root, es, ee, scratch),
+                                false -> false
+                            }
+                        }
+                    };
+                    let next_acc: u64 = match is_cyclic && acc < MAX_BLOCKS {
+                        true -> acc + 1u64,
+                        false -> acc
+                    };
+                    count_machine_cycles_loop(rem - 1u64, bcount, next_acc, scratch)
+                }
+            }
+        }
+    }
+}
+
+machine count_single_machine_cycles(
+    m: |catalog|::MachineEntryRow,
+    semantic: @[u8],
+    scratch: @mutable AnalyzeScratch
+) -> u64
+    terminates?
+{
+    mutable r: |wire|::WireReader = |wire|::WireReader { offset: m.body.blocks_start };
+    let bcnt_r: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 30u64);
+    let bcount: u64 = bcnt_r.value;
+    transition bcnt_r.status != |codec|::CODEC_OK || bcount == 0u64 || bcount > MAX_BLOCKS {
+        true -> 0u64,
+        false -> {
+            let g: MachineGraphResult = scan_machine_blocks_loop(@mutable r, semantic, m.body.entry_block, 0u64, bcount, 0u64, 0u64, scratch);
+            transition !g.ok || g.block_count == 0u64 || g.block_count > MAX_BLOCKS || g.edge_count > MAX_EDGES || g.entry_index >= g.block_count {
+                true -> 0u64,
+                false -> {
+                    resolve_edge_targets_to_slots(0u64, g.edge_count, g.block_count, scratch);
+                    let dfs: DfsOutcome = run_kosaraju_dfs(g.block_count, g.entry_index, scratch);
+                    transition !dfs.has_back_edge || dfs.finished_count > MAX_BLOCKS {
+                        true -> 0u64,
+                        false -> {
+                            build_reverse_edges(g.block_count, g.edge_count, scratch);
+                            clear_bool_loop(@mutable scratch.assigned[..], 0u64, g.block_count);
+                            count_machine_cycles_loop(dfs.finished_count, g.block_count, 0u64, scratch)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_all_machine_cycles_loop(
+    idx: u64,
+    mcount: u64,
+    semantic: @[u8],
+    acc: u64,
+    scratch: @mutable AnalyzeScratch
+) -> u64
+    requires mcount <= 512u64, idx <= mcount
+    terminates?
+{
+    transition idx >= mcount {
+        true -> acc,
+        false -> {
+            let m: |catalog|::MachineEntryRow = scratch.tables.machines[idx];
+            let added: u64 = count_single_machine_cycles(m, semantic, scratch);
+            let next_acc: u64 = match acc <= 1048576u64 && added <= MAX_BLOCKS {
+                true -> acc + added,
+                false -> acc
+            };
+            count_all_machine_cycles_loop(idx + 1u64, mcount, semantic, next_acc, scratch)
+        }
+    }
+}
+
+// ============================================================================
+// Inspection error reporting (matches commands/inspect.omg)
+// ============================================================================
+
+machine report_inspection_error(
+    insp: |mi|::ModuleInspection
+) -> i32
+    reaches |process|::StandardError
+{
+    match insp {
+        |mi|::ModuleInspection::Module { summary as _ } -> 0i32,
+        |mi|::ModuleInspection::UnsupportedDebugSection -> {
+            |err|::ErrorConsole::write_line("error: saved Psi artifact contains an unsupported debug section");
+            200i32
+        },
+        |mi|::ModuleInspection::InvalidCatalog { status as _, failed_section as _, failed_offset as _ } -> {
+            |err|::ErrorConsole::write_line("error: saved Psi artifact failed closed-module validation");
+            200i32
+        },
+        |mi|::ModuleInspection::RecordRefusal { reason as _ } -> {
+            |err|::ErrorConsole::write_line("error: saved Psi artifact failed closed-module validation");
+            200i32
+        }
+    }
+}
+
+// ============================================================================
+// Main entry: run_artifact
+// ============================================================================
+
+data ArgReadResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine read_arg_into(
+    arg_index: u64,
+    buf: @mutable [u8]
+) -> ArgReadResult
+    reaches |process|::ProcessArguments
+{
+    match |argv|::ProcessArgumentReader::read_argument(arg_index, buf) {
+        |argv|::ArgumentRead::Ok { length } ->
+            match length <= buf.length {
+                true -> ArgReadResult { ok: true, len: length },
+                false -> ArgReadResult { ok: false, len: 0u64 }
+            },
+        _ -> ArgReadResult { ok: false, len: 0u64 }
+    }
+}
+
+machine execute_analyze(
+    req: |args|::AnalyzeRequest,
+    ws: @mutable AnalyzeWorkspace
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    // 1. Resolve target name (default: linux_x86_64)
+    let target_read: ArgReadResult = match req.has_target {
+        true -> read_arg_into(req.target_arg_index, @mutable ws.scratch.target_buf[..]),
+        false -> ArgReadResult { ok: true, len: 0u64 }
+    };
+    let target_len: u64 = target_read.len;
+    transition req.has_target && (!target_read.ok || target_len > ws.scratch.target_buf.length) {
+        true -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: could not read --target argument");
+            1i32
+        },
+        false -> {
+            let target_parsed: TargetParsed = match req.has_target {
+                true -> parse_target_name(@ws.scratch.target_buf[0..target_len]),
+                false -> TargetParsed { ok: true, family: |layout|::TARGET_LINUX }
+            };
+            transition !target_parsed.ok {
+                true -> {
+                    |err|::ErrorConsole::write("error: unknown target `");
+                    |err|::ErrorConsole::write(@ws.scratch.target_buf[0..target_len]);
+                    |err|::ErrorConsole::write_line("`");
+                    1i32
+                },
+                false -> {
+                    // 2. Read artifact path and bytes
+                    let path_read: ArgReadResult = read_arg_into(req.artifact_arg_index, @mutable ws.scratch.path_buf[..]);
+                    let path_len: u64 = path_read.len;
+                    transition !path_read.ok || path_len > ws.scratch.path_buf.length {
+                        true -> {
+                            |err|::ErrorConsole::write_line("cannot analyze program: invalid --artifact path");
+                            1i32
+                        },
+                        false -> {
+                            let limit: u64 = match req.has_max_bytes && req.max_bytes < MAX_ARTIFACT_INPUT_BYTES {
+                                true -> req.max_bytes,
+                                false -> MAX_ARTIFACT_INPUT_BYTES
+                            };
+                            match blocks? read_artifact_file(@ws.scratch.path_buf[0..path_len], @mutable ws.artifact_bytes[..], limit) {
+                                FileReadOutcome::InvalidPath -> {
+                                    |err|::ErrorConsole::write_line("cannot analyze program: invalid --artifact path");
+                                    1i32
+                                },
+                                FileReadOutcome::OpenFailed -> {
+                                    |err|::ErrorConsole::write("cannot analyze program: cannot read ");
+                                    |err|::ErrorConsole::write(@ws.scratch.path_buf[0..path_len]);
+                                    |err|::ErrorConsole::write_line(": open failed");
+                                    1i32
+                                },
+                                FileReadOutcome::ReadFailed -> {
+                                    |err|::ErrorConsole::write("cannot analyze program: cannot read ");
+                                    |err|::ErrorConsole::write(@ws.scratch.path_buf[0..path_len]);
+                                    |err|::ErrorConsole::write_line(": read failed");
+                                    1i32
+                                },
+                                FileReadOutcome::ExceedsLimit -> {
+                                    |err|::ErrorConsole::write_line("cannot analyze program: saved Psi input exceeds --max-psi-input-bytes");
+                                    1i32
+                                },
+                                FileReadOutcome::Ok { length as art_len } -> {
+                                    transition art_len > ws.artifact_bytes.length {
+                                        true -> 1i32,
+                                        false -> {
+                                            let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+                                            let limits: |closed|::PsiLoadLimits = match req.has_max_bytes {
+                                                true ->
+                                                    |closed|::PsiLoadLimits {
+                                                        has_max_input_bytes: true,
+                                                        max_input_bytes: req.max_bytes,
+                                                        work_units: base_limits.work_units
+                                                    },
+                                                false -> base_limits
+                                            };
+                                            let insp: |mi|::ModuleInspection = |mi|::read(
+                                                @ws.artifact_bytes[0..art_len],
+                                                limits,
+                                                @mutable ws.scratch.identities[..],
+                                                @mutable ws.scratch.render_buf[..],
+                                                @mutable ws.scratch.metadata,
+                                                @mutable ws.scratch.tables
+                                            );
+                                            match insp {
+                                                |mi|::ModuleInspection::Module { summary } ->
+                                                    blocks? run_analysis_on_module(
+                                                        req,
+                                                        target_parsed.family,
+                                                        target_len,
+                                                        summary,
+                                                        @ws.artifact_bytes[0..art_len],
+                                                        @mutable ws.scratch
+                                                    ),
+                                                other -> report_inspection_error(other)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_analysis_on_module(
+    req: |args|::AnalyzeRequest,
+    target_family: u8,
+    target_len: u64,
+    summary: |mi|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let sem_start: u64 = summary.sections.semantic_start;
+    let sem_len: u64 = summary.sections.semantic_len;
+    let type_count: u64 = summary.counts.structural_type_count;
+    let machine_count: u64 = summary.counts.machine_count;
+    let id_count: u64 = summary.identity_count;
+    transition sem_start > artifact_bytes.length || sem_len > artifact_bytes.length - sem_start || type_count > MAX_TYPES || machine_count > 512u64
+            || id_count > 16384u64 {
+        true -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: artifact exceeds hosted analysis capacity");
+            1i32
+        },
+        false -> {
+            let config: |model|::Config = |model|::Config {
+                padding: req.padding,
+                sparse: req.sparse,
+                allocations: req.allocations,
+                min_padding: req.min_padding,
+                min_padding_percent: req.min_padding_percent as u32,
+                min_element_size: req.min_element_size,
+                max_access_percent: req.max_access_percent as u32,
+                min_allocation: req.min_allocation
+            };
+            // Check hosted native target requirement when padding or sparse enabled
+            transition (config.padding || config.sparse) && !|layout|::target_is_hosted_native(target_family) {
+                true -> {
+                    |err|::ErrorConsole::write("cannot analyze program: record analysis requires a hosted native target, got ");
+                    match req.has_target && target_len <= scratch.target_buf.length {
+                        true -> |err|::ErrorConsole::write_line(@scratch.target_buf[0..target_len]),
+                        false -> |err|::ErrorConsole::write_line("linux_x86_64")
+                    };
+                    1i32
+                },
+                false -> {
+                    // Put target name into text_pool
+                    let tgt_res: |model|::AppendTextOutcome = match req.has_target && target_len <= scratch.target_buf.length {
+                        true -> |model|::append_text_bytes(@mutable scratch.text_pool[..], 0u32, @scratch.target_buf[0..target_len]),
+                        false -> |model|::append_text_bytes(@mutable scratch.text_pool[..], 0u32, "linux_x86_64")
+                    };
+                    mutable est: ExtractState = ExtractState {
+                        text_used: tgt_res.next_used,
+                        field_used: 0u64,
+                        cfield_used: 0u64
+                    };
+                    // 1. Resolve all structural type shapes & build RecordDeclSpec/FieldSpec/ConstraintNode
+                    clear_type_shapes_loop(@mutable scratch.type_shapes[..], 0u64, type_count);
+                    resolve_all_shapes_loop(
+                        0u64,
+                        type_count,
+                        @artifact_bytes[sem_start..sem_start + sem_len],
+                        @scratch.tables.structural_types[..type_count],
+                        @mutable scratch.type_shapes[..type_count]
+                    );
+                    build_decl_specs_loop(0u64, type_count, @artifact_bytes[sem_start..sem_start + sem_len], id_count, scratch, @mutable est);
+                    est.text_used = populate_machine_names_loop(
+                        0u64,
+                        machine_count,
+                        @artifact_bytes[sem_start..sem_start + sem_len],
+                        id_count,
+                        scratch,
+                        est.text_used
+                    );
+                    let raw_seed_count: u64 = collect_external_seeds(summary.counts, scratch);
+                    let seed_count: u64 = match raw_seed_count <= MAX_SEEDS {
+                        true -> raw_seed_count,
+                        false -> MAX_SEEDS
+                    };
+                    // 2. Run layout + constraints + padding findings
+                    mutable finding_count: u32 = 0u32;
+                    mutable pfields_used: u32 = 0u32;
+                    mutable porders_used: u32 = 0u32;
+                    let built: |layout|::BuildLayoutsOutcome = match config.padding || config.sparse {
+                        true ->
+                            |layout|::build_layouts(
+                                target_family,
+                                @scratch.declarations[..type_count],
+                                type_count,
+                                @scratch.field_specs[..],
+                                @mutable scratch.records_scratch[..],
+                                @mutable scratch.placements_scratch[..]
+                            ),
+                        false -> |layout|::BuildLayoutsOutcome {
+                                status: |layout|::LAYOUT_OK,
+                                first_type_id: 0u64,
+                                record_count: 0u64,
+                                placement_count: 0u64
+                            }
+                    };
+                    match config.padding && built.status == |layout|::LAYOUT_OK && built.record_count <= MAX_TYPES {
+                        true -> {
+                            let cres: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+                                @scratch.constraint_nodes[..type_count],
+                                type_count,
+                                @scratch.constraint_field_refs[..],
+                                @scratch.external_seeds[..seed_count],
+                                seed_count,
+                                id_count,
+                                @mutable scratch.pending_scratch[..],
+                                @mutable scratch.visited_scratch[..type_count],
+                                @mutable scratch.constrained_scratch[..id_count],
+                                0u64
+                            );
+                            let pad: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
+                                @scratch.declarations[..type_count],
+                                @scratch.field_specs[..],
+                                @scratch.records_scratch[..],
+                                built.record_count,
+                                @scratch.placements_scratch[..],
+                                @scratch.constrained_scratch[..],
+                                id_count,
+                                config,
+                                @mutable scratch.placement_work[..],
+                                @mutable scratch.order_work[..],
+                                @mutable scratch.dp_work[..],
+                                @mutable scratch.findings[..],
+                                finding_count,
+                                @mutable scratch.padding_fields[..],
+                                pfields_used,
+                                @mutable scratch.padding_orders[..],
+                                porders_used,
+                                cres.peak_scratch_bytes
+                            );
+                            finding_count = pad.finding_count;
+                            pfields_used = pad.padding_fields_used;
+                            porders_used = pad.padding_orders_used;
+                        },
+                        false -> {}
+                    };
+                    // 3. Control-flow cycles when sparse or allocations enabled
+                    let total_cycles: u64 = match config.sparse || config.allocations {
+                        true -> count_all_machine_cycles_loop(0u64, machine_count, @artifact_bytes[sem_start..sem_start + sem_len], 0u64, scratch),
+                        false -> 0u64
+                    };
+                    // 4. Sort and deduplicate findings
+                    let before_cnt: u64 = finding_count as u64;
+                    mutable empty_paths: [|model|::TextSlice; 1];
+                    let after_cnt: u64 = match before_cnt <= scratch.findings.length {
+                        true -> {
+                            |sa|::sort_findings_display_order(
+                                @scratch.text_pool[..],
+                                @scratch.padding_fields[..],
+                                @scratch.padding_orders[..],
+                                @scratch.sparse_fields[..],
+                                @mutable scratch.findings[..],
+                                0u64,
+                                before_cnt
+                            );
+                            |sa|::dedup_sorted_findings(
+                                @scratch.text_pool[..],
+                                @scratch.padding_fields[..],
+                                @scratch.padding_orders[..],
+                                @scratch.sparse_fields[..],
+                                @scratch.declarations[..type_count],
+                                type_count,
+                                @empty_paths[..0],
+                                0u64,
+                                @scratch.machine_metas[..machine_count],
+                                machine_count,
+                                @mutable scratch.findings[..],
+                                0u64,
+                                0u64,
+                                before_cnt
+                            )
+                        },
+                        false -> 0u64
+                    };
+                    let duplicates: u64 = before_cnt - after_cnt;
+                    // 5. Check --finding bounds
+                    transition req.view_kind == |args|::ANALYZE_VIEW_FINDING && req.finding_number > after_cnt {
+                        true -> {
+                            |err|::ErrorConsole::write("cannot analyze program: no finding #");
+                            write_err_u64(req.finding_number);
+                            |err|::ErrorConsole::write(" (");
+                            write_err_u64(after_cnt);
+                            |err|::ErrorConsole::write_line(" findings)");
+                            1i32
+                        },
+                        false -> {
+                            let header: |model|::ReportHeader = |model|::ReportHeader {
+                                target: tgt_res.slice,
+                                config: config,
+                                types: type_count,
+                                machines: machine_count,
+                                cycles: total_cycles,
+                                has_source_lines: false,
+                                source_lines: 0u64,
+                                duplicates: duplicates,
+                                finding_count: after_cnt as u32
+                            };
+                            // 6. Optional --wire <new-file>
+                            let wire_ok: bool = match req.has_wire {
+                                false -> true,
+                                true -> blocks? emit_wire_report(req.wire_arg_index, header, scratch)
+                            };
+                            transition !wire_ok {
+                                true -> 1i32,
+                                false -> {
+                                    // 7. Render report to stdout
+                                    let r_out: |render|::RenderOutcome = |render|::render_report(
+                                        @mutable scratch.render_buf[..],
+                                        header,
+                                        @scratch.text_pool[..],
+                                        @scratch.findings[..],
+                                        @scratch.padding_fields[..],
+                                        @scratch.padding_orders[..],
+                                        @scratch.sparse_fields[..],
+                                        req.view_kind,
+                                        req.finding_number
+                                    );
+                                    transition !r_out.ok || r_out.bytes_written > scratch.render_buf.length {
+                                        true -> {
+                                            |err|::ErrorConsole::write_line("cannot analyze program: rendered report exceeds buffer capacity");
+                                            1i32
+                                        },
+                                        false -> {
+                                            write_stdout_chunked(@scratch.render_buf[0..r_out.bytes_written], 0u64);
+                                            0i32
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_type_shapes_loop(
+    shapes: @mutable [TypeShape],
+    idx: u64,
+    count: u64
+)
+    requires count <= shapes.length, idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            shapes[idx] = TypeShape { state: 0u8, size: 0u32, alignment: 1u32 };
+            clear_type_shapes_loop(shapes, idx + 1u64, count)
+        }
+    }
+}
+
+machine write_err_u64(
+    val: u64
+)
+    reaches |process|::StandardError
+    terminates?
+{
+    mutable digits: [u8; 24];
+    let count: u64 = match val == 0u64 {
+        true -> {
+            digits[0u64] = 48u8;
+            1u64
+        },
+        false -> u64_to_rev_digits(val, @mutable digits[..], 0u64)
+    };
+    mutable ordered: [u8; 24];
+    match count <= 24u64 {
+        true -> {
+            reverse_digits(@digits[..], @mutable ordered[..], 0u64, count);
+            |err|::ErrorConsole::write(@ordered[0..count]);
+        },
+        false -> {}
+    }
+}
+
+machine emit_wire_report(
+    wire_arg_index: u64,
+    header: |model|::ReportHeader,
+    scratch: @mutable AnalyzeScratch
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let wread: ArgReadResult = read_arg_into(wire_arg_index, @mutable scratch.wire_path_buf[..]);
+    let wlen: u64 = wread.len;
+    transition !wread.ok || wlen > scratch.wire_path_buf.length {
+        true -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: invalid --wire path");
+            false
+        },
+        false -> {
+            let enc: |wire_enc|::EncodeOutcome = |wire_enc|::encode_report(
+                header,
+                @scratch.text_pool[..],
+                @scratch.findings[..],
+                @scratch.padding_fields[..],
+                @scratch.padding_orders[..],
+                @scratch.sparse_fields[..],
+                @mutable scratch.wire_strings[..],
+                @mutable scratch.wire_identities[..],
+                @mutable scratch.wire_buf[..]
+            );
+            transition enc.status != |sa_wire|::WIRE_OK || enc.bytes_written > scratch.wire_buf.length {
+                true -> {
+                    |err|::ErrorConsole::write_line("cannot analyze program: failed to encode binary report");
+                    false
+                },
+                false ->
+                    match blocks? create_new_file(@scratch.wire_path_buf[0..wlen], @scratch.wire_buf[0..enc.bytes_written]) {
+                        FileCreateOutcome::Ok -> true,
+                        FileCreateOutcome::InvalidPath -> {
+                            |err|::ErrorConsole::write_line("cannot analyze program: invalid --wire path");
+                            false
+                        },
+                        FileCreateOutcome::AlreadyExists -> {
+                            |err|::ErrorConsole::write("cannot analyze program: cannot save ");
+                            |err|::ErrorConsole::write(@scratch.wire_path_buf[0..wlen]);
+                            |err|::ErrorConsole::write_line(": AlreadyExists");
+                            false
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write("cannot analyze program: cannot save ");
+                            |err|::ErrorConsole::write(@scratch.wire_path_buf[0..wlen]);
+                            |err|::ErrorConsole::write_line(": write failed");
+                            false
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine run_artifact_in_slots(
+    req: |args|::AnalyzeRequest,
+    slots: @mutable [AnalyzeWorkspace]
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    match slots.length >= 1u64 {
+        true -> blocks? execute_analyze(req, @mutable slots[0u64]),
+        false -> 1i32
+    }
+}
+
+public machine run_artifact(
+    req: |args|::AnalyzeRequest
+)
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    let raw_size: u64 = size_of::<AnalyzeWorkspace>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: failed to size analysis workspace");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace> in |run|::Run::Live<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace> = |run|::Run::initialize_zeroed::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(move extent);
+                    let code: i32 = blocks? run_artifact_in_slots(
+                        req,
+                        |run|::Run::as_mut_slice::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(@mutable storage)
+                    );
+                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move ext);
+                    match code == 0i32 {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(code);
+                        }
+                    };
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(1);
+                }
+            }
+        }
+    }
+}

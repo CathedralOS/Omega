@@ -10,7 +10,7 @@ use format/printer_emit.omg as emit;
 use rewrite/rules.omg as rw_rules;
 use rewrite/tokens.omg as rw_tokens;
 use rewrite/transaction.omg as rw_txn;
-use analysis/model.omg as an_model;
+use {source_analysis}/model.omg as an_model;
 
 public data SourceConsolidationWorkspace {
     format_workspace: |fmt|::FormatWorkspace;
