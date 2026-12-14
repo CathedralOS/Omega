@@ -222,6 +222,7 @@ prepare_worktree() {{
   if [ -e "$worktree_dir/.git" ]; then
     git -C "$worktree_dir" checkout --detach --force "$target_commit"
     git -C "$worktree_dir" clean -fd
+    git -C "$worktree_dir" clean -fdx -- samples
   else
     rm -rf "$worktree_dir"
     git -C "$repo" worktree prune 2>/dev/null || true
