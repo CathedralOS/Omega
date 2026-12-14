@@ -5160,6 +5160,27 @@ machine check_independent_contract_guards_neg(
     require_true(test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs));
 }
 
+machine check_guarded_slice_field_writes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct: @[u8] = "data Item [copy] { a:u8; b:u64; } machine put(s:@mutable [Item],i:u64) { transition i<s.length { true -> { s[i].a=1u8; s[i].b=2; }, _ -> {} } }";
+    let offset: @[u8] = "data Item [copy] { a:u8; b:u64; } machine put(s:@mutable [Item],i:u64) { transition i<4095 && i+1<s.length { true -> { let j:u64=i+1; s[j].a=1u8; s[j].b=2; }, _ -> {} } }";
+    let past: @[u8] = "data Item [copy] { a:u8; b:u64; } machine put(s:@mutable [Item],i:u64) { transition i<4095 && i<s.length { true -> { s[i].a=1u8; s[i+1].b=2; }, _ -> {} } }";
+    let other: @[u8] = "data Item [copy] { a:u8; b:u64; } machine put(s:@mutable [Item],t:@mutable [Item],i:u64) { transition i<s.length { true -> { s[i].a=1u8; t[i].b=2; }, _ -> {} } }";
+    require_true(compile_and_check_mono(direct, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(offset, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(past, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
 machine check_guarded_slice_offsets(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
