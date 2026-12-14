@@ -559,24 +559,18 @@ impl ItemTable {
         self.state_storage.statement_handles.frontier()
     }
 
-    /// Remove the body statement handles appended since `frontier` and return
-    /// them in order. A block value parses its statements with the ordinary
-    /// statement grammar, which appends to the enclosing body's span; the
-    /// block takes them back so that span stays contiguous.
-    pub fn detach_statement_handles_since(
+    /// Let a block consume its statement handles before restoring the enclosing
+    /// body's contiguous row. The borrowed suffix cannot outlive the rewind.
+    pub fn drain_statement_handles_since<T>(
         &mut self,
         frontier: arena::PagedArenaFrontier<StatementHandle>,
-    ) -> Vec<StatementHandle> {
-        let appended = self.state_storage.statement_handles.span_since(frontier);
-        let handles = self
-            .state_storage
-            .statement_handles
-            .span_or_empty(appended)
-            .to_vec();
-        self.state_storage
-            .statement_handles
-            .rewind_appended(frontier);
-        handles
+        consume: impl FnOnce(&[StatementHandle]) -> T,
+    ) -> T {
+        let handles = &mut self.state_storage.statement_handles;
+        let appended = handles.span_since(frontier);
+        let result = consume(handles.span_or_empty(appended));
+        handles.rewind_appended(frontier);
+        result
     }
 
     pub fn append_item(&mut self, item: Item) -> ItemHandle {
