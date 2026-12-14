@@ -1,6 +1,6 @@
 // expressions/postfix.rs::finish_argument_lanes and build_call_expression_handle.
 use static_calls.omg as generic;
-use {psi_tokens}/keywords.omg;
+use {stage01_operators_and_postfix}/operators_and_postfix.omg as postfix;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/expressions/values.omg;
@@ -145,11 +145,11 @@ public machine build_call_expression_handle(
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             let valid: bool = match node {
                 |values|::ExpressionNode::Name { name, members, application } ->
-                    !|values|::has_application(application) && static_target(table, name, members, @mutable call),
+                    !|values|::has_application(application) && static_target(source, table, name, members, @mutable call),
                 |values|::ExpressionNode::Member { value } -> {
                     call.receiver = value.receiver;
                     call.target = value.member;
-                    true
+                    member_receiver(source, table, @mutable call)
                 },
                 _ -> {
                     let span: |rel|::SyntaxSourceSpan = table.spans[index - 1];
@@ -157,7 +157,7 @@ public machine build_call_expression_handle(
                     call.target.kind != |ids|::IDENT_KIND_MISSING
                 }
             };
-            transition valid && spell_test_group_facet(source, table, @mutable call) {
+            transition valid {
                 false -> |rel|::PageHandle { .. },
                 true -> |values|::insert(table, callee.generation, location, |values|::ExpressionNode::Call { value: call })
             }
@@ -165,50 +165,132 @@ public machine build_call_expression_handle(
     }
 }
 
-// A::B::f keeps its complete callee path. The static receiver reuses the
-// contiguous prefix and the target is the last identifier in that same page.
+// The callee keeps the full path. Decide whether to project the tests
+// facet before inserting a receiver, so every expression row stays live.
 machine static_target(
+    source: @[u8],
     table: @mutable |values|::ExpressionTable,
     name: |ids|::Identifier,
     members: |rel|::PageHandleSpan,
     call: @mutable |values|::TableCallExpression
 ) -> bool {
-    let first: u64 = members.start.arena_index as u64;
-    let count: u64 = members.count as u64;
     let used: u64 = table.path_count as u64;
-    transition first > 0 && first <= used && count > 0 && count - 1 <= used - first {
+    transition used <= table.path_members.length {
         false -> false,
         true -> {
-            let last: u64 = (first - 1) + (count - 1);
-            transition last < table.path_members.length {
-                false -> false,
-                true -> {
-                    let target: |ids|::Identifier = table.path_members[last];
-                    call.target_is_static = true;
-                    call.target = target;
-                    transition {
-                        members.count == 1u32 -> true,
-                        members.count > 1u32 && last > 0 -> {
-                            let prefix: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: members.start, count: members.count - 1u32 };
-                            let owner: |ids|::Identifier = table.path_members[last - 1];
-                            let receiver_name: |ids|::Identifier = match members.count == 2u32 {
-                                true -> owner,
-                                false -> prefix_name(name, owner, target)
-                            };
-                            transition receiver_name.kind == |ids|::IDENT_KIND_MISSING {
-                                true -> false,
-                                false -> {
-                                    let receiver: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: receiver_name, members: prefix, .. };
-                                    call.receiver = |values|::insert(table, members.start.generation, |rel|::SyntaxSourceSpan { .. }, receiver);
-                                    call.receiver.arena_index != 0u32
-                                }
-                            }
-                        },
-                        _ -> false
-                    }
+            let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(@table.path_members[..used], call.callee.generation, members);
+            call.target = path.target;
+            call.target_is_static = true;
+            transition {
+                path.target.kind == |ids|::IDENT_KIND_MISSING -> false,
+                path.receiver.count == 0 -> true,
+                _ -> {
+                    let receiver: |ids|::Identifier = receiver_name(table, name, path);
+                    receiver.kind != |ids|::IDENT_KIND_MISSING && name_receiver(source, table, receiver, path, call)
                 }
             }
         }
+    }
+}
+
+// A member callee already owns its receiver. Only a plain name can
+// supply the tests facet, and the original expression remains intact.
+machine member_receiver(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    call: @mutable |values|::TableCallExpression
+) -> bool {
+    let index: u64 = call.receiver.arena_index as u64;
+    transition {
+        index == 0 || index > table.count || index > table.nodes.length || call.receiver.generation != call.callee.generation -> false,
+        call.machine_arguments.count == 0 -> true,
+        _ -> {
+            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Name { name, members, application } -> {
+                    let path: |postfix|::CallPath = |postfix|::CallPath { target: call.target, receiver: members };
+                    |values|::has_application(application) || name_receiver(source, table, name, path, call)
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
+machine name_receiver(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    name: |ids|::Identifier,
+    path: |postfix|::CallPath,
+    call: @mutable |values|::TableCallExpression
+) -> bool {
+    let used: u64 = table.path_count as u64;
+    let generation: u32 = call.callee.generation;
+    transition used <= table.path_members.length {
+        false -> false,
+        true -> {
+            let facet: |postfix|::CallPath = |postfix|::spell_test_group_facet(
+                source,
+                @table.path_text,
+                @table.path_members[..used],
+                generation,
+                path,
+                call.machine_arguments.count as u64
+            );
+            transition {
+                facet.receiver.count > 0 -> {
+                    let owner: |ids|::Identifier = receiver_name(table, name, facet);
+                    insert_receiver(table, owner, facet.receiver, facet.target, call)
+                },
+                call.target_is_static -> insert_receiver(table, name, path.receiver, |ids|::ident_missing(), call),
+                _ -> true
+            }
+        }
+    }
+}
+
+machine insert_receiver(
+    table: @mutable |values|::ExpressionTable,
+    owner: |ids|::Identifier,
+    members: |rel|::PageHandleSpan,
+    facet: |ids|::Identifier,
+    call: @mutable |values|::TableCallExpression
+) -> bool {
+    let generation: u32 = call.callee.generation;
+    transition owner.kind == |ids|::IDENT_KIND_MISSING {
+        true -> false,
+        false -> {
+            let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: owner, members: members, .. };
+            call.receiver = |values|::insert(table, generation, |rel|::SyntaxSourceSpan { .. }, node);
+            transition {
+                call.receiver.arena_index == 0 -> false,
+                facet.kind == |ids|::IDENT_KIND_MISSING -> true,
+                _ -> {
+                    let value: |values|::TableMemberExpression = |values|::TableMemberExpression {
+                        receiver: call.receiver,
+                        member: facet,
+                        access_source_span: facet.source_span,
+                        ..
+                    };
+                    call.target_is_static = false;
+                    call.receiver = |values|::insert(table, generation, facet.source_span, |values|::ExpressionNode::Member { value: value });
+                    call.receiver.arena_index != 0
+                }
+            }
+        }
+    }
+}
+
+machine receiver_name(
+    table: @|values|::ExpressionTable,
+    name: |ids|::Identifier,
+    path: |postfix|::CallPath
+) -> |ids|::Identifier {
+    let end: u64 = (path.receiver.start.arena_index as u64) + (path.receiver.count as u64);
+    transition {
+        end < 2 || end - 2 >= table.path_members.length -> |ids|::ident_missing(),
+        path.receiver.count == 1 -> table.path_members[end - 2],
+        _ -> prefix_name(name, table.path_members[end - 2], path.target)
     }
 }
 
@@ -227,67 +309,5 @@ machine prefix_name(
             prefix
         },
         _ -> |ids|::ident_missing()
-    }
-}
-
-// expressions/postfix.rs::spell_test_group_facet. A tests facet is a
-// value receiver even when its owner was spelled as a static path.
-machine spell_test_group_facet(
-    source: @[u8],
-    table: @mutable |values|::ExpressionTable,
-    call: @mutable |values|::TableCallExpression
-) -> bool {
-    let index: u64 = call.receiver.arena_index as u64;
-    let target: |rel|::SyntaxSpan = call.target.source_span.span;
-    transition call.machine_arguments.count > 0 && index > 0 && index <= table.count && index <= table.nodes.length && target.start <= target.end
-            && target.end <= source.length && |keywords|::lexeme_equals(@source[target.start..target.end], "group") {
-        false -> true,
-        true -> {
-            let node: |values|::ExpressionNode = table.nodes[index - 1];
-            transition node {
-                |values|::ExpressionNode::Name { name, members, application } -> {
-                    let end: u64 = (members.start.arena_index as u64) + (members.count as u64);
-                    transition !|values|::has_application(application) && members.count > 1 && members.start.arena_index > 0 && end >= 2 && end - 2 < table.path_members.length {
-                        false -> true,
-                        true -> {
-                            let facet: |ids|::Identifier = table.path_members[end - 2];
-                            project_facet(source, table, name, members, facet, call)
-                        }
-                    }
-                },
-                _ -> true
-            }
-        }
-    }
-}
-
-machine project_facet(
-    source: @[u8],
-    table: @mutable |values|::ExpressionTable,
-    name: |ids|::Identifier,
-    members: |rel|::PageHandleSpan,
-    facet: |ids|::Identifier,
-    call: @mutable |values|::TableCallExpression
-) -> bool {
-    let span: |rel|::SyntaxSpan = facet.source_span.span;
-    transition span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(@source[span.start..span.end], "tests") {
-        false -> true,
-        true -> {
-            mutable prefix: |values|::TableCallExpression = |values|::TableCallExpression { .. };
-            transition static_target(table, name, members, @mutable prefix) {
-                false -> false,
-                true -> {
-                    let value: |values|::TableMemberExpression = |values|::TableMemberExpression {
-                        receiver: prefix.receiver,
-                        member: facet,
-                        access_source_span: facet.source_span,
-                        ..
-                    };
-                    call.target_is_static = false;
-                    call.receiver = |values|::insert(table, members.start.generation, facet.source_span, |values|::ExpressionNode::Member { value: value });
-                    call.receiver.arena_index != 0u32
-                }
-            }
-        }
     }
 }

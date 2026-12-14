@@ -291,57 +291,55 @@ pub(crate) fn build_call_expression_handle(
     source: source_text::SourceSpan,
 ) -> Result<ExpressionHandle, ParseError> {
     let callee = expression;
-    let expression = syntax_trees.expressions.expression(expression);
-    let call = match expression {
+    let has_machine_arguments = !static_arguments.arguments.is_empty();
+    let (target, receiver, target_is_static) = match syntax_trees.expressions.expression(callee) {
         ExpressionNode::Name {
-            members: path,
-            application: path_application,
+            members,
+            application: None,
+        } => call_path_target_and_receiver(syntax_trees, *members, has_machine_arguments)
+            .ok_or_else(|| ParseError::at_source_span("missing call target", source))?,
+        ExpressionNode::Name {
+            application: Some(_),
+            ..
         } => {
-            if path_application.is_some() {
-                return Err(ParseError::with_kind(
-                    diagnostics::ParseRefusalKind::NonCallableDescription,
-                    "a declaration description is not an executable callable value",
-                    source,
-                ));
-            }
-            let (target, receiver) = call_path_target_and_receiver(syntax_trees, *path)
-                .ok_or_else(|| ParseError::at_source_span("missing call target", source))?;
-            Ok(TableCallExpression {
-                callee,
-                target_is_static: true,
-                receiver,
-                target,
-                lifetime_arguments: static_arguments.lifetimes,
-                machine_arguments: static_arguments.arguments,
-                arguments,
-                evidence_arguments,
-                operational_acknowledgement: Default::default(),
-            })
+            return Err(ParseError::with_kind(
+                diagnostics::ParseRefusalKind::NonCallableDescription,
+                "a declaration description is not an executable callable value",
+                source,
+            ));
         }
-        ExpressionNode::Member(member) => Ok(TableCallExpression {
-            callee,
-            target_is_static: false,
-            receiver: member.receiver,
-            target: member.member.clone(),
-            lifetime_arguments: static_arguments.lifetimes,
-            machine_arguments: static_arguments.arguments,
-            arguments,
-            evidence_arguments,
-            operational_acknowledgement: Default::default(),
-        }),
-        _ => Ok(TableCallExpression {
-            callee,
-            receiver: ExpressionHandle::invalid(),
-            target: Identifier::new("$callable", syntax_trees.expressions.source_span(callee)),
-            target_is_static: false,
-            lifetime_arguments: static_arguments.lifetimes,
-            machine_arguments: static_arguments.arguments,
-            arguments,
-            evidence_arguments,
-            operational_acknowledgement: Default::default(),
-        }),
-    }?;
-    let call = spell_test_group_facet(syntax_trees, call);
+        ExpressionNode::Member(member) => {
+            let target = member.member.clone();
+            let mut receiver = member.receiver;
+            if has_machine_arguments
+                && receiver.is_valid()
+                && let ExpressionNode::Name {
+                    members,
+                    application: None,
+                } = syntax_trees.expressions.expression(receiver)
+                && let Some(projection) = spell_test_group_facet(syntax_trees, &target, *members)
+            {
+                receiver = projection;
+            }
+            (target, receiver, false)
+        }
+        _ => (
+            Identifier::new("$callable", syntax_trees.expressions.source_span(callee)),
+            ExpressionHandle::invalid(),
+            false,
+        ),
+    };
+    let call = TableCallExpression {
+        callee,
+        receiver,
+        target,
+        target_is_static,
+        lifetime_arguments: static_arguments.lifetimes,
+        machine_arguments: static_arguments.arguments,
+        arguments,
+        evidence_arguments,
+        operational_acknowledgement: Default::default(),
+    };
     let expression = syntax_trees
         .expressions
         .insert(ExpressionNode::Call(Box::new(call)));
@@ -672,26 +670,15 @@ fn parse_static_type_argument<'tokens, 'source>(
 */
 fn spell_test_group_facet(
     syntax_trees: &mut SyntaxTrees,
-    mut call: TableCallExpression,
-) -> TableCallExpression {
-    if call.machine_arguments.is_empty()
-        || !call.receiver.is_valid()
-        || call.target.as_str(syntax_trees) != "group"
-    {
-        return call;
+    target: &Identifier,
+    members: HandleSpan<Identifier>,
+) -> Option<ExpressionHandle> {
+    if target.as_str(syntax_trees) != "group" {
+        return None;
     }
-    let ExpressionNode::Name {
-        members,
-        application: None,
-    } = syntax_trees.expressions.expression(call.receiver)
-    else {
-        return call;
-    };
-    let Some((facet, owner_path)) = split_call_path(syntax_trees, *members) else {
-        return call;
-    };
+    let (facet, owner_path) = split_call_path(syntax_trees, members)?;
     if owner_path.is_empty() || facet.as_str(syntax_trees) != "tests" {
-        return call;
+        return None;
     }
     let facet_span = facet.source_span();
     let facet = facet.clone();
@@ -712,9 +699,7 @@ fn spell_test_group_facet(
     syntax_trees
         .expressions
         .set_source_span(receiver, facet_span);
-    call.receiver = receiver;
-    call.target_is_static = false;
-    call
+    Some(receiver)
 }
 
 /// The callee keeps the full name. The receiver and test facet owner
@@ -734,9 +719,16 @@ fn split_call_path(
 fn call_path_target_and_receiver(
     syntax_trees: &mut SyntaxTrees,
     path: HandleSpan<Identifier>,
-) -> Option<(Identifier, ExpressionHandle)> {
+    has_machine_arguments: bool,
+) -> Option<(Identifier, ExpressionHandle, bool)> {
     let (target, members) = split_call_path(syntax_trees, path)?;
     let target = target.clone();
+    // Decide the projection before publishing a static receiver that it would replace.
+    if has_machine_arguments
+        && let Some(projection) = spell_test_group_facet(syntax_trees, &target, members)
+    {
+        return Some((target, projection, false));
+    }
     let receiver = if members.is_empty() {
         ExpressionHandle::invalid()
     } else {
@@ -745,7 +737,7 @@ fn call_path_target_and_receiver(
             application: None,
         })
     };
-    Some((target, receiver))
+    Some((target, receiver, true))
 }
 
 #[cfg(test)]

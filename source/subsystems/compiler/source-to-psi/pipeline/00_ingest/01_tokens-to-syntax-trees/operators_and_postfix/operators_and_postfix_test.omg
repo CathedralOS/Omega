@@ -150,7 +150,7 @@ public machine test_call_path_target_and_receiver()
 {
     mutable text: |identifiers|::IdentifierTextArena;
     |identifiers|::ident_text_arena_init(@mutable text);
-    assert_true(|identifiers|::ident_arena_set_source(@mutable text, "owner::tests::group"));
+    let source: @[u8] = "owner::tests::group";
     let page: [|identifiers|::Identifier; 4] = [
         |identifiers|::ident_missing(),
         member(0u64, 5u64),
@@ -164,7 +164,7 @@ public machine test_call_path_target_and_receiver()
     let call: |operators|::CallPath = |operators|::call_path_target_and_receiver(@page[..], 9u32, path);
     assert_true(|relocation|::same_source_span(call.target.source_span, page[3u64].source_span));
     assert_true(call.receiver.count == 2u32 && call.receiver.start.arena_index == 2u32 && call.receiver.start.generation == 9u32);
-    let facet: |operators|::CallPath = |operators|::spell_test_group_facet(@text, @page[..], 9u32, call, 1u64);
+    let facet: |operators|::CallPath = |operators|::spell_test_group_facet(source, @text, @page[..], 9u32, call, 1u64);
     assert_true(|relocation|::same_source_span(facet.target.source_span, page[2u64].source_span));
     assert_true(facet.receiver.count == 1u32 && facet.receiver.start.arena_index == 2u32 && facet.receiver.start.generation == 9u32);
     let owner: |operators|::CallPath = |operators|::call_path_target_and_receiver(@page[..], 9u32, facet.receiver);
@@ -173,16 +173,16 @@ public machine test_call_path_target_and_receiver()
     assert_true(|operators|::call_path_target_and_receiver(@page[..], 9u32, owner.receiver).target.kind == |identifiers|::IDENT_KIND_MISSING);
     assert_true(|operators|::call_path_target_and_receiver(@page[..], 8u32, path).receiver.count == 0u32);
     assert_true(|operators|::call_path_target_and_receiver(@page[..3u64], 9u32, path).receiver.count == 0u32);
-    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, call, 0u64).receiver.count == 0u32);
-    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, facet, 1u64).receiver.count == 0u32);
+    assert_true(|operators|::spell_test_group_facet(source, @text, @page[..], 9u32, call, 0u64).receiver.count == 0u32);
+    assert_true(|operators|::spell_test_group_facet(source, @text, @page[..], 9u32, facet, 1u64).receiver.count == 0u32);
 
     mutable other: |operators|::CallPath = call;
     other.target = |identifiers|::ident_new_owned(@mutable text, "service", call.target.source_span);
-    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, other, 1u64).receiver.count == 0u32);
+    assert_true(|operators|::spell_test_group_facet(source, @text, @page[..], 9u32, other, 1u64).receiver.count == 0u32);
     other.target = |identifiers|::ident_new_owned(@mutable text, "group", call.target.source_span);
-    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, other, 1u64).receiver.count == 1u32);
+    assert_true(|operators|::spell_test_group_facet(source, @text, @page[..], 9u32, other, 1u64).receiver.count == 1u32);
     other.receiver.start.arena_index = 1u32;
-    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, other, 1u64).receiver.count == 0u32);
+    assert_true(|operators|::spell_test_group_facet(source, @text, @page[..], 9u32, other, 1u64).receiver.count == 0u32);
 
     machine member(
         start: u64,

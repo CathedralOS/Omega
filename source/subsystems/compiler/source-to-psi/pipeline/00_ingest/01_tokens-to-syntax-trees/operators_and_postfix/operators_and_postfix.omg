@@ -167,6 +167,7 @@ public machine call_path_target_and_receiver(
 // Only plain, unapplied names supply a receiver path. Return the owner
 // and the authored tests member for a projection, or an empty result.
 public machine spell_test_group_facet(
+    source: @[u8],
     text: @|identifiers|::IdentifierTextArena,
     page: @[|identifiers|::Identifier],
     generation: u32,
@@ -174,10 +175,10 @@ public machine spell_test_group_facet(
     machine_argument_count: u64
 ) -> CallPath {
     transition {
-        machine_argument_count == 0u64 || call.receiver.count < 2u32 || !spelled(text, call.target, "group") -> CallPath { .. },
+        machine_argument_count == 0u64 || call.receiver.count < 2u32 || !spelled(source, text, call.target, "group") -> CallPath { .. },
         _ -> {
             let facet: CallPath = call_path_target_and_receiver(page, generation, call.receiver);
-            match spelled(text, facet.target, "tests") {
+            match spelled(source, text, facet.target, "tests") {
                 true -> facet,
                 false -> CallPath { .. }
             }
@@ -185,14 +186,15 @@ public machine spell_test_group_facet(
     }
 
     machine spelled(
+        source: @[u8],
         arena: @|identifiers|::IdentifierTextArena,
         name: |identifiers|::Identifier,
         word: @[u8]
     ) -> bool {
         let span: |relocation|::SyntaxSpan = name.source_span.span;
         transition {
-            name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= arena.source_len && span.end <= |identifiers|::IDENT_TEXT_CAP ->
-                |keywords|::lexeme_equals(@arena.source_bytes[span.start..span.end], word),
+            name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length ->
+                |keywords|::lexeme_equals(@source[span.start..span.end], word),
             name.kind == |identifiers|::IDENT_KIND_OWNED && arena.owned_len <= |identifiers|::IDENT_TEXT_CAP && name.owned_start <= arena.owned_len && name.owned_len <= arena.owned_len - name.owned_start ->
                 |keywords|::lexeme_equals(@arena.owned_bytes[name.owned_start..name.owned_start + name.owned_len], word),
             _ -> false
