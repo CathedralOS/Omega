@@ -389,6 +389,26 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
             raise ValueError((mode, native, interpreted, expected))
         operand_report['cases'].append(identity(native))
 
+    # Read the backing after index effects. A failing base suppresses them.
+    source = boundary + (FIXTURES / 'stored_index_operands.epsilon').read_bytes()
+    executable, index_report = program(source, 'stored-index-operands')
+    index_report['cases'] = []
+    for argument, expected in [
+        (b'\0', b'\0' + struct.pack('<i', ord('K')) + b'A\x11\0'),
+        (b'\1', b'\1\6A'),
+        (b'\2', b'\0' + struct.pack('<i', 42) + b'AM'),
+        (b'\3', b'\1\6AM'),
+        (b'\4', b'\1\6A'),
+        (b'\5', b'\0' + struct.pack('<i', 42) + b'AM'),
+        (b'\6\xff', b'\0' + struct.pack('<i', 255) + b'A'),
+        (b'\7', b'\1\6A'),
+    ]:
+        native = observe(executable, argument)
+        interpreted = reference(source, argument, f'stored-index-reference-{argument[0]}')
+        if native != expected or interpreted != expected:
+            raise ValueError((argument, native, interpreted, expected))
+        index_report['cases'].append(identity(native))
+
     source = boundary + (FIXTURES / 'forwarded_arguments.epsilon').read_bytes()
     executable, forward_report = program(source, 'forwarded-arguments')
     forward_report['cases'] = []
@@ -430,7 +450,8 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     signature_report['output'] = identity(actual)
     return {'request': request_report, 'lexer_diagnostic': diagnostic_report,
             'storage': storage_report, 'enum_selectors': selector_report,
-            'binary_operands': operand_report, 'forwarded_arguments': forward_report,
+            'binary_operands': operand_report, 'index_operands': index_report,
+            'forwarded_arguments': forward_report,
             'literal_bytes': literal_report, 'lexer_digits': digits, 'console_lines': line_report,
             'compiler_signature': signature_report}
 
