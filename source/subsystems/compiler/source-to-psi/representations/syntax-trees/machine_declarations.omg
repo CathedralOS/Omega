@@ -66,6 +66,22 @@ public data Machine [copy] {
     span: |spans|::SyntaxSourceSpan;
 }
 
+// A trait owns a contiguous range of state signatures. A signature
+// uses the machine parameter, clause and statement pages of its file.
+// Its single path component names the requirement.
+public data TraitDefinition [copy] {
+    name: |ids|::Identifier;
+    is_public: bool;
+    is_boundary: bool;
+    machines: |spans|::PageHandleSpan;
+    span: |spans|::SyntaxSourceSpan;
+}
+
+public data StateSignaturePage {
+    items: [Machine; 128];
+    used: u32;
+}
+
 // The path already owns the entry. A single member names the machine
 // itself and leaves the generated entry implicit.
 public machine entry_name(

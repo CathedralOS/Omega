@@ -4,7 +4,7 @@ use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/keywords.omg;
-use {stage01_machines_and_math_bindings}/machines.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/machine_items.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/owner.omg;
 use {syntax_trees_text}/machine_declarations.omg;
@@ -24,7 +24,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 public data Root [copy] {
     case Data(item: |records|::DataItem);
     case Constant(declaration: |declarations|::ConstSyntax);
-    case Trait(declaration: |tc|::TraitDeclaration);
+    case Trait(declaration: |machine_declarations|::TraitDefinition);
     case Capability(declaration: |tc|::CapabilityDeclaration);
     case Package(declaration: |declarations|::PackageDeclaration);
     case Machine(declaration: |machine_declarations|::Machine);
@@ -33,6 +33,7 @@ public data Root [copy] {
 
 public data ParsedRootItems {
     items: [Root; 128];
+    signatures: |machine_declarations|::StateSignaturePage;
     clauses: |machine_declarations|::ClausePage;
     parameters: |machine_declarations|::ParameterPage;
     count: u64;
@@ -56,6 +57,7 @@ public machine clear(
     ensures roots.count == 0, roots.used == 0u32, roots.import_count == 0
 {
     roots.count = 0;
+    roots.signatures.used = 0;
     roots.clauses.used = 0;
     roots.clauses.fact_count = 0;
     roots.parameters.used = 0;
@@ -247,6 +249,8 @@ machine parse_input_items(
             let visible: bool = keyword.pos != cursor.pos;
             let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, keyword), spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
+            let boundary_trait: bool = word == |items|::ITEM_WORD_BOUNDARY && after.pos < after.end && |input|::cursor_code(stream, after) == |tokens|::KIND_IDENTIFIER
+                && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, after.pos)), "trait");
             let boundary_machine: bool = word == |items|::ITEM_WORD_BOUNDARY && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
             transition {
                 word == |items|::ITEM_WORD_MACHINE || boundary_machine -> {
@@ -254,64 +258,29 @@ machine parse_input_items(
                         true -> |input|::cursor_advance(stream, after),
                         false -> after
                     };
-                    let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
-                    transition |machines|::parse_machine(
+                    transition |machine_items|::parse(
                             source,
-                            @mutable roots.clauses,
-                            @mutable roots.parameters,
-                            @mutable roots.tables,
                             stream,
                             head,
                             visible,
                             boundary_machine,
+                            |ids|::ident_missing(),
                             generation,
                             @mutable roots.members[..],
-                            used
+                            used,
+                            @mutable roots.clauses,
+                            @mutable roots.parameters,
+                            @mutable roots.tables,
+                            pending
                         ) {
-                        |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
-                            let n: u32 = declaration.path.count;
-                            transition used < 128u32 && n > 0u32 && n <= 128u32 - used && rest.pos > cursor.pos {
-                                false -> ParseResult::Incomplete,
-                                true -> {
-                                    let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
-                                        start: match declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
-                                            true -> declaration.qualifier_offset,
-                                            false -> roots.members[used as u64].source_span.span.start
-                                        },
-                                        end: roots.members[(used + n - 1u32) as u64].source_span.span.end
-                                    };
-                                    transition |qualifiers|::close_declaration(
-                                            pending,
-                                            @roots.tables,
-                                            first,
-                                            declaration.span.span,
-                                            owner,
-                                            body_span,
-                                            declaration.file_qualifier
-                                        ) {
-                                        false -> ParseResult::Incomplete,
-                                        true -> {
-                                            roots.items[slot] = Root::Machine { declaration: declaration };
-                                            roots.used = used + n;
-                                            roots.count = slot + 1;
-                                            parse_input_items(source, stream, rest, generation, roots, pending)
-                                        }
-                                    }
-                                }
-                            }
+                        |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
+                            roots.items[slot] = Root::Machine { declaration: declaration };
+                            roots.used = next_member;
+                            roots.count = slot + 1;
+                            parse_input_items(source, stream, rest, generation, roots, pending)
                         },
-                        |machines|::MachineResult::Expression { error, site } ->
-                            ParseResult::Refused { error: |expected|::expression_error(stream, site, error) },
-                        |machines|::MachineResult::Statement { issue, site } -> ParseResult::Refused { error: |expected|::statement_error(stream, site, issue) },
-                        |machines|::MachineResult::Expected { site, code } -> ParseResult::Refused { error: |expected|::token(stream, site, code) },
-                        |machines|::MachineResult::InvalidOperator { site, symbol_end, policy } ->
-                            ParseResult::Refused {
-                                error: |expected|::operator_spelling(stream, site, symbol_end, policy)
-                            },
-                        |machines|::MachineResult::Signature { error, site } -> ParseResult::Refused { error: |expected|::parameter_error(stream, site, error) },
-                        |machines|::MachineResult::InvalidClause { issue, site } -> ParseResult::Refused { error: |expected|::machine_clause(issue, site) },
-                        |machines|::MachineResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },
-                        |machines|::MachineResult::Incomplete -> ParseResult::Incomplete
+                        |machine_items|::Result::Refused { error } -> ParseResult::Refused { error: error },
+                        |machine_items|::Result::Incomplete -> ParseResult::Incomplete
                     }
                 },
                 word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST -> {
@@ -388,11 +357,30 @@ machine parse_input_items(
                         _ -> ParseResult::Incomplete
                     }
                 },
-                word == |items|::ITEM_WORD_TRAIT -> {
-                    transition |tc|::parse_trait(source, stream, after, visible, false, generation) {
-                        |tc|::TraitResult::Parsed { declaration, rest } -> {
+                word == |items|::ITEM_WORD_TRAIT || boundary_trait -> {
+                    let head: |input|::ParserCursor = match boundary_trait {
+                        true -> |input|::cursor_advance(stream, after),
+                        false -> after
+                    };
+                    transition |tc|::parse_trait(
+                            source,
+                            stream,
+                            head,
+                            visible,
+                            boundary_trait,
+                            generation,
+                            @mutable roots.members[..],
+                            used,
+                            @mutable roots.clauses,
+                            @mutable roots.parameters,
+                            @mutable roots.tables,
+                            pending,
+                            @mutable roots.signatures
+                        ) {
+                        |tc|::TraitResult::Parsed { declaration, rest, next_member } -> {
                             transition rest.pos > cursor.pos {
                                 true -> {
+                                    roots.used = next_member;
                                     roots.items[slot] = Root::Trait { declaration: declaration };
                                     roots.count = slot + 1;
                                     parse_input_items(source, stream, rest, generation, roots, pending)
@@ -421,32 +409,7 @@ machine parse_input_items(
                         |tc|::CapabilityResult::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                word == |items|::ITEM_WORD_BOUNDARY -> {
-                    let bword_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
-                    let bword_text: @[u8] = |text|::spelling(source, bword_span);
-                    transition after.pos < after.end && |input|::cursor_code(stream, after) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
-                            bword_text,
-                            "trait"
-                        ) {
-                        true -> {
-                            transition |tc|::parse_trait(source, stream, |input|::cursor_advance(stream, after), visible, true, generation) {
-                                |tc|::TraitResult::Parsed { declaration, rest } -> {
-                                    transition rest.pos > cursor.pos {
-                                        true -> {
-                                            roots.items[slot] = Root::Trait { declaration: declaration };
-                                            roots.count = slot + 1;
-                                            parse_input_items(source, stream, rest, generation, roots, pending)
-                                        },
-                                        false -> ParseResult::Incomplete
-                                    }
-                                },
-                                |tc|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
-                                |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
-                            }
-                        },
-                        false -> refuse_retired_boundary(source, stream, after)
-                    }
-                },
+                word == |items|::ITEM_WORD_BOUNDARY -> refuse_retired_boundary(source, stream, after),
                 word == |items|::ITEM_WORD_RETIRED_ABI -> ParseResult::Refused { error: |expected|::retired_abi(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_TARGET -> ParseResult::Refused { error: |expected|::retired_target(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_INVARIANT -> ParseResult::Refused { error: |expected|::retired_invariant(start, end) },
