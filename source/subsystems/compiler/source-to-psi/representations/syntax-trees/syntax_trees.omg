@@ -8,10 +8,15 @@ use expressions/values.omg;
 use types.omg;
 use statements/control_flow.omg as flow;
 
+// Fields and variants share one page across all declarations. Match the
+// type page size, but keep a separate limit for payload-free variants.
+// The compiler uses 165 members in expressions/values.omg alone.
+const DATA_MEMBER_CAPACITY: u64 = 512u64;
+
 public data SyntaxTreeTables {
     text: |owner|::SyntaxTextOwner;
     generics: |declarations|::GenericParameterPage;
-    data_members: [|declarations|::DataMember; 128];
+    data_members: [|declarations|::DataMember; DATA_MEMBER_CAPACITY];
     data_member_count: u64;
     payload_fields: [|declarations|::DataField; 128];
     payload_field_count: u64;
