@@ -207,6 +207,14 @@ body { position: relative; }
   align-items: start;
 }
 
+/* Long source lines need more room than the standard 58% figure column. */
+@media (width > 1380px) {
+  .staff-grid:has(> .code-card) {
+    grid-template-columns: minmax(54%, max-content) minmax(18rem, 1fr);
+    column-gap: clamp(2rem, 3vw, 3.8rem);
+  }
+}
+
 /* SVG leader wires bridging the code card and the marginalia column */
 .wires {
   position: absolute;
@@ -263,7 +271,8 @@ body { position: relative; }
 .code-card {
   background: var(--card);
   border: 1px solid rgba(46, 42, 36, 0.09);
-  padding: 1.05rem 1.15rem;
+  min-width: 0;
+  padding: 1.05rem 0.8rem;
 }
 .code-card.diag-card {
   background: #ebe3cf;
@@ -291,7 +300,13 @@ body { position: relative; }
   letter-spacing: 0.03em;
 }
 
-.rows { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.93rem; line-height: 1.85; }
+/* Keep source lines intact and scroll only this panel on small screens. */
+.rows {
+  overflow-x: auto;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: clamp(0.75rem, 0.9vw, 0.84rem);
+  line-height: 1.78;
+}
 
 /* warm editorial syntax tokens — all >= 4.8:1 on both card and sage highlight */
 .tk-kw { color: var(--clay-deep); font-weight: 600; }
@@ -305,7 +320,7 @@ body { position: relative; }
   border-radius: 4px;
   align-items: flex-start;
   padding: 0.05rem 0.5rem;
-  margin: 0 -0.35rem;
+  min-width: max-content;
   transition: background-color 0.28s var(--ease-out);
 }
 .ln.anno { cursor: pointer; }
@@ -316,7 +331,6 @@ body { position: relative; }
   margin-left: 1.35ch;
   display: inline-flex; gap: 0.4em; align-items: center; vertical-align: middle;
   white-space: nowrap; /* inline after the last token: rides the wrap with the text it annotates */
-  text-indent: 0; overflow-wrap: normal; /* undo the hanging-indent props .lnt would hand down */
 }
 
 /* marginalia keys — circled numeral binding a note to its line */
@@ -354,11 +368,8 @@ body { position: relative; }
 }
 .lnt {
   color: #3a352c;
-  white-space: break-spaces;   /* wrap instead of scrolling; trailing padding spaces take real width instead of hanging off the edge */
-  overflow-wrap: anywhere;     /* a long token may split rather than overflow */
-  min-width: 0;
-  padding-left: calc(var(--indent, 0ch) + 2ch); /* the line's own indent, then continuations sit two steps in */
-  text-indent: -2ch;
+  white-space: pre;
+  padding-left: var(--indent, 0ch);
 }
 
 .table-card {
@@ -638,7 +649,7 @@ body { position: relative; }
 
 /* ---- responsive ---- */
 
-@media (max-width: 1100px) {
+@media (max-width: 1380px) {
   .staff-grid { grid-template-columns: minmax(0, 1fr); }
   .wires { display: none; }
   .notes { margin-top: 1.2rem; }
@@ -658,6 +669,9 @@ body { position: relative; }
   .notes { margin-top: 0.8rem; }
   .note { position: static !important; top: auto !important; }
   .figure, .note { break-inside: avoid; }
+  .rows { overflow: visible; }
+  .ln, .lnt { min-width: 0; }
+  .lnt { white-space: pre-wrap; overflow-wrap: anywhere; }
   .foot { display: none; }
   a[href^="#"]::after { content: ""; }
 }
@@ -711,12 +725,9 @@ body { position: relative; }
   .toc-stand { grid-column: 2; }
 }
 
-/* Phones: a code row fits ~33 characters at desktop size, so imports and state
-   headers broke mid-word. Smaller mono and tighter card padding fit ~42. */
 @media (max-width: 520px) {
   .table-card { padding: 1rem 0.75rem; }
   .table-card :is(td, th):last-child { padding-right: 0; }
-  .rows { font-size: 0.8rem; line-height: 1.75; }
   .code-card { padding: 0.9rem 0.75rem; }
 }
 
