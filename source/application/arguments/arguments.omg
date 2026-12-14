@@ -1,0 +1,154 @@
+// The program name occupies slot zero. Read option values literally after --.
+use {system}/arguments.omg as argv;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {cli_subcommand_arguments}/cli_subcommand_arguments.omg as tokens;
+
+public data Invocation [copy] {
+    case Help;
+    case SourceHelp;
+    case ParseHelp;
+    case ParseSource(length: u64);
+    case ParseUsage;
+    case MissingSource;
+    case UnknownSource(length: u64);
+    case ReadError;
+    case Unavailable;
+}
+
+data Arguments {
+    index: u64;
+    verbose: bool;
+}
+
+machine next_argument(
+    args: @mutable Arguments,
+    output: @mutable [u8],
+    literal: bool
+) -> |argv|::ArgumentRead
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let index: u64 = args.index;
+    let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, output);
+    transition next {
+        |argv|::ArgumentRead::End -> |argv|::ArgumentRead::End,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition index < 18446744073709551615u64 && length <= output.length {
+                false -> |argv|::ArgumentRead::Error,
+                true -> {
+                    args.index = index + 1;
+                    transition !literal && |tokens|::bytes_equal(@output[0..length], "--verbose") {
+                        true -> {
+                            args.verbose = true;
+                            next_argument(args, output, false)
+                        },
+                        false -> |argv|::ArgumentRead::Ok { length: length }
+                    }
+                }
+            }
+        },
+        _ -> |argv|::ArgumentRead::Error
+    }
+}
+
+// Keep the path in the caller's buffer while checking for trailing arguments.
+machine finish_parse(
+    args: @mutable Arguments,
+    literal: bool,
+    request: Invocation
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable extra: [u8; 9];
+    let next: |argv|::ArgumentRead = next_argument(args, @mutable extra[..], literal);
+    match next {
+        |argv|::ArgumentRead::End -> request,
+        _ -> Invocation::ParseUsage
+    }
+}
+
+machine parse_file(
+    args: @mutable Arguments,
+    output: @mutable [u8],
+    literal: bool
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let first: |argv|::ArgumentRead = next_argument(args, output, literal);
+    transition first {
+        |argv|::ArgumentRead::End -> Invocation::ParseUsage,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @output[0..length];
+                    transition {
+                        literal -> finish_parse(args, true, Invocation::ParseSource { length: length }),
+                        |tokens|::bytes_equal(token, "--") -> parse_file(args, output, true),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> finish_parse(args, false, Invocation::ParseHelp),
+                        length > 0 && token[0] == 45 -> Invocation::ParseUsage,
+                        _ -> finish_parse(args, false, Invocation::ParseSource { length: length })
+                    }
+                }
+            }
+        },
+        _ -> Invocation::ReadError
+    }
+}
+
+machine source_command(
+    args: @mutable Arguments,
+    output: @mutable [u8]
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let action: |argv|::ArgumentRead = next_argument(args, output, false);
+    transition action {
+        |argv|::ArgumentRead::End -> Invocation::MissingSource,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> Invocation::ReadError,
+                true -> {
+                    let command: |tokens|::SourceSubcommand = |tokens|::classify_source_subcommand(true, @output[0..length]);
+                    transition command {
+                        |tokens|::SourceSubcommand::Parse -> parse_file(args, output, false),
+                        |tokens|::SourceSubcommand::Help -> Invocation::SourceHelp,
+                        |tokens|::SourceSubcommand::Unknown -> Invocation::UnknownSource { length: length },
+                        _ -> Invocation::Unavailable
+                    }
+                }
+            }
+        },
+        _ -> Invocation::ReadError
+    }
+}
+
+public machine parse(
+    output: @mutable [u8]
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable args: Arguments = Arguments { index: 1, verbose: false };
+    let first: |argv|::ArgumentRead = next_argument(@mutable args, output, false);
+    transition first {
+        |argv|::ArgumentRead::End -> Invocation::Unavailable,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @output[0..length];
+                    transition {
+                        |tokens|::bytes_equal(token, "source") -> source_command(@mutable args, output),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "help") -> Invocation::Help,
+                        _ -> Invocation::Unavailable
+                    }
+                }
+            }
+        },
+        _ -> Invocation::ReadError
+    }
+}

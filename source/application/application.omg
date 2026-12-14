@@ -1,17 +1,57 @@
-/*
-Hosted CLI driver entry for the canonical 1:1 `source-rust/` -> `source/`
-compiler pipeline.
-
-The legacy Mark3 monolith compiler has been archived under `__recycling/mark3/`.
-*/
-use {omega}/language/core/authority/process_authority.omg;
+use arguments/arguments.omg as args;
+use arguments/usage.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/stderr.omg as stderr_svc;
+use {system}/stderr.omg as err;
 
 public machine run()
-    reaches |process_authority|::StandardError + |process_exit|::ProcessExit
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit
     terminates?
 {
-    |stderr_svc|::ErrorConsole::write_line("omega: Mark3 monolith retired to __recycling/mark3/; canonical staged CLI driver not yet wired");
-    |process_exit|::ProcessExit::exit_process(1);
+    mutable argument: [u8; 4096];
+    let command: |args|::Invocation = |args|::parse(@mutable argument[..]);
+    match command {
+        |args|::Invocation::Help -> {
+            |usage|::help();
+        },
+        |args|::Invocation::SourceHelp -> {
+            |usage|::source(false);
+        },
+        |args|::Invocation::ParseHelp -> {
+            |usage|::parse(false);
+        },
+        |args|::Invocation::ParseUsage -> {
+            |usage|::parse(true);
+            |process_exit|::ProcessExit::exit_process(2);
+        },
+        |args|::Invocation::MissingSource -> {
+            |err|::ErrorConsole::write_line("missing source command");
+            |usage|::source(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::UnknownSource { length } -> {
+            |err|::ErrorConsole::write("unknown source command `");
+            match length <= argument.length {
+                true -> {
+                    |err|::ErrorConsole::write(@argument[0..length]);
+                },
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("`");
+            |usage|::source(true);
+            |process_exit|::ProcessExit::exit_process(64);
+        },
+        |args|::Invocation::ReadError -> {
+            |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        |args|::Invocation::ParseSource { length } -> {
+            |err|::ErrorConsole::write_line("omega: full source parsing is not yet available in the hosted compiler");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        |args|::Invocation::Unavailable -> {
+            |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
 }
