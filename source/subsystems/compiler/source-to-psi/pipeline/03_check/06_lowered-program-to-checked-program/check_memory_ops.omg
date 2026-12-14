@@ -3160,7 +3160,8 @@ public machine check_math_app_inst(
         let length_upper: u64 = cs.val_hi[length];
         let sum: |cint|::SmOpt = |crel|::lookup_sum_hi(ir, cs, base, length);
         let admitted_sum: bool = sum.ok && sum.val.neg == 0 && (sum.val.mag == 0 || sum.val.mag - 1 <= maximum);
-        admitted_sum || (cs.val_hi_neg[base] == 0 && cs.val_hi_neg[length] == 0 && base_upper <= maximum && (length_upper == 0 || length_upper - 1 <= maximum - base_upper))
+        admitted_sum || |cari|::sum_fits_address_endpoint(ir, cs, base, length) || (cs.val_hi_neg[base] == 0 && cs.val_hi_neg[length] == 0 && base_upper <= maximum
+            && (length_upper == 0 || length_upper - 1 <= maximum - base_upper))
     }
 
     // Removing a qualifier from an owned value preserves its exact issuance evidence.
