@@ -2909,9 +2909,10 @@ machine initial_product_body(
         requires row <= 64
         terminates by 64 - row
     {
-        transition row <= program.ext_roots.count && row < 64 {
-            true -> (program.ext_roots.owner_decl[row] as u64) == declaration || external_root(program, declaration, row + 1),
-            _ -> false
+        transition {
+            row > program.ext_roots.count || row >= 64 -> false,
+            (program.ext_roots.owner_decl[row] as u64) == declaration -> true,
+            _ -> external_root(program, declaration, row + 1)
         }
     }
 }
