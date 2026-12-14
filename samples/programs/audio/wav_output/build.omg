@@ -23,4 +23,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|output|::WavOutput, |output|::PosixWavOutput>(builder, linux_x86_64);
     Build::select_provider::<|output|::WavOutput, |output|::PosixWavOutput>(builder, linux_arm64);
     Build::select_provider::<|output|::WavOutput, |output|::PosixWavOutput>(builder, macos_arm64);
+    Build::select_provider::<|output|::WavOutput, |output|::PosixWavOutput>(builder, macos_x86_64);
 }
