@@ -1,4 +1,7 @@
 use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg;
 
@@ -17,6 +20,65 @@ machine check(
         false -> {
             crash Trap;
         }
+    }
+}
+
+public machine test_ensures_selectors_are_local_to_one_machine()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() requires x ensures ok: true ensures second: x > 0 {} machine g() ensures ok: false;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.used == 4 && file.roots.clauses.fact_count == 4);
+    check(!|ids|::ident_is_source_backed(file.roots.clauses.items[0].binding));
+    let selector: |ids|::Identifier = file.roots.clauses.items[1].binding;
+    check(selector.source_gen == 1 && selector.source_span.span.start == 31 && selector.source_span.span.end == 33);
+    check(file.roots.clauses.items[1].facts.count == 1 && file.roots.clauses.items[1].facts.start.arena_index == 2);
+    check(file.roots.clauses.fact_spans[1].span.start == 35 && file.roots.clauses.fact_spans[1].span.end == 39);
+    check(file.roots.clauses.items[2].binding.source_span.span.start == 48 && file.roots.clauses.items[3].binding.source_span.span.start == 85);
+    check(|syntax|::parse_text("machine f() ensures foo::bar(x) ensures p /*gap*/ : check(x, y) {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(!|ids|::ident_is_source_backed(file.roots.clauses.items[0].binding) && |ids|::ident_is_source_backed(file.roots.clauses.items[1].binding));
+    let pair: @[u8] = "machine produce() -> i32 ensures proof: true { proof = true; 7 } machine consume() -> i32 { let (value; proof: local_proof) = produce(); value }";
+    check(|syntax|::parse_text(pair, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.used == 1);
+}
+
+public machine test_named_contract_diagnostics_and_rewind()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let count: @[u8] = "a named requires or ensures clause must contain exactly one proposition";
+    refusal(@mutable file, "machine f() ensures p: a, b {}", 23, 24, count);
+    refusal(@mutable file, "machine f() ensures p: true ensures p: a, b {}", 39, 40, count);
+    refusal(@mutable file, "machine f() ensures p: true ensures q: false ensures p: x {}", 56, 57, "duplicate machine-wide public ensures selector `p`");
+    refusal(@mutable file, "machine f() requires p: true {}", 21, 22, "named requires evidence is retired; supply a theorem parameter or constrained data");
+    refusal(@mutable file, "machine f() ensures p: {}", 23, 24, "expected expression");
+    check(|syntax|::parse_text("machine f() ensures p: true ensures P: false {}", @mutable file) in |syntax|::ParseResult::Complete);
+
+    machine refusal(
+        file: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        start: u64,
+        end: u64,
+        message: @[u8]
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, file) {
+            |syntax|::ParseResult::Parse { error } -> {
+                check(error.start == start && error.end == end);
+                mutable bytes: [u8; 256];
+                let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+                check(size <= bytes.length && |keywords|::lexeme_equals(@bytes[..size], message));
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+        check(file.roots.count == 0 && file.roots.clauses.used == 0 && file.roots.clauses.fact_count == 0);
+        check(file.roots.tables.expressions.count == 0);
     }
 }
 

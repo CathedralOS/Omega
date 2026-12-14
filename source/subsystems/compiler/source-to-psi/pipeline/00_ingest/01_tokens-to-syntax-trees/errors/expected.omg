@@ -891,6 +891,12 @@ machine clause_message(
             let prefix: u64 = |src|::append_bytes(out, 0, wanted);
             clause_found(found, out, prefix)
         },
+        |clauses|::Issue::NamedFactCount -> |src|::append_bytes(out, 0, "a named requires or ensures clause must contain exactly one proposition"),
+        |clauses|::Issue::DuplicateSelector { name } -> {
+            let a: u64 = |src|::append_bytes(out, 0, "duplicate machine-wide public ensures selector `");
+            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, name));
+            |src|::append_bytes(out, b, "`")
+        },
         |clauses|::Issue::UnknownCause { name } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;

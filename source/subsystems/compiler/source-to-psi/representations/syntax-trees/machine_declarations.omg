@@ -24,6 +24,7 @@ public data ProofFact [copy] {
 public data OperationalClause [copy] {
     kind: ClauseKind;
     keyword: |spans|::SyntaxSourceSpan;
+    binding: |ids|::Identifier;
     facts: |spans|::PageHandleSpan;
 }
 
