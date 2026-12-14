@@ -564,15 +564,15 @@ approval, and the 8 MiB boundary. These are observations of the payload
 check.
 
 The capture adapter and the independent Omega deployment reader accept up to
-128 packages and 512 direct dependencies. The reader checks every package's
-selected Build file, including whether a local root prevents fallback to the
-core default. Capturing a deployment does not increase a constructor's own
-execution limits.
+512 packages, 1,024 direct dependencies and 4,096 combined Product and Build
+source descriptors. The reader accepts at most 512 Build files and checks
+every package's selected Build file, including whether a local root prevents
+fallback to the core default. It checks these limits before publishing rows.
 
-The independently matched v2 constructor admits the same combined
-2,048 Product and Build source descriptors as the Omega origin reader.
-At most 512 describe Build files. The combined limit applies before the
-reader publishes any rows or the constructor starts loading syntax.
+The independently matched v2 constructor keeps its own execution limits of
+128 packages, 256 direct dependencies and 2,048 combined Product and Build
+source descriptors. At most 512 describe Build files. The constructor checks
+these limits before loading syntax.
 The temporary Build scope occupies one source descriptor during its
 activation. Original source ordinals, package owners, path spans and byte
 coordinates stay available to the resolver. The per-file directory maps
