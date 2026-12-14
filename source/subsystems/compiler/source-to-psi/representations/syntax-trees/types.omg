@@ -35,11 +35,15 @@ public data TypeReferenceNode [copy] {
     case FixedArray(element_type: |spans|::PageHandle, length: FixedArrayLength);
 }
 
+// Nodes and path components accumulate across all declarations in a file.
+// A single name may occupy several slots even when it has only one node.
+public const TYPE_REFERENCE_CAPACITY: u64 = 512u64;
+
 public data TypeReferenceTable {
     generated_names: |ids|::IdentifierTextArena;
-    nodes: [TypeReferenceNode; 128];
+    nodes: [TypeReferenceNode; TYPE_REFERENCE_CAPACITY];
     count: u64;
-    names: [|ids|::Identifier; 128];
+    names: [|ids|::Identifier; TYPE_REFERENCE_CAPACITY];
     used: u64;
     constraints: [DomainConstraint; 128];
     constraint_count: u64;

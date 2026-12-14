@@ -1,3 +1,4 @@
+use {omega_source}/source.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
@@ -28,21 +29,21 @@ public machine test_static_name_capacity_and_reuse()
     check(|syntax|::parse_text("data A = Packet::;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.used == 0);
 
-    // A 129-member path overflows the name page. Removing its last
-    // separator and member must fill the page exactly on the next parse.
-    mutable source: [u8; 395];
-    write_path(@mutable source, 0);
-    source[394] = 59u8;
+    // Removing the last ::T must fill the name page exactly on retry.
+    mutable source: [u8; |types|::TYPE_REFERENCE_CAPACITY * 3 + 11];
+    let last: u64 = source.length - 1;
+    write_path(@mutable source[..last], 0);
+    source[last] = 59u8;
     check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.tables.type_references.used == 0);
-    source[391] = 59u8;
-    check(|syntax|::parse_text(@source[0..392], @mutable file) in |syntax|::ParseResult::Complete);
+    source[last - 3] = 59u8;
+    check(|syntax|::parse_text(@source[..last - 2], @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.used == file.roots.tables.type_references.names.length);
     match file.roots.tables.type_references.nodes[0] {
         |types|::TypeReferenceNode::Named { name } -> {
-            check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && name.path.count == 128);
+            check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && (name.path.count as u64) == |types|::TYPE_REFERENCE_CAPACITY);
             check(file.roots.tables.type_references.names[0].source_span.span.start == 9);
-            check(file.roots.tables.type_references.names[127].source_span.span.end == 391);
+            check(file.roots.tables.type_references.names[|types|::TYPE_REFERENCE_CAPACITY - 1].source_span.span.end == last - 3);
         },
         _ -> {
             crash Trap;
@@ -50,13 +51,13 @@ public machine test_static_name_capacity_and_reuse()
     };
 
     machine write_path(
-        source: @mutable [u8; 395],
+        source: @mutable [u8],
         index: u64
     )
-        requires index <= 394
-        terminates by 394 - index
+        requires index <= source.length
+        terminates by source.length - index
     {
-        transition index < 394 {
+        transition index < source.length {
             true -> {
                 let prefix: [u8; 10] = "data A = T";
                 let member: [u8; 3] = "::T";
@@ -67,6 +68,47 @@ public machine test_static_name_capacity_and_reuse()
                 write_path(source, index + 1)
             },
             false -> {}
+        }
+    }
+}
+
+public machine test_type_nodes_fill_across_declarations()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    // Each alias adds seven slices and one name. The last unit type
+    // needs another node but no additional path storage.
+    mutable source: [u8; |types|::TYPE_REFERENCE_CAPACITY * 4];
+    let full: u64 = aliases(@mutable source[..], 0, |types|::TYPE_REFERENCE_CAPACITY / 8);
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data B = ();");
+    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
+    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == file.roots.tables.type_references.nodes.length);
+    check(file.roots.tables.type_references.used == |types|::TYPE_REFERENCE_CAPACITY / 8);
+    match file.roots.tables.type_references.nodes[|types|::TYPE_REFERENCE_CAPACITY - 1] {
+        |types|::TypeReferenceNode::Slice { element_type } -> {
+            check((element_type.arena_index as u64) == |types|::TYPE_REFERENCE_CAPACITY - 1);
+        },
+        _ -> check(false)
+    }
+
+    machine aliases(
+        output: @mutable [u8],
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let next: u64 = |src|::append_bytes(output, start, "data A = [[[[[[[T]]]]]]];");
+                aliases(output, next, remaining - 1)
+            }
         }
     }
 }
