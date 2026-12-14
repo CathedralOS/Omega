@@ -640,7 +640,18 @@ machine lower_machine(
                 true -> ir.err_diag,
                 _ -> ir.err_kind
             };
-            |lr_pol|::fail_p2_named_ir(stats, src, ld.name_start, ld.name_len, fidx, stage, code, ir.err_pos, ir)
+            let result: bool = |lr_pol|::fail_p2_named_ir(stats, src, ld.name_start, ld.name_len, fidx, stage, code, ir.err_pos, ir);
+            // Scan continues with the next declaration. Keep the batch's
+            // specializations, but leave this failure in the scan report.
+            match mode == |loader|::STREAM_MODE_SCAN {
+                true -> {
+                    ms.mt.ok = true;
+                    ms.mt.err_code = 0;
+                    ms.mt.err_pos = 0;
+                },
+                _ -> {}
+            };
+            result
         },
         _ -> {
             match round == 0 && stats.pass2_machines < 1000000000 {
