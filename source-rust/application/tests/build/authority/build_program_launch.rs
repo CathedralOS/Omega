@@ -6,8 +6,8 @@
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 
-use package_compilation::build_declarations::BuildDeclaration;
 use package_compilation::BuildSnapshotRequest;
+use package_compilation::build_declarations::BuildDeclaration;
 use package_compilation::build_execution::{
     BuildProgramInvocation, ProgramLaunchTable, RestrictedBuildGrants, RestrictedBuildOperation,
     RestrictedBuildRequest,
@@ -299,9 +299,9 @@ machine build(builder: @mutable BuildPlan) blocks? {
     .err()
     .expect("missing ProgramLaunch ceiling must refuse before entry");
     assert!(
-        no_ceiling
-            .iter()
-            .any(|d| d.message.contains("ProgramLaunch") && d.message.contains("ceiling")),
+        no_ceiling.iter().any(
+            |d| d.message.contains("ProgramLaunch") && d.message.contains("without permission")
+        ),
         "{no_ceiling:?}"
     );
 
@@ -767,7 +767,7 @@ machine build(builder: @mutable BuildPlan) suspends? {
     assert!(!ungranted_sibling.status.success());
     let msg = show(&ungranted_sibling);
     assert!(
-        msg.contains("ProgramLaunch") && msg.contains("ceiling"),
+        msg.contains("ProgramLaunch") && msg.contains("without permission"),
         "{msg}"
     );
 
@@ -861,7 +861,7 @@ machine build(builder: @mutable BuildPlan) suspends? {
     assert!(!missing_grandchild.status.success());
     let msg = show(&missing_grandchild);
     assert!(
-        msg.contains("ProgramLaunch") && msg.contains("ceiling"),
+        msg.contains("ProgramLaunch") && msg.contains("without permission"),
         "{msg}"
     );
 
@@ -1060,12 +1060,12 @@ machine build(builder: @mutable BuildPlan) blocks? {
     assert!(audit.status.success(), "{}", show(&audit));
     assert_eq!(fs::read(&lock).unwrap(), locked);
 
-    // Version 4 compilation route (`omega build --allow ProgramLaunch --program ... build.omg`) consumes lock.
+    // Version 4 compilation route (`omega --check --allow ProgramLaunch --program ... build.omg`) consumes lock.
     let v4_compile = || {
         run_omega(
             &app,
             &[
-                "build",
+                "--check",
                 "--allow",
                 "ProgramLaunch",
                 "--program",
