@@ -65,22 +65,17 @@ fn parse_capability_state<'tokens, 'source>(
     let (signature, mut input) = parse_callable_signature(syntax_trees, input)?;
     let mut contracts = arena::HandleSpan::empty();
 
-    if input.at_punctuation(PunctuationKind::LeftBrace) {
-        input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-        while !input.at_punctuation(PunctuationKind::RightBrace) {
-            let (contract, rest) = parse_capability_contract(syntax_trees, input)?;
-            let handle = syntax_trees.items.append_capability_contract(contract);
-            contracts.push_contiguous(handle);
-            input = rest;
-        }
-        input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    } else {
-        while !stops_unbraced_capability_state(input) {
-            let (contract, rest) = parse_capability_contract(syntax_trees, input)?;
-            let handle = syntax_trees.items.append_capability_contract(contract);
-            contracts.push_contiguous(handle);
-            input = rest;
-        }
+    let braced = input.at_punctuation(PunctuationKind::LeftBrace);
+    if braced {
+        input = input.after_raw_prefix(1);
+    }
+    while !stops_capability_state(input, braced) {
+        let (contract, rest) = parse_capability_contract(syntax_trees, input)?;
+        contracts.push_contiguous(syntax_trees.items.append_capability_contract(contract));
+        input = rest;
+    }
+    if braced {
+        input = input.after_raw_prefix(1);
     }
 
     Ok((
@@ -92,27 +87,23 @@ fn parse_capability_state<'tokens, 'source>(
     ))
 }
 
-fn stops_unbraced_capability_state(input: Input<'_, '_>) -> bool {
-    let Some(token) = input.first_token() else {
-        return true;
-    };
-    match token.kind {
-        tokens::TokenKind::Punctuation(PunctuationKind::RightBrace)
-        | tokens::TokenKind::Keyword(KeywordKind::State) => true,
-        tokens::TokenKind::Identifier | tokens::TokenKind::Keyword(_) => {
-            input.spelling(token) == "entry"
-        }
-        _ => false,
-    }
+// Only a braced state owns the closing brace. An unbraced state leaves
+// the next member or the capability's closing brace to its caller.
+fn stops_capability_state(input: Input<'_, '_>, braced: bool) -> bool {
+    input.at_punctuation(PunctuationKind::RightBrace)
+        || (!braced
+            && (input.is_empty()
+                || input.at_keyword(KeywordKind::State)
+                || input.at_contextual("entry")))
 }
 
 fn parse_capability_contract<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, CapabilityContract> {
-    let (kind, keyword) = match input.current_word_spelling() {
-        Some("requires") => (CapabilityContractKind::Requires, "requires"),
-        Some("ensures") => (CapabilityContractKind::Ensures, "ensures"),
+    let kind = match input.current_word_spelling() {
+        Some("requires") => CapabilityContractKind::Requires,
+        Some("ensures") => CapabilityContractKind::Ensures,
         Some("boundary") => {
             return Err(input.error_here(
                 "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
@@ -121,7 +112,7 @@ fn parse_capability_contract<'tokens, 'source>(
         _ => return Err(input.error_here("expected capability contract")),
     };
     let keyword_source_span = Some(input.current_source_span());
-    let input = input.take_contextual(keyword)?;
+    let input = input.after_raw_prefix(1);
     let (facts, input) =
         parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
     let input = take_optional_semicolon(input)?;
@@ -138,10 +129,8 @@ fn parse_capability_contract<'tokens, 'source>(
 
 fn capability_contract_terminator(input: Input<'_, '_>) -> bool {
     input.is_empty()
-        || matches!(
-            input.first_punctuation(),
-            Some(PunctuationKind::Semicolon | PunctuationKind::RightBrace)
-        )
+        || input.at_punctuation(PunctuationKind::Semicolon)
+        || input.at_punctuation(PunctuationKind::RightBrace)
         || matches!(
             input.current_word_spelling(),
             Some("state" | "entry" | "requires" | "ensures" | "boundary")

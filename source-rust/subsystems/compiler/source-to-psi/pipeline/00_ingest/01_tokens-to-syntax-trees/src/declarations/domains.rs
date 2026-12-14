@@ -245,7 +245,7 @@ fn parse_domain_requires<'tokens, 'source>(
 }
 
 fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bool {
-    if input.is_empty() || input.first_punctuation() == Some(PunctuationKind::LeftBrace) {
+    if input.is_empty() || input.at_punctuation(PunctuationKind::LeftBrace) {
         return true;
     }
     let word = input.current_word_spelling();
@@ -254,9 +254,12 @@ fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bo
     }
     // A comma continues the facts. At a semicolon the fact parser already
     // checked the complete following declaration before advancing past it.
-    if after_separator {
-        return false;
-    }
+    !after_separator && starts_domain_successor(input, word)
+}
+
+// Machine introductions start with public, boundary or machine, all of
+// which already end the predicate without scanning further modifiers.
+fn starts_domain_successor(input: Input<'_, '_>, word: Option<&str>) -> bool {
     matches!(
         word,
         Some(
@@ -274,7 +277,6 @@ fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bo
                 | "package"
         )
     ) || crate::declarations::items::named_implementation_prefix(input).is_some()
-        || crate::declarations::items::starts_machine_declaration(input)
 }
 
 fn parse_domain_alias<'tokens, 'source>(
@@ -366,7 +368,7 @@ fn parse_domain_access_policy<'tokens, 'source>(
 
     match input.current_word_spelling() {
         Some("access") => {
-            let input = input.take_contextual("access")?;
+            let input = input.after_raw_prefix(1);
             let (policy, input) = parse_static_selection(
                 syntax_trees,
                 input,
@@ -376,24 +378,21 @@ fn parse_domain_access_policy<'tokens, 'source>(
                 return Err(input.error_here(RETIRED_ESTABLISHED_BY));
             }
             let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            return Ok((Some(Box::new(policy)), input));
+            Ok((Some(Box::new(policy)), input))
         }
         Some("satisfies") => {
-            return Err(input.error_here(
+            Err(input.error_here(
                 "a domain classification must appear immediately after the domain head, before `requires`",
-            ));
+            ))
         }
         Some("established") => {
-            return Err(input.error_here(RETIRED_ESTABLISHED_BY));
+            Err(input.error_here(RETIRED_ESTABLISHED_BY))
         }
-        _ => {}
+        word if requires_consumed && (input.is_empty() || starts_domain_successor(input, word)) => {
+            Ok((None, input))
+        }
+        _ => Err(input.error_here("expected `;` to end the domain declaration or an `access` clause")),
     }
-
-    if requires_consumed && domain_requires_terminator(input, false) {
-        return Ok((None, input));
-    }
-
-    Err(input.error_here("expected `;` to end the domain declaration or an `access` clause"))
 }
 
 fn at_legacy_authored_route(mut input: Input<'_, '_>) -> bool {
