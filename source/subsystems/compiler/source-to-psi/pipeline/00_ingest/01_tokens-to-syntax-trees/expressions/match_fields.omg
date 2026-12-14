@@ -181,7 +181,8 @@ machine copy_fields(
         _ -> {
             table.match_fields[index as u64] = items[0];
             table.match_field_count = index + 1u32;
-            let ok: bool = match items[0].action {
+            let action: |values|::MatchFieldAction = items[0].action;
+            let ok: bool = match action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let span: |rel|::SyntaxSpan = binding.source_span.span;
                     span.end <= 4294967295 && span.start <= span.end && bind(
