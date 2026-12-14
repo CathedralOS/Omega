@@ -64,6 +64,46 @@ public data MatchSubjectCapture [copy] {
     subject: |rel|::PageHandle;
 }
 
+// Calls and array literals store contiguous lists in the expression page.
+// The list slots belong to this page. Each value keeps its own generation.
+public machine insert_expression_handles(
+    page: @mutable [|rel|::PageHandle],
+    used: u32,
+    generation: u32,
+    expressions: @[|rel|::PageHandle]
+) -> |rel|::PageHandleSpan
+    requires (used as u64) <= page.length, expressions.length <= page.length - (used as u64)
+    requires expressions.length <= 4294967295u64 - (used as u64)
+{
+    transition used < 4294967295u32 && expressions.length > 0u64 {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            append(@mutable page[(used as u64)..], expressions, 0u64);
+            |rel|::PageHandleSpan {
+                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
+                count: expressions.length as u32
+            }
+        }
+    }
+
+    machine append(
+        output: @mutable [|rel|::PageHandle],
+        expressions: @[|rel|::PageHandle],
+        index: u64
+    )
+        requires index <= expressions.length, expressions.length <= output.length
+        terminates by expressions.length - index
+    {
+        transition index < expressions.length {
+            true -> {
+                output[index] = expressions[index];
+                append(output, expressions, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 // The caller reserves space for the complete row after parsing all subjects.
 // Page indices are one-based. An empty span always has the invalid start.
 public machine insert_transition_subjects(

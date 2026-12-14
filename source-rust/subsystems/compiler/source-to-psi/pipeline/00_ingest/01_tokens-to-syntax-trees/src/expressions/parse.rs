@@ -153,6 +153,7 @@ pub(crate) fn run<'tokens, 'source>(
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
         debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
         debug_assert!(machine.pending_patterns.is_empty());
+        debug_assert!(machine.pending_values.is_empty() && machine.pending_calls.is_empty());
         file.expression.set(machine);
     }
     result
@@ -256,7 +257,7 @@ enum Frame<'tokens, 'source> {
         context: PostfixContext,
         source_start: SourceSpan,
     },
-    Arguments(Box<ArgumentsFrame>),
+    Arguments(ExpressionContext),
     IndexStart(IndexSite),
     IndexEnd {
         site: IndexSite,
@@ -264,7 +265,10 @@ enum Frame<'tokens, 'source> {
         end_inclusive: bool,
     },
     Group,
-    ArrayLiteral(Box<ArrayLiteralFrame<'tokens, 'source>>),
+    ArrayLiteral {
+        byte_start: usize,
+        value_base: usize,
+    },
     StructLiteral(Box<StructLiteralFrame<'tokens, 'source>>),
     Match(Box<MatchFrame<'tokens, 'source>>),
     DestructureField(Box<DestructureFieldFrame<'tokens, 'source>>),
@@ -281,8 +285,7 @@ struct IndexSite {
 
 struct ArgumentsFrame {
     source_start: SourceSpan,
-    context: ExpressionContext,
-    arguments: Vec<ExpressionHandle>,
+    value_base: usize,
     purpose: ArgumentsPurpose,
 }
 
@@ -299,11 +302,6 @@ enum ArgumentsPurpose {
         target: Identifier,
         machine_arguments: StaticCallArguments,
     },
-}
-
-struct ArrayLiteralFrame<'tokens, 'source> {
-    start: Input<'tokens, 'source>,
-    values: Vec<ExpressionHandle>,
 }
 
 struct StructLiteralFrame<'tokens, 'source> {
@@ -349,6 +347,10 @@ pub(crate) struct Machine<'tokens, 'source> {
     frames: Vec<Frame<'tokens, 'source>>,
     operators: Vec<PendingOperator>,
     prefixes: Vec<UnaryPrefix<'tokens, 'source>>,
+    // Calls and arrays share a stack of handles. Closing a list publishes
+    // only its suffix. Keep large call records off the common frame stack.
+    pending_values: Vec<ExpressionHandle>,
+    pending_calls: Vec<ArgumentsFrame>,
     // A nested match drains only its own suffix into the syntax arenas.
     // The enclosing match keeps its partial rows and subjects in place.
     pending_subjects: Vec<Handle<MatchSubjectCapture>>,
@@ -518,18 +520,18 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 context,
                 source_start,
             } => self.suffixes(syntax_trees, context, value, input, source_start),
-            Frame::Arguments(mut frame) => {
-                frame.arguments.push(value);
+            Frame::Arguments(context) => {
+                self.pending_values.push(value);
                 let mut input = input;
                 if input.at_punctuation(PunctuationKind::Comma) {
                     input = input.take_punctuation(PunctuationKind::Comma, ",")?;
                     if !input.at_punctuation(PunctuationKind::RightParen) {
-                        let context = frame.context.value();
-                        self.frames.push(Frame::Arguments(frame));
+                        self.frames.push(Frame::Arguments(context));
                         return Ok(Step::Descend(Descent::Expression(context), input));
                     }
                 }
-                self.finish_arguments(syntax_trees, *frame, input)
+                let call = self.pending_calls.pop().expect("pending call");
+                self.finish_arguments(syntax_trees, call, input)
             }
             Frame::IndexStart(site) => {
                 let Some(end_inclusive) = range_separator(&input) else {
@@ -590,17 +592,22 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 let input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
                 Ok(Step::Value(value, input))
             }
-            Frame::ArrayLiteral(mut frame) => {
-                frame.values.push(value);
+            Frame::ArrayLiteral {
+                byte_start,
+                value_base,
+            } => {
+                self.pending_values.push(value);
                 if let Some(next) = input.take_comma()? {
-                    self.frames.push(Frame::ArrayLiteral(frame));
+                    self.frames.push(Frame::ArrayLiteral {
+                        byte_start,
+                        value_base,
+                    });
                     return Ok(Step::Descend(
                         Descent::Expression(ExpressionContext::Default),
                         next,
                     ));
                 }
-                let ArrayLiteralFrame { start, values } = *frame;
-                Ok(finish_array_literal(syntax_trees, start, values, input)?)
+                self.finish_array_literal(syntax_trees, byte_start, value_base, input)
             }
             Frame::StructLiteral(mut frame) => {
                 let qualifier = frame.qualifier.take();
@@ -931,6 +938,35 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         )
     }
 
+    /// Publish the completed list only after its closing delimiter was accepted.
+    fn finish_values(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        value_base: usize,
+    ) -> HandleSpan<ExpressionHandle> {
+        if value_base == self.pending_values.len() {
+            return HandleSpan::empty();
+        }
+        syntax_trees
+            .expressions
+            .insert_expression_handles(self.pending_values.drain(value_base..))
+    }
+
+    fn finish_array_literal(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        byte_start: usize,
+        value_base: usize,
+        input: Input<'tokens, 'source>,
+    ) -> StepResult<'tokens, 'source> {
+        let rest = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
+        let closing = input.current_source_span();
+        let source = SourceSpan::new(closing.source_id, Span::new(byte_start, closing.span.end));
+        let values = self.finish_values(syntax_trees, value_base);
+        let expression = spanned(syntax_trees, ExpressionNode::ArrayLiteral(values), source);
+        Ok(Step::Value(expression, rest))
+    }
+
     /// Starts a call's argument list just after its `(`.
     fn begin_arguments(
         &mut self,
@@ -942,15 +978,16 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         let frame = ArgumentsFrame {
             source_start,
-            context,
-            arguments: Vec::new(),
+            value_base: self.pending_values.len(),
             purpose,
         };
         if !input.at_punctuation(PunctuationKind::RightParen)
             && !input.at_punctuation(PunctuationKind::Semicolon)
         {
-            self.frames.push(Frame::Arguments(Box::new(frame)));
-            return Ok(Step::Descend(Descent::Expression(context.value()), input));
+            let context = context.value();
+            self.pending_calls.push(frame);
+            self.frames.push(Frame::Arguments(context));
+            return Ok(Step::Descend(Descent::Expression(context), input));
         }
         self.finish_arguments(syntax_trees, frame, input)
     }
@@ -961,8 +998,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         frame: ArgumentsFrame,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        let ((arguments, evidence_arguments, closing), input) =
-            finish_argument_lanes(syntax_trees, frame.arguments, input)?;
+        let ((evidence_arguments, closing), input) = finish_argument_lanes(input)?;
+        let arguments = self.finish_values(syntax_trees, frame.value_base);
         debug_assert_eq!(frame.source_start.source_id, closing.source_id);
         let source = SourceSpan::new(
             frame.source_start.source_id,
@@ -1039,7 +1076,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 Frame::Arguments(_)
                 | Frame::IndexStart(_)
                 | Frame::IndexEnd { .. }
-                | Frame::ArrayLiteral(_)
+                | Frame::ArrayLiteral { .. }
                 | Frame::StructLiteral(_)
                 | Frame::Match(_)
                 | Frame::DestructureField(_) => return false,
@@ -1244,16 +1281,21 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                             .set_source_span(expression, array_type_start.source_span_until(input));
                         return Ok(Step::Value(expression, input));
                     }
-                    let start = input;
-                    let input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+                    let byte_start = first.span.start;
+                    let value_base = self.pending_values.len();
+                    let input = input.after_raw_prefix(1);
                     if input.at_punctuation(PunctuationKind::RightBracket) {
-                        return finish_array_literal(syntax_trees, start, Vec::new(), input);
+                        return self.finish_array_literal(
+                            syntax_trees,
+                            byte_start,
+                            value_base,
+                            input,
+                        );
                     }
-                    self.frames
-                        .push(Frame::ArrayLiteral(Box::new(ArrayLiteralFrame {
-                            start,
-                            values: Vec::new(),
-                        })));
+                    self.frames.push(Frame::ArrayLiteral {
+                        byte_start,
+                        value_base,
+                    });
                     Ok(Step::Descend(
                         Descent::Expression(ExpressionContext::Default),
                         input,
@@ -1850,26 +1892,5 @@ fn finish_struct_literal<'tokens, 'source>(
             Span::new(type_name_span.span.start, literal_tail_span.span.end),
         ),
     );
-    Ok(Step::Value(expression, input))
-}
-
-fn finish_array_literal<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    start: Input<'tokens, 'source>,
-    values: Vec<ExpressionHandle>,
-    input: Input<'tokens, 'source>,
-) -> StepResult<'tokens, 'source> {
-    let input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
-    let values = if values.is_empty() {
-        HandleSpan::empty()
-    } else {
-        syntax_trees.expressions.insert_expression_handles(values)
-    };
-    let expression = syntax_trees
-        .expressions
-        .insert(ExpressionNode::ArrayLiteral(values));
-    syntax_trees
-        .expressions
-        .set_source_span(expression, start.source_span_until(input));
     Ok(Step::Value(expression, input))
 }

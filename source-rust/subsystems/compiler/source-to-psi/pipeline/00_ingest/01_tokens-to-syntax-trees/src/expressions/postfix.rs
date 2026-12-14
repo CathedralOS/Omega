@@ -17,18 +17,8 @@ use syntax_trees::identifier::Identifier;
 /// The end of a call's argument list once its value arguments are
 /// parsed: the optional `;` evidence lane, then the closing `)`.
 pub(crate) fn finish_argument_lanes<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    arguments: Vec<ExpressionHandle>,
     mut input: Input<'tokens, 'source>,
-) -> ParseResult<
-    'tokens,
-    'source,
-    (
-        HandleSpan<ExpressionHandle>,
-        Box<[Identifier]>,
-        source_text::SourceSpan,
-    ),
-> {
+) -> ParseResult<'tokens, 'source, (Box<[Identifier]>, source_text::SourceSpan)> {
     let mut evidence_arguments = Vec::new();
     if input.at_punctuation(PunctuationKind::Semicolon) {
         input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
@@ -54,13 +44,7 @@ pub(crate) fn finish_argument_lanes<'tokens, 'source>(
     let closing = input;
     input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
     let closing = closing.current_source_span();
-    let arguments = syntax_trees
-        .expressions
-        .insert_expression_handles(arguments);
-    Ok((
-        (arguments, evidence_arguments.into_boxed_slice(), closing),
-        input,
-    ))
+    Ok(((evidence_arguments.into_boxed_slice(), closing), input))
 }
 
 pub(crate) fn parse_member_suffix<'tokens, 'source>(

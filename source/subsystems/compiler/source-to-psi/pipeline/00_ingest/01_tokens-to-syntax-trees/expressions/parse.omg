@@ -1,0 +1,47 @@
+// Stage 01 expression list storage, shared by calls and array literals.
+// The parser supplies the scratch slice and the current expression page.
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+
+public data ExpressionLists [copy] {
+    pending_count: u64;
+    page_used: u32;
+}
+
+public machine push_value(
+    lists: @mutable ExpressionLists,
+    pending: @mutable [|rel|::PageHandle],
+    value: |rel|::PageHandle
+) -> bool {
+    let index: u64 = lists.pending_count;
+    transition index < pending.length {
+        true -> {
+            pending[index] = value;
+            lists.pending_count = index + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+// A frame saves pending_count as value_base on entry. After validating
+// the closer, publish its suffix and leave the enclosing list in place.
+public machine finish_values(
+    lists: @mutable ExpressionLists,
+    pending: @[|rel|::PageHandle],
+    value_base: u64,
+    page: @mutable [|rel|::PageHandle],
+    generation: u32
+) -> |rel|::PageHandleSpan
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64)
+{
+    let end: u64 = lists.pending_count;
+    let used: u32 = lists.page_used;
+    let span: |rel|::PageHandleSpan = |values|::insert_expression_handles(page, used, generation, @pending[value_base..end]);
+    lists.page_used = ((used as u64) + (end - value_base)) as u32;
+    lists.pending_count = value_base;
+    span
+}
