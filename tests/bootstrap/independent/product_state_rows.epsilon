@@ -35,6 +35,7 @@ machine Main::main(@mutable self) {
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     assert self.compiler.construction.ineligible_coordinate == 0;
+    self.array_results();
     self.console.exit_process(42);
 }
 
@@ -42,5 +43,36 @@ machine Main::complete(@mutable self) {
     transition self.compiler.parser.status {
         OmegaParserStatus::Complete -> return
         _ -> self.console.exit_process(10)
+    }
+}
+
+// The final state result shape borders the first nested element shape.
+// A scalar result can still be checked after array slots are exhausted.
+machine Main::array_results(@mutable self) {
+    let source: @[u8] = "machine last() -> [u8; 2] { [1u8, 2u8] } machine scalar() -> u8 { 42 } machine extra() -> [u8; 3] { [3u8, 4u8, 5u8] }";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.entry_unit = 0;
+    self.compiler.reset_construction_directory();
+    self.compiler.construction.total.state_count = 32765;
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 1;
+    self.compiler.load_construction_unit(0);
+    self.complete();
+    self.compiler.status = OmegaScalarCompilationStatus::Pending;
+    self.compiler.construction.result_shape_count = 16383;
+    self.compiler.construction.element_shape_count = 1;
+    self.compiler.construction.arrays[73728].count = 17;
+    assert self.compiler.check_signatures(source, 0) == 1;
+    assert self.compiler.fixed_array_row(self.compiler.state_types[32765]) == 90111;
+    assert self.compiler.array_count(source, 90111) == 2;
+    assert self.compiler.check_signatures(source, 1) == 1;
+    assert self.compiler.construction.result_shape_count == 16384;
+    assert self.compiler.check_signatures(source, 2) == 0;
+    assert self.compiler.construction.result_shape_count == 16384;
+    assert self.compiler.array_count(source, 90112) == 17;
+    assert self.compiler.outcome_coordinate == self.compiler.parser.machine_items[2].start;
+    transition self.compiler.status {
+        OmegaScalarCompilationStatus::Incomplete -> return
+        _ -> self.console.exit_process(11)
     }
 }

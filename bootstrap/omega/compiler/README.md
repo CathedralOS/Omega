@@ -352,7 +352,9 @@ distinct program labels. [The state directory test](../../../tests/bootstrap/ind
 checks parent and subtree links after replay at the last two labels.
 Only states returning a fixed array consume one of the 16,384 result
 shape slots. Assigning these slots independently keeps large state IDs
-out of the nested element range.
+out of the nested element range. After the last slot, another array
+result stops signature checking with `Incomplete`. Scalar results still fit.
+The state directory test checks this boundary and the first nested shape.
 
 The directory retains imports with the rest of each file's syntax. The
 ordinary resolver checks the whole file, including aliases on either side
