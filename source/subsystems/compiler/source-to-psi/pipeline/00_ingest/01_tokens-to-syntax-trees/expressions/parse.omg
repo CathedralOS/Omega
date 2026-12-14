@@ -52,6 +52,7 @@ public machine type_message(
 }
 
 public data ExpressionError [copy] {
+    case Unary(issue: |unary|::Issue);
     case CastTarget(issue: TypeIssue);
     case RetiredCastDomain;
     case RecastEntries;
@@ -88,6 +89,7 @@ public machine error_message(
     issue: ExpressionError
 ) -> @[u8] {
     match issue {
+        ExpressionError::Unary { issue as problem } -> |unary|::message(problem),
         ExpressionError::CastTarget { issue as problem } -> type_message(problem),
         ExpressionError::RetiredCastDomain -> "cast syntax `as T in D` has been removed; use `as +D` to add a domain, or `as T +D` to also change the base type",
         ExpressionError::RecastEntries -> "a recast re-views a place's bytes and takes no domain entries",
@@ -260,74 +262,76 @@ public machine advance(
                 },
                 false -> {}
             };
-            let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-                true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, allows_logical_subject(stack.goal)),
-                false -> |lookahead|::PRIMARY_DISPATCH_ERR
-            };
-            let next: Step = match head {
-                |lookahead|::PRIMARY_DISPATCH_SELF -> {
-                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: cursor.source_id as u64,
-                        span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+            // Contextual modifiers must be considered before ordinary names.
+            transition |unary|::take_unary_prefix(source, stream, cursor) {
+                |unary|::Take::Taken { prefix, location, rest } -> descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest),
+                |unary|::Take::Refused { issue, site } -> refuse(ExpressionError::Unary { issue: issue }, site),
+                |unary|::Take::Absent -> {
+                    let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
+                        true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, allows_logical_subject(stack.goal)),
+                        false -> |lookahead|::PRIMARY_DISPATCH_ERR
                     };
-                    single_name(
-                        source,
-                        stream,
-                        cursor,
-                        |input|::cursor_advance(stream, cursor),
-                        generation,
-                        table,
-                        stack,
-                        depth,
-                        |identifiers|::ident_source_backed(generation, location)
-                    )
-                },
-                |lookahead|::PRIMARY_DISPATCH_ERR -> {
-                    match |unary|::take_unary_prefix(source, stream, cursor) {
-                        |unary|::Take::Absent ->
+                    let next: Step = match head {
+                        |lookahead|::PRIMARY_DISPATCH_SELF -> {
+                            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                source_id: cursor.source_id as u64,
+                                span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                            };
+                            single_name(
+                                source,
+                                stream,
+                                cursor,
+                                |input|::cursor_advance(stream, cursor),
+                                generation,
+                                table,
+                                stack,
+                                depth,
+                                |identifiers|::ident_source_backed(generation, location)
+                            )
+                        },
+                        |lookahead|::PRIMARY_DISPATCH_ERR ->
                             match |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE {
                                 true -> refuse(ExpressionError::RetiredSelf, cursor),
                                 false -> refuse(ExpressionError::ExpectedExpression, cursor)
                             },
-                        |unary|::Take::Taken { prefix, location, rest } -> descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest)
-                    }
-                },
-                |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
-                |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> {
-                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-                    transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |generic|::at_expression_arguments(stream, after)
-                            && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "zero_value") {
-                        true -> Step::ZeroValue {
-                                cursor: |input|::cursor_advance(stream, |input|::cursor_advance(stream, after)),
-                                depth: depth
-                            },
-                        false ->
-                            match |generic|::try_applied_requirement_head(stream, cursor, generation) {
-                                |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
-                                |generic|::RequirementHead::Called { head_end, receiver_end, target, rest } -> {
-                                    mutable receiver: |input|::ParserCursor = cursor;
-                                    receiver.end = receiver_end;
-                                    Step::AppliedRequirement {
-                                        cursor: receiver,
-                                        head_end: head_end,
-                                        target: target,
-                                        rest: rest,
+                        |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
+                        |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> {
+                            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                            transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |generic|::at_expression_arguments(stream, after)
+                                    && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "zero_value") {
+                                true -> Step::ZeroValue {
+                                        cursor: |input|::cursor_advance(stream, |input|::cursor_advance(stream, after)),
                                         depth: depth
+                                    },
+                                false ->
+                                    match |generic|::try_applied_requirement_head(stream, cursor, generation) {
+                                        |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
+                                        |generic|::RequirementHead::Called { head_end, receiver_end, target, rest } -> {
+                                            mutable receiver: |input|::ParserCursor = cursor;
+                                            receiver.end = receiver_end;
+                                            Step::AppliedRequirement {
+                                                cursor: receiver,
+                                                head_end: head_end,
+                                                target: target,
+                                                rest: rest,
+                                                depth: depth
+                                            }
+                                        }
                                     }
-                                }
                             }
-                    }
-                },
-                |lookahead|::PRIMARY_DISPATCH_MATCH -> begin_match(source, stream, generation, table, stack, depth, cursor),
-                |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
-                |lookahead|::PRIMARY_DISPATCH_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
-                _ -> Step::Value {
-                        result: primary(source, stream, cursor, generation, table, head),
-                        depth: depth
-                    }
-            };
-            next
+                        },
+                        |lookahead|::PRIMARY_DISPATCH_MATCH -> begin_match(source, stream, generation, table, stack, depth, cursor),
+                        |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
+                        |lookahead|::PRIMARY_DISPATCH_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
+                        _ -> Step::Value {
+                                result: primary(source, stream, cursor, generation, table, head),
+                                depth: depth
+                            }
+                    };
+                    next
+                }
+            }
         },
         Step::Value { result, depth } -> {
             transition result {
@@ -535,7 +539,17 @@ machine chain_operand(
                         Frame::Prefix { prefix, location } -> {
                             let handle: |rel|::PageHandle = |unary|::apply_unary_prefix(source, table, prefix, location, right);
                             transition handle.arena_index != 0 {
-                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                false ->
+                                    match prefix {
+                                        |unary|::Prefix::Acknowledge { site, suspend,.. } -> {
+                                            let issue: |unary|::Issue = match suspend != 0u8 {
+                                                true -> |unary|::Issue::ExpectedSuspendCall,
+                                                false -> |unary|::Issue::ExpectedBlockCall
+                                            };
+                                            refuse(ExpressionError::Unary { issue: issue }, site)
+                                        },
+                                        _ -> Step::Stop { result: ExpressionResult::Incomplete }
+                                    },
                                 true -> Step::Value {
                                         result: ExpressionResult::Parsed { handle: handle, rest: rest },
                                         depth: depth - 1

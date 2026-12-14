@@ -7,6 +7,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_parser_expressions" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../unary_prefixes_and_constants" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../token_input" }));
