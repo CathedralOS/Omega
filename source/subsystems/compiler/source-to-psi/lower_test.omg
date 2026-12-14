@@ -2296,6 +2296,38 @@ machine lower_scalar_match_bindings(
     require_true(!accepts_last_machine(immutable, ts, prog, mono, ir));
 }
 
+machine lower_nested_match_statements(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let case_guard: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { mutable x:u8=1; match { a -> { x = 3; }, _ -> { x = 4; } }; x }, _ -> 17 }, _ -> 19 } }";
+    require_true(accepts_last_machine(case_guard, ts, prog, mono, ir));
+    let case_integer: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { mutable x:u8=1; match n { 0 -> { x = 5; }, _ -> { x = 6; } }; x }, _ -> 17 }, _ -> 19 } }";
+    require_true(accepts_last_machine(case_integer, ts, prog, mono, ir));
+    let case_bool: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { mutable x:u8=1; match a { true -> { x = 7; }, _ -> { x = 8; } }; x }, _ -> 17 }, _ -> 19 } }";
+    require_true(accepts_last_machine(case_bool, ts, prog, mono, ir));
+    let case_deep: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { mutable x:u8=1; match a { true -> { match b { true -> { x = 9; }, _ -> {} }; }, _ -> {} }; x }, _ -> 17 }, _ -> 19 } }";
+    require_true(accepts_last_machine(case_deep, ts, prog, mono, ir));
+    let case_repeated: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { let z:u8=10; mutable x:u8=1; match a { true -> { x = z; }, _ -> {} }; match n { 0 -> { x = z; }, _ -> {} }; match a { true -> x, _ -> z } }, _ -> 17 }, _ -> 19 } }";
+    require_true(accepts_last_machine(case_repeated, ts, prog, mono, ir));
+    let case_escape: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { match a { true -> { let lost:u8=5; }, _ -> {} }; lost }, _ -> 17 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(case_escape, ts, prog, mono, ir));
+    let case_sibling: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { mutable x:u8=1; match a { true -> { let lost:u8=5; }, _ -> { x = lost; } }; x }, _ -> 17 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(case_sibling, ts, prog, mono, ir));
+    let case_badtype: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { mutable x:u8=1; match a { true -> { x = false; }, _ -> {} }; x }, _ -> 17 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(case_badtype, ts, prog, mono, ir));
+    let case_value: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { match a { true -> 1u8, _ -> 2u8 }; 5u8 }, _ -> 17 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(case_value, ts, prog, mono, ir));
+    let case_mixed: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> match a { true -> { match a { true -> {}, _ -> 2u8 }; 5u8 }, _ -> 17 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(case_mixed, ts, prog, mono, ir));
+}
+
 machine lower_direct_nested_arms(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
