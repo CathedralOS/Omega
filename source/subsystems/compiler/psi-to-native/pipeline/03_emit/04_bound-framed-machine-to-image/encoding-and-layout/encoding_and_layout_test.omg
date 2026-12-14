@@ -466,6 +466,113 @@ public machine test_branch_patching_widening_and_order()
     require_true(blocks[0u64].byte_count == 6u64 && blocks[1u64].offset == 6u64 && blocks[2u64].offset == 136u64);
     require_true(epilogues[0u64] == 140u64);
 
+    // Negative branch-patching tests: overflow and unrecognized length/kind fail closed.
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_X86_64, 18446744073709551614u64, 6u64, 18446744073709551614u64));
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_X86_64, 0u64, 4u64, 8u64));
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 0u64, 2u64, 4u64));
+
+    // x86-64 BRANCH_JUMP with overflowing row.offset + row.byte_len returns PATCH_OVERFLOW.
+    mutable ovf_jump_blocks: [|br|::BlockLayout; 1] = [|br|::BlockLayout { block_id: 1u64, offset: 18446744073709551614u64, byte_count: 5u64, inst_start: 0u64, inst_len: 1u64 }];
+    mutable ovf_jump_insts: [|br|::InstRow; 1] = [|br|::InstRow { inst_id: 1u64, offset: 18446744073709551614u64, byte_len: 5u64, branch_kind: |br|::BRANCH_JUMP, target_block: 1u64, fallthrough_block: 0u64, target_offset: 0u64, fallthrough_offset: 0u64, displacement: 0i64 }];
+    mutable one_off: [|br|::BlockOffsetEntry; 1] = [|br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }];
+    let ovf_jump_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable ovf_jump_blocks[..],
+        1u64,
+        @mutable ovf_jump_insts[..],
+        1u64,
+        @mutable epilogues[..],
+        0u64,
+        @mutable one_off[..]
+    );
+    require_true(ovf_jump_res.status == |bp|::PATCH_OVERFLOW);
+
+    // Unknown branch_kind (99u8) returns PATCH_INVALID_BRANCH_KIND instead of falling through to conditional.
+    mutable bad_kind_blocks: [|br|::BlockLayout; 1] = [|br|::BlockLayout { block_id: 1u64, offset: 0u64, byte_count: 2u64, inst_start: 0u64, inst_len: 1u64 }];
+    mutable bad_kind_insts: [|br|::InstRow; 1] = [|br|::InstRow { inst_id: 1u64, offset: 0u64, byte_len: 2u64, branch_kind: 99u8, target_block: 1u64, fallthrough_block: 1u64, target_offset: 0u64, fallthrough_offset: 0u64, displacement: 0i64 }];
+    let bad_kind_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable bad_kind_blocks[..],
+        1u64,
+        @mutable bad_kind_insts[..],
+        1u64,
+        @mutable epilogues[..],
+        0u64,
+        @mutable one_off[..]
+    );
+    require_true(bad_kind_res.status == |bp|::PATCH_INVALID_BRANCH_KIND);
+
+    // Widening a block whose byte_count + growth would overflow u64 returns PATCH_OVERFLOW.
+    mutable ovf_bc_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 0u64,
+            byte_count: 18446744073709551614u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 20u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 30u64,
+            offset: 132u64,
+            byte_count: 4u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable ovf_bc_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 30u64,
+            fallthrough_block: 20u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 132u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    let ovf_bc_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable ovf_bc_blocks[..],
+        3u64,
+        @mutable ovf_bc_insts[..],
+        3u64,
+        @mutable epilogues[..],
+        0u64,
+        @mutable offsets[..]
+    );
+    require_true(ovf_bc_res.status == |bp|::PATCH_OVERFLOW);
+
     // Ordinary block ordering with sparse unsorted IDs, conditional fallthrough chain,
     // and single-predecessor jump chaining:
     //   Entry B50: cond(taken=B10, fallthrough=B40)
