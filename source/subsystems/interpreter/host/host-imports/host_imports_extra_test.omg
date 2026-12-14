@@ -480,3 +480,49 @@ public machine test_original_home_table_rehash_and_overwrite()
     verify_original_homes_loop(@homes, 0u64, 30u64);
     require_true(!|npoh|::original_home_table_get(@homes, 99u64, 99u64).found);
 }
+
+public machine test_host_imports_dispatch_fail_closed()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // Unknown filesystem_kind fails closed.
+    let bad_ctx: |hid|::HostContextInitResult = |hid|::validate_host_context_init(99u8, false, false);
+    require_true(bad_ctx.status == |hid|::HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND);
+
+    // Unknown program_launcher_probe and adapter_probes entries fail closed as adapter errors.
+    mutable probes: [u8; 27];
+    let bad_launcher: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(true, 99u8, true, true, false, false, false, @probes[..]);
+    require_true(bad_launcher.status == |hid|::DISPATCH_STATUS_ERR_ADAPTER_FAILED && bad_launcher.failed_adapter == |hid|::ADAPTER_PROGRAM_LAUNCHER);
+
+    probes[2u64] = 99u8;
+    let bad_pre: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, false, @probes[..]);
+    require_true(bad_pre.status == |hid|::DISPATCH_STATUS_ERR_ADAPTER_FAILED && bad_pre.failed_adapter == |hid|::ADAPTER_SYSTEM_TOPOLOGY);
+
+    probes[2u64] = |hid|::PROBE_NONE;
+    probes[9u64] = 99u8;
+    let bad_sponsor: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        true,
+        false,
+        @probes[..]
+    );
+    require_true(bad_sponsor.status == |hid|::DISPATCH_STATUS_ERR_ADAPTER_FAILED && bad_sponsor.failed_adapter == |hid|::ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO);
+
+    probes[9u64] = |hid|::PROBE_NONE;
+    probes[13u64] = 99u8;
+    let bad_post: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        false,
+        false,
+        @probes[..]
+    );
+    require_true(bad_post.status == |hid|::DISPATCH_STATUS_ERR_ADAPTER_FAILED && bad_post.failed_adapter == |hid|::ADAPTER_CLOCK);
+}

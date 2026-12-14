@@ -183,7 +183,8 @@ public machine mint_opaque_address_occurrence(
     requires active_length <= slots.length
     ensures result.next_length <= slots.length
 {
-    match active_length < slots.length && active_length < MAX_U64_VALUE {
+    let valid_multiplicity: bool = multiplicity == MULTIPLICITY_UNRESTRICTED || multiplicity == MULTIPLICITY_AFFINE || multiplicity == MULTIPLICITY_LINEAR;
+    match valid_multiplicity && active_length < slots.length && active_length < MAX_U64_VALUE {
         true -> {
             let opaque_identity: u64 = MAX_U64_VALUE - active_length;
             slots[active_length] = AddressOccurrenceSlot {

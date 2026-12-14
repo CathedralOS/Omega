@@ -202,6 +202,26 @@ machine lookup_placement(
     }
 }
 
+machine request_key_seen_before(
+    requests: @[SemanticFieldRequest],
+    scan_index: u64,
+    limit_index: u64,
+    target_path_key: u64
+) -> bool
+    requires limit_index <= requests.length
+    requires scan_index <= limit_index
+    terminates by limit_index - scan_index
+{
+    match scan_index < limit_index {
+        false -> false,
+        true ->
+            match requests[scan_index].canonical_path_key == target_path_key {
+                true -> true,
+                false -> request_key_seen_before(requests, scan_index + 1u64, limit_index, target_path_key)
+            }
+    }
+}
+
 machine match_semantic_requests_loop(
     requests: @[SemanticFieldRequest],
     request_count: u64,
@@ -218,14 +238,19 @@ machine match_semantic_requests_loop(
         false -> PLACEMENT_MATCH_OK,
         true -> {
             let request: SemanticFieldRequest = requests[request_index];
-            let lookup: PlacementLookup = lookup_placement(sorted_placements, placement_count, request.canonical_path_key);
-            match lookup.found {
-                false -> PLACEMENT_MATCH_MISSING_PATH,
-                true ->
-                    match sorted_placements[lookup.placement_index].logical_carrier_tag == request.expected_logical_carrier_tag {
-                        false -> PLACEMENT_MATCH_CARRIER_MISMATCH,
-                        true -> match_semantic_requests_loop(requests, request_count, request_index + 1u64, sorted_placements, placement_count)
+            match request_key_seen_before(requests, 0u64, request_index, request.canonical_path_key) {
+                true -> PLACEMENT_MATCH_DUPLICATE_PATH,
+                false -> {
+                    let lookup: PlacementLookup = lookup_placement(sorted_placements, placement_count, request.canonical_path_key);
+                    match lookup.found {
+                        false -> PLACEMENT_MATCH_MISSING_PATH,
+                        true ->
+                            match sorted_placements[lookup.placement_index].logical_carrier_tag == request.expected_logical_carrier_tag {
+                                false -> PLACEMENT_MATCH_CARRIER_MISMATCH,
+                                true -> match_semantic_requests_loop(requests, request_count, request_index + 1u64, sorted_placements, placement_count)
+                            }
                     }
+                }
             }
         }
     }

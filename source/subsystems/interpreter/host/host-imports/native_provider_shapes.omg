@@ -444,21 +444,26 @@ machine match_array_elements_loop(
     }
 }
 
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
 machine checked_align_up(
     value: u64,
     alignment: u64
-) -> u64 {
+) -> CheckedU64 {
     match alignment == 0u64 {
-        true -> SCHEMA_NODE_NOT_FOUND,
+        true -> CheckedU64 { ok: false, value: 0u64 },
         false -> {
             let remainder: u64 = value % alignment;
             match remainder == 0u64 {
-                true -> value,
+                true -> CheckedU64 { ok: true, value: value },
                 false -> {
                     let padding: u64 = alignment - remainder;
                     match value >(18446744073709551615u64 - padding) {
-                        true -> SCHEMA_NODE_NOT_FOUND,
-                        false -> value + padding
+                        true -> CheckedU64 { ok: false, value: 0u64 },
+                        false -> CheckedU64 { ok: true, value: value + padding }
                     }
                 }
             }
@@ -470,16 +475,16 @@ machine checked_mul_u64_loop(
     left: u64,
     right: u64,
     accumulator: u64
-) -> u64
+) -> CheckedU64
     terminates by right
 {
     match right == 0u64 {
-        true -> accumulator,
+        true -> CheckedU64 { ok: true, value: accumulator },
         false -> {
             let is_odd: bool = (right % 2u64) == 1u64;
             let remaining_after_acc: u64 = 18446744073709551615u64 - accumulator;
             match is_odd && left > remaining_after_acc {
-                true -> SCHEMA_NODE_NOT_FOUND,
+                true -> CheckedU64 { ok: false, value: 0u64 },
                 false -> {
                     let next_acc: u64 = match is_odd {
                         true -> accumulator + left,
@@ -487,10 +492,10 @@ machine checked_mul_u64_loop(
                     };
                     let next_right: u64 = right / 2u64;
                     match next_right == 0u64 {
-                        true -> next_acc,
+                        true -> CheckedU64 { ok: true, value: next_acc },
                         false ->
                             match left >(18446744073709551615u64 - left) {
-                                true -> SCHEMA_NODE_NOT_FOUND,
+                                true -> CheckedU64 { ok: false, value: 0u64 },
                                 false -> checked_mul_u64_loop(left + left, next_right, next_acc)
                             }
                     }
@@ -523,8 +528,8 @@ machine match_integer_record_loop(
 {
     match contract_index == contract_count {
         true -> {
-            let aligned_extent: u64 = checked_align_up(current_offset, required_alignment);
-            match aligned_extent == codec_extent && matched_leaves == field_count && matched_references == reference_count {
+            let aligned_extent: CheckedU64 = checked_align_up(current_offset, required_alignment);
+            match aligned_extent.ok && aligned_extent.value == codec_extent && matched_leaves == field_count && matched_references == reference_count {
                 true -> INTEGER_RECORD_MATCH_OK,
                 false -> INTEGER_RECORD_MATCH_EXTENT_OR_COUNT_MISMATCH
             }
@@ -598,11 +603,11 @@ machine match_integer_record_loop(
                                                         contract.bit_width
                                                     )
                                             };
-                                            let span_bytes: u64 = match is_scalar {
-                                                true -> element_bytes,
+                                            let span_bytes: CheckedU64 = match is_scalar {
+                                                true -> CheckedU64 { ok: true, value: element_bytes },
                                                 false -> checked_mul_u64_loop(element_bytes, element_count, 0u64)
                                             };
-                                            let can_advance: bool = elements_ok && (span_bytes != SCHEMA_NODE_NOT_FOUND) && (current_offset <= (18446744073709551615u64 - span_bytes))
+                                            let can_advance: bool = elements_ok && span_bytes.ok && (current_offset <= (18446744073709551615u64 - span_bytes.value))
                                                 && (matched_leaves <= (18446744073709551615u64 - element_count));
                                             match can_advance {
                                                 false -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
@@ -619,7 +624,7 @@ machine match_integer_record_loop(
                                                         field_count,
                                                         references_by_offset,
                                                         reference_count,
-                                                        current_offset + span_bytes,
+                                                        current_offset + span_bytes.value,
                                                         matched_leaves + element_count,
                                                         matched_references,
                                                         next_alignment,
@@ -689,13 +694,13 @@ public machine drop_provider_lease(
     match ledger.active_lease_count == 0u64 {
         true -> LEASE_STATUS_UNDERFLOW,
         false -> {
-            ledger.active_lease_count = ledger.active_lease_count - 1u64;
-            match ledger.released_queue_count < 18446744073709551615u64 {
-                true -> {
+            match ledger.released_queue_count == 18446744073709551615u64 {
+                true -> LEASE_STATUS_OVERFLOW,
+                false -> {
+                    ledger.active_lease_count = ledger.active_lease_count - 1u64;
                     ledger.released_queue_count = ledger.released_queue_count + 1u64;
                     LEASE_STATUS_OK
-                },
-                false -> LEASE_STATUS_OK
+                }
             }
         }
     }
@@ -732,6 +737,53 @@ machine find_dimension_for_position(
                 true -> dimension_index,
                 false -> find_dimension_for_position(dimensions, dimension_index + 1u64, dimension_count, target_position)
             }
+    }
+}
+
+machine dimension_position_seen_before(
+    dimensions: @[RepetitionDimension],
+    scan_index: u64,
+    limit_index: u64,
+    target_position: u64
+) -> bool
+    requires limit_index <= dimensions.length
+    requires scan_index <= limit_index
+    terminates by limit_index - scan_index
+{
+    match scan_index < limit_index {
+        false -> false,
+        true ->
+            match dimensions[scan_index].path_position == target_position {
+                true -> true,
+                false -> dimension_position_seen_before(dimensions, scan_index + 1u64, limit_index, target_position)
+            }
+    }
+}
+
+machine validate_scalar_dimensions_loop(
+    dimensions: @[RepetitionDimension],
+    dimension_index: u64,
+    dimension_count: u64,
+    segment_count: u64
+) -> bool
+    requires dimension_count <= dimensions.length
+    requires dimension_index <= dimension_count
+    terminates by dimension_count - dimension_index
+{
+    match dimension_index == dimension_count {
+        true -> true,
+        false -> {
+            let dim: RepetitionDimension = dimensions[dimension_index];
+            match dim.path_position >= segment_count || dim.element_length == 0u64 || dimension_position_seen_before(
+                    dimensions,
+                    0u64,
+                    dimension_index,
+                    dim.path_position
+                ) {
+                true -> false,
+                false -> validate_scalar_dimensions_loop(dimensions, dimension_index + 1u64, dimension_count, segment_count)
+            }
+        }
     }
 }
 
@@ -786,8 +838,8 @@ machine resolve_scalar_repetition_loop(
                     match expected_segment != 0u64 || actual_segment >= dimension.element_length {
                         true -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 },
                         false -> {
-                            let displacement: u64 = checked_mul_u64_loop(actual_segment, dimension.byte_stride, 0u64);
-                            match displacement == SCHEMA_NODE_NOT_FOUND || current_offset >(18446744073709551615u64 - displacement) {
+                            let displacement: CheckedU64 = checked_mul_u64_loop(actual_segment, dimension.byte_stride, 0u64);
+                            match !displacement.ok || current_offset >(18446744073709551615u64 - displacement.value) {
                                 true -> ScalarOffsetResult { status: SCALAR_OFFSET_OVERFLOW_OR_BOUNDS, byte_offset: 0u64 },
                                 false ->
                                     resolve_scalar_repetition_loop(
@@ -797,7 +849,7 @@ machine resolve_scalar_repetition_loop(
                                         segment_count,
                                         dimensions,
                                         dimension_count,
-                                        current_offset + displacement,
+                                        current_offset + displacement.value,
                                         scalar_byte_extent,
                                         allocation_byte_size
                                     )
@@ -823,17 +875,21 @@ public machine resolve_scalar_repetition_offset(
     match segment_count > expected_segments.length || segment_count > actual_segments.length || dimension_count > dimensions.length {
         true -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 },
         false ->
-            resolve_scalar_repetition_loop(
-                expected_segments,
-                actual_segments,
-                0u64,
-                segment_count,
-                dimensions,
-                dimension_count,
-                base_byte_offset,
-                scalar_byte_extent,
-                allocation_byte_size
-            )
+            match validate_scalar_dimensions_loop(dimensions, 0u64, dimension_count, segment_count) {
+                false -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 },
+                true ->
+                    resolve_scalar_repetition_loop(
+                        expected_segments,
+                        actual_segments,
+                        0u64,
+                        segment_count,
+                        dimensions,
+                        dimension_count,
+                        base_byte_offset,
+                        scalar_byte_extent,
+                        allocation_byte_size
+                    )
+            }
     }
 }
 
@@ -844,9 +900,11 @@ public machine verify_original_loan_geometry(
     home_extent: u64,
     home_alignment: u64
 ) -> bool {
-    match view_alignment == 0u64 {
-        true -> false,
-        false ->
+    let view_pow2: bool = view_alignment > 0u64 && (view_alignment & (view_alignment - 1u64)) == 0u64;
+    let home_pow2: bool = home_alignment > 0u64 && (home_alignment & (home_alignment - 1u64)) == 0u64;
+    match view_pow2 && home_pow2 {
+        false -> false,
+        true ->
             ((base_offset % view_alignment) == 0u64) && (home_alignment >= view_alignment) && (base_offset <= home_extent) && (view_extent <= (home_extent - base_offset))
     }
 }
