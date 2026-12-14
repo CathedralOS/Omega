@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "omega_record_storage" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-text" }));
     _ = builder.tests.group::<|rst|::RecordStorageTests::run, |rst|::with_record_test_bufs>();
 }

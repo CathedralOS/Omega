@@ -3,6 +3,7 @@
 // syntax checking, formatting, rewrite contracts, complexity algebra, and
 // analysis model/timing contracts inside `omega_source`.
 
+use {wire}/codec_bytes.omg as cb;
 use utf8.omg;
 use lexer.omg as lex;
 use format/format.omg as fmt;
@@ -589,26 +590,15 @@ machine append_bytes(
     requires cursor <= output.length
     ensures result <= output.length
 {
-    copy_step(output, cursor, source, 0u64)
-
-    machine copy_step(
-        destination: @mutable [u8],
-        write_cursor: u64,
-        chunk: @[u8],
-        chunk_index: u64
-    ) -> u64
-        requires write_cursor <= destination.length
-        requires chunk_index <= chunk.length
-        ensures result <= destination.length
-        terminates by chunk.length - chunk_index
-    {
-        transition chunk_index < chunk.length && write_cursor < destination.length {
-            true -> {
-                destination[write_cursor] = chunk[chunk_index];
-                copy_step(destination, write_cursor + 1u64, chunk, chunk_index + 1u64)
-            },
-            false -> write_cursor
-        }
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match source.length <= remaining {
+        true -> source.length,
+        false -> remaining
+    };
+    let written: |cb|::WriteResult = |cb|::write_bytes(output, cursor, @source[0u64..copy_length]);
+    match written.ok && written.next_pos <= output.length {
+        true -> written.next_pos,
+        false -> cursor
     }
 }
 

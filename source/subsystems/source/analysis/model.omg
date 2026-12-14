@@ -3,6 +3,9 @@
 // rule identifiers, flat-arena text spans, padding/sparse/allocation evidence,
 // and display ordering comparators.
 
+use {omega_source_text}/source_text.omg as st;
+use {wire}/codec_bytes.omg as cb;
+
 public const CONFIDENCE_ESTABLISHED: u8 = 1u8;
 public const CONFIDENCE_OPPORTUNITY: u8 = 2u8;
 public const CONFIDENCE_HEURISTIC: u8 = 3u8;
@@ -247,42 +250,19 @@ public machine append_text_bytes(
     source: @[u8]
 ) -> AppendTextOutcome {
     let used_index: u64 = used_bytes as u64;
-    transition used_index > text_pool.length {
+    transition used_index > text_pool.length || source.length > 4294967295u64 - used_index {
         true -> AppendTextOutcome { ok: false, slice: empty_text_slice(), next_used: used_bytes },
         false -> {
-            let remaining_pool: u64 = text_pool.length - used_index;
-            transition source.length > remaining_pool || source.length > 4294967295u64 - used_index {
+            let written: |cb|::WriteResult = |cb|::write_bytes(text_pool, used_index, source);
+            transition !written.ok || written.next_pos > 4294967295u64 {
                 true -> AppendTextOutcome { ok: false, slice: empty_text_slice(), next_used: used_bytes },
-                false -> {
-                    copy_text_bytes(text_pool, used_index, source, 0u64);
-                    let next_used_u64: u64 = used_index + source.length;
+                false ->
                     AppendTextOutcome {
                         ok: true,
                         slice: TextSlice { offset: used_bytes, length: source.length as u32 },
-                        next_used: next_used_u64 as u32
+                        next_used: written.next_pos as u32
                     }
-                }
             }
-        }
-    }
-}
-
-machine copy_text_bytes(
-    destination: @mutable [u8],
-    dest_start: u64,
-    source: @[u8],
-    byte_index: u64
-)
-    requires dest_start <= destination.length
-    requires source.length <= destination.length - dest_start
-    requires byte_index <= source.length
-    terminates by source.length - byte_index
-{
-    transition byte_index == source.length {
-        true -> {},
-        false -> {
-            destination[dest_start + byte_index] = source[byte_index];
-            copy_text_bytes(destination, dest_start, source, byte_index + 1u64)
         }
     }
 }
@@ -382,36 +362,16 @@ public machine text_slice_equals_bytes(
     literal_bytes: @[u8]
 ) -> bool {
     let start: u64 = slice.offset as u64;
-    transition start > pool.length || (slice.length as u64) != literal_bytes.length {
-        true -> false,
-        false -> {
-            transition literal_bytes.length > pool.length - start {
-                true -> false,
-                false -> compare_slice_to_bytes_step(pool, start, literal_bytes, 0u64)
-            }
-        }
-    }
-}
-
-machine compare_slice_to_bytes_step(
-    pool: @[u8],
-    start: u64,
-    literal_bytes: @[u8],
-    byte_index: u64
-) -> bool
-    requires start <= pool.length
-    requires literal_bytes.length <= pool.length - start
-    requires byte_index <= literal_bytes.length
-    terminates by literal_bytes.length - byte_index
-{
-    transition byte_index == literal_bytes.length {
-        true -> true,
-        false -> {
-            transition pool[start + byte_index] != literal_bytes[byte_index] {
-                true -> false,
-                false -> compare_slice_to_bytes_step(pool, start, literal_bytes, byte_index + 1u64)
-            }
-        }
+    let slice_len: u64 = slice.length as u64;
+    transition start <= pool.length && slice_len == literal_bytes.length && slice_len <= pool.length - start {
+        true ->
+            |st|::source_bytes_eq(
+                pool,
+                |st|::SourceByteRange { start: start, end: start + slice_len },
+                literal_bytes,
+                |st|::SourceByteRange { start: 0u64, end: literal_bytes.length }
+            ),
+        false -> false
     }
 }
 
@@ -421,14 +381,16 @@ public machine text_slice_starts_with(
     prefix: @[u8]
 ) -> bool {
     let start: u64 = slice.offset as u64;
-    transition start > pool.length || (slice.length as u64) < prefix.length {
-        true -> false,
-        false -> {
-            transition prefix.length > pool.length - start {
-                true -> false,
-                false -> compare_slice_to_bytes_step(pool, start, prefix, 0u64)
-            }
-        }
+    let slice_len: u64 = slice.length as u64;
+    transition start <= pool.length && slice_len >= prefix.length && prefix.length <= pool.length - start {
+        true ->
+            |st|::source_bytes_eq(
+                pool,
+                |st|::SourceByteRange { start: start, end: start + prefix.length },
+                prefix,
+                |st|::SourceByteRange { start: 0u64, end: prefix.length }
+            ),
+        false -> false
     }
 }
 

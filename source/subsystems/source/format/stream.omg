@@ -3,6 +3,7 @@
 // storing all comments in one flat contiguous pool (zero per-token heap vectors,
 // ZII `u32` handles where `0 = NONE` for `trailing_idx`).
 // --- Token kinds (1:1 with Rust `TokenKind` / `KeywordKind` / `PunctuationKind`) ---
+use {omega_source_text}/source_text.omg as src_text;
 use keywords.omg as kw;
 use utf8.omg;
 
@@ -199,29 +200,14 @@ public machine spans_eq(
     bl: u64
 ) -> bool {
     transition al == bl && as0 <= a.length && al <= a.length - as0 && bs0 <= b.length && bl <= b.length - bs0 {
-        true -> cmp(a, as0, b, bs0, al, 0),
+        true ->
+            |src_text|::source_bytes_eq(
+                a,
+                |src_text|::SourceByteRange { start: as0, end: as0 + al },
+                b,
+                |src_text|::SourceByteRange { start: bs0, end: bs0 + bl }
+            ),
         _ -> false
-    }
-    machine cmp(
-        a: @[u8],
-        as0: u64,
-        b: @[u8],
-        bs0: u64,
-        len: u64,
-        i: u64
-    ) -> bool
-        requires as0 <= a.length, len <= a.length - as0, bs0 <= b.length, len <= b.length - bs0, i <= len
-        terminates by len - i
-    {
-        transition i < len {
-            true -> {
-                transition a[as0 + i] == b[bs0 + i] {
-                    true -> cmp(a, as0, b, bs0, len, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
     }
 }
 

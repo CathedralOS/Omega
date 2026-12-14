@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "omega_diagnostics" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire" }));
     _ = builder.tests.group::<|dt|::DiagnosticsTests::run, |dt|::with_diag_test_bufs>();
 }

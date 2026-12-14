@@ -1,5 +1,7 @@
 // The reserved words of the source language. Contextual spellings such
 // as "blocks" are ordinary identifiers here, as in Rust KeywordKind.
+use {omega_source_text}/source_text.omg as st;
+
 public const IDENT: u8 = 1;
 public const KW_AS: u8 = 10;
 public const KW_CALLING_CONVENTION: u8 = 11;
@@ -89,28 +91,10 @@ public machine span_eq_bytes(
     len: u64,
     lit: @[u8]
 ) -> bool {
-    transition len == lit.length && start <= src.length && len <= src.length - start {
-        true -> cmp(src, start, lit, 0),
+    transition start <= src.length && len <= src.length - start {
+        true ->
+            |st|::source_bytes_eq(src, |st|::SourceByteRange { start: start, end: start + len }, lit, |st|::SourceByteRange { start: 0u64, end: lit.length }),
         _ -> false
-    }
-    machine cmp(
-        src: @[u8],
-        base: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires base <= src.length, lit.length <= src.length - base, i <= lit.length
-        terminates by lit.length - i
-    {
-        transition i < lit.length {
-            true -> {
-                transition src[base + i] == lit[i] {
-                    true -> cmp(src, base, lit, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
     }
 }
 

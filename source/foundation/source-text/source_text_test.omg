@@ -214,3 +214,59 @@ machine test_display_literal_bytes_escapes_and_bounds(
     mutable one_byte: [u8; 1] = [0u8];
     require_true(!|st|::display_literal_bytes(@empty_buf[0..0], @mutable one_byte[..]).ok);
 }
+
+machine test_utf8_validation_and_write_escaped_bytes(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+{
+    // Positive UTF-8: empty, ASCII, 2/3/4-byte scalars, and valid sub-range.
+    let valid_all: [u8; 10] = [
+        97u8,
+        195u8,
+        169u8,
+        226u8,
+        130u8,
+        172u8,
+        240u8,
+        159u8,
+        152u8,
+        128u8
+    ];
+    let ok_empty: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span(@valid_all[0..0]);
+    require_true(ok_empty.ok && ok_empty.valid_up_to == 0u64 && ok_empty.span_end == 0u64);
+    let ok_full: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span(@valid_all[..]);
+    require_true(ok_full.ok && ok_full.valid_up_to == 10u64 && ok_full.span_end == 10u64);
+    require_true(|st|::is_valid_utf8_range(@valid_all[..], 1u64, 6u64));
+
+    // Negative UTF-8 twins: overlong, surrogate, >U+10FFFF, lone continuation, truncated, interrupted, OOB range.
+    let overlong_2: [u8; 2] = [192u8, 175u8];
+    let overlong_3: [u8; 3] = [224u8, 128u8, 128u8];
+    let surrogate: [u8; 3] = [237u8, 160u8, 128u8];
+    let above_max: [u8; 4] = [244u8, 144u8, 128u8, 128u8];
+    let lone_cont: [u8; 1] = [128u8];
+    require_true(!|st|::validate_utf8_span(@overlong_2[..]).ok);
+    require_true(!|st|::validate_utf8_span(@overlong_3[..]).ok);
+    require_true(!|st|::validate_utf8_span(@surrogate[..]).ok);
+    require_true(!|st|::validate_utf8_span(@above_max[..]).ok);
+    require_true(!|st|::validate_utf8_span(@lone_cont[..]).ok);
+
+    let truncated: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span(@valid_all[6..8]);
+    require_true(!truncated.ok && truncated.valid_up_to == 0u64 && truncated.span_end == 2u64);
+    let interrupted: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span("\n\xC3\xA9\xF0\x9F\x98!");
+    require_true(!interrupted.ok && interrupted.valid_up_to == 3u64 && interrupted.span_end == 6u64);
+    require_true(!|st|::is_valid_utf8_range(@valid_all[..], 6u64, 8u64));
+    require_true(!|st|::is_valid_utf8_range(@valid_all[..], 5u64, 3u64));
+    require_true(!|st|::is_valid_utf8_range(@valid_all[..], 0u64, 11u64));
+
+    // Unquoted `write_escaped_bytes` at non-zero offset + fail-closed capacity & OOB offset.
+    bufs.out[0u64] = 91u8;
+    let payload: [u8; 4] = [97u8, 10u8, 34u8, 255u8];
+    let escaped: |st|::DisplayLiteralResult = |st|::write_escaped_bytes(@payload[..], @mutable bufs.out[..], 1u64);
+    let expected: [u8; 10] = "[a\\n\\\"\\xff";
+    require_true(escaped.ok && escaped.out_len == 10u64);
+    require_true(bytes_equal(@bufs.out[..], 10u64, @expected[..]));
+    require_true(!|st|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..9], 1u64).ok);
+    require_true(!|st|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..4], 5u64).ok);
+}

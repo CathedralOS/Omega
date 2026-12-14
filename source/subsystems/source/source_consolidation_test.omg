@@ -1,0 +1,171 @@
+// Positive and negative twin tests covering Stage 1 `omega_source` consolidation
+// onto canonical `{omega_source_text}` and `{wire}` packages.
+
+use utf8.omg;
+use keywords.omg as kw;
+use source.omg as src;
+use format/format.omg as fmt;
+use format/stream.omg as strm;
+use format/printer_emit.omg as emit;
+use rewrite/rules.omg as rw_rules;
+use rewrite/tokens.omg as rw_tokens;
+use rewrite/transaction.omg as rw_txn;
+use analysis/model.omg as an_model;
+
+public data SourceConsolidationWorkspace {
+    format_workspace: |fmt|::FormatWorkspace;
+    delimiter_stack: [u8; 64];
+    text_pool: [u8; 128];
+    out_buf: [u8; 256];
+    rewrite_tokens: |rw_tokens|::CodeTokenTable;
+}
+
+public trait SourceConsolidationTests {
+    machine run(
+        workspace: @mutable SourceConsolidationWorkspace
+    )
+        crashes? Trap;
+}
+
+public data SourceConsolidationTestFn = machine(workspace: @mutable SourceConsolidationWorkspace) crashes? Trap;
+
+public machine with_source_consolidation_workspace<const Test: SourceConsolidationTestFn>()
+    crashes? Trap
+{
+    mutable workspace: SourceConsolidationWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() {
+    }
+    machine failed()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_utf8_and_keyword_span_consolidation(
+    workspace: @mutable SourceConsolidationWorkspace
+)
+    satisfies SourceConsolidationTests::run
+    crashes? Trap
+{
+    // Positive & negative UTF-8 validation twins routed through `{omega_source_text}`.
+    let sample_valid: [u8; 12] = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z!";
+    let ok_full: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@sample_valid[..]);
+    require_true(ok_full.ok && ok_full.valid_up_to == 12u64 && ok_full.span_end == 12u64);
+    let ok_mid: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_at(@sample_valid[..], 3u64);
+    require_true(ok_mid.ok && ok_mid.valid_up_to == 12u64);
+
+    let bad_surrogate: [u8; 4] = [97u8, 237u8, 160u8, 128u8];
+    let bad_res: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@bad_surrogate[..]);
+    require_true(!bad_res.ok && bad_res.valid_up_to == 1u64 && bad_res.span_end == 2u64);
+    // Byte column semantics preserved on multi-byte lines.
+    let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset("\n\xC3\xA9z", 3u64);
+    require_true(pos.line == 2u64 && pos.column == 3u64);
+
+    // Positive & negative `keywords::span_eq_bytes` twins routed through `source_bytes_eq`.
+    let code: [u8; 18] = "calling_convention";
+    require_true(|kw|::span_eq_bytes(@code[..], 0u64, 18u64, "calling_convention"));
+    require_true(|kw|::classify_keyword(@code[..], 0u64, 18u64) == |kw|::KW_CALLING_CONVENTION);
+    require_true(!|kw|::span_eq_bytes(@code[..], 0u64, 7u64, "calling_convention"));
+    require_true(!|kw|::span_eq_bytes(@code[..], 19u64, 1u64, "a"));
+    require_true(!|kw|::span_eq_bytes(@code[..], 10u64, 100u64, "a"));
+}
+
+public machine test_format_spans_and_emitter_consolidation(
+    workspace: @mutable SourceConsolidationWorkspace
+)
+    satisfies SourceConsolidationTests::run
+    crashes? Trap
+{
+    let left: [u8; 9] = "alpha_two";
+    let right: [u8; 5] = "alpha";
+    require_true(|strm|::spans_eq(@left[..], 0u64, 5u64, @right[..], 0u64, 5u64));
+    require_true(!|strm|::spans_eq(@left[..], 0u64, 5u64, @right[..], 0u64, 4u64));
+    require_true(!|strm|::spans_eq(@left[..], 10u64, 1u64, @right[..], 0u64, 1u64));
+
+    // Format unchanged fast-path vs changed verification path.
+    let already_formatted: [u8; 26] = "machine ok() {\n    true\n}\n";
+    let res_same: |fmt|::FormatResult = |fmt|::format_text(@already_formatted[..], @mutable workspace.format_workspace, @mutable workspace.out_buf[..]);
+    require_true(res_same.ok && !res_same.changed && res_same.out_len == 26u64);
+
+    let needs_format: [u8; 22] = "machine ok( ) { true }";
+    let res_chg: |fmt|::FormatResult = |fmt|::format_text(@needs_format[..], @mutable workspace.format_workspace, @mutable workspace.out_buf[..]);
+    require_true(res_chg.ok && res_chg.changed && res_chg.out_len > 0u64);
+
+    // `printer_emit::push_span` positive write and fail-closed overflow twins.
+    mutable ob: |emit|::OutBuf = |emit|::OutBuf { len: 0u64, line_start: 0u64, overflow: false };
+    |emit|::push_span(@left[..], 0u64, 5u64, @mutable workspace.out_buf[0..8], @mutable ob);
+    require_true(!ob.overflow && ob.len == 5u64);
+    require_true(|strm|::spans_eq(@workspace.out_buf[..], 0u64, 5u64, @right[..], 0u64, 5u64));
+    // Overflow by 1 byte must set `ob.overflow` and leave `ob.len` untouched.
+    |emit|::push_span(@left[..], 5u64, 4u64, @mutable workspace.out_buf[0..8], @mutable ob);
+    require_true(ob.overflow && ob.len == 5u64);
+}
+
+public machine test_streaming_parse_and_diagnostic_truncation(
+    workspace: @mutable SourceConsolidationWorkspace
+)
+    satisfies SourceConsolidationTests::run
+    crashes? Trap
+{
+    // Positive streaming parse twin.
+    let good_src: [u8; 27] = "machine ok() { let a = 1; }";
+    let good_res: |src|::ParseSourceOutcome = |src|::parse_source_bytes_streaming(@good_src[..], @mutable workspace.delimiter_stack[..]);
+    require_true(good_res.ok && good_res.status == |src|::PARSE_OK && good_res.max_depth == 1u64);
+
+    // Negative streaming parse + truncated diagnostic buffer twin (tests consolidated `append_bytes`).
+    let bad_src: [u8; 5] = [97u8, 10u8, 98u8, 255u8, 99u8];
+    let bad_res: |src|::ParseSourceOutcome = |src|::parse_source_bytes_streaming(@bad_src[..], @mutable workspace.delimiter_stack[..]);
+    require_true(!bad_res.ok && bad_res.status == |src|::PARSE_ERR_INVALID_UTF8 && bad_res.line == 2u64 && bad_res.column == 2u64);
+
+    let full_len: u64 = |src|::format_parse_diagnostic("f.omg", bad_res, @mutable workspace.out_buf[..]);
+    require_true(|strm|::spans_eq(@workspace.out_buf[..], 0u64, full_len, "f.omg:2:2: invalid UTF-8 (bytes 3..4)", 0u64, 37u64));
+    let trunc_len: u64 = |src|::format_parse_diagnostic("f.omg", bad_res, @mutable workspace.out_buf[0..10]);
+    require_true(trunc_len == 10u64 && |strm|::spans_eq(@workspace.out_buf[..], 0u64, 10u64, "f.omg:2:2:", 0u64, 10u64));
+}
+
+public machine test_rewrite_and_analysis_model_consolidation(
+    workspace: @mutable SourceConsolidationWorkspace
+)
+    satisfies SourceConsolidationTests::run
+    crashes? Trap
+{
+    // Rewrite rule lookup, token scanning, and concurrent-edit verification twins.
+    require_true(|rw_rules|::rewrite_rule_from_name("redundant-terminates") == |rw_rules|::RULE_REDUNDANT_TERMINATES);
+    require_true(|rw_rules|::rewrite_rule_from_name("nonexistent") == |rw_rules|::RULE_UNKNOWN);
+    let rule_written: |rw_rules|::RuleWriteResult = |rw_rules|::write_rewrite_rule_name(
+        |rw_rules|::RULE_REDUNDANT_INVOKES,
+        @mutable workspace.out_buf[0..17],
+        0u64
+    );
+    require_true(rule_written.ok && rule_written.written_length == 17u64);
+    require_true(!|rw_rules|::write_rewrite_rule_name(|rw_rules|::RULE_REDUNDANT_INVOKES, @mutable workspace.out_buf[0..16], 0u64).ok);
+
+    let tok_src: [u8; 30] = "machine m() terminates? { 1 }\n";
+    require_true(|rw_tokens|::scan_code_tokens(@tok_src[..], @mutable workspace.rewrite_tokens));
+    require_true(workspace.rewrite_tokens.token_count >= 5u64);
+    require_true(|rw_txn|::verify_no_concurrent_edit("same", "same"));
+    require_true(!|rw_txn|::verify_no_concurrent_edit("same", "diff"));
+
+    // Analysis model text pool append + equality + prefix positive/negative twins.
+    let app1: |an_model|::AppendTextOutcome = |an_model|::append_text_bytes(@mutable workspace.text_pool[..], 0u32, "record_alpha");
+    require_true(app1.ok && app1.next_used == 12u32);
+    require_true(|an_model|::text_slice_equals_bytes(@workspace.text_pool[..], app1.slice, "record_alpha"));
+    require_true(!|an_model|::text_slice_equals_bytes(@workspace.text_pool[..], app1.slice, "record_beta"));
+    require_true(|an_model|::text_slice_starts_with(@workspace.text_pool[..], app1.slice, "record_"));
+    require_true(!|an_model|::text_slice_starts_with(@workspace.text_pool[..], app1.slice, "other_"));
+    let app_overflow: |an_model|::AppendTextOutcome = |an_model|::append_text_bytes(@mutable workspace.text_pool[0..8], 4u32, "too_long");
+    require_true(!app_overflow.ok && app_overflow.next_used == 4u32);
+}

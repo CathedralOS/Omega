@@ -1486,7 +1486,7 @@ fn source_rust_audit_violations(root: &Path) -> Vec<String> {
 const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     (
         "source/subsystems/source",
-        &["omega"],
+        &["omega", "omega_source_text", "wire"],
         "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
     ),
     (
@@ -3736,6 +3736,55 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("bad_psi.omg:2") && v.contains("{omega_source}")),
             "expected compiler_psi -> omega_source violation: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn omega_source_allows_foundation_packages_and_rejects_compiler_subsystems() {
+        let dir = std::env::temp_dir().join(format!(
+            "omega-boundary-source-foundation-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let source_dir = dir.join("source/subsystems/source");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::write(
+            source_dir.join("build.omg"),
+            "let st = Source::Path { location: \"../../foundation/source-text\" };\n\
+             let w = Source::Path { location: \"../../foundation/wire\" };\n",
+        )
+        .unwrap();
+        fs::write(
+            source_dir.join("clean_source.omg"),
+            "use {omega_source_text}/source_text.omg as st;\n\
+             use {wire}/codec_bytes.omg as cb;\n",
+        )
+        .unwrap();
+        let clean = source_subsystem_violations(&dir);
+        assert!(
+            clean.is_empty(),
+            "expected clean omega_source foundation imports to pass: {clean:?}"
+        );
+
+        fs::write(
+            source_dir.join("bad_source.omg"),
+            "use {compiler_psi}/psi.omg;\n\
+             use {omega_interpreter}/psi_wire.omg;\n",
+        )
+        .unwrap();
+        let violations = source_subsystem_violations(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_source.omg:1") && v.contains("{compiler_psi}")),
+            "expected omega_source -> compiler_psi violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_source.omg:2") && v.contains("{omega_interpreter}")),
+            "expected omega_source -> omega_interpreter violation: {violations:?}"
         );
     }
 }
