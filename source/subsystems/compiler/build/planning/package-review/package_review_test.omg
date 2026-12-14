@@ -266,6 +266,41 @@ public machine test_sparse_call_paths_preserve_full_ids_and_first_duplicate_targ
     require_true(!collect(bufs, nodes[..], roots[..], targets[..], invalid_edges[..], 5, 2).ok);
 }
 
+public machine test_shortest_call_paths_replace_parents_between_roots(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let first: |ar|::CallableNode = |ar|::CallableNode { id: 1, .. };
+    let detour: |ar|::CallableNode = |ar|::CallableNode { id: 2, .. };
+    let shortcut: |ar|::CallableNode = |ar|::CallableNode { id: 3, .. };
+    let join: |ar|::CallableNode = |ar|::CallableNode { id: 4, .. };
+    let second: |ar|::CallableNode = |ar|::CallableNode { id: 5, .. };
+    let target: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 1 };
+    let nodes: [|ar|::CallableNode; 6] = [first, detour, shortcut, join, second, target];
+    let roots: [u64; 2] = [first.id, second.id];
+    let targets: [u64; 1] = [target.id];
+    let edges: [|ar|::CallableEdge; 6] = [
+        |ar|::CallableEdge { from: first, to: detour },
+        |ar|::CallableEdge { from: first, to: shortcut },
+        |ar|::CallableEdge { from: detour, to: join },
+        |ar|::CallableEdge { from: shortcut, to: target },
+        |ar|::CallableEdge { from: join, to: target },
+        |ar|::CallableEdge { from: second, to: join }
+    ];
+    let traces: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[..], edges[..], 6, 2);
+    require_true(traces.ok && traces.path_count == 2 && traces.step_count == 6);
+    require_true(bufs.paths[0].step_start == 0 && bufs.paths[0].step_end == 3);
+    require_true(bufs.paths[1].step_start == 3 && bufs.paths[1].step_end == 6);
+    require_true(|ar|::callable_node_eq(bufs.steps[0], first) && |ar|::callable_node_eq(bufs.steps[1], shortcut));
+    require_true(|ar|::callable_node_eq(bufs.steps[2], target) && |ar|::callable_node_eq(bufs.steps[3], second));
+    require_true(|ar|::callable_node_eq(bufs.steps[4], join) && |ar|::callable_node_eq(bufs.steps[5], target));
+    require_true(bufs.vertices[0].generation == 1 && bufs.vertices[0].edge_end == 2);
+    require_true(bufs.vertices[3].generation == 2 && bufs.vertices[3].parent_handle == 5);
+    require_true(bufs.vertices[4].parent_handle == 0 && bufs.vertices[5].parent_handle == 4);
+}
+
 public machine test_dense_call_paths_reuse_slots_across_many_roots(
     bufs: @mutable PackageReviewTestBufs
 )

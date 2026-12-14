@@ -36,20 +36,11 @@ public data AddressModelSpec [copy] {
     is_address_carrier: bool;
 }
 
-public data ScalarJobSpec [copy] {
-    deps_start: u64;
-    deps_len: u64;
-    application_id: u32;
-    is_entry: bool;
-    already_observed: bool;
-    additional_results: bool;
-}
-
 public data ScalarScheduleResult [copy] {
     ok: bool;
     status: u8;
     order_status: u8;
-    cycle_application_id: u32;
+    cycle_application_id: u64;
     total_jobs: u64;
     executed_entries: u64;
     executed_layouts: u64;
@@ -126,7 +117,7 @@ public machine classify_retained_entry_result(
 
 // Mirrors `scalars.rs::evaluate_scope` per-job action decision (skip cached vs layout vs entry).
 public machine job_execution_action(
-    job: ScalarJobSpec
+    job: |dm|::Job
 ) -> u8 {
     match job.already_observed && !job.additional_results {
         true -> JOB_ACTION_SKIP,
@@ -140,112 +131,79 @@ public machine job_execution_action(
 
 // Mirrors `scalars.rs::evaluate_scope` topological scheduling and execution-action counting.
 public machine plan_scope_execution(
-    jobs: @[ScalarJobSpec],
-    deps: @[u32],
-    dep_slices: @mutable [|dm|::JobDependencySlice],
-    state: @mutable [u8],
-    stack_pos: @mutable [u64],
-    stack_edge: @mutable [u64],
-    order_out: @mutable [u64],
-    actions_out: @mutable [u8]
+    jobs: @[|dm|::Job],
+    dependency_identifiers: @[u64],
+    job_handles: @mutable [u32],
+    visit_state: @mutable [u8],
+    stack_jobs: @mutable [u64],
+    stack_edges: @mutable [u64],
+    order_output: @mutable [u64],
+    actions_output: @mutable [u8]
 ) -> ScalarScheduleResult {
-    match dep_slices.length < jobs.length || actions_out.length < jobs.length {
-        true ->
-            ScalarScheduleResult {
-                ok: false,
+    match actions_output.length < jobs.length {
+        true -> ScalarScheduleResult {
                 status: SCALAR_ERR_ORDER_FAILED,
                 order_status: |dm|::ORDER_SCRATCH_TOO_SMALL,
-                cycle_application_id: 0u32,
-                total_jobs: 0u64,
-                executed_entries: 0u64,
-                executed_layouts: 0u64,
-                skipped_cached: 0u64
+                cycle_application_id: 0u64,
+                ..
             },
         _ -> {
-            fill_slices(jobs, dep_slices, 0u64);
-            let ord: |dm|::ExecutionOrderResult = |dm|::compute_execution_order(@dep_slices[0u64..jobs.length], deps, state, stack_pos, stack_edge, order_out);
-            match !ord.ok || ord.count > jobs.length || ord.count > order_out.length {
+            let order: |dm|::ExecutionOrderResult = |dm|::execution_order(
+                jobs,
+                dependency_identifiers,
+                job_handles,
+                visit_state,
+                stack_jobs,
+                stack_edges,
+                order_output
+            );
+            match !order.ok || order.count > jobs.length || order.count > order_output.length {
                 true ->
                     ScalarScheduleResult {
-                        ok: false,
                         status: SCALAR_ERR_ORDER_FAILED,
-                        order_status: ord.status,
-                        cycle_application_id: ord.cycle_application_id,
-                        total_jobs: 0u64,
-                        executed_entries: 0u64,
-                        executed_layouts: 0u64,
-                        skipped_cached: 0u64
+                        order_status: order.status,
+                        cycle_application_id: order.cycle_application_id,
+                        ..
                     },
-                _ -> tally(jobs, @order_out[0u64..ord.count], actions_out, 0u64, 0u64, 0u64, 0u64)
+                _ -> tally(jobs, @order_output[0u64..order.count], actions_output, 0u64, 0u64, 0u64, 0u64)
             }
         }
     }
 
-    machine fill_slices(
-        js: @[ScalarJobSpec],
-        out: @mutable [|dm|::JobDependencySlice],
-        i: u64
-    )
-        requires js.length <= out.length
-        requires i <= js.length
-        terminates by js.length - i
-    {
-        transition i < js.length {
-            true -> {
-                let j: ScalarJobSpec = js[i];
-                out[i] = |dm|::JobDependencySlice {
-                    application_id: j.application_id,
-                    deps_start: j.deps_start,
-                    deps_len: j.deps_len,
-                    is_entry: j.is_entry
-                };
-                fill_slices(js, out, i + 1u64)
-            },
-            _ -> done()
-        }
-        machine done() {
-        }
-    }
-
     machine tally(
-        js: @[ScalarJobSpec],
-        ord: @[u64],
-        acts: @mutable [u8],
-        i: u64,
+        jobs: @[|dm|::Job],
+        order: @[u64],
+        actions: @mutable [u8],
+        order_index: u64,
         entries: u64,
         layouts: u64,
         skipped: u64
     ) -> ScalarScheduleResult
-        requires ord.length <= js.length
-        requires ord.length <= acts.length
-        requires i <= ord.length
-        requires entries <= i
-        requires layouts <= i
-        requires skipped <= i
-        terminates by ord.length - i
+        requires order.length <= jobs.length
+        requires order.length <= actions.length
+        requires order_index <= order.length
+        requires entries <= order_index
+        requires layouts <= order_index
+        requires skipped <= order_index
+        terminates by order.length - order_index
     {
-        transition i < ord.length {
+        transition order_index < order.length {
             true -> {
-                let pos: u64 = ord[i];
-                match pos >= js.length {
-                    true ->
-                        ScalarScheduleResult {
-                            ok: false,
+                let job_index: u64 = order[order_index];
+                match job_index >= jobs.length {
+                    true -> ScalarScheduleResult {
                             status: SCALAR_ERR_ORDER_FAILED,
                             order_status: |dm|::ORDER_INVALID_SLICE,
-                            cycle_application_id: 0u32,
-                            total_jobs: 0u64,
-                            executed_entries: 0u64,
-                            executed_layouts: 0u64,
-                            skipped_cached: 0u64
+                            cycle_application_id: 0u64,
+                            ..
                         },
                     _ -> {
-                        let act: u8 = job_execution_action(js[pos]);
-                        acts[i] = act;
-                        match act {
-                            2u8 -> tally(js, ord, acts, i + 1u64, entries + 1u64, layouts, skipped),
-                            1u8 -> tally(js, ord, acts, i + 1u64, entries, layouts + 1u64, skipped),
-                            _ -> tally(js, ord, acts, i + 1u64, entries, layouts, skipped + 1u64)
+                        let action: u8 = job_execution_action(jobs[job_index]);
+                        actions[order_index] = action;
+                        match action {
+                            2u8 -> tally(jobs, order, actions, order_index + 1u64, entries + 1u64, layouts, skipped),
+                            1u8 -> tally(jobs, order, actions, order_index + 1u64, entries, layouts + 1u64, skipped),
+                            _ -> tally(jobs, order, actions, order_index + 1u64, entries, layouts, skipped + 1u64)
                         }
                     }
                 }
@@ -255,8 +213,8 @@ public machine plan_scope_execution(
                     ok: true,
                     status: SCALAR_OK,
                     order_status: |dm|::ORDER_OK,
-                    cycle_application_id: 0u32,
-                    total_jobs: ord.length,
+                    cycle_application_id: 0u64,
+                    total_jobs: order.length,
                     executed_entries: entries,
                     executed_layouts: layouts,
                     skipped_cached: skipped

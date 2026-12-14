@@ -27,61 +27,57 @@ pub(super) enum Execution<'artifact> {
 
 pub(super) struct DiscoveredJobs<'artifact> {
     pub jobs: Vec<Job<'artifact>>,
-    job_slots: Vec<u32>,
+    job_handles: JobHandles,
 }
 
 impl DiscoveredJobs<'_> {
     pub(super) fn job_position(&self, application: ScalarApplicationId) -> Option<usize> {
-        let slot = usize::try_from(application.get().checked_sub(1)?).ok()?;
-        let position = *self.job_slots.get(slot)?;
-        (position != u32::MAX).then_some(position as usize)
+        self.job_handles.position(application)
     }
 }
 
-struct SeenApplications {
-    dense: Vec<bool>,
-    overflow: Vec<ScalarApplicationId>,
+// Discovery emits one job per demanded application, in first-demand order.
+// Its one-based position doubles as the seen mark. Zero means absent.
+struct JobHandles {
+    by_application: Box<[u32]>,
 }
 
-impl SeenApplications {
+impl JobHandles {
     fn new(declaration_count: usize) -> Self {
         Self {
-            dense: vec![false; declaration_count],
-            overflow: Vec::new(),
+            by_application: vec![0; declaration_count].into_boxed_slice(),
         }
+    }
+
+    fn position(&self, application: ScalarApplicationId) -> Option<usize> {
+        let slot = usize::try_from(application.get() - 1).ok()?;
+        self.by_application
+            .get(slot)?
+            .checked_sub(1)
+            .map(|index| index as usize)
     }
 
     fn extend_unique(
         &mut self,
-        target: &mut Vec<ScalarApplicationId>,
+        demanded: &mut Vec<ScalarApplicationId>,
         additions: impl IntoIterator<Item = ScalarApplicationId>,
-    ) {
-        for addition in additions {
-            let is_new = match usize::try_from(addition.get() - 1)
+    ) -> Result<(), String> {
+        for application in additions {
+            let Some(handle) = usize::try_from(application.get() - 1)
                 .ok()
-                .and_then(|slot| self.dense.get_mut(slot))
-            {
-                Some(slot_seen) => {
-                    if *slot_seen {
-                        false
-                    } else {
-                        *slot_seen = true;
-                        true
-                    }
-                }
-                None => {
-                    if self.overflow.contains(&addition) {
-                        false
-                    } else {
-                        self.overflow.push(addition);
-                        true
-                    }
-                }
+                .and_then(|slot| self.by_application.get_mut(slot))
+            else {
+                // Queue malformed requests in order for the declaration diagnostic.
+                push_unique(demanded, application);
+                continue;
             };
-            if is_new {
-                target.push(addition);
+            if *handle == 0 {
+                *handle = u32::try_from(demanded.len() + 1)
+                    .map_err(|_| "scalar evaluation job table exceeds its index namespace")?;
+                demanded.push(application);
             }
         }
+        Ok(())
     }
 }
 
@@ -100,16 +96,15 @@ pub(super) fn discover<'artifact>(
         .declarations()
         .len();
     let mut demanded = Vec::new();
-    let mut seen = SeenApplications::new(declaration_count);
-    seen.extend_unique(&mut demanded, requested.iter().copied());
-    seen.extend_unique(&mut demanded, conditions.applications()?);
-    let mut jobs = Vec::new();
-    let mut job_slots = vec![u32::MAX; declaration_count];
+    let mut job_handles = JobHandles::new(declaration_count);
+    job_handles.extend_unique(&mut demanded, requested.iter().copied())?;
+    job_handles.extend_unique(&mut demanded, conditions.applications()?)?;
+    let mut jobs = Vec::with_capacity(demanded.len());
     let mut discovered = 0;
     while discovered < demanded.len() {
         let batch_end = demanded.len();
         conditions.include_applications(&demanded[discovered..batch_end]);
-        seen.extend_unique(&mut demanded, conditions.applications()?);
+        job_handles.extend_unique(&mut demanded, conditions.applications()?)?;
         for position in discovered..batch_end {
             let application = demanded[position];
             let declaration = observations
@@ -130,7 +125,7 @@ pub(super) fn discover<'artifact>(
                 ScalarApplication::Evaluate { entry, .. } => {
                     let machine = observations.entry(application)?;
                     conditions.include_evaluation_entry(machine)?;
-                    seen.extend_unique(&mut demanded, conditions.applications()?);
+                    job_handles.extend_unique(&mut demanded, conditions.applications()?)?;
                     let installation = program
                         .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
                             native_code_layouts: None,
@@ -188,7 +183,8 @@ pub(super) fn discover<'artifact>(
                             "scalar evaluation needs an unavailable external completion".into()
                         );
                     }
-                    seen.extend_unique(&mut demanded, requirements.scalar_entry_conditions);
+                    job_handles
+                        .extend_unique(&mut demanded, requirements.scalar_entry_conditions)?;
                     let prerequisites = psi_scalar_applications::ScalarEntryPrerequisites::prepare(
                         observations,
                         application,
@@ -209,14 +205,7 @@ pub(super) fn discover<'artifact>(
                     )
                 }
             };
-            seen.extend_unique(&mut demanded, dependencies.iter().copied());
-            let job_position = u32::try_from(jobs.len())
-                .map_err(|_| "scalar evaluation job table exceeds its index namespace")?;
-            if let Ok(slot) = usize::try_from(application.get() - 1)
-                && let Some(entry_slot) = job_slots.get_mut(slot)
-            {
-                *entry_slot = job_position;
-            }
+            job_handles.extend_unique(&mut demanded, dependencies.iter().copied())?;
             jobs.push(Job {
                 application,
                 execution,
@@ -227,7 +216,7 @@ pub(super) fn discover<'artifact>(
         }
         discovered = batch_end;
     }
-    Ok(DiscoveredJobs { jobs, job_slots })
+    Ok(DiscoveredJobs { jobs, job_handles })
 }
 
 // A diagnostic names an operation by its callable identity, which is what
@@ -365,5 +354,67 @@ fn extend_unique<T: PartialEq>(target: &mut Vec<T>, additions: impl IntoIterator
 fn push_unique<T: PartialEq>(target: &mut Vec<T>, addition: T) {
     if !target.contains(&addition) {
         target.push(addition);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roots_with_the_same_dependencies_complete_in_demand_order() {
+        let mut job_handles = JobHandles::new(16);
+        let mut demanded = Vec::new();
+        job_handles
+            .extend_unique(
+                &mut demanded,
+                (1..=16).map(|id| ScalarApplicationId::new(id).unwrap()),
+            )
+            .unwrap();
+        let jobs = demanded
+            .iter()
+            .enumerate()
+            .map(|(position, &application)| Job {
+                application,
+                execution: Execution::Layout,
+                dependencies: if position < 8 {
+                    demanded[8..].to_vec()
+                } else {
+                    Vec::new()
+                },
+                results: Vec::new(),
+                additional_results: false,
+            })
+            .collect();
+        let discovered = DiscoveredJobs { jobs, job_handles };
+        assert_eq!(
+            execution_order(&discovered).unwrap(),
+            [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]
+        );
+    }
+
+    #[test]
+    fn job_handles_preserve_first_demand_across_batches() {
+        let id = |value| ScalarApplicationId::new(value).unwrap();
+        let mut handles = JobHandles::new(99);
+        let mut demanded = Vec::new();
+        handles
+            .extend_unique(&mut demanded, [id(25), id(99), id(25)])
+            .unwrap();
+        handles
+            .extend_unique(&mut demanded, [id(10), id(99), id(40)])
+            .unwrap();
+        assert_eq!(demanded, [id(25), id(99), id(10), id(40)]);
+        for (position, &application) in demanded.iter().enumerate() {
+            assert_eq!(handles.position(application), Some(position));
+        }
+        assert_eq!(handles.position(id(30)), None);
+        assert_eq!(handles.position(id(100)), None);
+        let unknown = id(u64::MAX);
+        handles
+            .extend_unique(&mut demanded, [unknown, unknown])
+            .unwrap();
+        assert_eq!(demanded[4..], [unknown]);
+        assert_eq!(handles.position(unknown), None);
     }
 }
