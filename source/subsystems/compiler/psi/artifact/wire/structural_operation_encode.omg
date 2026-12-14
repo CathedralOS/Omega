@@ -1,0 +1,2423 @@
+// Fail-closed, zero-allocation canonical PSIART wire encoders for non-scalar,
+// boundary-call, proof-bearing, float, trapping, bit, and structural operation
+// kinds. Every encoder validates all identities, tags, structural paths, and
+// exact serialized byte length before writing so failed calls write zero bytes
+// and leave `writer.offset` unchanged.
+//
+// Wire layouts mirror `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/`
+// and `machine_body_catalog.omg`.
+
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/structural_fields.omg as fields;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use structural_place_wire/structural_place_wire.omg as operands;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+const MAX_U32_AS_U64: u64 = 4294967295u64;
+
+// Safety-obligation integer operations (`block_wire.rs` tags 21..=32).
+public const OP_INTEGER_EXACT_CAST: u8 = 21u8;
+public const OP_EXACT_INTEGER_SHIFT_RIGHT: u8 = 22u8;
+public const OP_EXACT_INTEGER_SHIFT_LEFT: u8 = 23u8;
+public const OP_EXACT_INTEGER_ADD: u8 = 24u8;
+public const OP_EXACT_INTEGER_SUBTRACT: u8 = 25u8;
+public const OP_EXACT_INTEGER_MULTIPLY: u8 = 26u8;
+public const OP_EXACT_INTEGER_DIVIDE: u8 = 27u8;
+public const OP_EXACT_INTEGER_REMAINDER: u8 = 28u8;
+public const OP_WRAPPING_INTEGER_DIVIDE: u8 = 29u8;
+public const OP_WRAPPING_INTEGER_REMAINDER: u8 = 30u8;
+public const OP_SATURATING_INTEGER_DIVIDE: u8 = 31u8;
+public const OP_SATURATING_INTEGER_REMAINDER: u8 = 32u8;
+
+// Boundary and structural call operations (`block_wire.rs` tags 33, 34, 35, 39, 41, 50).
+public const OP_CALL_SCALAR: u8 = 33u8;
+public const OP_CALL_UNIT: u8 = 34u8;
+public const OP_BOUNDARY_CALL: u8 = 35u8;
+public const OP_CALL_STRUCTURAL_SCALAR: u8 = 39u8;
+public const OP_CALL_STRUCTURAL: u8 = 41u8;
+public const OP_CALL_STRUCTURAL_WITH_SCALARS: u8 = 50u8;
+
+// Float, trapping integer, and scalar bit operations (`block_wire.rs` tags 44, 65, 91, 99, 155).
+public const OP_IEEE_FLOAT_CONSTANT: u8 = 44u8;
+public const OP_IEEE_FLOAT_COMPARE: u8 = 65u8;
+public const OP_TRAPPING_INTEGER: u8 = 91u8;
+public const OP_FLOAT_RESULT_POLICY: u8 = 99u8;
+public const OP_INTEGER_BIT_OP: u8 = 155u8;
+
+// Core structural aggregate, field, reference, and element-view operations.
+public const OP_BOOLEAN_STRUCTURAL_FIELD: u8 = 38u8;
+public const OP_ESTABLISH_BYTE_SEQUENCE_LITERAL: u8 = 40u8;
+public const OP_ESTABLISH_SCALAR_CASE: u8 = 42u8;
+public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 43u8;
+public const OP_STRUCTURAL_SCALAR_FIELD_STORE: u8 = 46u8;
+public const OP_SCALAR_STRUCTURAL_FIELD: u8 = 47u8;
+public const OP_PRIMITIVE_SCALAR_READ: u8 = 62u8;
+public const OP_ESTABLISH_RECORD: u8 = 68u8;
+public const OP_RELEASE_REFERENCE: u8 = 70u8;
+public const OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED: u8 = 75u8;
+public const OP_MOVE_STRUCTURAL_FIELD: u8 = 77u8;
+public const OP_ESTABLISH_ELEMENT_VIEW: u8 = 79u8;
+public const OP_ESTABLISH_STRUCTURAL_CASE: u8 = 83u8;
+public const OP_STRUCTURAL_LEAF_COPY: u8 = 84u8;
+public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 85u8;
+public const OP_PRIMITIVE_SCALAR_READ_PROJECTED: u8 = 89u8;
+public const OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED: u8 = 90u8;
+public const OP_ELEMENT_VIEW_WRITE: u8 = 97u8;
+public const OP_ESTABLISH_MUTABLE_ELEMENT_VIEW: u8 = 98u8;
+public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
+public const OP_BYTE_SEQUENCE_SUBSLICE: u8 = 113u8;
+public const OP_ELEMENT_VIEW_SUBSLICE: u8 = 114u8;
+public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
+public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
+
+// `IeeeFloatComparisonOperation` tags for operation 65 (`wire_fields.rs`).
+public const FLOAT_CMP_EQUAL: u8 = 0u8;
+public const FLOAT_CMP_NOT_EQUAL: u8 = 1u8;
+public const FLOAT_CMP_LESS: u8 = 2u8;
+public const FLOAT_CMP_LESS_OR_EQUAL: u8 = 3u8;
+public const FLOAT_CMP_GREATER: u8 = 4u8;
+public const FLOAT_CMP_GREATER_OR_EQUAL: u8 = 5u8;
+
+// `FloatResultPolicy` tags for operation 99 (`scalar_operations.rs`).
+public const FLOAT_POLICY_TRAPPING: u8 = 1u8;
+public const FLOAT_POLICY_SATURATING: u8 = 4u8;
+
+// `TrappingIntegerOperation` tags for operation 91 (`scalar_operations.rs`).
+public const TRAPPING_ADD: u8 = 1u8;
+public const TRAPPING_SUBTRACT: u8 = 2u8;
+public const TRAPPING_MULTIPLY: u8 = 3u8;
+public const TRAPPING_DIVIDE: u8 = 4u8;
+public const TRAPPING_REMAINDER: u8 = 5u8;
+public const TRAPPING_SHIFT_LEFT: u8 = 6u8;
+public const TRAPPING_SHIFT_RIGHT: u8 = 7u8;
+public const TRAPPING_CONVERT: u8 = 8u8;
+
+// `ScalarBitOperation` tags for operation 155 (`wire_fields.rs`).
+public const BIT_OP_TRAILING_ZEROS: u8 = 0u8;
+public const BIT_OP_LEADING_ZEROS: u8 = 1u8;
+public const BIT_OP_SWAP_BYTES: u8 = 2u8;
+
+// `RecordFieldValue` tags for operations 68 and 83 (`wire_fields.rs`).
+public const RECORD_FIELD_SCALAR: u8 = 1u8;
+public const RECORD_FIELD_STRUCTURAL: u8 = 2u8;
+public const RECORD_FIELD_UNINITIALIZED: u8 = 3u8;
+public const RECORD_FIELD_PENDING_SCALAR: u8 = 4u8;
+
+// `ElementViewRegion` tags for operations 79 and 98 (`wire_fields.rs`).
+public const ELEMENT_VIEW_REGION_WHOLE_COLLECTION: u8 = 0u8;
+public const ELEMENT_VIEW_REGION_REPRESENTATION_BYTES: u8 = 1u8;
+public const ELEMENT_VIEW_REGION_WHOLE_REPRESENTATION: u8 = 2u8;
+
+public data FloatConstantWire [copy] {
+    format: u8;
+    bits32: u32;
+    bits64: u64;
+}
+
+public data TrappingIntegerWire [copy] {
+    primitive: u8;
+    first: u64;
+    second: u64;
+}
+
+public data FloatPolicyWire [copy] {
+    policy: u8;
+    raw_result: u64;
+    eligible: u64;
+}
+
+public data ScalarCaseFieldWire [copy] {
+    field: u64;
+    value: u64;
+    has_range_obligation: bool;
+    range_obligation: u64;
+}
+
+public data RecordFieldInitializerWire [copy] {
+    field: u64;
+    value_tag: u8;
+    scalar_value: u64;
+    has_range_obligation: bool;
+    range_obligation: u64;
+    structural_arg: |operands|::StructuralArgument;
+}
+
+public data ElementViewRegionWire [copy] {
+    tag: u8;
+    start_or_length: u64;
+    end: u64;
+    obligation: u64;
+}
+
+data SizeCheck [copy] {
+    status: u8;
+    size: u64;
+}
+
+// ============================================================================
+// Internal validation and exact byte-length calculators (fail closed)
+// ============================================================================
+
+machine size_err(
+    status: u8
+) -> SizeCheck {
+    SizeCheck { status: status, size: 0u64 }
+}
+
+machine add_size(
+    a: u64,
+    b: u64
+) -> SizeCheck {
+    match b <= MAX_U64 - a {
+        true -> SizeCheck { status: |codec|::CODEC_OK, size: a + b },
+        false -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG)
+    }
+}
+
+machine has_capacity(
+    offset: u64,
+    buf_len: u64,
+    needed: u64
+) -> bool {
+    offset <= buf_len && needed <= buf_len - offset
+}
+
+machine validate_ids_size(
+    ids: @[u64]
+) -> SizeCheck {
+    match ids.length > MAX_U32_AS_U64 {
+        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        false -> scan_ids(ids, 0u64, 4u64)
+    }
+
+    machine scan_ids(
+        ids: @[u64],
+        idx: u64,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                match ids[idx] == 0u64 {
+                    true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                    false -> {
+                        let next: SizeCheck = add_size(total, 8u64);
+                        match next.status == |codec|::CODEC_OK {
+                            false -> next,
+                            true -> scan_ids(ids, idx + 1u64, next.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_operand_segment_size(
+    seg: |places|::StructuralPathSeg
+) -> SizeCheck {
+    match {
+        seg.tag == |places|::SEG_FIELD -> SizeCheck { status: |codec|::CODEC_OK, size: 5u64 },
+        seg.tag == |places|::SEG_FIXED_INDEX -> SizeCheck { status: |codec|::CODEC_OK, size: 9u64 },
+        seg.tag == |places|::SEG_REFERENT -> SizeCheck { status: |codec|::CODEC_OK, size: 1u64 },
+        seg.tag == |places|::SEG_FIXED_RANGE -> SizeCheck { status: |codec|::CODEC_OK, size: 17u64 },
+        seg.tag == |places|::SEG_RUNTIME_INDEX ->
+            match seg.u64_a == 0u64 || seg.u64_b == 0u64 {
+                true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                false -> SizeCheck { status: |codec|::CODEC_OK, size: 17u64 }
+            },
+        seg.tag == |places|::SEG_CASE ->
+            match seg.u64_a == 0u64 {
+                true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                false -> SizeCheck { status: |codec|::CODEC_OK, size: 9u64 }
+            },
+        seg.tag == |places|::SEG_REPRESENTATION_VIEW || seg.tag == |places|::SEG_ALL_ELEMENTS -> size_err(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
+        _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
+    }
+}
+
+machine validate_operand_path_size(
+    path: @|places|::StructuralPathList,
+    require_nonempty: bool
+) -> SizeCheck {
+    match {
+        path.len > |places|::PL_MAX_SEGMENTS -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        require_nonempty && path.len == 0u64 -> size_err(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
+        _ -> scan_segments(path, path.len, 0u64, 4u64)
+    }
+
+    machine scan_segments(
+        path: @|places|::StructuralPathList,
+        len: u64,
+        idx: u64,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= len, len <= |places|::PL_MAX_SEGMENTS
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                let seg_size: SizeCheck = validate_operand_segment_size(path.segments[idx]);
+                match seg_size.status == |codec|::CODEC_OK {
+                    false -> seg_size,
+                    true -> {
+                        let next: SizeCheck = add_size(total, seg_size.size);
+                        match next.status == |codec|::CODEC_OK {
+                            false -> next,
+                            true -> scan_segments(path, len, idx + 1u64, next.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_canonical_field_path_size(
+    segments: @[|fields|::CanonicalStructuralSegment]
+) -> SizeCheck {
+    match segments.length > MAX_U32_AS_U64 {
+        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        false -> scan_canonical(segments, 0u64, 4u64)
+    }
+
+    machine scan_canonical(
+        segments: @[|fields|::CanonicalStructuralSegment],
+        idx: u64,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= segments.length
+        terminates by segments.length - idx
+    {
+        transition idx < segments.length {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                let seg: |fields|::CanonicalStructuralSegment = segments[idx];
+                let seg_size: SizeCheck = match {
+                    seg.tag == |fields|::SEG_FIELD || seg.tag == |fields|::SEG_CASE ->
+                        match seg.value == 0u64 {
+                            true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                            false -> SizeCheck { status: |codec|::CODEC_OK, size: 9u64 }
+                        },
+                    seg.tag == |fields|::SEG_FIXED_INDEX -> SizeCheck { status: |codec|::CODEC_OK, size: 9u64 },
+                    seg.tag == |fields|::SEG_REFERENT -> SizeCheck { status: |codec|::CODEC_OK, size: 1u64 },
+                    _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
+                };
+                match seg_size.status == |codec|::CODEC_OK {
+                    false -> seg_size,
+                    true -> {
+                        let next: SizeCheck = add_size(total, seg_size.size);
+                        match next.status == |codec|::CODEC_OK {
+                            false -> next,
+                            true -> scan_canonical(segments, idx + 1u64, next.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_structural_arg_size(
+    arg: @|operands|::StructuralArgument
+) -> SizeCheck {
+    match {
+        arg.place == 0u64 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+        |tags|::decode_structural_access_tag(arg.access).status != |codec|::CODEC_OK -> size_err(|codec|::CODEC_ERR_INVALID_TAG),
+        _ -> {
+            let path_size: SizeCheck = validate_operand_path_size(@arg.path, false);
+            match path_size.status == |codec|::CODEC_OK {
+                false -> path_size,
+                true -> add_size(9u64, path_size.size)
+            }
+        }
+    }
+}
+
+machine validate_structural_args_size(
+    args: @[|operands|::StructuralArgument]
+) -> SizeCheck {
+    match args.length > MAX_U32_AS_U64 {
+        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        false -> scan_args(args, 0u64, 4u64)
+    }
+
+    machine scan_args(
+        args: @[|operands|::StructuralArgument],
+        idx: u64,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= args.length
+        terminates by args.length - idx
+    {
+        transition idx < args.length {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                let arg_size: SizeCheck = validate_structural_arg_size(@args[idx]);
+                match arg_size.status == |codec|::CODEC_OK {
+                    false -> arg_size,
+                    true -> {
+                        let next: SizeCheck = add_size(total, arg_size.size);
+                        match next.status == |codec|::CODEC_OK {
+                            false -> next,
+                            true -> scan_args(args, idx + 1u64, next.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_claim_transfers_size(
+    transfers: @[|operands|::ClaimTransfer]
+) -> SizeCheck {
+    match transfers.length > MAX_U32_AS_U64 {
+        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        false -> scan_transfers(transfers, 0u64, 4u64)
+    }
+
+    machine scan_transfers(
+        transfers: @[|operands|::ClaimTransfer],
+        idx: u64,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= transfers.length
+        terminates by transfers.length - idx
+    {
+        transition idx < transfers.length {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                match transfers[idx].claim == 0u64 {
+                    true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                    false -> {
+                        let path_size: SizeCheck = validate_operand_path_size(@transfers[idx].path, false);
+                        match path_size.status == |codec|::CODEC_OK {
+                            false -> path_size,
+                            true -> {
+                                let row_size: SizeCheck = add_size(12u64, path_size.size);
+                                match row_size.status == |codec|::CODEC_OK {
+                                    false -> row_size,
+                                    true -> {
+                                        let next: SizeCheck = add_size(total, row_size.size);
+                                        match next.status == |codec|::CODEC_OK {
+                                            false -> next,
+                                            true -> scan_transfers(transfers, idx + 1u64, next.size)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates canonical strictly-increasing `CrashCause` list (`1u8` Trap, `2u8` Abort)
+// for Truth-guarded crash continuations (`u32 count` + `count * (cause + u32(1) + u8(0))`).
+machine validate_crash_causes_size(
+    causes: @[u8]
+) -> SizeCheck {
+    match causes.length > MAX_U32_AS_U64 {
+        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        false -> scan_causes(causes, 0u64, 0u8, 4u64)
+    }
+
+    machine scan_causes(
+        causes: @[u8],
+        idx: u64,
+        prev_cause: u8,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= causes.length
+        terminates by causes.length - idx
+    {
+        transition idx < causes.length {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                let cause: u8 = causes[idx];
+                match {
+                    cause != |tags|::CRASH_CAUSE_TRAP && cause != |tags|::CRASH_CAUSE_ABORT -> size_err(|codec|::CODEC_ERR_INVALID_TAG),
+                    cause <= prev_cause -> size_err(|codec|::CODEC_ERR_NON_CANONICAL_ORDER),
+                    _ -> {
+                        let next: SizeCheck = add_size(total, 6u64);
+                        match next.status == |codec|::CODEC_OK {
+                            false -> next,
+                            true -> scan_causes(causes, idx + 1u64, cause, next.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_scalar_case_fields_size(
+    case_fields: @[ScalarCaseFieldWire]
+) -> SizeCheck {
+    match case_fields.length > MAX_U32_AS_U64 {
+        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        false -> scan_fields(case_fields, 0u64, 4u64)
+    }
+
+    machine scan_fields(
+        case_fields: @[ScalarCaseFieldWire],
+        idx: u64,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= case_fields.length
+        terminates by case_fields.length - idx
+    {
+        transition idx < case_fields.length {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                let item: ScalarCaseFieldWire = case_fields[idx];
+                match item.field == 0u64 || item.value == 0u64 || (item.has_range_obligation && item.range_obligation == 0u64) {
+                    true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                    false -> {
+                        let row_bytes: u64 = match item.has_range_obligation {
+                            true -> 25u64,
+                            false -> 17u64
+                        };
+                        let next: SizeCheck = add_size(total, row_bytes);
+                        match next.status == |codec|::CODEC_OK {
+                            false -> next,
+                            true -> scan_fields(case_fields, idx + 1u64, next.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_record_fields_size(
+    record_fields: @[RecordFieldInitializerWire]
+) -> SizeCheck {
+    match record_fields.length > MAX_U32_AS_U64 {
+        true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        false -> scan_record_fields(record_fields, 0u64, 4u64)
+    }
+
+    machine scan_record_fields(
+        record_fields: @[RecordFieldInitializerWire],
+        idx: u64,
+        total: u64
+    ) -> SizeCheck
+        requires idx <= record_fields.length
+        terminates by record_fields.length - idx
+    {
+        transition idx < record_fields.length {
+            false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
+            true -> {
+                let row_size: SizeCheck = match {
+                    record_fields[idx].field == 0u64 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                    record_fields[idx].value_tag == RECORD_FIELD_SCALAR ->
+                        match record_fields[idx].scalar_value == 0u64 || (record_fields[idx].has_range_obligation && record_fields[idx].range_obligation == 0u64) {
+                            true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                            false -> {
+                                let bytes: u64 = match record_fields[idx].has_range_obligation {
+                                    true -> 26u64,
+                                    false -> 18u64
+                                };
+                                SizeCheck { status: |codec|::CODEC_OK, size: bytes }
+                            }
+                        },
+                    record_fields[idx].value_tag == RECORD_FIELD_STRUCTURAL -> {
+                        let arg_size: SizeCheck = validate_structural_arg_size(@record_fields[idx].structural_arg);
+                        match arg_size.status == |codec|::CODEC_OK {
+                            false -> arg_size,
+                            true -> add_size(9u64, arg_size.size)
+                        }
+                    },
+                    record_fields[idx].value_tag == RECORD_FIELD_UNINITIALIZED -> SizeCheck { status: |codec|::CODEC_OK, size: 9u64 },
+                    record_fields[idx].value_tag == RECORD_FIELD_PENDING_SCALAR ->
+                        match record_fields[idx].scalar_value == 0u64 {
+                            true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                            false -> SizeCheck { status: |codec|::CODEC_OK, size: 17u64 }
+                        },
+                    _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
+                };
+                match row_size.status == |codec|::CODEC_OK {
+                    false -> row_size,
+                    true -> {
+                        let next: SizeCheck = add_size(total, row_size.size);
+                        match next.status == |codec|::CODEC_OK {
+                            false -> next,
+                            true -> scan_record_fields(record_fields, idx + 1u64, next.size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_element_view_region_size(
+    region: @ElementViewRegionWire
+) -> SizeCheck {
+    match {
+        region.tag == ELEMENT_VIEW_REGION_WHOLE_COLLECTION -> SizeCheck { status: |codec|::CODEC_OK, size: 1u64 },
+        region.tag == ELEMENT_VIEW_REGION_REPRESENTATION_BYTES ->
+            match region.start_or_length == 0u64 || region.end == 0u64 || region.obligation == 0u64 {
+                true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                false -> SizeCheck { status: |codec|::CODEC_OK, size: 25u64 }
+            },
+        region.tag == ELEMENT_VIEW_REGION_WHOLE_REPRESENTATION ->
+            match region.start_or_length == 0u64 || region.obligation == 0u64 {
+                true -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
+                false -> SizeCheck { status: |codec|::CODEC_OK, size: 17u64 }
+            },
+        _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
+    }
+}
+
+// ============================================================================
+// Internal atomic collection writers (invoked only after full validation)
+// ============================================================================
+
+machine write_structural_args(
+    cursor: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    args: @[|operands|::StructuralArgument]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(cursor, buf, args.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(cursor, buf, args, 0u64)
+    }
+
+    machine write_loop(
+        cursor: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        args: @[|operands|::StructuralArgument],
+        idx: u64
+    ) -> u8
+        requires idx <= args.length
+        terminates by args.length - idx
+    {
+        transition idx < args.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let st: u8 = |operands|::encode_structural_argument(cursor, buf, @args[idx]);
+                match st == |codec|::CODEC_OK {
+                    false -> st,
+                    true -> write_loop(cursor, buf, args, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_claim_transfers(
+    cursor: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    transfers: @[|operands|::ClaimTransfer]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(cursor, buf, transfers.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(cursor, buf, transfers, 0u64)
+    }
+
+    machine write_loop(
+        cursor: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        transfers: @[|operands|::ClaimTransfer],
+        idx: u64
+    ) -> u8
+        requires idx <= transfers.length
+        terminates by transfers.length - idx
+    {
+        transition idx < transfers.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let st: u8 = |operands|::encode_claim_transfer(cursor, buf, @transfers[idx]);
+                match st == |codec|::CODEC_OK {
+                    false -> st,
+                    true -> write_loop(cursor, buf, transfers, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_crash_causes(
+    cursor: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    causes: @[u8]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(cursor, buf, causes.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(cursor, buf, causes, 0u64)
+    }
+
+    machine write_loop(
+        cursor: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        causes: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= causes.length
+        terminates by causes.length - idx
+    {
+        transition idx < causes.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let s_cause: u8 = |wire|::write_u8(cursor, buf, causes[idx]);
+                let s_cnt: u8 = match s_cause == |codec|::CODEC_OK {
+                    true -> |wire|::write_u32(cursor, buf, 1u32),
+                    false -> s_cause
+                };
+                let s_guard: u8 = match s_cnt == |codec|::CODEC_OK {
+                    true -> |wire|::write_u8(cursor, buf, |tags|::CRASH_GUARD_TRUTH),
+                    false -> s_cnt
+                };
+                match s_guard == |codec|::CODEC_OK {
+                    false -> s_guard,
+                    true -> write_loop(cursor, buf, causes, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_record_fields(
+    cursor: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    record_fields: @[RecordFieldInitializerWire]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(cursor, buf, record_fields.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(cursor, buf, record_fields, 0u64)
+    }
+
+    machine write_loop(
+        cursor: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        record_fields: @[RecordFieldInitializerWire],
+        idx: u64
+    ) -> u8
+        requires idx <= record_fields.length
+        terminates by record_fields.length - idx
+    {
+        transition idx < record_fields.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let s_field: u8 = |wire|::write_id(cursor, buf, record_fields[idx].field);
+                let s_tag: u8 = match s_field == |codec|::CODEC_OK {
+                    true -> |wire|::write_u8(cursor, buf, record_fields[idx].value_tag),
+                    false -> s_field
+                };
+                let s_val: u8 = match {
+                    s_tag != |codec|::CODEC_OK -> s_tag,
+                    record_fields[idx].value_tag == RECORD_FIELD_SCALAR -> {
+                        let s_sc: u8 = |wire|::write_id(cursor, buf, record_fields[idx].scalar_value);
+                        match s_sc == |codec|::CODEC_OK {
+                            true -> |wire|::write_optional_id(cursor, buf, record_fields[idx].has_range_obligation, record_fields[idx].range_obligation),
+                            false -> s_sc
+                        }
+                    },
+                    record_fields[idx].value_tag == RECORD_FIELD_STRUCTURAL ->
+                        |operands|::encode_structural_argument(cursor, buf, @record_fields[idx].structural_arg),
+                    record_fields[idx].value_tag == RECORD_FIELD_UNINITIALIZED -> |codec|::CODEC_OK,
+                    record_fields[idx].value_tag == RECORD_FIELD_PENDING_SCALAR -> |wire|::write_id(cursor, buf, record_fields[idx].scalar_value),
+                    _ -> |codec|::CODEC_ERR_INVALID_TAG
+                };
+                match s_val == |codec|::CODEC_OK {
+                    false -> s_val,
+                    true -> write_loop(cursor, buf, record_fields, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_scalar_case_fields(
+    cursor: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    case_fields: @[ScalarCaseFieldWire]
+) -> u8 {
+    let s0: u8 = |wire|::write_len(cursor, buf, case_fields.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(cursor, buf, case_fields, 0u64)
+    }
+
+    machine write_loop(
+        cursor: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        case_fields: @[ScalarCaseFieldWire],
+        idx: u64
+    ) -> u8
+        requires idx <= case_fields.length
+        terminates by case_fields.length - idx
+    {
+        transition idx < case_fields.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let item: ScalarCaseFieldWire = case_fields[idx];
+                let s1: u8 = |wire|::write_id(cursor, buf, item.field);
+                let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    true -> |wire|::write_id(cursor, buf, item.value),
+                    false -> s1
+                };
+                let s3: u8 = match s2 == |codec|::CODEC_OK {
+                    true -> |wire|::write_optional_id(cursor, buf, item.has_range_obligation, item.range_obligation),
+                    false -> s2
+                };
+                match s3 == |codec|::CODEC_OK {
+                    false -> s3,
+                    true -> write_loop(cursor, buf, case_fields, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 1. Boundary & Structural Call Operations (tags 33, 34, 35, 39, 41, 50)
+// ============================================================================
+
+// Encodes `OperationKind::BoundaryCall` (tag 35):
+// `boundary + arguments + structural_arguments + completion_receipts + requirement_obligations`.
+public machine encode_boundary_call(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    boundary: u64,
+    scalar_arguments: @[u64],
+    structural_arguments: @[|operands|::StructuralArgument],
+    completion_receipts: @[|operands|::ClaimTransfer],
+    requirement_obligations: @[u64]
+) -> u8 {
+    match boundary == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_scalars: SizeCheck = validate_ids_size(scalar_arguments);
+            let sz_structurals: SizeCheck = match sz_scalars.status == |codec|::CODEC_OK {
+                true -> validate_structural_args_size(structural_arguments),
+                false -> sz_scalars
+            };
+            let sz_receipts: SizeCheck = match sz_structurals.status == |codec|::CODEC_OK {
+                true -> validate_claim_transfers_size(completion_receipts),
+                false -> sz_structurals
+            };
+            let sz_obligations: SizeCheck = match sz_receipts.status == |codec|::CODEC_OK {
+                true -> validate_ids_size(requirement_obligations),
+                false -> sz_receipts
+            };
+            match sz_obligations.status == |codec|::CODEC_OK {
+                false -> sz_obligations.status,
+                true -> {
+                    let t1: SizeCheck = add_size(9u64, sz_scalars.size);
+                    let t2: SizeCheck = match t1.status == |codec|::CODEC_OK {
+                        true -> add_size(t1.size, sz_structurals.size),
+                        false -> t1
+                    };
+                    let t3: SizeCheck = match t2.status == |codec|::CODEC_OK {
+                        true -> add_size(t2.size, sz_receipts.size),
+                        false -> t2
+                    };
+                    let total: SizeCheck = match t3.status == |codec|::CODEC_OK {
+                        true -> add_size(t3.size, sz_obligations.size),
+                        false -> t3
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_BOUNDARY_CALL);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, boundary),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(@mutable cursor, buf, scalar_arguments),
+                                false -> s1
+                            };
+                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                true -> write_structural_args(@mutable cursor, buf, structural_arguments),
+                                false -> s2
+                            };
+                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                                true -> write_claim_transfers(@mutable cursor, buf, completion_receipts),
+                                false -> s3
+                            };
+                            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(@mutable cursor, buf, requirement_obligations),
+                                false -> s4
+                            };
+                            match s5 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s5
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::Call` (tag 33):
+// `callee + arguments + erased_arguments(0) + erased_proof_arguments(0) + requirement_obligations + crash_continuations`.
+public machine encode_call_scalar(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    callee: u64,
+    scalar_arguments: @[u64],
+    requirement_obligations: @[u64],
+    crash_causes: @[u8]
+) -> u8 {
+    match callee == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_scalars: SizeCheck = validate_ids_size(scalar_arguments);
+            let sz_obligations: SizeCheck = match sz_scalars.status == |codec|::CODEC_OK {
+                true -> validate_ids_size(requirement_obligations),
+                false -> sz_scalars
+            };
+            let sz_crashes: SizeCheck = match sz_obligations.status == |codec|::CODEC_OK {
+                true -> validate_crash_causes_size(crash_causes),
+                false -> sz_obligations
+            };
+            match sz_crashes.status == |codec|::CODEC_OK {
+                false -> sz_crashes.status,
+                true -> {
+                    // tag(1) + callee(8) + erased_scalars_len(4) + erased_proofs_len(4) = 17
+                    let t1: SizeCheck = add_size(17u64, sz_scalars.size);
+                    let t2: SizeCheck = match t1.status == |codec|::CODEC_OK {
+                        true -> add_size(t1.size, sz_obligations.size),
+                        false -> t1
+                    };
+                    let total: SizeCheck = match t2.status == |codec|::CODEC_OK {
+                        true -> add_size(t2.size, sz_crashes.size),
+                        false -> t2
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_CALL_SCALAR);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, callee),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(@mutable cursor, buf, scalar_arguments),
+                                false -> s1
+                            };
+                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                true -> |wire|::write_u32(@mutable cursor, buf, 0u32),
+                                false -> s2
+                            };
+                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                                true -> |wire|::write_u32(@mutable cursor, buf, 0u32),
+                                false -> s3
+                            };
+                            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(@mutable cursor, buf, requirement_obligations),
+                                false -> s4
+                            };
+                            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                                true -> write_crash_causes(@mutable cursor, buf, crash_causes),
+                                false -> s5
+                            };
+                            match s6 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s6
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Shared encoder for full-argument calls:
+// - tag 34 (`CallUnit`)
+// - tag 39 (`CallStructuralScalar`)
+// - tag 50 (`CallStructuralWithScalarArguments`, appends `selected_evidence(0)`)
+machine encode_full_call_op(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    opcode: u8,
+    callee: u64,
+    scalar_arguments: @[u64],
+    structural_arguments: @[|operands|::StructuralArgument],
+    claim_transfers: @[|operands|::ClaimTransfer],
+    requirement_obligations: @[u64],
+    crash_causes: @[u8],
+    has_selected_evidence: bool
+) -> u8 {
+    match callee == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_scalars: SizeCheck = validate_ids_size(scalar_arguments);
+            let sz_structurals: SizeCheck = match sz_scalars.status == |codec|::CODEC_OK {
+                true -> validate_structural_args_size(structural_arguments),
+                false -> sz_scalars
+            };
+            let sz_transfers: SizeCheck = match sz_structurals.status == |codec|::CODEC_OK {
+                true -> validate_claim_transfers_size(claim_transfers),
+                false -> sz_structurals
+            };
+            let sz_obligations: SizeCheck = match sz_transfers.status == |codec|::CODEC_OK {
+                true -> validate_ids_size(requirement_obligations),
+                false -> sz_transfers
+            };
+            let sz_crashes: SizeCheck = match sz_obligations.status == |codec|::CODEC_OK {
+                true -> validate_crash_causes_size(crash_causes),
+                false -> sz_obligations
+            };
+            match sz_crashes.status == |codec|::CODEC_OK {
+                false -> sz_crashes.status,
+                true -> {
+                    // tag(1) + callee(8) + erased_scalars(4) + erased_proofs(4) [+ selected_evidence(4)]
+                    let fixed: u64 = match has_selected_evidence {
+                        true -> 21u64,
+                        false -> 17u64
+                    };
+                    let t1: SizeCheck = add_size(fixed, sz_scalars.size);
+                    let t2: SizeCheck = match t1.status == |codec|::CODEC_OK {
+                        true -> add_size(t1.size, sz_structurals.size),
+                        false -> t1
+                    };
+                    let t3: SizeCheck = match t2.status == |codec|::CODEC_OK {
+                        true -> add_size(t2.size, sz_transfers.size),
+                        false -> t2
+                    };
+                    let t4: SizeCheck = match t3.status == |codec|::CODEC_OK {
+                        true -> add_size(t3.size, sz_obligations.size),
+                        false -> t3
+                    };
+                    let total: SizeCheck = match t4.status == |codec|::CODEC_OK {
+                        true -> add_size(t4.size, sz_crashes.size),
+                        false -> t4
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, callee),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(@mutable cursor, buf, scalar_arguments),
+                                false -> s1
+                            };
+                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                true -> |wire|::write_u32(@mutable cursor, buf, 0u32),
+                                false -> s2
+                            };
+                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                                true -> |wire|::write_u32(@mutable cursor, buf, 0u32),
+                                false -> s3
+                            };
+                            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                                true -> write_structural_args(@mutable cursor, buf, structural_arguments),
+                                false -> s4
+                            };
+                            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                                true -> write_claim_transfers(@mutable cursor, buf, claim_transfers),
+                                false -> s5
+                            };
+                            let s7: u8 = match s6 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(@mutable cursor, buf, requirement_obligations),
+                                false -> s6
+                            };
+                            let s8: u8 = match s7 == |codec|::CODEC_OK {
+                                true -> write_crash_causes(@mutable cursor, buf, crash_causes),
+                                false -> s7
+                            };
+                            let s9: u8 = match s8 == |codec|::CODEC_OK && has_selected_evidence {
+                                true -> |wire|::write_u32(@mutable cursor, buf, 0u32),
+                                false -> s8
+                            };
+                            match s9 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s9
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::CallUnit` (tag 34).
+public machine encode_call_unit(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    callee: u64,
+    scalar_arguments: @[u64],
+    structural_arguments: @[|operands|::StructuralArgument],
+    claim_transfers: @[|operands|::ClaimTransfer],
+    requirement_obligations: @[u64],
+    crash_causes: @[u8]
+) -> u8 {
+    encode_full_call_op(
+        writer,
+        buf,
+        OP_CALL_UNIT,
+        callee,
+        scalar_arguments,
+        structural_arguments,
+        claim_transfers,
+        requirement_obligations,
+        crash_causes,
+        false
+    )
+}
+
+// Encodes `OperationKind::CallStructuralScalar` (tag 39).
+public machine encode_call_structural_scalar(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    callee: u64,
+    scalar_arguments: @[u64],
+    structural_arguments: @[|operands|::StructuralArgument],
+    claim_transfers: @[|operands|::ClaimTransfer],
+    requirement_obligations: @[u64],
+    crash_causes: @[u8]
+) -> u8 {
+    encode_full_call_op(
+        writer,
+        buf,
+        OP_CALL_STRUCTURAL_SCALAR,
+        callee,
+        scalar_arguments,
+        structural_arguments,
+        claim_transfers,
+        requirement_obligations,
+        crash_causes,
+        false
+    )
+}
+
+// Encodes `OperationKind::CallStructural` (tag 41):
+// `callee + structural_arguments + claim_transfers + requirement_obligations + crash_continuations + selected_evidence(0)`.
+public machine encode_call_structural(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    callee: u64,
+    structural_arguments: @[|operands|::StructuralArgument],
+    claim_transfers: @[|operands|::ClaimTransfer],
+    requirement_obligations: @[u64],
+    crash_causes: @[u8]
+) -> u8 {
+    match callee == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_structurals: SizeCheck = validate_structural_args_size(structural_arguments);
+            let sz_transfers: SizeCheck = match sz_structurals.status == |codec|::CODEC_OK {
+                true -> validate_claim_transfers_size(claim_transfers),
+                false -> sz_structurals
+            };
+            let sz_obligations: SizeCheck = match sz_transfers.status == |codec|::CODEC_OK {
+                true -> validate_ids_size(requirement_obligations),
+                false -> sz_transfers
+            };
+            let sz_crashes: SizeCheck = match sz_obligations.status == |codec|::CODEC_OK {
+                true -> validate_crash_causes_size(crash_causes),
+                false -> sz_obligations
+            };
+            match sz_crashes.status == |codec|::CODEC_OK {
+                false -> sz_crashes.status,
+                true -> {
+                    // tag(1) + callee(8) + selected_evidence(4) = 13
+                    let t1: SizeCheck = add_size(13u64, sz_structurals.size);
+                    let t2: SizeCheck = match t1.status == |codec|::CODEC_OK {
+                        true -> add_size(t1.size, sz_transfers.size),
+                        false -> t1
+                    };
+                    let t3: SizeCheck = match t2.status == |codec|::CODEC_OK {
+                        true -> add_size(t2.size, sz_obligations.size),
+                        false -> t2
+                    };
+                    let total: SizeCheck = match t3.status == |codec|::CODEC_OK {
+                        true -> add_size(t3.size, sz_crashes.size),
+                        false -> t3
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_CALL_STRUCTURAL);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, callee),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> write_structural_args(@mutable cursor, buf, structural_arguments),
+                                false -> s1
+                            };
+                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                true -> write_claim_transfers(@mutable cursor, buf, claim_transfers),
+                                false -> s2
+                            };
+                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(@mutable cursor, buf, requirement_obligations),
+                                false -> s3
+                            };
+                            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                                true -> write_crash_causes(@mutable cursor, buf, crash_causes),
+                                false -> s4
+                            };
+                            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                                true -> |wire|::write_u32(@mutable cursor, buf, 0u32),
+                                false -> s5
+                            };
+                            match s6 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s6
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::CallStructuralWithScalarArguments` (tag 50).
+public machine encode_call_structural_with_scalars(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    callee: u64,
+    scalar_arguments: @[u64],
+    structural_arguments: @[|operands|::StructuralArgument],
+    claim_transfers: @[|operands|::ClaimTransfer],
+    requirement_obligations: @[u64],
+    crash_causes: @[u8]
+) -> u8 {
+    encode_full_call_op(
+        writer,
+        buf,
+        OP_CALL_STRUCTURAL_WITH_SCALARS,
+        callee,
+        scalar_arguments,
+        structural_arguments,
+        claim_transfers,
+        requirement_obligations,
+        crash_causes,
+        true
+    )
+}
+
+// ============================================================================
+// 2. Proof-Bearing, Trapping, Float & Bit Scalar Operations
+// ============================================================================
+
+// Encodes `OperationKind::IntegerExactCast` (tag 21): `operand + obligation`.
+public machine encode_integer_exact_cast(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    operand: u64,
+    obligation: u64
+) -> u8 {
+    match {
+        operand == 0u64 || obligation == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buf.length, 17u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_INTEGER_EXACT_CAST);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, operand),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, obligation),
+                false -> s1
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s2
+            }
+        }
+    }
+}
+
+// Encodes safety-obligation binary integer operations (tags 22..=32):
+// exact shift right/left (22, 23), exact add/sub/mul/div/rem (24..=28),
+// wrapping div/rem (29, 30), saturating div/rem (31, 32).
+public machine encode_safety_binary_integer_op(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    opcode: u8,
+    left_or_value: u64,
+    right_or_count: u64,
+    obligation: u64
+) -> u8 {
+    match {
+        opcode < OP_EXACT_INTEGER_SHIFT_RIGHT || opcode > OP_SATURATING_INTEGER_REMAINDER -> |codec|::CODEC_ERR_INVALID_TAG,
+        left_or_value == 0u64 || right_or_count == 0u64 || obligation == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buf.length, 25u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, left_or_value),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, right_or_count),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, obligation),
+                false -> s2
+            };
+            match s3 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s3
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::IeeeFloatConstant` (tag 44):
+// format `1` (`FLOAT_BINARY32`) + `u32`, or format `2` (`FLOAT_BINARY64`) + `u64`.
+public machine encode_ieee_float_constant(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    value: FloatConstantWire
+) -> u8 {
+    let needed: u64 = match {
+        value.format == |places|::FLOAT_BINARY32 -> 6u64,
+        value.format == |places|::FLOAT_BINARY64 -> 10u64,
+        _ -> 0u64
+    };
+    match {
+        needed == 0u64 -> |codec|::CODEC_ERR_INVALID_TAG,
+        !has_capacity(writer.offset, buf.length, needed) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_IEEE_FLOAT_CONSTANT);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(@mutable cursor, buf, value.format),
+                false -> s0
+            };
+            let s2: u8 = match {
+                s1 != |codec|::CODEC_OK -> s1,
+                value.format == |places|::FLOAT_BINARY32 -> |wire|::write_u32(@mutable cursor, buf, value.bits32),
+                _ -> |wire|::write_u64(@mutable cursor, buf, value.bits64)
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s2
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::IeeeFloatCompare` (tag 65):
+// `comparison (0..=5) + left + right`.
+public machine encode_ieee_float_compare(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    comparison: u8,
+    left: u64,
+    right: u64
+) -> u8 {
+    match {
+        comparison > FLOAT_CMP_GREATER_OR_EQUAL -> |codec|::CODEC_ERR_INVALID_TAG,
+        left == 0u64 || right == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buf.length, 18u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_IEEE_FLOAT_COMPARE);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(@mutable cursor, buf, comparison),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, left),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, right),
+                false -> s2
+            };
+            match s3 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s3
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::FloatResultPolicy` (tag 99):
+// policy `1` (`Trapping`) + `raw_result`, or policy `4` (`Saturating`) + `raw_result + eligible`.
+public machine encode_float_result_policy(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    policy: FloatPolicyWire
+) -> u8 {
+    match {
+        policy.policy == FLOAT_POLICY_TRAPPING ->
+            match {
+                policy.raw_result == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                !has_capacity(writer.offset, buf.length, 10u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_FLOAT_RESULT_POLICY);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable cursor, buf, FLOAT_POLICY_TRAPPING),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, policy.raw_result),
+                        false -> s1
+                    };
+                    match s2 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s2
+                    }
+                }
+            },
+        policy.policy == FLOAT_POLICY_SATURATING ->
+            match {
+                policy.raw_result == 0u64 || policy.eligible == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                !has_capacity(writer.offset, buf.length, 18u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_FLOAT_RESULT_POLICY);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable cursor, buf, FLOAT_POLICY_SATURATING),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, policy.raw_result),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, policy.eligible),
+                        false -> s2
+                    };
+                    match s3 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s3
+                    }
+                }
+            },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+// Encodes `OperationKind::TrappingInteger` (tag 91):
+// primitives 1..=7 take two operands; primitive 8 (`Convert`) takes one operand.
+public machine encode_trapping_integer(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    op: TrappingIntegerWire
+) -> u8 {
+    match {
+        op.primitive >= TRAPPING_ADD && op.primitive <= TRAPPING_SHIFT_RIGHT ->
+            match {
+                op.first == 0u64 || op.second == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                !has_capacity(writer.offset, buf.length, 18u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_TRAPPING_INTEGER);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable cursor, buf, op.primitive),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, op.first),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, op.second),
+                        false -> s2
+                    };
+                    match s3 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s3
+                    }
+                }
+            },
+        op.primitive == TRAPPING_CONVERT ->
+            match {
+                op.first == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                !has_capacity(writer.offset, buf.length, 10u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_TRAPPING_INTEGER);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable cursor, buf, TRAPPING_CONVERT),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, op.first),
+                        false -> s1
+                    };
+                    match s2 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s2
+                    }
+                }
+            },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+// Encodes `OperationKind::IntegerBitOp` (tag 155):
+// `operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand`.
+public machine encode_integer_bit_op(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    operation: u8,
+    operand: u64
+) -> u8 {
+    match {
+        operation > BIT_OP_SWAP_BYTES -> |codec|::CODEC_ERR_INVALID_TAG,
+        operand == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buf.length, 10u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_INTEGER_BIT_OP);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(@mutable cursor, buf, operation),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, operand),
+                false -> s1
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s2
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 3. Core Structural Aggregate, Field, Reference & Element-View Operations
+// ============================================================================
+
+// Encodes `BooleanStructuralField` (tag 38) or `ScalarStructuralField` (tag 47):
+// `source + canonical_field_path + field`.
+public machine encode_structural_scalar_field_read(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    is_boolean: bool,
+    source: u64,
+    path: @[|fields|::CanonicalStructuralSegment],
+    field: u64
+) -> u8 {
+    match source == 0u64 || field == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_path: SizeCheck = validate_canonical_field_path_size(path);
+            let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
+                true -> add_size(17u64, sz_path.size),
+                false -> sz_path
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    let opcode: u8 = match is_boolean {
+                        true -> OP_BOOLEAN_STRUCTURAL_FIELD,
+                        false -> OP_SCALAR_STRUCTURAL_FIELD
+                    };
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, source),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |fields|::encode_canonical_structural_path(@mutable cursor, buf, path, path.length),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, field),
+                        false -> s2
+                    };
+                    match s3 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s3
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `StructuralScalarFieldStore` (tag 46 unchecked, tag 75 range-checked):
+// `destination + structural_path + field + value [+ range_obligation]`.
+public machine encode_structural_scalar_field_store(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    destination: u64,
+    path: @|places|::StructuralPathList,
+    field: u64,
+    value: u64,
+    has_range_obligation: bool,
+    range_obligation: u64
+) -> u8 {
+    match destination == 0u64 || field == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_path: SizeCheck = validate_operand_path_size(path, false);
+            let fixed: u64 = match has_range_obligation {
+                true -> 33u64,
+                false -> 25u64
+            };
+            let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
+                true -> add_size(fixed, sz_path.size),
+                false -> sz_path
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    let opcode: u8 = match has_range_obligation {
+                        true -> OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED,
+                        false -> OP_STRUCTURAL_SCALAR_FIELD_STORE
+                    };
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, destination),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |places|::encode_structural_path(@mutable cursor, buf, path),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, field),
+                        false -> s2
+                    };
+                    let s4: u8 = match s3 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, value),
+                        false -> s3
+                    };
+                    let s5: u8 = match s4 == |codec|::CODEC_OK && has_range_obligation {
+                        true -> |wire|::write_id(@mutable cursor, buf, range_obligation),
+                        false -> s4
+                    };
+                    match s5 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s5
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::EstablishRecord` (tag 68).
+public machine encode_establish_record(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    record_fields: @[RecordFieldInitializerWire]
+) -> u8 {
+    let sz_fields: SizeCheck = validate_record_fields_size(record_fields);
+    let total: SizeCheck = match sz_fields.status == |codec|::CODEC_OK {
+        true -> add_size(1u64, sz_fields.size),
+        false -> sz_fields
+    };
+    match {
+        total.status != |codec|::CODEC_OK -> total.status,
+        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_RECORD);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> write_record_fields(@mutable cursor, buf, record_fields),
+                false -> s0
+            };
+            match s1 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s1
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::EstablishScalarCase` (tag 42).
+public machine encode_establish_scalar_case(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    result_case: u64,
+    case_fields: @[ScalarCaseFieldWire]
+) -> u8 {
+    match result_case == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_fields: SizeCheck = validate_scalar_case_fields_size(case_fields);
+            let total: SizeCheck = match sz_fields.status == |codec|::CODEC_OK {
+                true -> add_size(9u64, sz_fields.size),
+                false -> sz_fields
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_SCALAR_CASE);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, result_case),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> write_scalar_case_fields(@mutable cursor, buf, case_fields),
+                        false -> s1
+                    };
+                    match s2 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s2
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::EstablishStructuralCase` (tag 83).
+public machine encode_establish_structural_case(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    result_case: u64,
+    record_fields: @[RecordFieldInitializerWire]
+) -> u8 {
+    match result_case == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_fields: SizeCheck = validate_record_fields_size(record_fields);
+            let total: SizeCheck = match sz_fields.status == |codec|::CODEC_OK {
+                true -> add_size(9u64, sz_fields.size),
+                false -> sz_fields
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_STRUCTURAL_CASE);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, result_case),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> write_record_fields(@mutable cursor, buf, record_fields),
+                        false -> s1
+                    };
+                    match s2 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s2
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::MoveStructuralField` (tag 77):
+// `source + structural_path + optional_field` (where `field == 0` means None).
+public machine encode_move_structural_field(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: u64,
+    path: @|places|::StructuralPathList,
+    field: u64
+) -> u8 {
+    match source == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_path: SizeCheck = validate_operand_path_size(path, false);
+            let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
+                true -> add_size(17u64, sz_path.size),
+                false -> sz_path
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_MOVE_STRUCTURAL_FIELD);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, source),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |places|::encode_structural_path(@mutable cursor, buf, path),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u64(@mutable cursor, buf, field),
+                        false -> s2
+                    };
+                    match s3 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s3
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::StructuralLeafCopy` (tag 84): `source + structural_path`.
+public machine encode_structural_leaf_copy(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: u64,
+    path: @|places|::StructuralPathList
+) -> u8 {
+    match source == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_path: SizeCheck = validate_operand_path_size(path, false);
+            let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
+                true -> add_size(9u64, sz_path.size),
+                false -> sz_path
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_STRUCTURAL_LEAF_COPY);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, source),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |places|::encode_structural_path(@mutable cursor, buf, path),
+                        false -> s1
+                    };
+                    match s2 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s2
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::StructuralCaseLeafCopy` (tag 85): `source + canonical_field_path`.
+public machine encode_structural_case_leaf_copy(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: u64,
+    path: @[|fields|::CanonicalStructuralSegment]
+) -> u8 {
+    match source == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_path: SizeCheck = validate_canonical_field_path_size(path);
+            let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
+                true -> add_size(9u64, sz_path.size),
+                false -> sz_path
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_STRUCTURAL_CASE_LEAF_COPY);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, source),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |fields|::encode_canonical_structural_path(@mutable cursor, buf, path, path.length),
+                        false -> s1
+                    };
+                    match s2 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s2
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::EstablishByteSequenceLiteral` (tag 40):
+// `destination + counted_bytes + qualifications`.
+public machine encode_establish_byte_sequence_literal(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    destination: u64,
+    literal: @[u8],
+    qualifications: @[u64]
+) -> u8 {
+    match {
+        destination == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        literal.length > MAX_U32_AS_U64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+        _ -> {
+            let sz_quals: SizeCheck = validate_ids_size(qualifications);
+            let t1: SizeCheck = match sz_quals.status == |codec|::CODEC_OK {
+                true -> add_size(13u64, literal.length),
+                false -> sz_quals
+            };
+            let total: SizeCheck = match t1.status == |codec|::CODEC_OK {
+                true -> add_size(t1.size, sz_quals.size),
+                false -> t1
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_BYTE_SEQUENCE_LITERAL);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, destination),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_len(@mutable cursor, buf, literal.length),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |wire|::write_bytes(@mutable cursor, buf, literal),
+                        false -> s2
+                    };
+                    let s4: u8 = match s3 == |codec|::CODEC_OK {
+                        true -> |wire|::write_ids(@mutable cursor, buf, qualifications),
+                        false -> s3
+                    };
+                    match s4 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s4
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::EstablishPrimitiveLocal` (tag 117):
+// `value + optional_range_obligation`.
+public machine encode_establish_primitive_local(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    value: u64,
+    has_range_obligation: bool,
+    range_obligation: u64
+) -> u8 {
+    let needed: u64 = match has_range_obligation {
+        true -> 18u64,
+        false -> 10u64
+    };
+    match {
+        value == 0u64 || (has_range_obligation && range_obligation == 0u64) -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buf.length, needed) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_PRIMITIVE_LOCAL);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, value),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |wire|::write_optional_id(@mutable cursor, buf, has_range_obligation, range_obligation),
+                false -> s1
+            };
+            match s2 == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> s2
+            }
+        }
+    }
+}
+
+// Shared atomic encoder for optional-path place ops (62/89 and 70/108).
+machine encode_optional_path_place_op(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    unprojected_tag: u8,
+    projected_tag: u8,
+    source: u64,
+    path: @|places|::StructuralPathList
+) -> u8 {
+    match source == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false ->
+            match path.len == 0u64 {
+                true ->
+                    match !has_capacity(writer.offset, buf.length, 9u64) {
+                        true -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        false -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, unprojected_tag);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, source),
+                                false -> s0
+                            };
+                            match s1 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s1
+                            }
+                        }
+                    },
+                false -> {
+                    let sz_path: SizeCheck = validate_operand_path_size(path, true);
+                    let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
+                        true -> add_size(9u64, sz_path.size),
+                        false -> sz_path
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, projected_tag);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, source),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |places|::encode_structural_path(@mutable cursor, buf, path),
+                                false -> s1
+                            };
+                            match s2 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s2
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Encodes `OperationKind::PrimitiveScalarRead` (tag 62 root, tag 89 projected).
+public machine encode_primitive_scalar_read(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: u64,
+    path: @|places|::StructuralPathList
+) -> u8 {
+    encode_optional_path_place_op(writer, buf, OP_PRIMITIVE_SCALAR_READ, OP_PRIMITIVE_SCALAR_READ_PROJECTED, source, path)
+}
+
+// Encodes `OperationKind::ReleaseReference` (tag 70 root, tag 108 projected).
+public machine encode_release_reference(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: u64,
+    path: @|places|::StructuralPathList
+) -> u8 {
+    encode_optional_path_place_op(writer, buf, OP_RELEASE_REFERENCE, OP_RELEASE_REFERENCE_PROJECTED, source, path)
+}
+
+// Encodes `OperationKind::WriteOnlyPrimitiveStore`:
+// - tag 43 when `!has_range_obligation && path.len == 0` (`destination + value`)
+// - tag 90 when `!has_range_obligation && path.len > 0` (`destination + path + value`)
+// - tag 116 when `has_range_obligation` (`destination + path + value + obligation`)
+public machine encode_write_only_primitive_store(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    destination: u64,
+    path: @|places|::StructuralPathList,
+    value: u64,
+    has_range_obligation: bool,
+    range_obligation: u64
+) -> u8 {
+    match destination == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false ->
+            match !has_range_obligation && path.len == 0u64 {
+                true ->
+                    match !has_capacity(writer.offset, buf.length, 17u64) {
+                        true -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        false -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_WRITE_ONLY_PRIMITIVE_STORE);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, destination),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, value),
+                                false -> s1
+                            };
+                            match s2 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s2
+                            }
+                        }
+                    },
+                false -> {
+                    let sz_path: SizeCheck = validate_operand_path_size(path, !has_range_obligation);
+                    let fixed: u64 = match has_range_obligation {
+                        true -> 25u64,
+                        false -> 17u64
+                    };
+                    let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
+                        true -> add_size(fixed, sz_path.size),
+                        false -> sz_path
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            let opcode: u8 = match has_range_obligation {
+                                true -> OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED,
+                                false -> OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+                            };
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, destination),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |places|::encode_structural_path(@mutable cursor, buf, path),
+                                false -> s1
+                            };
+                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, value),
+                                false -> s2
+                            };
+                            let s4: u8 = match s3 == |codec|::CODEC_OK && has_range_obligation {
+                                true -> |wire|::write_id(@mutable cursor, buf, range_obligation),
+                                false -> s3
+                            };
+                            match s4 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s4
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Encodes `EstablishElementView` (tag 79) or `EstablishMutableElementView` (tag 98):
+// `destination + source + element_type + region`.
+public machine encode_establish_element_view(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    is_mutable: bool,
+    destination: u64,
+    source: @|operands|::StructuralArgument,
+    element_type: u64,
+    region: @ElementViewRegionWire
+) -> u8 {
+    match destination == 0u64 || element_type == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_source: SizeCheck = validate_structural_arg_size(source);
+            let sz_region: SizeCheck = match sz_source.status == |codec|::CODEC_OK {
+                true -> validate_element_view_region_size(region),
+                false -> sz_source
+            };
+            match sz_region.status == |codec|::CODEC_OK {
+                false -> sz_region.status,
+                true -> {
+                    let t1: SizeCheck = add_size(17u64, sz_source.size);
+                    let total: SizeCheck = match t1.status == |codec|::CODEC_OK {
+                        true -> add_size(t1.size, sz_region.size),
+                        false -> t1
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            let opcode: u8 = match is_mutable {
+                                true -> OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+                                false -> OP_ESTABLISH_ELEMENT_VIEW
+                            };
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, destination),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |operands|::encode_structural_argument(@mutable cursor, buf, source),
+                                false -> s1
+                            };
+                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, element_type),
+                                false -> s2
+                            };
+                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                                true -> |wire|::write_u8(@mutable cursor, buf, region.tag),
+                                false -> s3
+                            };
+                            let s5: u8 = match {
+                                s4 != |codec|::CODEC_OK -> s4,
+                                region.tag == ELEMENT_VIEW_REGION_WHOLE_COLLECTION -> |codec|::CODEC_OK,
+                                region.tag == ELEMENT_VIEW_REGION_REPRESENTATION_BYTES -> {
+                                    let r0: u8 = |wire|::write_id(@mutable cursor, buf, region.start_or_length);
+                                    let r1: u8 = match r0 == |codec|::CODEC_OK {
+                                        true -> |wire|::write_id(@mutable cursor, buf, region.end),
+                                        false -> r0
+                                    };
+                                    match r1 == |codec|::CODEC_OK {
+                                        true -> |wire|::write_id(@mutable cursor, buf, region.obligation),
+                                        false -> r1
+                                    }
+                                },
+                                region.tag == ELEMENT_VIEW_REGION_WHOLE_REPRESENTATION -> {
+                                    let r0: u8 = |wire|::write_id(@mutable cursor, buf, region.start_or_length);
+                                    match r0 == |codec|::CODEC_OK {
+                                        true -> |wire|::write_id(@mutable cursor, buf, region.obligation),
+                                        false -> r0
+                                    }
+                                },
+                                _ -> |codec|::CODEC_ERR_INVALID_TAG
+                            };
+                            match s5 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s5
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `OperationKind::ElementViewWrite` (tag 97):
+// `destination + element_path + index + value + length + obligation`.
+public machine encode_element_view_write(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    destination: @|operands|::StructuralArgument,
+    path: @|places|::StructuralPathList,
+    index: u64,
+    value: u64,
+    length: u64,
+    obligation: u64
+) -> u8 {
+    match index == 0u64 || value == 0u64 || length == 0u64 || obligation == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_dest: SizeCheck = validate_structural_arg_size(destination);
+            let sz_path: SizeCheck = match sz_dest.status == |codec|::CODEC_OK {
+                true -> validate_operand_path_size(path, false),
+                false -> sz_dest
+            };
+            match sz_path.status == |codec|::CODEC_OK {
+                false -> sz_path.status,
+                true -> {
+                    // tag(1) + 4 ids (32) = 33
+                    let t1: SizeCheck = add_size(33u64, sz_dest.size);
+                    let total: SizeCheck = match t1.status == |codec|::CODEC_OK {
+                        true -> add_size(t1.size, sz_path.size),
+                        false -> t1
+                    };
+                    match {
+                        total.status != |codec|::CODEC_OK -> total.status,
+                        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        _ -> {
+                            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ELEMENT_VIEW_WRITE);
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |operands|::encode_structural_argument(@mutable cursor, buf, destination),
+                                false -> s0
+                            };
+                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                true -> |places|::encode_structural_path(@mutable cursor, buf, path),
+                                false -> s1
+                            };
+                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, index),
+                                false -> s2
+                            };
+                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, value),
+                                false -> s3
+                            };
+                            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, length),
+                                false -> s4
+                            };
+                            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable cursor, buf, obligation),
+                                false -> s5
+                            };
+                            match s6 == |codec|::CODEC_OK {
+                                true -> {
+                                    writer.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                },
+                                false -> s6
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `ByteSequenceSubslice` (tag 113) or `ElementViewSubslice` (tag 114):
+// `source + start + end + length + obligation`.
+public machine encode_subslice(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    is_element_view: bool,
+    source: @|operands|::StructuralArgument,
+    start: u64,
+    end: u64,
+    length: u64,
+    obligation: u64
+) -> u8 {
+    match start == 0u64 || end == 0u64 || length == 0u64 || obligation == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> {
+            let sz_source: SizeCheck = validate_structural_arg_size(source);
+            let total: SizeCheck = match sz_source.status == |codec|::CODEC_OK {
+                true -> add_size(33u64, sz_source.size),
+                false -> sz_source
+            };
+            match {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    let opcode: u8 = match is_element_view {
+                        true -> OP_ELEMENT_VIEW_SUBSLICE,
+                        false -> OP_BYTE_SEQUENCE_SUBSLICE
+                    };
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |operands|::encode_structural_argument(@mutable cursor, buf, source),
+                        false -> s0
+                    };
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, start),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, end),
+                        false -> s2
+                    };
+                    let s4: u8 = match s3 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, length),
+                        false -> s3
+                    };
+                    let s5: u8 = match s4 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, obligation),
+                        false -> s4
+                    };
+                    match s5 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> s5
+                    }
+                }
+            }
+        }
+    }
+}
