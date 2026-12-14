@@ -1,5 +1,7 @@
 use const_fact_and_initializer_fold.omg as gdc;
-use constructor_and_pattern_uses.omg as gdu;
+use constructor_and_pattern_uses.omg as constructors;
+use {syntax_trees_text}/identifiers.omg;
+use {syntax_trees_text}/relocation.omg;
 use generic_data_substitution.omg as gds;
 use synthesis_and_arguments.omg as gdsa;
 
@@ -931,40 +933,99 @@ public machine test_const_fact_and_domain_alias_evaluation()
     );
 }
 
+public machine test_constructor_names_retain_exact_paths_and_normalize_spaced_paths()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    mutable arena: |identifiers|::IdentifierTextArena;
+    |identifiers|::ident_text_arena_init(@mutable arena);
+    assert_true(|identifiers|::ident_arena_set_source(@mutable arena, "Queue::Ready Queue :: Ready"));
+    let members: [|identifiers|::Identifier; 4] = [member(0, 5), member(7, 12), member(13, 18), member(22, 27)];
+    mutable path: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { .. };
+    let empty: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 7u32, path);
+    assert_true(empty.kind == |identifiers|::IDENT_KIND_MISSING);
+    path.start = |relocation|::PageHandle { arena_index: 1u32, generation: 7u32 };
+    path.count = 2u32;
+    let exact: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 7u32, path);
+    assert_true(exact.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && exact.source_gen == 3 && arena.owned_len == 0);
+    assert_true(|relocation|::same_source_span(exact.source_span, location(0, 12)));
+    path.start.arena_index = 3u32;
+    let stale: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 8u32, path);
+    let truncated: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..3], 7u32, path);
+    assert_true(stale.kind == |identifiers|::IDENT_KIND_MISSING && truncated.kind == |identifiers|::IDENT_KIND_MISSING && arena.owned_len == 0);
+    let normalized: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 7u32, path);
+    assert_true(|relocation|::same_source_span(normalized.source_span, location(13, 27)));
+    assert_true(normalized.kind == |identifiers|::IDENT_KIND_OWNED && normalized.owned_start == 0 && normalized.owned_len == 12);
+    assert_true(arena.owned_len == 12 && same_spelling(@arena.owned_bytes[..12], "Queue::Ready", 0));
+
+    machine location(
+        start: u64,
+        end: u64
+    ) -> |relocation|::SyntaxSourceSpan {
+        |relocation|::SyntaxSourceSpan {
+            source_id: 17,
+            span: |relocation|::SyntaxSpan { start: start, end: end }
+        }
+    }
+
+    machine member(
+        start: u64,
+        end: u64
+    ) -> |identifiers|::Identifier {
+        |identifiers|::ident_source_backed(3u32, location(start, end))
+    }
+
+    machine same_spelling(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= expected.length
+        terminates by expected.length - index
+    {
+        transition {
+            actual.length != expected.length -> false,
+            index == expected.length -> true,
+            actual[index] != expected[index] -> false,
+            _ -> same_spelling(actual, expected, index + 1)
+        }
+    }
+}
+
 public machine test_constructor_relabel_action_classification()
     satisfies GenericDataSubstitutionTests::run
     crashes? Trap
 {
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_OTHER, false, false, false, true, false, false, 2u32) == |gdu|::RELABEL_SKIP);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_BLOCK, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_DESCEND_BLOCK_TAIL);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_MATCH, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_DESCEND_MATCH_ARMS);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_ARRAY_LITERAL, false, false, true, false, false, false, 0u32) == |gdu|::RELABEL_DESCEND_ARRAY_ELEMENTS);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_ARRAY_LITERAL, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_SKIP);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_OTHER, false, false, false, true, false, false, 2u32) == |constructors|::RELABEL_SKIP);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_BLOCK, false, false, false, false, false, false, 0u32) == |constructors|::RELABEL_DESCEND_BLOCK_TAIL);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_MATCH, false, false, false, false, false, false, 0u32) == |constructors|::RELABEL_DESCEND_MATCH_ARMS);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_ARRAY_LITERAL, false, false, true, false, false, false, 0u32) == |constructors|::RELABEL_DESCEND_ARRAY_ELEMENTS);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_ARRAY_LITERAL, false, false, false, false, false, false, 0u32) == |constructors|::RELABEL_SKIP);
 
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_NAME, false, true, false, true, true, true, 0u32) == |gdu|::RELABEL_SKIP);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_NAME, false, false, false, true, true, true, 0u32) == |gdu|::RELABEL_NAME_TO_STRUCT_ALIAS);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_NAME, false, false, false, true, false, true, 0u32) == |gdu|::RELABEL_NAME_TO_CLOSED_SUM);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_NAME, false, true, false, true, true, true, 0u32) == |constructors|::RELABEL_SKIP);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_NAME, false, false, false, true, true, true, 0u32) == |constructors|::RELABEL_NAME_TO_STRUCT_ALIAS);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_NAME, false, false, false, true, false, true, 0u32) == |constructors|::RELABEL_NAME_TO_CLOSED_SUM);
 
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_STRUCT_LITERAL, false, false, false, true, false, false, 0u32) == |gdu|::RELABEL_STRUCT_HEADER_ONLY);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_STRUCT_LITERAL, false, false, false, false, false, false, 0u32) == |gdu|::RELABEL_SKIP);
-    assert_true(|gdu|::classify_constructor_relabel_action(|gdu|::EXPR_USE_STRUCT_LITERAL, false, false, false, false, false, false, 3u32) == |gdu|::RELABEL_STRUCT_AND_FIELDS);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_STRUCT_LITERAL, false, false, false, true, false, false, 0u32) == |constructors|::RELABEL_STRUCT_HEADER_ONLY);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_STRUCT_LITERAL, false, false, false, false, false, false, 0u32) == |constructors|::RELABEL_SKIP);
+    assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_STRUCT_LITERAL, false, false, false, false, false, false, 3u32) == |constructors|::RELABEL_STRUCT_AND_FIELDS);
 }
 
 public machine test_membership_subject_type_peeling_and_cycle_guard()
     satisfies GenericDataSubstitutionTests::run
     crashes? Trap
 {
-    let nodes: [|gdu|::TypeWrapNode; 4] = [
-        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_REFERENCE, inner: 1u32 },
-        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_CONSTRAINED, inner: 2u32 },
-        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_OTHER, inner: 0u32 },
-        |gdu|::TypeWrapNode { kind: |gdu|::TYPE_WRAP_REFERENCE, inner: 3u32 }
+    let nodes: [|constructors|::TypeWrapNode; 4] = [
+        |constructors|::TypeWrapNode { kind: |constructors|::TYPE_WRAP_REFERENCE, inner: 1u32 },
+        |constructors|::TypeWrapNode { kind: |constructors|::TYPE_WRAP_CONSTRAINED, inner: 2u32 },
+        |constructors|::TypeWrapNode { kind: |constructors|::TYPE_WRAP_OTHER, inner: 0u32 },
+        |constructors|::TypeWrapNode { kind: |constructors|::TYPE_WRAP_REFERENCE, inner: 3u32 }
     ];
 
-    let peeled: |gdu|::PeelTypeOutcome = |gdu|::peel_membership_subject_type(@nodes[..], 0u32);
+    let peeled: |constructors|::PeelTypeOutcome = |constructors|::peel_membership_subject_type(@nodes[..], 0u32);
     assert_true(peeled.valid && peeled.resolved == 2u32);
 
-    let cyclic: |gdu|::PeelTypeOutcome = |gdu|::peel_membership_subject_type(@nodes[..], 3u32);
+    let cyclic: |constructors|::PeelTypeOutcome = |constructors|::peel_membership_subject_type(@nodes[..], 3u32);
     assert_true(!cyclic.valid);
 }
 
@@ -973,25 +1034,25 @@ public machine test_pattern_destructure_fast_path_and_expected_source()
     crashes? Trap
 {
     let scalar_arms: [u8; 3] = [
-        |gdu|::MATCH_PATTERN_OTHER,
-        |gdu|::MATCH_PATTERN_OTHER,
-        |gdu|::MATCH_PATTERN_OTHER
+        |constructors|::MATCH_PATTERN_OTHER,
+        |constructors|::MATCH_PATTERN_OTHER,
+        |constructors|::MATCH_PATTERN_OTHER
     ];
     let mixed_arms: [u8; 3] = [
-        |gdu|::MATCH_PATTERN_OTHER,
-        |gdu|::MATCH_PATTERN_DESTRUCTURE,
-        |gdu|::MATCH_PATTERN_OTHER
+        |constructors|::MATCH_PATTERN_OTHER,
+        |constructors|::MATCH_PATTERN_DESTRUCTURE,
+        |constructors|::MATCH_PATTERN_OTHER
     ];
-    assert_true(!|gdu|::match_needs_destructure_relabel(@scalar_arms[..]));
-    assert_true(|gdu|::match_needs_destructure_relabel(@mixed_arms[..]));
+    assert_true(!|constructors|::match_needs_destructure_relabel(@scalar_arms[..]));
+    assert_true(|constructors|::match_needs_destructure_relabel(@mixed_arms[..]));
 
-    assert_true(|gdu|::select_pattern_expected_type_source(false, true, true, true) == |gdu|::EXPECTED_SOURCE_NONE);
-    assert_true(|gdu|::select_pattern_expected_type_source(true, true, true, true) == |gdu|::EXPECTED_SOURCE_PATTERN_APP);
-    assert_true(|gdu|::select_pattern_expected_type_source(false, false, false, true) == |gdu|::EXPECTED_SOURCE_SUBJECT);
-    assert_true(|gdu|::select_pattern_expected_type_source(false, false, false, false) == |gdu|::EXPECTED_SOURCE_NONE);
+    assert_true(|constructors|::select_pattern_expected_type_source(false, true, true, true) == |constructors|::EXPECTED_SOURCE_NONE);
+    assert_true(|constructors|::select_pattern_expected_type_source(true, true, true, true) == |constructors|::EXPECTED_SOURCE_PATTERN_APP);
+    assert_true(|constructors|::select_pattern_expected_type_source(false, false, false, true) == |constructors|::EXPECTED_SOURCE_SUBJECT);
+    assert_true(|constructors|::select_pattern_expected_type_source(false, false, false, false) == |constructors|::EXPECTED_SOURCE_NONE);
 
-    assert_true(!|gdu|::transition_pattern_needs_writeback(7u32, 7u32));
-    assert_true(|gdu|::transition_pattern_needs_writeback(0u32, 7u32));
+    assert_true(!|constructors|::transition_pattern_needs_writeback(7u32, 7u32));
+    assert_true(|constructors|::transition_pattern_needs_writeback(0u32, 7u32));
 }
 
 public machine test_synthesis_lazy_const_and_fact_tables()

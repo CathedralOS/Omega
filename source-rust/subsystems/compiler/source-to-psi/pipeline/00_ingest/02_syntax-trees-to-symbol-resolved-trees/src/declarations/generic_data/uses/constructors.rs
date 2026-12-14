@@ -3,11 +3,11 @@ use super::super::{
     DataMember, ExpressionHandle, ExpressionNode, HandleSpan, Identifier, Item, SyntaxTrees,
     TypeReferenceHandle, TypeReferenceNode,
 };
+use crate::declarations::constructor_aliases::constructor_path_name;
 use crate::declarations::generic_data::ClosedArgumentIdentity;
 use crate::declarations::generic_data::uses::{ConstructorFrontier, closed_sum_path};
 use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
-use syntax_trees::identifier::JoinedSyntaxPath;
 
 use crate::declarations::generic_data::Instantiation;
 use crate::declarations::generic_data::closed_argument_identity;
@@ -81,18 +81,6 @@ pub(in crate::declarations::generic_data) fn selected_case_value(
     return None;
 }
     selected_constructor(syntax, None, name)
-}
-
-pub(in crate::declarations::generic_data) fn constructor_path_name(
-    syntax: &SyntaxTrees,
-    path: HandleSpan<Identifier>,
-) -> Option<Identifier> {
-    let members = syntax.expressions.identifier_path_members(path);
-    let first = members.first()?;
-    let last = members.last()?;
-    let mut span = first.source_span();
-    span.span.end = last.source_span().span.end;
-    Some(Identifier::new(members.joined_path_in(syntax), span))
 }
 
 /*
