@@ -73,6 +73,29 @@ fn selected_types_keep_applications_on_their_own_names() {
 }
 
 #[test]
+fn selected_types_use_type_argument_delimiters() {
+    use syntax_trees::item::Item;
+    let syntax = crate::tests::parse_source("data Step = Visitor<'a>::visit<Context>;");
+    let Item::TypeAlias(alias) = syntax.root_items().next().unwrap() else {
+        panic!("type alias");
+    };
+    let TypeReferenceNode::StaticSelection(owner) =
+        syntax.type_references.type_reference(alias.expansion)
+    else {
+        panic!("selected member");
+    };
+    let visitor = owner.application.as_ref().unwrap();
+    assert!(visitor.arguments.is_empty());
+    assert_eq!(visitor.lifetime_arguments[0].as_str(&syntax), "a");
+    let visit = syntax.expressions.static_member(visitor.member).unwrap();
+    assert_eq!(visit.path[0].as_str(&syntax), "visit");
+    let application = visit.application.as_ref().unwrap();
+    assert_eq!(application.arguments[0].path[0].as_str(&syntax), "Context");
+    assert!(!application.member.is_valid());
+    crate::tests::parse_error("data Step = Visitor<Context>::visit::<U>;");
+}
+
+#[test]
 fn nested_domains_and_generics_keep_their_own_arguments() {
     use syntax_trees::item::Item;
     use syntax_trees::types::TypeConstraintNode::Domain;

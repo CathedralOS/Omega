@@ -166,6 +166,33 @@ public machine test_selected_types_keep_applications_on_their_own_names()
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
 }
 
+public machine test_selected_types_use_type_argument_delimiters()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data Step = Visitor<'a>::visit<Context>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.lifetime_count == 0);
+    check(file.roots.tables.expressions.lifetime_count == 1 && file.roots.tables.expressions.static_count == 3);
+    match file.roots.tables.expressions.static_arguments[2] {
+        |values|::StaticMachineArgument::Name { application,.. } -> {
+            check(application.member.arena_index == 2 && application.arguments.count == 0 && application.lifetime_arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.static_arguments[1] {
+        |values|::StaticMachineArgument::Name { application,.. } -> {
+            check(application.member.arena_index == 0 && application.arguments.start.arena_index == 1 && application.arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("data Step = Visitor<Context>::visit::<U>;", @mutable file) in |syntax|::ParseResult::Parse);
+}
+
 public machine test_nested_domains_share_argument_storage()
     satisfies GenericTypeTests::run
     crashes? Trap

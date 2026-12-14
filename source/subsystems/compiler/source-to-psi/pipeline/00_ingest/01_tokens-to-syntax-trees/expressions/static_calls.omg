@@ -125,11 +125,10 @@ public machine try_parse_static_machine_arguments(
 ) -> Result {
     let index: u64 = callee.arena_index as u64;
     let allows_selection: bool = index > 0 && index <= table.nodes.length && table.nodes[index - 1] in |values|::ExpressionNode::Name;
-    let position: SelectionPosition = match allows_selection {
-        true -> SelectionPosition::Expression,
-        false -> SelectionPosition::CallOnly
-    };
-    parse_application(source, stream, separator, generation, table, position)
+    transition allows_selection {
+        true -> parse_application(source, stream, separator, generation, table, SelectionPosition::Expression),
+        false -> parse_static_argument_list(source, stream, separator, generation, table, SelectionPosition::Expression, false)
+    }
 }
 
 // expressions/postfix.rs::SelectionPosition. Type applications open with
@@ -137,7 +136,6 @@ public machine try_parse_static_machine_arguments(
 public data SelectionPosition [copy] {
     case Expression;
     case Type;
-    case CallOnly;
 }
 
 // Keep the root beside its selected members on the static argument page.
@@ -188,7 +186,7 @@ machine parse_application(
     table: @mutable |values|::ExpressionTable,
     position: SelectionPosition
 ) -> Result {
-    let head: Result = parse_static_argument_list(source, stream, separator, generation, table, position);
+    let head: Result = parse_static_argument_list(source, stream, separator, generation, table, position, true);
     transition head {
         Result::Uninvoked { application, after,.. } -> {
             transition |input|::cursor_code(stream, after) == |input|::PUNCT_COLON_COLON {
@@ -209,7 +207,8 @@ machine parse_static_argument_list(
     separator: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    position: SelectionPosition
+    position: SelectionPosition,
+    allows_selection: bool
 ) -> Result {
     let less: |input|::ParserCursor = match position {
         SelectionPosition::Type -> separator,
@@ -221,7 +220,7 @@ machine parse_static_argument_list(
             // Only names can carry an application without a call. Check
             // their arguments too, so malformed selections remain errors.
             let invoked: bool = !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
-            transition invoked || !(position in SelectionPosition::CallOnly) {
+            transition invoked || allows_selection {
                 false -> Result::Invalid,
                 true -> {
                     let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
@@ -263,7 +262,7 @@ machine parse_name_selection(
                         _ -> at_expression_arguments(stream, rest)
                     };
                     let selected: Result = match {
-                        applied -> parse_static_argument_list(source, stream, rest, generation, table, position),
+                        applied -> parse_static_argument_list(source, stream, rest, generation, table, position, true),
                         !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN -> Result::Incomplete,
                         _ -> Result::Uninvoked {
                                 application: |values|::StaticSymbolApplication { .. },
