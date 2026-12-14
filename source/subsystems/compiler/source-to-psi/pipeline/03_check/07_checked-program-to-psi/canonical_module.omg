@@ -26,10 +26,13 @@ const CALL_RESULT_STRUCTURAL: u8 = 2u8;
 
 public data CanonicalStage03Module {
     input: |canon|::CanonicalPublishInput;
-    decl_to_machine_id: [u64; 4096];
-    decl_to_type_id: [u64; 4096];
-    decl_to_service_id: [u64; 4096];
-    decl_to_boundary_id: [u64; 4096];
+    // Keys are source declaration ordinals. Values are dense, one-based
+    // publication IDs (zero means unassigned). Each write is bounded by
+    // the corresponding canonical table capacity before narrowing.
+    decl_to_machine_id: [u8; 4096];
+    decl_to_type_id: [u8; 4096];
+    decl_to_service_id: [u8; 4096];
+    decl_to_boundary_id: [u8; 4096];
     domain_bit_to_id: [u64; 64];
     decl_type_count: u64;
     declarations_collected: bool;
@@ -146,7 +149,7 @@ public machine canonical_stage03_init(
     module.ok = true;
 
     machine clear_decl_map(
-        table: @mutable [u64; 4096],
+        table: @mutable [u8; 4096],
         decl_index: u64
     )
         requires decl_index <= 4096u64
@@ -154,7 +157,7 @@ public machine canonical_stage03_init(
     {
         transition decl_index < 4096u64 {
             true -> {
-                table[decl_index] = 0u64;
+                table[decl_index] = 0u8;
                 clear_decl_map(table, decl_index + 1u64)
             },
             _ -> {}
@@ -178,6 +181,15 @@ public machine canonical_stage03_init(
     }
 }
 
+machine published_decl_id(
+    table: @[u8; 4096],
+    decl_id: u64
+) -> u64
+    requires decl_id < |arena|::MAX_DECLS
+{
+    table[decl_id] as u64
+}
+
 public machine canonical_stage03_register_decl(
     module: @mutable CanonicalStage03Module,
     decl_id: u64
@@ -185,7 +197,7 @@ public machine canonical_stage03_register_decl(
     transition !module.ok || decl_id == 0u64 || decl_id >= |arena|::MAX_DECLS {
         true -> 0u64,
         _ -> {
-            let existing: u64 = module.decl_to_machine_id[decl_id];
+            let existing: u64 = published_decl_id(@module.decl_to_machine_id, decl_id);
             transition existing != 0u64 {
                 true -> existing,
                 _ -> {
@@ -193,7 +205,7 @@ public machine canonical_stage03_register_decl(
                         true -> {
                             let assigned: u64 = module.input.machine_count + 1u64;
                             module.input.machine_count = assigned;
-                            module.decl_to_machine_id[decl_id] = assigned;
+                            module.decl_to_machine_id[decl_id] = assigned as u8;
                             assigned
                         },
                         _ -> {
@@ -285,7 +297,7 @@ machine expand_collected_service_parents_top(
         transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
             true -> acc,
             _ -> {
-                let svc: u64 = module.decl_to_service_id[did];
+                let svc: u64 = published_decl_id(@module.decl_to_service_id, did);
                 let bmask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
                 let next_acc: u64 = match svc != 0u64 && bmask != 0u64 && (acc & bmask) != 0u64 {
                     true -> acc | prog.effects.boundary_parent_mask[did],
@@ -309,7 +321,7 @@ machine find_service_id_by_mask(
     transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
         true -> 0u64,
         _ -> {
-            let svc: u64 = module.decl_to_service_id[did];
+            let svc: u64 = published_decl_id(@module.decl_to_service_id, did);
             let bmask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
             transition svc != 0u64 && bmask == want_bit_mask {
                 true -> svc,
@@ -647,7 +659,7 @@ machine unwrap_qual_type_entry(
 }
 
 machine resolve_domain_carrier_type_id(
-    decl_to_type_id: @[u64; 4096],
+    decl_to_type_id: @[u8; 4096],
     prog: @|pops|::ProgramArena,
     carrier_ty: u16
 ) -> u64 {
@@ -663,7 +675,7 @@ machine resolve_domain_carrier_type_id(
         _ -> 0u64
     };
     transition did > 0u64 && did < |arena|::MAX_DECLS {
-        true -> decl_to_type_id[did],
+        true -> published_decl_id(decl_to_type_id, did),
         _ -> 0u64
     }
 }
@@ -1181,7 +1193,7 @@ machine intern_structural_type_for_ty(
                     |psi|::is_data_type(cur_tid) -> {
                         let did: u64 = |psi|::data_decl_id(cur_tid);
                         let stid: u64 = match did > 0u64 && did < |arena|::MAX_DECLS {
-                            true -> module.decl_to_type_id[did],
+                            true -> published_decl_id(@module.decl_to_type_id, did),
                             _ -> 0u64
                         };
                         UnwoundStructuralType { ok: stid != 0u64, leaf_stid: stid, top: top }
@@ -1198,7 +1210,7 @@ machine intern_structural_type_for_ty(
                         transition {
                             te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM -> {
                                 let stid: u64 = match te.lifetime_id == 0u8 && te.flags == 0u8 && te.decl_id > 0u64 && te.decl_id < |arena|::MAX_DECLS {
-                                    true -> module.decl_to_type_id[te.decl_id],
+                                    true -> published_decl_id(@module.decl_to_type_id, te.decl_id),
                                     _ -> 0u64
                                 };
                                 UnwoundStructuralType { ok: stid != 0u64, leaf_stid: stid, top: top }
@@ -1373,7 +1385,7 @@ machine resolve_boundary_struct_target(
             };
             transition target_did > 0u64 && target_did < |arena|::MAX_DECLS {
                 true -> {
-                    let tid: u64 = module.decl_to_type_id[target_did];
+                    let tid: u64 = published_decl_id(@module.decl_to_type_id, target_did);
                     let mult: u8 = map_data_multiplicity(prog.decls[target_did].copy_kind);
                     transition tid != 0u64 && mult != 0u8 {
                         true -> LoweredBoundaryStructTarget { ok: true, type_id: tid, multiplicity: mult },
@@ -1915,7 +1927,7 @@ public machine canonical_stage03_collect_declarations(
         transition parent == 0u64 || parent >= did || parent >= |arena|::MAX_DECLS {
             true -> false,
             _ -> {
-                let owner_ok: bool = module.decl_to_service_id[parent] != 0u64 && prog.decls[parent].file_id == d.file_id;
+                let owner_ok: bool = module.decl_to_service_id[parent] != 0u8 && prog.decls[parent].file_id == d.file_id;
                 let bad_decl_fl: u8 = |arena|::FLAG_HAS_BODY | |arena|::FLAG_HAS_DEFAULT | |arena|::FLAG_GENERIC_TEMPLATE;
                 let hdr_ok: bool = d.name_len > 0u64 && (d.flags & bad_decl_fl) == 0u8 && prog.decl_proof_flags[did] == 0u8;
                 let gen_ok: bool = d.lifetime_count == 0u64 && d.gparam_count == 0u64 && d.mono_origin_decl == 0u64 && d.mono_id == 0u64;
@@ -1957,7 +1969,7 @@ public machine canonical_stage03_collect_declarations(
                             true -> {
                                 let assigned: u64 = count + 1u64;
                                 module.input.service_count = assigned;
-                                module.decl_to_service_id[did] = assigned;
+                                module.decl_to_service_id[did] = assigned as u8;
                                 reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
@@ -1969,7 +1981,7 @@ public machine canonical_stage03_collect_declarations(
                             true -> {
                                 let assigned: u64 = count + 1u64;
                                 module.input.structural_type_count = assigned;
-                                module.decl_to_type_id[did] = assigned;
+                                module.decl_to_type_id[did] = assigned as u8;
                                 reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
@@ -1982,7 +1994,7 @@ public machine canonical_stage03_collect_declarations(
                             true -> {
                                 let assigned: u64 = count + 1u64;
                                 module.input.boundary_machine_count = assigned;
-                                module.decl_to_boundary_id[did] = assigned;
+                                module.decl_to_boundary_id[did] = assigned as u8;
                                 reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
@@ -1995,7 +2007,7 @@ public machine canonical_stage03_collect_declarations(
                             true -> {
                                 let assigned: u64 = count + 1u64;
                                 module.input.structural_type_count = assigned;
-                                module.decl_to_type_id[did] = assigned;
+                                module.decl_to_type_id[did] = assigned as u8;
                                 reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
@@ -2007,7 +2019,7 @@ public machine canonical_stage03_collect_declarations(
                             true -> {
                                 let assigned: u64 = count + 1u64;
                                 module.input.service_count = assigned;
-                                module.decl_to_service_id[did] = assigned;
+                                module.decl_to_service_id[did] = assigned as u8;
                                 reserve_decls(module, prog, ref_svc_mask, ref_data, did + 1u64)
                             },
                             _ -> false
@@ -2082,7 +2094,7 @@ public machine canonical_stage03_collect_declarations(
         transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
             true -> true,
             _ -> {
-                let type_id: u64 = module.decl_to_type_id[did];
+                let type_id: u64 = published_decl_id(@module.decl_to_type_id, did);
                 transition type_id == 0u64 {
                     true -> populate_types(module, src, prog, did + 1u64),
                     _ -> {
@@ -2465,7 +2477,7 @@ public machine canonical_stage03_collect_declarations(
         transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
             true -> true,
             _ -> {
-                let svc_id: u64 = module.decl_to_service_id[did];
+                let svc_id: u64 = published_decl_id(@module.decl_to_service_id, did);
                 transition svc_id == 0u64 {
                     true -> populate_services(module, src, prog, did + 1u64),
                     _ -> {
@@ -2573,7 +2585,7 @@ public machine canonical_stage03_collect_declarations(
                     let hdr_ok: bool = op.owner_trait == owner_did && op.is_boundary != 0u8 && op.has_default == 0u8;
                     transition hdr_ok && sig > owner_did && sig <= prog.decl_count && sig < |arena|::MAX_DECLS {
                         true -> {
-                            let linked: bool = module.decl_to_boundary_id[sig] != 0u64 && prog.decls[sig].parent_decl == owner_did;
+                            let linked: bool = module.decl_to_boundary_id[sig] != 0u8 && prog.decls[sig].parent_decl == owner_did;
                             transition linked && offset <= |arena|::MAX_TRAIT_OPS - first && !has_dup_sig(prog, first, offset, 0u64, sig) {
                                 true -> walk_ops(module, prog, owner_did, first, count, offset + 1u64),
                                 _ -> false
@@ -2602,7 +2614,7 @@ public machine canonical_stage03_collect_declarations(
         transition p_did > prog.decl_count || p_did >= |arena|::MAX_DECLS {
             true -> ServiceParentStep { ok: true, covered_mask: covered_mask },
             _ -> {
-                let p_svc: u64 = module.decl_to_service_id[p_did];
+                let p_svc: u64 = published_decl_id(@module.decl_to_service_id, p_did);
                 let p_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[p_did]);
                 transition p_did == did || p_svc == 0u64 || p_mask == 0u64 || (want_mask & p_mask) == 0u64 {
                     true -> append_service_parents(module, prog, did, svc_id, want_mask, p_did + 1u64, prev_parent, covered_mask),
@@ -2634,7 +2646,7 @@ public machine canonical_stage03_collect_declarations(
         transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
             true -> true,
             _ -> {
-                let bm_id: u64 = module.decl_to_boundary_id[did];
+                let bm_id: u64 = published_decl_id(@module.decl_to_boundary_id, did);
                 transition bm_id == 0u64 {
                     true -> populate_boundary_machines(module, src, prog, did + 1u64),
                     _ -> {
@@ -2696,7 +2708,7 @@ public machine canonical_stage03_collect_declarations(
                 transition parent_did == 0u64 || parent_did >= did || parent_did >= |arena|::MAX_DECLS {
                     true -> false,
                     _ -> {
-                        let owning_svc: u64 = module.decl_to_service_id[parent_did];
+                        let owning_svc: u64 = published_decl_id(@module.decl_to_service_id, parent_did);
                         let parent_decl: |ptab|::Decl = prog.decls[parent_did];
                         let listed: bool = trait_ops_contains(prog, parent_decl.first_member, parent_decl.member_count, did);
                         transition listed && owning_svc >= 1u64 && owning_svc <= |canon|::CANONICAL_MAX_SERVICES && owning_svc <= module.input.service_count {
@@ -2923,7 +2935,7 @@ public machine canonical_stage03_collect_declarations(
         transition s_did > prog.decl_count || s_did >= |arena|::MAX_DECLS {
             true -> ServiceParentStep { ok: true, covered_mask: covered_mask },
             _ -> {
-                let s_svc: u64 = module.decl_to_service_id[s_did];
+                let s_svc: u64 = published_decl_id(@module.decl_to_service_id, s_did);
                 let s_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[s_did]);
                 transition s_svc == 0u64 || s_mask == 0u64 || (want_mask & s_mask) == 0u64 {
                     true -> append_boundary_service_ids(module, prog, want_mask, s_did + 1u64, prev_svc, covered_mask),
@@ -2964,7 +2976,7 @@ public machine canonical_stage03_append_checked(
                     false
                 },
                 _ -> {
-                    let machine_id: u64 = module.decl_to_machine_id[decl_id];
+                    let machine_id: u64 = published_decl_id(@module.decl_to_machine_id, decl_id);
                     transition machine_id == 0u64 || machine_id > module.input.machine_count || machine_id > |canon|::CANONICAL_MAX_MACHINES || machine_id - 1 != module.assembled
                             || (module.assembled != 0 && module.progress_root != cs.replay_root) {
                         true -> {
@@ -3049,7 +3061,7 @@ public machine canonical_stage03_append_checked(
             transition s_did > prog.decl_count || s_did >= |arena|::MAX_DECLS {
                 true -> ServiceParentStep { ok: true, covered_mask: covered_mask },
                 _ -> {
-                    let s_svc: u64 = module.decl_to_service_id[s_did];
+                    let s_svc: u64 = published_decl_id(@module.decl_to_service_id, s_did);
                     let s_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[s_did]);
                     transition s_svc == 0u64 || s_mask == 0u64 || (want_mask & s_mask) == 0u64 {
                         true -> append_machine_service_ids(module, prog, want_mask, s_did + 1u64, prev_svc, covered_mask),
@@ -4662,12 +4674,12 @@ public machine canonical_stage03_append_checked(
         let start: u64 = module.input.arg_count;
         transition {
             ins.arg0 == 0 || ins.arg0 >= |arena|::MAX_DECLS -> false,
-            module.decl_to_machine_id[ins.arg0] == 0 -> false,
+            module.decl_to_machine_id[ins.arg0] == 0u8 -> false,
             ins.arg1 > |psi|::MAX_CALL_ARGS || ins.imm > |psi|::MAX_CALL_ARGS - ins.arg1 -> false,
             start > |canon|::CANONICAL_MAX_ARGS || ins.imm > |canon|::CANONICAL_MAX_ARGS - start -> false,
             !copy_call_args(module, ir, val_map, ins.arg1, start, ins.imm, 0) -> false,
             _ -> {
-                row.callee = module.decl_to_machine_id[ins.arg0];
+                row.callee = published_decl_id(@module.decl_to_machine_id, ins.arg0);
                 row.argument_count = ins.imm;
                 row.argument_start = start;
                 module.input.arg_count = start + ins.imm;
@@ -4862,7 +4874,7 @@ public machine canonical_stage03_set_root_reach(
             transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
                 true -> acc,
                 _ -> {
-                    let svc: u64 = module.decl_to_service_id[did];
+                    let svc: u64 = published_decl_id(@module.decl_to_service_id, did);
                     let bmask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
                     let next_acc: u64 = match svc != 0u64 && bmask != 0u64 && (acc & bmask) != 0u64 {
                         true -> acc | prog.effects.boundary_parent_mask[did],
@@ -4888,7 +4900,7 @@ public machine canonical_stage03_set_root_reach(
         transition s_did > prog.decl_count || s_did >= |arena|::MAX_DECLS {
             true -> ServiceParentStep { ok: true, covered_mask: covered_mask },
             _ -> {
-                let s_svc: u64 = module.decl_to_service_id[s_did];
+                let s_svc: u64 = published_decl_id(@module.decl_to_service_id, s_did);
                 let s_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[s_did]);
                 transition s_svc == 0u64 || s_mask == 0u64 || (want_mask & s_mask) == 0u64 {
                     true -> append_root_reach_concrete(module, prog, want_mask, s_did + 1u64, prev_svc, covered_mask),
@@ -5069,7 +5081,7 @@ public machine canonical_stage03_set_root_reach(
                 transition !is_inst_bop {
                     true -> collect_reachable_inst_deps(module, prog, visited, did + 1u64),
                     _ -> {
-                        let bm_id: u64 = module.decl_to_boundary_id[did];
+                        let bm_id: u64 = published_decl_id(@module.decl_to_boundary_id, did);
                         transition bm_id >= 1u64 && |canon|::push_root_reach_dep_sorted(@mutable module.input, bm_id - 1u64) {
                             true -> collect_reachable_inst_deps(module, prog, visited, did + 1u64),
                             _ -> false
@@ -5094,7 +5106,7 @@ public machine canonical_stage03_encode_psiart_v4(
         true -> fail,
         _ -> {
             let entry_mid: u64 = match entry_decl_id > 0u64 && entry_decl_id < |arena|::MAX_DECLS {
-                true -> module.decl_to_machine_id[entry_decl_id],
+                true -> published_decl_id(@module.decl_to_machine_id, entry_decl_id),
                 _ -> 0u64
             };
             transition entry_decl_id != 0u64 && entry_mid == 0u64 {

@@ -499,6 +499,41 @@ machine setup_full_program(
     ws.ir.ok = true;
 }
 
+public machine test_stage03_registration_capacity(
+    ws: @mutable CanonicalModuleWorkspace
+)
+    satisfies CanonicalModuleTests::run
+    crashes? Trap
+{
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    fill(@mutable ws.module, 1u64);
+    let last: u64 = |arena|::MAX_DECLS - 1u64;
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, last) == |canon|::CANONICAL_MAX_MACHINES);
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, last) == |canon|::CANONICAL_MAX_MACHINES);
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 1u64) == 1u64);
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, last - 1u64) == 0u64);
+    require_true(!ws.module.ok);
+    |cmod|::canonical_stage03_init(@mutable ws.module);
+    require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, last) == 1u64);
+
+    machine fill(
+        module: @mutable |cmod|::CanonicalStage03Module,
+        next: u64
+    )
+        requires next <= |canon|::CANONICAL_MAX_MACHINES
+        crashes? Trap
+        terminates by |canon|::CANONICAL_MAX_MACHINES - next
+    {
+        transition next < |canon|::CANONICAL_MAX_MACHINES {
+            true -> {
+                require_true(|cmod|::canonical_stage03_register_decl(module, next) == next);
+                fill(module, next + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine test_stage03_declarations_roundtrip(
     ws: @mutable CanonicalModuleWorkspace
 )
