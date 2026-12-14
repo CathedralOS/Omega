@@ -211,41 +211,56 @@ public machine test_immediate_folding_decoders_and_matchers()
     let p16: |imf|::DecodedImmediate = |imf|::decode_power_of_two_shift(c_16, 64u64);
     let p256_u8: |imf|::DecodedImmediate = |imf|::decode_power_of_two_shift(c_256, 8u64);
     assert_true(p16.ok && p16.immediate == 4u64 && !p256_u8.ok);
+}
 
-    // Exact add/subtract immediate folding: `x + (-5)` -> `sub x, 5`, `(-5) + x` -> `sub x, 5`.
-    let caps: |imf|::ImmediateCapabilities = |imf|::ImmediateCapabilities {
+public machine test_exact_add_subtract_immediate()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    let signed_word: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 32u64 };
+    mutable capabilities: |imf|::ImmediateCapabilities = |imf|::ImmediateCapabilities {
         architecture: |imf|::ARCH_AARCH64,
         add_i64_immediate: true,
         subtract_i64_immediate: true,
-        compare_i64_immediate: true
+        compare_i64_immediate: false
     };
-    let add_neg_left: |imf|::ExactAddSubImmediateMatch = |imf|::match_exact_add_subtract_immediate(
-        true,
-        10u64,
-        20u64,
-        true,
-        true,
-        c_neg5,
-        false,
-        false,
-        c_neg5,
-        caps
-    );
-    assert_true(add_neg_left.matched && !add_neg_left.emit_add && add_neg_left.immediate == 5u64 && add_neg_left.other_value_id == 20u64 && add_neg_left.constant_is_left);
-    // `x - (-5)` -> `add x, 5`.
-    let sub_neg_right: |imf|::ExactAddSubImmediateMatch = |imf|::match_exact_add_subtract_immediate(
-        false,
-        10u64,
-        20u64,
-        false,
-        false,
-        c_neg5,
-        true,
-        true,
-        c_neg5,
-        caps
-    );
-    assert_true(sub_neg_right.matched && sub_neg_right.emit_add && sub_neg_right.immediate == 5u64 && !sub_neg_right.constant_is_left);
+    mutable operand: |imf|::ImmediateOperand = |imf|::ImmediateOperand {
+        value_id: 10u64,
+        scalar_type: signed_word,
+        has_matching_constant: false,
+        constant: |imf|::ConstantInteger { is_negative: false, magnitude: 0u64 }
+    };
+    mutable literal: |imf|::ImmediateOperand = |imf|::ImmediateOperand {
+        value_id: 20u64,
+        scalar_type: signed_word,
+        has_matching_constant: true,
+        constant: |imf|::ConstantInteger { is_negative: true, magnitude: 5u64 }
+    };
+    let addition: |imf|::FoldedExactAddSubImmediate = |imf|::match_exact_add_subtract_immediate(true, signed_word, @literal, @operand, capabilities);
+    assert_true(addition.constant_value_id == 20u64 && addition.other_value_id == 10u64 && !addition.emit_add && addition.immediate == 5u64);
+    let subtraction: |imf|::FoldedExactAddSubImmediate = |imf|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities);
+    assert_true(subtraction.constant_value_id == 20u64 && subtraction.emit_add && subtraction.immediate == 5u64);
+    assert_true(|imf|::match_exact_add_subtract_immediate(false, signed_word, @literal, @operand, capabilities).constant_value_id == 0u64);
+
+    // Capability checks follow the emitted operation after the sign change.
+    capabilities.add_i64_immediate = false;
+    assert_true(|imf|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    literal.constant.magnitude = 4095u64;
+    assert_true(|imf|::match_exact_add_subtract_immediate(true, signed_word, @operand, @literal, capabilities).immediate == 4095u64);
+    literal.constant.magnitude = 4096u64;
+    assert_true(|imf|::match_exact_add_subtract_immediate(true, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+
+    literal.constant = |imf|::ConstantInteger { is_negative: false, magnitude: 0u64 };
+    let zero: |imf|::FoldedExactAddSubImmediate = |imf|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities);
+    assert_true(zero.constant_value_id == 20u64 && zero.immediate == 0u64 && !zero.emit_add);
+    literal.scalar_type.signed = false;
+    assert_true(|imf|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    literal.scalar_type = signed_word;
+    operand.scalar_type.bits = 16u64;
+    assert_true(|imf|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
+    operand.scalar_type = signed_word;
+    operand.value_id = 0u64;
+    assert_true(|imf|::match_exact_add_subtract_immediate(false, signed_word, @operand, @literal, capabilities).constant_value_id == 0u64);
 }
 
 public machine test_compare_immediate()
@@ -260,13 +275,13 @@ public machine test_compare_immediate()
     };
     let signed_word: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 64u64 };
     let boolean: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 8u64 };
-    mutable operand: |imf|::CompareOperand = |imf|::CompareOperand {
+    mutable operand: |imf|::ImmediateOperand = |imf|::ImmediateOperand {
         value_id: 10u64,
         scalar_type: signed_word,
         has_matching_constant: false,
         constant: |imf|::ConstantInteger { is_negative: false, magnitude: 0u64 }
     };
-    mutable literal: |imf|::CompareOperand = |imf|::CompareOperand {
+    mutable literal: |imf|::ImmediateOperand = |imf|::ImmediateOperand {
         value_id: 20u64,
         scalar_type: signed_word,
         has_matching_constant: true,
