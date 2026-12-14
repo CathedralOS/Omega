@@ -5809,6 +5809,7 @@ machine compute_contract_digest(
     let promises: ScalarPromises = spec.promises;
     mutable enc: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable enc, "omega.lowered-machine-public-contract.v2\0");
+    let callable_ok: bool = commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc);
     let formals_ok: bool = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
         true ->
             spec.first_param <= CANONICAL_MAX_PARAMS && spec.param_count <= CANONICAL_MAX_PARAMS - spec.first_param && commit_formals(
@@ -5829,11 +5830,7 @@ machine compute_contract_digest(
                 && spcnt <= input.structural_param_count - spfirst && commit_mixed_formals(input, scratch, spec, ofirst, ocnt, 0u64, 0u64, 0u64, @mutable enc)
         }
     };
-    let typed: bool = commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc) && formals_ok && commit_identity(
-        scratch,
-        scratch.result_type_idx[index],
-        @mutable enc
-    );
+    let typed: bool = callable_ok && formals_ok && commit_identity(scratch, scratch.result_type_idx[index], @mutable enc);
     transition typed {
         true -> {
             |digest|::dde_len(@mutable enc, 0); // requires
