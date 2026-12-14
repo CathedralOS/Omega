@@ -639,15 +639,36 @@ public machine test_compare_merge_replacements_and_closure_paths_twins()
     );
     require_true(out_cap.status == |occurrences_and_compare|::MERGE_ERR_OUT_CAPACITY);
 
-    // Source replacements positive & unchanged/truncated twins.
+    // Source replacements positive, unchanged, and fail-closed undersized-output twins.
     let old_edges: [|occurrences_and_compare|::DependencyEdge; 1] = [|occurrences_and_compare|::DependencyEdge { requester_id: 10u64, purpose: |occurrences_and_compare|::PURPOSE_PRODUCT, alias_hash: 7u64, selected_id: 20u64 }];
     let new_edges: [|occurrences_and_compare|::DependencyEdge; 1] = [|occurrences_and_compare|::DependencyEdge { requester_id: 10u64, purpose: |occurrences_and_compare|::PURPOSE_PRODUCT, alias_hash: 7u64, selected_id: 21u64 }];
     mutable reps: [|occurrences_and_compare|::SourceReplacementSummary; 2];
-    require_true(|occurrences_and_compare|::detect_source_replacements(10u64, 11u64, @old_edges[..], @new_edges[..], @mutable reps[..]) == 2u64);
+    let rep_ok: |occurrences_and_compare|::SourceReplacementsResult = |occurrences_and_compare|::detect_source_replacements(
+        10u64,
+        11u64,
+        @old_edges[..],
+        @new_edges[..],
+        @mutable reps[..]
+    );
+    require_true(rep_ok.status == |occurrences_and_compare|::MERGE_OK && rep_ok.count == 2u64);
     require_true(reps[0].site_kind == |occurrences_and_compare|::REPLACEMENT_ROOT && reps[1].site_kind == |occurrences_and_compare|::REPLACEMENT_DEPENDENCY);
-    require_true(|occurrences_and_compare|::detect_source_replacements(10u64, 10u64, @old_edges[..], @old_edges[..], @mutable reps[..]) == 0u64);
+    let rep_same: |occurrences_and_compare|::SourceReplacementsResult = |occurrences_and_compare|::detect_source_replacements(
+        10u64,
+        10u64,
+        @old_edges[..],
+        @old_edges[..],
+        @mutable reps[..]
+    );
+    require_true(rep_same.status == |occurrences_and_compare|::MERGE_OK && rep_same.count == 0u64);
     mutable tiny_reps: [|occurrences_and_compare|::SourceReplacementSummary; 1];
-    require_true(|occurrences_and_compare|::detect_source_replacements(10u64, 11u64, @old_edges[..], @new_edges[..], @mutable tiny_reps[..]) == 1u64);
+    let rep_cap: |occurrences_and_compare|::SourceReplacementsResult = |occurrences_and_compare|::detect_source_replacements(
+        10u64,
+        11u64,
+        @old_edges[..],
+        @new_edges[..],
+        @mutable tiny_reps[..]
+    );
+    require_true(rep_cap.status == |occurrences_and_compare|::MERGE_ERR_OUT_CAPACITY && rep_cap.count == 0u64);
 
     // `closure_graph::{build_shortest_paths, compute_dependency_first_order}` via `package_manager_review_compare::paths` & `package_manager_review_build_session::order`.
     let pkgs: [u64; 4] = [10u64, 20u64, 30u64, 40u64];

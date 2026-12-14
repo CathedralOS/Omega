@@ -94,6 +94,11 @@ public data SourceReplacementSummary [copy] {
     purpose: u8;
 }
 
+public data SourceReplacementsResult [copy] {
+    status: u8;
+    count: u64;
+}
+
 public machine purpose_mask_bit(
     purpose: u8
 ) -> u8
@@ -494,14 +499,14 @@ public machine detect_source_replacements(
     old_edges_sorted: @[DependencyEdge],
     new_edges_sorted: @[DependencyEdge],
     out: @mutable [SourceReplacementSummary]
-) -> u64
-    ensures result <= out.length
+) -> SourceReplacementsResult
+    ensures result.count <= out.length
     reaches none
 {
     let old_count: u64 = old_edges_sorted.length;
     let new_count: u64 = new_edges_sorted.length;
     match old_count > |rev_cmp|::MAX_BINDINGS || new_count > |rev_cmp|::MAX_BINDINGS {
-        true -> 0u64,
+        true -> SourceReplacementsResult { status: MERGE_ERR_OUT_CAPACITY, count: 0u64 },
         false -> {
             mutable old_bindings: [|rev_cmp|::BindingSelection; 32];
             mutable new_bindings: [|rev_cmp|::BindingSelection; 32];
@@ -516,20 +521,18 @@ public machine detect_source_replacements(
                 @new_bindings[0u64..new_count],
                 @mutable budget
             );
-            match replaced.status != |rev_cmp|::COMPARE_OK {
-                true -> 0u64,
-                false -> {
-                    let available: u64 = match replaced.len <= |rev_cmp|::MAX_BINDINGS {
-                        true -> replaced.len,
-                        false -> |rev_cmp|::MAX_BINDINGS
-                    };
-                    let emit_count: u64 = match available <= out.length {
-                        true -> available,
-                        false -> out.length
-                    };
-                    copy_replacements(@replaced.items, emit_count, out, 0u64);
-                    emit_count
-                }
+            match replaced.status {
+                |rev_cmp|::COMPARE_OK ->
+                    match replaced.len > |rev_cmp|::MAX_BINDINGS || replaced.len > out.length {
+                        true -> SourceReplacementsResult { status: MERGE_ERR_OUT_CAPACITY, count: 0u64 },
+                        false -> {
+                            copy_replacements(@replaced.items, replaced.len, out, 0u64);
+                            SourceReplacementsResult { status: MERGE_OK, count: replaced.len }
+                        }
+                    },
+                |rev_cmp|::COMPARE_ERR_LIMIT_CHANGED_ROWS -> SourceReplacementsResult { status: MERGE_ERR_COUNT_LIMIT, count: 0u64 },
+                |rev_cmp|::COMPARE_ERR_LIMIT_CHANGED_BYTES -> SourceReplacementsResult { status: MERGE_ERR_BYTE_LIMIT, count: 0u64 },
+                _ -> SourceReplacementsResult { status: MERGE_ERR_OUT_CAPACITY, count: 0u64 }
             }
         }
     }

@@ -238,11 +238,16 @@ public machine test_acceptance_row_merge_and_source_replacements(
             selected_id: 30u64
         }
     ];
-    let nrep: u64 = |oc|::detect_source_replacements(10u64, 11u64, @old_edges[..], @new_edges[..], @mutable bufs.replacements[..]);
-    assert_true(nrep == 2u64);
+    let rep_res: |oc|::SourceReplacementsResult = |oc|::detect_source_replacements(10u64, 11u64, @old_edges[..], @new_edges[..], @mutable bufs.replacements[..]);
+    assert_true(rep_res.status == |oc|::MERGE_OK && rep_res.count == 2u64);
     assert_true(bufs.replacements[0].site_kind == |oc|::REPLACEMENT_ROOT && bufs.replacements[0].baseline_pkg == 10u64 && bufs.replacements[0].candidate_pkg == 11u64);
     assert_true(bufs.replacements[1].site_kind == |oc|::REPLACEMENT_DEPENDENCY && bufs.replacements[1].alias_hash == 5u64 && bufs.replacements[1].baseline_pkg == 20u64
         && bufs.replacements[1].candidate_pkg == 21u64);
+
+    // Oversized edge list (> 32) fails closed instead of reporting zero replacements.
+    let big_edges: [|oc|::DependencyEdge; 33] = zero_value::<[|oc|::DependencyEdge; 33]>();
+    let ovf_res: |oc|::SourceReplacementsResult = |oc|::detect_source_replacements(10u64, 11u64, @big_edges[..], @new_edges[..], @mutable bufs.replacements[..]);
+    assert_true(ovf_res.status == |oc|::MERGE_ERR_OUT_CAPACITY && ovf_res.count == 0u64);
 }
 
 public machine test_closure_validation_and_canonical_walk(
