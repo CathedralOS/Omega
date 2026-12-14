@@ -182,6 +182,22 @@ public machine test_open_terms_polynomial_and_modulo()
     |ot|::nf_merge(@mutable m_b, |ot|::nf_atom(1u32, true, 256i64), true, true, 256i64);
     require_true(!|ot|::nf_compare_modulo(m_a, m_b, 256i64, false));
     require_true(|ot|::nf_compare_modulo(m_a, m_b, 256i64, true));
+
+    // Negative twins: oversized monomial lengths do not alias valid MAX_MONOMIAL_VARS monomials or silently truncate in monomial_mul.
+    let m4: |ot|::Monomial = |ot|::Monomial {
+        len: |ot|::MAX_MONOMIAL_VARS,
+        vars: [1u32, 2u32, 3u32, 4u32],
+        exps: [1u32, 1u32, 1u32, 1u32]
+    };
+    let m5: |ot|::Monomial = |ot|::Monomial {
+        len: |ot|::MAX_MONOMIAL_VARS + 1u64,
+        vars: [1u32, 2u32, 3u32, 4u32],
+        exps: [1u32, 1u32, 1u32, 1u32]
+    };
+    require_true(|ot|::monomial_cmp(m4, m5) < 0i8);
+    require_true(|ot|::monomial_cmp(m5, m4) > 0i8);
+    require_true(|ot|::monomial_mul(m4, |ot|::monomial_empty()).ok);
+    require_true(!|ot|::monomial_mul(m5, |ot|::monomial_empty()).ok);
 }
 
 public machine test_subtract_antitone_rules()

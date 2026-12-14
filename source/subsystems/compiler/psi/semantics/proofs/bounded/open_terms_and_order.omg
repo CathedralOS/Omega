@@ -82,13 +82,15 @@ public machine monomial_cmp(
         true -> b.len,
         _ -> MAX_MONOMIAL_VARS
     };
-    cmp_loop(a, b, al, bl, 0u64)
+    cmp_loop(a, b, al, bl, a.len, b.len, 0u64)
 
     machine cmp_loop(
         a: Monomial,
         b: Monomial,
         al: u64,
         bl: u64,
+        raw_al: u64,
+        raw_bl: u64,
         i: u64
     ) -> i8
         requires al <= MAX_MONOMIAL_VARS && bl <= MAX_MONOMIAL_VARS && i <= al && i <= bl
@@ -107,16 +109,16 @@ public machine monomial_cmp(
                                     _ ->
                                         match a.exps[i] > b.exps[i] {
                                             true -> 1i8,
-                                            _ -> cmp_loop(a, b, al, bl, i + 1u64)
+                                            _ -> cmp_loop(a, b, al, bl, raw_al, raw_bl, i + 1u64)
                                         }
                                 }
                         }
                 },
             _ ->
-                match al < bl {
+                match raw_al < raw_bl {
                     true -> -1i8,
                     _ ->
-                        match al > bl {
+                        match raw_al > raw_bl {
                             true -> 1i8,
                             _ -> 0i8
                         }
@@ -134,16 +136,13 @@ public machine monomial_mul(
     a: Monomial,
     b: Monomial
 ) -> MonomialMulResult {
-    let al: u64 = match a.len <= MAX_MONOMIAL_VARS {
-        true -> a.len,
-        _ -> MAX_MONOMIAL_VARS
-    };
-    let bl: u64 = match b.len <= MAX_MONOMIAL_VARS {
-        true -> b.len,
-        _ -> MAX_MONOMIAL_VARS
-    };
-    mutable out: Monomial = monomial_empty();
-    merge_vars(a, b, al, bl, 0u64, 0u64, @mutable out, 0u64)
+    match a.len > MAX_MONOMIAL_VARS || b.len > MAX_MONOMIAL_VARS {
+        true -> MonomialMulResult { ok: false, monomial: monomial_empty() },
+        false -> {
+            mutable out: Monomial = monomial_empty();
+            merge_vars(a, b, a.len, b.len, 0u64, 0u64, @mutable out, 0u64)
+        }
+    }
 
     machine merge_vars(
         a: Monomial,
@@ -321,8 +320,7 @@ machine nf_add_term(
         _ -> {
             let rc: i64 = reduce_coeff(coeff, has_modulus, modulus);
             match rc == 0i64 {
-                true -> {
-                },
+                true -> {},
                 _ ->
                     match rc < -COEFF_LIMIT || rc > COEFF_LIMIT {
                         true -> {
@@ -425,8 +423,7 @@ machine nf_add_term(
                 f.coeffs[pos] = f.coeffs[pos + 1u64];
                 shift_left(f, pos + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -445,8 +442,7 @@ machine nf_add_term(
                 f.coeffs[pos] = f.coeffs[prev];
                 shift_right(f, prev, stop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -494,8 +490,7 @@ public machine nf_merge(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -536,8 +531,7 @@ public machine nf_product(
                 inner(left.monomials[li], left.coeffs[li], right, has_modulus, modulus, 0u64, rn, out);
                 outer(left, right, has_modulus, modulus, li + 1u64, ln, rn, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -581,8 +575,7 @@ public machine nf_product(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

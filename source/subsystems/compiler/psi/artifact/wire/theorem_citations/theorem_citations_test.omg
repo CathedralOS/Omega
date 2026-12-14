@@ -188,11 +188,22 @@ machine test_application_subjects_and_recorded_roles()
     derivs[2].conclusion_digest = 99;
     require_true(|tc|::validate_recorded_roles(@derivs, 3, @goals) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
 
-    // Overflowing table counts must fail closed with STATUS_CAPACITY_EXCEEDED instead of clamping.
+    // Overflowing table and per-row counts must fail closed with STATUS_CAPACITY_EXCEEDED instead of clamping.
     mutable over_tbl: |tc|::TheoremModuleTable;
     over_tbl.citation_count = |tc|::MAX_CITATIONS + 1;
     require_true(|tc|::validate_theorem_supply_sites(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
     over_tbl.citation_count = 0;
     over_tbl.parameter_count = |tc|::MAX_PARAMETERS + 1;
     require_true(|tc|::validate_parameters_roster(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    over_tbl.parameter_count = 0;
+    over_tbl.machine_count = 1;
+    over_tbl.machines[0].machine_id = 1;
+    over_tbl.machines[0].op_count = |tc|::MAX_OPERATIONS + 1;
+    require_true(|tc|::validate_theorem_supply_sites(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    over_tbl.machines[0].op_count = 0;
+    over_tbl.machines[0].proof_formal_count = |tc|::MAX_PROOF_FORMALS + 1;
+    require_true(|tc|::validate_parameters_roster(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+
+    apps[0].arg_count = |tc|::MAX_ARGS + 1;
+    require_true(|tc|::validate_application_subjects(@decls, 2, @dom, @apps, 1) == |tc|::STATUS_CAPACITY_EXCEEDED);
 }
