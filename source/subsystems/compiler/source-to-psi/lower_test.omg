@@ -1690,6 +1690,32 @@ machine lower_quoted_constant_array_index(
     require_true(lower_plain(@source[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker) && checker.err_kind == |cst|::CHK_INDEX_OOB);
 }
 
+machine lower_constant_subscript_expressions(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let quoted: @[u8] = "const TABLE: [u8; 256] = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"; machine read(bytes: @[u8], position: u64) -> u8 requires position < bytes.length, position + 1 < bytes.length { TABLE[bytes[position + 1] as u64] } machine unchecked(bytes: @[u8], position: u64) -> u8 requires position < bytes.length { TABLE[bytes[position + 1] as u64] }";
+    require_true(|index|::scan_file(quoted, tokens, program));
+    require_true(lower_plain(quoted, program, mono, 2, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable checker));
+    require_true(lower_plain(quoted, program, mono, 3, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable checker));
+
+    let numeric: @[u8] = "const TABLE: [u32; 2] = [11, 42]; machine key() -> u64 ensures result <= 1 { 1 } machine read() -> u32 { TABLE[key()] } machine unchecked() -> u32 { TABLE[key() + 1] } machine wrong() -> u32 { TABLE[true] }";
+    require_true(|index|::scan_file(numeric, tokens, program));
+    require_true(lower_plain(numeric, program, mono, 3, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable checker));
+    require_true(lower_plain(numeric, program, mono, 4, tokens, body) && body.ok && !|chk|::check_machine(program, body, @mutable checker));
+    require_true(!lower_plain(numeric, program, mono, 5, tokens, body));
+
+    let mismatch: @[u8] = "const TABLE: [u8; 3] = \"ab\"; machine read() -> u8 { TABLE[0] }";
+    require_true(|index|::scan_file(mismatch, tokens, program) && !lower_plain(mismatch, program, mono, 2, tokens, body));
+}
+
 machine lower_nested_sum_arms(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
