@@ -11,6 +11,7 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 use {stage01_machines_and_math_bindings}/clauses.omg;
+use {stage01_machines_and_math_bindings}/facts.omg;
 use {stage01_machines_and_math_bindings}/effects.omg as services;
 use {stage01_contracts}/effects_and_clauses.omg as checks;
 use {stage01_statements_and_transitions}/sequence.omg as body;
@@ -128,6 +129,38 @@ machine here(
         end: refusal.source_span.end as u64,
         found: refusal.found_kind,
         reason: reason
+    }
+}
+
+public data FactResult [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case Refused(error: ParseError);
+    case Incomplete;
+}
+
+// Data and capability predicates have no machine clause label.
+public machine fact_result(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    result: |facts|::Result
+) -> FactResult {
+    match result {
+        |facts|::Result::Parsed { rest } -> FactResult::Parsed { rest: rest },
+        |facts|::Result::Expected { site, code } -> FactResult::Refused { error: token(stream, site, code) },
+        |facts|::Result::Expression { error, site } -> FactResult::Refused { error: expression_error(stream, site, error) },
+        |facts|::Result::ExpectedSeparator { site } ->
+            FactResult::Refused {
+                error: machine_clause(|clauses|::Issue::ExpectedFactSeparator, |input|::expected_one_of_here(stream, site, 0u8).source_span)
+            },
+        |facts|::Result::MissingSeparator { site } ->
+            FactResult::Refused {
+                error: machine_clause(|clauses|::Issue::MissingFactSeparator, |input|::expected_one_of_here(stream, site, 0u8).source_span)
+            },
+        |facts|::Result::MissingTerminator ->
+            FactResult::Refused {
+                error: machine_clause(|clauses|::Issue::MissingFactTerminator, |input|::expected_one_of_here(stream, start, 0u8).source_span)
+            },
+        _ -> FactResult::Incomplete
     }
 }
 

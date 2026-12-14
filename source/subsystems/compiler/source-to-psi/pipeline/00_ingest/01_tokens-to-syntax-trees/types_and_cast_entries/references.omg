@@ -911,7 +911,7 @@ public machine parse_proof_membership(
 ) -> ProofMember {
     mutable stack: Stack;
     initialize(@mutable stack, tables.expressions.field_count);
-    stack.expressions.goal = |expressions|::Goal::ProofFact;
+    stack.expressions.goal = |expressions|::Goal::ProofFact { logical: false };
     let form: |membership|::Form = match alternatives {
         true -> |membership|::Form::Alternatives,
         false -> |membership|::Form::Conjunct

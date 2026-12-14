@@ -118,7 +118,7 @@ machine collect(
         false -> Result::Incomplete,
         true -> {
             let goal: |expressions|::Goal = match tuple {
-                true -> |expressions|::Goal::NoStructLiteral,
+                true -> |expressions|::Goal::NoStructLiteral { logical: false },
                 false -> |expressions|::Goal::NoStructLiteralOrMembership
             };
             transition |refs|::parse_expression_handle(source, stream, cursor, generation, goal, table) {

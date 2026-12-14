@@ -138,7 +138,7 @@ machine header_operand(
     parser: @mutable |refs|::Stack
 ) -> |expressions|::ExpressionResult {
     let goal: |expressions|::Goal = parser.expressions.goal;
-    parser.expressions.goal = |expressions|::Goal::NoStructLiteral;
+    parser.expressions.goal = |expressions|::Goal::NoStructLiteral { logical: false };
     let operand: |expressions|::Step = |expressions|::Step::Operand { cursor: cursor, depth: parser.expressions.base };
     let parsed: |refs|::Progress = |refs|::statement_operand(source, stream, generation, tables, parser, operand);
     parser.expressions.goal = goal;
