@@ -2,7 +2,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
-use primary_expressions.omg as primary;
+use primary.omg;
 
 public data Trap {}
 
