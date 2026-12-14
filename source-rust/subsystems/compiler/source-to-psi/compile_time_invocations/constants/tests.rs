@@ -293,6 +293,37 @@ fn a_closed_arithmetic_extent_settles_at_its_original_array() {
 }
 
 #[test]
+fn static_arrays_share_one_evaluation_of_their_declared_length() {
+    let base = typed_source(
+        "machine width() -> u64 { 2u64 }
+        machine take<const A: [u64; width()]>() {}
+        machine reader() { take::<([3, 4])>(); take::<([5, 6])>(); }
+        machine unrelated() {}",
+    );
+    for (entry, expected) in [("reader", 3), ("unrelated", 0)] {
+        let mut program = base.clone();
+        let entry = program.realized_machine_named(entry).unwrap().symbol;
+        let mut accounting = SourceCompletionAccounting::default();
+        let inputs = evaluate(&mut program, request(&[entry]), None, &mut accounting).unwrap();
+        assert_eq!(inputs.len(), expected);
+        assert_eq!(accounting.receipts().len(), expected);
+        if expected > 0 {
+            let take = program.realized_machine_named("take").unwrap().symbol;
+            assert_eq!(
+                inputs
+                    .iter()
+                    .filter(|input| matches!(
+                        input.value, PreparedValue::StaticArgument { owner, .. } if owner == take
+                    ))
+                    .count(),
+                1
+            );
+            assert!(program.deferred_refusal(entry).is_none());
+        }
+    }
+}
+
+#[test]
 fn only_a_reader_of_an_array_requests_its_extent() {
     let base = typed_source(
         "const WIDTH: u64 = 4u64; const UNUSED: u64 = 4u64;
