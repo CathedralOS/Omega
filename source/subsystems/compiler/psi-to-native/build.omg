@@ -21,6 +21,7 @@ use pipeline/03_emit/04_bound-framed-machine-to-image/x64_isa_consolidation_test
 use pipeline/03_emit/04_bound-framed-machine-to-image/a64_isa_consolidation_test.omg as a64_isa_test;
 use abi_regmodel_consolidation_test.omg as abi_regmodel_test;
 use regalloc_frame_consolidation_test.omg as regalloc_frame_test;
+use backend_honesty_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -78,4 +79,5 @@ machine build(
     _ = builder.tests.group::<|a64_isa_test|::A64IsaConsolidationTests::run, |a64_isa_test|::with_a64_isa_consolidation_bufs>();
     _ = builder.tests.group::<|abi_regmodel_test|::AbiRegModelConsolidationTests::run, |abi_regmodel_test|::with_abi_regmodel_bufs>();
     _ = builder.tests.group::<|regalloc_frame_test|::RegAllocFrameConsolidationTests::run, |regalloc_frame_test|::with_regalloc_frame_bufs>();
+    _ = builder.tests.group::<|backend_honesty_test|::BackendHonestyTests::run>();
 }

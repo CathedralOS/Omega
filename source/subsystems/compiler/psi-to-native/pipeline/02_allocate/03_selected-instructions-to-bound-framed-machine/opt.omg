@@ -10,6 +10,7 @@ public machine optimize_machine_body(
     summary: |tp|::MachineBodySummary,
     disable_opt: bool
 ) -> |tp|::MachineBodySummary {
+    // Summary-only wrapper performs no machine-code transformation; never report `opt_applied = true`.
     transition !summary.ok || disable_opt {
         true -> summary,
         _ ->
@@ -24,7 +25,7 @@ public machine optimize_machine_body(
                 is_leaf_frameless: summary.is_leaf_frameless,
                 has_call: summary.has_call,
                 fixed_frame_ok: summary.fixed_frame_ok,
-                opt_applied: true
+                opt_applied: false
             }
     }
 }
