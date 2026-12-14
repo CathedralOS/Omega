@@ -509,11 +509,19 @@ public machine lower_path_call(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    let pk: u8 = classify_path_call_kind(src, base_s, base_l, op_s, op_l);
-    let is_con: bool = pk >= 2 && pk <= 7;
-    let con_bnd_did: u64 = match is_con {
+    let builtin: u8 = classify_path_call_kind(src, base_s, base_l, op_s, op_l);
+    let is_con: bool = builtin >= 2 && builtin <= 7;
+    let con_bnd_did: u64 = match is_con || (builtin != 0 && prog.native_callback_count > 0) {
         true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
         _ -> 0
+    };
+    // A matching builtin spelling cannot replace a declared native argument.
+    let pk: u8 = match prog.native_callback_count > 0 && con_bnd_did > 0 && |lcor|::needs_callback_placement(
+            prog,
+            |lcor|::find_boundary_req_op(src, prog, con_bnd_did, op_s, op_l)
+        ) {
+        true -> 0,
+        false -> builtin
     };
     let use_user_con: bool = is_con && is_user_console_call(src, prog, prov, ts, con_bnd_did, op_s, op_l, arg_i, slot_arg_hash);
     let akind: u8 = match pk == 0 {
@@ -1242,7 +1250,8 @@ public machine lower_path_call(
             true -> op_s - base_s,
             _ -> 0
         };
-        let tgt: |lcor|::PathCallTarget = match !is_acc_tr && tgt0.kind == 0 && span_diff > 0 && span_diff <= 128 && op_l <= 128 {
+        let tgt: |lcor|::PathCallTarget = match !is_acc_tr && tgt0.kind == 0 && mono.err_code != |arena|::CHK_CALLBACK_SLOT_INVALID && span_diff > 0
+                && span_diff <= 128 && op_l <= 128 {
             true -> {
                 let mdid: u64 = |lcor|::lookup_machine_decl(src, prog, ir.decl_id, base_s, span_diff + op_l);
                 match mdid > 0 && mdid < |arena|::MAX_DECLS {

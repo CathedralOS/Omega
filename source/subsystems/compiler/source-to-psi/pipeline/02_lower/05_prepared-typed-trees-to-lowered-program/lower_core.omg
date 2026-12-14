@@ -3313,6 +3313,15 @@ public machine match_wire_write(
     }
 }
 
+// Specializations inherit the requirement's declaration flags. Consult the
+// selected operation, since its siblings may have ordinary calling plans.
+public machine needs_callback_placement(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> bool {
+    did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && (prog.decl_proof_flags[did] & |ptab|::FLAG_NATIVE_CALLBACK) != 0
+}
+
 public machine find_boundary_req_op(
     src: @[u8],
     prog: @|pops|::ProgramArena,
