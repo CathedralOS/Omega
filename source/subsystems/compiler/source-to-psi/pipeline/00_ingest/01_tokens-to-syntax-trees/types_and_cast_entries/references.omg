@@ -12,7 +12,6 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_expressions}/parse.omg as expressions;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
-use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use type_reference_dispatch.omg as dispatch;
 use static_names.omg as names;
 use arguments.omg as args;
@@ -441,16 +440,9 @@ machine access_mode(
     lifetime: |ids|::Identifier,
     allows_some: bool
 ) -> Step {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    let access: u8 = match {
-        |keywords|::lexeme_equals(word, "mutable") -> |semantics|::REF_MUTABLE,
-        |keywords|::lexeme_equals(word, "write") -> |semantics|::REF_WRITE_ONLY,
-        _ -> |semantics|::REF_SHARED
-    };
-    let rest: |input|::ParserCursor = match access == |semantics|::REF_SHARED {
-        true -> cursor,
-        _ -> |input|::cursor_advance(stream, cursor)
-    };
+    let parsed: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, cursor);
+    let access: u8 = parsed.mode;
+    let rest: |input|::ParserCursor = parsed.rest;
     transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "relaxed") {
         true -> Step::Stop {
                 result: TypeResult::Refused { error: TypeError::RetiredRelaxed, site: rest }
@@ -588,7 +580,7 @@ machine fixed_array(
                     let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
                     transition node {
                         |values|::ExpressionNode::Name { name,.. } -> emit_array(element, |types|::FixedArrayLength::ConstParameter { name: name }, next),
-                        |values|::ExpressionNode::Integer { value, digits } -> {
+                        |values|::ExpressionNode::Integer { value, digits,.. } -> {
                             transition value.radix == |numbers|::RADIX_DECIMAL && !value.is_large && !value.negative {
                                 true -> emit_array(element, |types|::FixedArrayLength::Literal { value: value.magnitude }, next),
                                 false -> array_expression(@mutable tables.type_references, element, handle, next)

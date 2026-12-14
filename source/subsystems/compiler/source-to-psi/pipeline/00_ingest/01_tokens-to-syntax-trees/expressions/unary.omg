@@ -1,0 +1,121 @@
+// expressions/operators.rs::take_unary_prefix and apply_unary_prefix.
+// The expression stack owns precedence. Each prefix keeps its operator site.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/float_spelling.omg as floats;
+use {syntax_trees_text}/relocation.omg as spans;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as domain;
+
+public data Prefix [copy] {
+    case Borrow(access: u8);
+    case Operator(operator: |values|::UnaryOperator);
+    case Negate;
+}
+
+public data Take [copy] {
+    case Taken(prefix: Prefix, location: |spans|::SyntaxSourceSpan, rest: |input|::ParserCursor);
+    case Absent;
+}
+
+public machine take_unary_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> Take {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+        source_id: cursor.source_id as u64,
+        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+    };
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition {
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT -> {
+            let access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, after);
+            Take::Taken {
+                prefix: Prefix::Borrow { access: access.mode },
+                location: location,
+                rest: access.rest
+            }
+        },
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_MINUS -> Take::Taken { prefix: Prefix::Negate, location: location, rest: after },
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_TILDE || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOLLAR || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> {
+            let prefix: Prefix = match {
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_TILDE -> Prefix::Operator { operator: |values|::UnaryOperator::BitwiseNot },
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOLLAR -> Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
+                _ -> Prefix::Operator { operator: |values|::UnaryOperator::LogicalNot }
+            };
+            Take::Taken { prefix: prefix, location: location, rest: after }
+        },
+        _ -> Take::Absent
+    }
+}
+
+public machine apply_unary_prefix(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    prefix: Prefix,
+    location: |spans|::SyntaxSourceSpan,
+    operand: |spans|::PageHandle
+) -> |spans|::PageHandle {
+    let generation: u32 = operand.generation;
+    transition prefix {
+        Prefix::Operator { operator } -> {
+            let expression: |values|::TableUnaryExpression = |values|::TableUnaryExpression { operator: operator, operand: operand };
+            |values|::insert(table, generation, location, |values|::ExpressionNode::Unary { expression: expression })
+        },
+        Prefix::Borrow { access } -> {
+            let expression: |values|::TableBorrowExpression = |values|::TableBorrowExpression { target: operand, access: access };
+            |values|::insert(table, generation, location, |values|::ExpressionNode::Borrow { expression: expression })
+        },
+        Prefix::Negate -> negate(source, table, location, operand)
+    }
+}
+
+machine negate(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    location: |spans|::SyntaxSourceSpan,
+    operand: |spans|::PageHandle
+) -> |spans|::PageHandle {
+    let index: u64 = operand.arena_index as u64;
+    let generation: u32 = operand.generation;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> |spans|::PageHandle { .. },
+        true -> {
+            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
+                    let negative: |values|::ExpressionNode = |values|::ExpressionNode::Integer {
+                        value: |numbers|::int_lit_negated(value),
+                        digits: digits,
+                        spelling_end: spelling_end
+                    };
+                    |values|::insert(table, generation, location, negative)
+                },
+                |values|::ExpressionNode::Float { spelling } -> {
+                    let negative: |floats|::FloatSpelling = |floats|::negated_in_file(source, @spelling, location);
+                    transition negative.owned_len == 0 {
+                        true -> |spans|::PageHandle { .. },
+                        false -> |values|::insert(table, generation, location, |values|::ExpressionNode::Float { spelling: negative })
+                    }
+                },
+                _ -> {
+                    let zero: |values|::ExpressionNode = |values|::ExpressionNode::Integer { value: |numbers|::int_lit_zero(), .. };
+                    let left: |spans|::PageHandle = |values|::insert(table, generation, |spans|::SyntaxSourceSpan { .. }, zero);
+                    let binary: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+                        left: left,
+                        operator: |values|::BinaryOperator::Subtract,
+                        right: operand,
+                        policy: |domain|::ARITH_EXACT,
+                        negation: true
+                    };
+                    |values|::insert(table, generation, location, |values|::ExpressionNode::Binary { expression: binary })
+                }
+            }
+        }
+    }
+}

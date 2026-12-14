@@ -118,15 +118,6 @@ public machine binary_node(
     |values|::ExpressionNode::Binary { expression: binary }
 }
 
-// expressions/operators.rs::take_unary_prefix consumes these before
-// primary dispatch. Leave valid prefixes to the unary parser.
-public machine starts_unary_prefix(
-    code: u8
-) -> bool {
-    code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_TILDE
-        || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOLLAR || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_MINUS
-}
-
 // expressions/parse.rs::ChainKind::StaticArgument. Only arithmetic
 // operators continue the chain. Adjacent closing angles end two lists.
 public machine ends_static_argument(

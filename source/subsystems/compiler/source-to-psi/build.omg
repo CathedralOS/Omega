@@ -8,6 +8,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/ingest_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/arrays_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/operator_chains_test.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/unary_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_and_array_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/compound_assignment_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/locals_test.omg;
@@ -93,6 +94,7 @@ machine build(
     _ = |dependency|::add(builder, system_dep, @system_reach[..]);
     _ = builder.tests.group::<|arrays_test|::ArrayTests::run>();
     _ = builder.tests.group::<|operator_chains_test|::OperatorTests::run>();
+    _ = builder.tests.group::<|unary_test|::UnaryTests::run>();
     _ = builder.tests.group::<|index_and_array_test|::BracketTests::run>();
     _ = builder.tests.group::<|compound_assignment_test|::CompoundTests::run>();
     _ = builder.tests.group::<|locals_test|::LocalTests::run>();

@@ -230,97 +230,79 @@ public machine float_spelling_negated(
         },
         _ -> {
             let res: ResolvedFloatBytes = float_spelling_resolve_bytes(sp, owner, slab);
+            transition res.valid && res.len <= res.bytes.length {
+                true -> negate_text(@res.bytes[..res.len], source_id, span_start, span_end),
+                false -> FloatSpelling { .. }
+            }
+        }
+    }
+}
+
+// Unary minus in the parser operates on the current file. A folded
+// spelling owns its sign and digits so its span can point to the operator.
+public machine negated_in_file(
+    source: @[u8],
+    spelling: @FloatSpelling,
+    location: |spans|::SyntaxSourceSpan
+) -> FloatSpelling {
+    let start: u64 = spelling.span_start as u64;
+    let end: u64 = spelling.span_end as u64;
+    let id: u32 = location.source_id as u32;
+    let left: u32 = location.span.start as u32;
+    let right: u32 = location.span.end as u32;
+    transition {
+        spelling.kind == FLOAT_KIND_SOURCE_BACKED && start < end && end <= source.length -> negate_text(@source[start..end], id, left, right),
+        spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length ->
+            negate_text(@spelling.owned_bytes[..spelling.owned_len], id, left, right),
+        _ -> FloatSpelling { .. }
+    }
+}
+
+machine negate_text(
+    text: @[u8],
+    source_id: u32,
+    start: u32,
+    end: u32
+) -> FloatSpelling {
+    transition text.length == 0 {
+        true -> FloatSpelling { .. },
+        false -> {
+            let skip: u64 = match text[0] == 45 || text[0] == 43 {
+                true -> 1,
+                false -> 0
+            };
+            let sign: u64 = match text[0] == 45 {
+                true -> 0,
+                false -> 1
+            };
             mutable out: [u8; 32];
-            transition !res.valid || res.len == 0u64 || res.len > FLOAT_SPELLING_MAX_BYTES {
-                true -> float_spelling_owned(@out, 0u64, source_id, span_start, span_end),
-                _ -> {
-                    let first: u8 = res.bytes[0u64];
-                    transition first == 45u8 {
-                        // Strip leading '-'
-                        true -> {
-                            copy_shifted(@res.bytes, 1u64, res.len - 1u64, @mutable out, 0u64);
-                            float_spelling_owned(@out, res.len - 1u64, source_id, span_start, span_end)
-                        },
-                        _ -> {
-                            transition first == 43u8 {
-                                // Replace leading '+' with '-'
-                                true -> {
-                                    out[0u64] = 45u8;
-                                    copy_tail(@res.bytes, res.len, @mutable out, 1u64);
-                                    float_spelling_owned(@out, res.len, source_id, span_start, span_end)
-                                },
-                                // Prepend '-'
-                                _ -> {
-                                    transition res.len < FLOAT_SPELLING_MAX_BYTES {
-                                        true -> {
-                                            out[0u64] = 45u8;
-                                            prepend_copy(@res.bytes, res.len, @mutable out, 0u64);
-                                            float_spelling_owned(@out, res.len + 1u64, source_id, span_start, span_end)
-                                        },
-                                        _ -> float_spelling_owned(@res.bytes, res.len, source_id, span_start, span_end)
-                                    }
-                                }
-                            }
-                        }
-                    }
+            out[0] = 45;
+            transition skip <= text.length && sign <= out.length && text.length - skip <= out.length - sign {
+                false -> FloatSpelling { .. },
+                true -> {
+                    copy_digits(@text[skip..], @mutable out, sign, 0);
+                    float_spelling_owned(@out, (text.length - skip) + sign, source_id, start, end)
                 }
             }
         }
     }
+}
 
-    machine copy_shifted(
-        src: @[u8; 32],
-        src_off: u64,
-        len: u64,
-        dst: @mutable [u8; 32],
-        byte_index: u64
-    )
-        requires byte_index <= len && src_off <= FLOAT_SPELLING_MAX_BYTES && len <= FLOAT_SPELLING_MAX_BYTES - src_off
-        terminates by len - byte_index
-    {
-        transition byte_index < len {
-            true -> {
-                dst[byte_index] = src[src_off + byte_index];
-                copy_shifted(src, src_off, len, dst, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine copy_tail(
-        src: @[u8; 32],
-        len: u64,
-        dst: @mutable [u8; 32],
-        byte_index: u64
-    )
-        requires byte_index <= len && len <= FLOAT_SPELLING_MAX_BYTES
-        terminates by len - byte_index
-    {
-        transition byte_index < len {
-            true -> {
-                dst[byte_index] = src[byte_index];
-                copy_tail(src, len, dst, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine prepend_copy(
-        src: @[u8; 32],
-        len: u64,
-        dst: @mutable [u8; 32],
-        byte_index: u64
-    )
-        requires byte_index <= len && len < FLOAT_SPELLING_MAX_BYTES
-        terminates by len - byte_index
-    {
-        transition byte_index < len {
-            true -> {
-                dst[byte_index + 1u64] = src[byte_index];
-                prepend_copy(src, len, dst, byte_index + 1u64)
-            },
-            _ -> {}
-        }
+machine copy_digits(
+    text: @[u8],
+    out: @mutable [u8; 32],
+    base: u64,
+    index: u64
+)
+    requires base <= out.length && text.length <= out.length - base && index <= text.length
+    terminates by text.length - index
+{
+    transition index < text.length {
+        true -> {
+            out[base + index] = text[index];
+            copy_digits(text, out, base, index + 1)
+        },
+        false -> {}
     }
 }
 

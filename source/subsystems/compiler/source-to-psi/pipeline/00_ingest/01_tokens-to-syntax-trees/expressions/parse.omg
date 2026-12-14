@@ -1,6 +1,7 @@
 // expressions/parse.rs. Each expression publishes one handle and the
 // remaining cursor. Preserve source spans independently of the value.
 use operators.omg;
+use unary.omg;
 use calls.omg;
 use static_calls.omg as generic;
 use primary.omg as lookahead;
@@ -98,6 +99,7 @@ data Frame [copy] {
     case Arguments(callee: |rel|::PageHandle, items: |generic|::StaticCallArguments, value_base: u64);
     case StructLiteral(literal_frame: StructLiteralFrame);
     case Group;
+    case Prefix(prefix: |unary|::Prefix, location: |rel|::SyntaxSourceSpan);
     case ArrayLiteral(byte_start: u64, value_base: u64);
     case IndexStart(site: IndexSite);
     case IndexEnd(site: IndexSite, start: |rel|::PageHandle, end_inclusive: bool);
@@ -169,6 +171,13 @@ machine run(
                         false -> |lookahead|::PRIMARY_DISPATCH_ERR
                     };
                     let next: Step = match head {
+                        |lookahead|::PRIMARY_DISPATCH_ERR -> {
+                            transition |unary|::take_unary_prefix(source, stream, cursor) {
+                                |unary|::Take::Absent -> refuse(ExpressionError::ExpectedExpression, cursor),
+                                |unary|::Take::Taken { prefix, location, rest } ->
+                                    descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest)
+                            }
+                        },
                         |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
                         |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
                         |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
@@ -288,10 +297,20 @@ machine chain_operand(
             let frame: Frame = stack.frames[depth - 1];
             // Only a pending binary operator can reduce before another
             // operator. Other frames wait for the complete operand.
-            transition next.infix.precedence > 0 && !(frame in Frame::Binary) {
+            transition next.infix.precedence > 0 && !(frame in Frame::Binary) && !(frame in Frame::Prefix) {
                 true -> push_operator(stack, depth, right, rest, next),
                 false -> {
                     transition frame {
+                        Frame::Prefix { prefix, location } -> {
+                            let handle: |rel|::PageHandle = |unary|::apply_unary_prefix(source, table, prefix, location, right);
+                            transition handle.arena_index != 0 {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> Step::Value {
+                                        result: ExpressionResult::Parsed { handle: handle, rest: rest },
+                                        depth: depth - 1
+                                    }
+                            }
+                        },
                         Frame::Arguments { callee, items, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -686,15 +705,13 @@ machine primary(
     };
     transition {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE -> ExpressionResult::Refused { error: ExpressionError::RetiredSelf, site: cursor },
-        head == |lookahead|::PRIMARY_DISPATCH_ERR && !|operators|::starts_unary_prefix(code) ->
-            ExpressionResult::Refused { error: ExpressionError::ExpectedExpression, site: cursor },
         table.count >= table.nodes.length -> ExpressionResult::Incomplete,
         head == |lookahead|::PRIMARY_DISPATCH_INTEGER -> {
             transition |literals|::take_integer_literal(source, stream, cursor) {
                 |literals|::IntegerResult::Invalid -> ExpressionResult::Refused { error: ExpressionError::InvalidInteger, site: cursor },
                 |literals|::IntegerResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownIntegerSuffix, site: cursor },
                 |literals|::IntegerResult::Taken { value, digits, rest } ->
-                    insert(table, generation, location, |values|::ExpressionNode::Integer { value: value, digits: digits }, rest)
+                    insert(table, generation, location, |values|::ExpressionNode::Integer { value: value, digits: digits, spelling_end: span.end as u64 }, rest)
             }
         },
         head == |lookahead|::PRIMARY_DISPATCH_FLOAT -> {

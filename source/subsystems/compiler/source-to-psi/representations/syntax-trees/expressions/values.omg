@@ -63,9 +63,10 @@ public data TableRangeExpression [copy] {
 
 // The digit span excludes the radix prefix and suffix. Large values
 // retain their magnitude in the source without a second text allocation.
+// spelling_end includes the suffix even if the operator site replaces the node span.
 public data ExpressionNode [copy] {
     case Float(spelling: |float_spelling|::FloatSpelling);
-    case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan);
+    case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan, spelling_end: u64);
     // Half-open range in this parsed file's decoded bytes. The source span
     // separately includes the quotes and any escape sequences.
     case String(byte_start: u32, byte_end: u32);
@@ -202,7 +203,8 @@ public machine append_integer_element(
         true -> {
             let node: ExpressionNode = ExpressionNode::Integer {
                 value: |numbers|::int_lit_from_value(unit as i64),
-                digits: |rel|::SyntaxSpan { .. }
+                digits: |rel|::SyntaxSpan { .. },
+                spelling_end: 0
             };
             let handle: |rel|::PageHandle = insert(table, generation, |rel|::SyntaxSourceSpan { .. }, node);
             transition handle.arena_index != 0u32 {
