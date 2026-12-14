@@ -4,6 +4,10 @@ from `lower_wasm.omg` to keep each compiler file under the 3,000-line ceiling
 while preserving 1:1 parity with `source-rust/.../wasm/src/lower/`.
 */
 
+use {backend_wasm}/atomics_and_memory64.omg as am;
+use {backend_wasm}/cabi_realloc.omg as cabi;
+use {backend_wasm}/leb128.omg as leb;
+use {backend_wasm}/module_codec.omg as mc;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
@@ -2261,260 +2265,51 @@ public machine finalize_wasm_wrappers(
         ) -> bool
             requires frel < 64, off < body_bytes.length, wprog.import_count <= 32
         {
+            let sig: |cabi|::CabiReallocSignature = |cabi|::cabi_realloc_signature();
             mutable ft: |tp|::WasmFuncType;
             ft.param_count = 4;
-            ft.params[0] = |tp|::WASM_VAL_I32;
-            ft.params[1] = |tp|::WASM_VAL_I32;
-            ft.params[2] = |tp|::WASM_VAL_I32;
-            ft.params[3] = |tp|::WASM_VAL_I32;
+            ft.params[0] = sig.param_types[0];
+            ft.params[1] = sig.param_types[1];
+            ft.params[2] = sig.param_types[2];
+            ft.params[3] = sig.param_types[3];
             ft.result_count = 1;
-            ft.results[0] = |tp|::WASM_VAL_I32;
+            ft.results[0] = sig.result_type;
             let tidx: u32 = intern_func_type(wprog, ft);
-            mutable bv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, body_bytes.length - off, 0, 0);
-            let ok: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 5, 2, 0, 0, 0) && |codec|::emit_i32_const(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                1
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 2) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                2
-            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_LE_U
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_SELECT) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_SET,
-                4
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0) && |codec|::emit_i32_const(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                0
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_NE) && |codec|::emit_block(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_IF,
-                |codec|::BLOCK_EMPTY
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                1
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_LE_U) && |codec|::emit_block(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_IF,
-                |codec|::BLOCK_EMPTY
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_RETURN
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_END
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_EQZ
-            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                4
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_RETURN) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_END
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_GET, |codec|::GLOBAL_HEAP_CURSOR) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                4
-            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_SUB
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_ADD) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                4
-            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_SUB
-            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 4294967295) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_XOR
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_AND) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_SET,
-                5
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I64_EXTEND_I32_U
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I64_EXTEND_I32_U
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_ADD) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_TEE,
-                9
-            ) && |codec|::emit_i64_const(@mutable bv, @mutable body_bytes[off..], 4294967295) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I64_GT_U
-            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_UNREACHABLE
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_MEMORY_SIZE
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_TEE,
-                8
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_EXTEND_I32_U) && |codec|::emit_i64_const(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                16
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SHL) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_SET,
-                10
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                10
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_GT_U) && |codec|::emit_block(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_IF,
-                |codec|::BLOCK_EMPTY
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                10
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SUB) && |codec|::emit_i64_const(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                65535
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_ADD) && |codec|::emit_i64_const(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                16
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SHR_U) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_WRAP_I64
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_MEMORY_GROW) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                0
-            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 4294967295) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_EQ
-            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_UNREACHABLE
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_END
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_WRAP_I64
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_SET, |codec|::GLOBAL_HEAP_CURSOR) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                0
-            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_NE
-            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                1
-            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_NE
-            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                1
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                1
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_I32_LT_U
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_SELECT) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_SET,
-                7
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5) && |codec|::emit_u32_op(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_LOCAL_GET,
-                0
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 7) && |codec|::emit_memory_copy(
-                @mutable bv,
-                @mutable body_bytes[off..]
-            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_END
-            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5) && |codec|::emit_u8(
-                @mutable bv,
-                @mutable body_bytes[off..],
-                |codec|::OP_END
-            );
-            transition ok && bv.ok && bv.len <= body_bytes.length - off {
+            mutable ops: [|am|::WasmOp; 102];
+            let body_res: |am|::EmitStreamResult = |cabi|::build_cabi_realloc_body(@mutable ops[..]);
+            let enc: |leb|::EncodeResult = match body_res.ok {
+                true ->
+                    |mc|::encode_function_body(
+                        @mutable body_bytes[off..],
+                        0u64,
+                        @sig.local_types[..],
+                        0u64,
+                        |cabi|::CABI_REALLOC_LOCAL_COUNT,
+                        @ops[..],
+                        0u64,
+                        body_res.count
+                    ),
+                _ -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, next_cursor: 0u64 }
+            };
+            transition enc.status == |leb|::CODEC_OK && enc.next_cursor <= body_bytes.length - off {
                 true -> {
                     let abs_idx: u32 = wprog.import_count + frel;
                     wprog.funcs[frel] = |tp|::WasmFuncEntry {
                         decl_id: 0,
                         type_idx: tidx,
-                        local_i32: 5,
-                        local_i64: 2,
+                        local_i32: 3,
+                        local_i64: 4,
                         local_f32: 0,
                         local_f64: 0,
                         local_v128: 0,
                         body_off: off,
-                        body_len: bv.len,
+                        body_len: enc.next_cursor,
                         is_main: false,
                         is_exported: true,
                         is_coro: false
                     };
                     wprog.func_count = frel + 1;
-                    wprog.body_pool_len = off + bv.len;
+                    wprog.body_pool_len = off + enc.next_cursor;
                     wprog.cabi_realloc_idx = abs_idx;
                     let cr_s: [u8; 12] = "cabi_realloc";
                     register_wasm_export(wprog, |tp|::WASM_EXP_FUNC, abs_idx, @cr_s[..], 12, 0, 0)
