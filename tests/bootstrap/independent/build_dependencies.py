@@ -741,6 +741,43 @@ def deployments():
         expected = 42 if name == 'granted' else b'\0' + struct.pack('<II', 1, arena.index(b'|mid|::step()'))
         yield 'interleaved-service-ceiling-' + name, wire, roots, expected
 
+    wire, roots, _, arena, _ = chain_case(
+        reg_leaf, edges=interleaved, units=t_ceil_units,
+        app_uses=b'use {leaf}/leaf.omg as perms;', app_body=grant_mid + reg_leaf,
+    )
+    yield 'interleaved-missing-inner-grant', wire, roots, b'\0' + struct.pack('<II', 1, arena.index(b'|leaf|::one()'))
+
+    # Unlike the diamond, each branch has its own physical supplier.
+    # The deployment requires an alias to equal its supplier's name.
+    # A different name on the right must leave that import unresolved.
+    branch_roots = b'pkg/app\0pkg/left\0pkg/right\0pkg/first\0pkg/second\0pkg/core\0'
+    branch_paths = diamond_paths[:4] + ['shared.omg']
+    branch_units = [
+        (0, diamond_units[0][1].replace(b'b == 20', b'b == 22')),
+        *diamond_units[1:4],
+        (4, b'public machine base()->u8 { 22 }'),
+    ]
+    for name in ('shared', 'unrelated'):
+        packages = PACKAGES[:3] + [('shared', 0), (name, 0), ('core', 1)]
+        edges = [(0, 1, 'left'), (1, 3, 'shared'), (0, 2, 'right'), (2, 4, name)]
+        builds = [
+            (0, 'build.omg', app_build(left + right)),
+            (1, 'build.omg', pkg_build(b'left', registration('first', '../first'))),
+            (2, 'build.omg', pkg_build(b'right', registration('second', '../second'))),
+            (3, 'build.omg', pkg_build(b'shared')),
+            (4, 'build.omg', pkg_build(name.encode())),
+            (5, 'defaults/build.omg', default),
+        ]
+        wire, _, _, _ = encode(packages, edges, branch_units, 0, b'entry_start',
+                               paths=branch_paths, build_sources=builds,
+                               build_entries=[(i, i) for i in range(len(packages))])
+        # The application Build imports main.omg. Its import validation
+        # reaches the right branch before Product checking. Failed Build
+        # replay reports the selected Build's start and publishes no tape.
+        size, = struct.unpack_from('<I', wire, 32)
+        expected = 42 if name == 'shared' else b'\0' + struct.pack('<II', 2, wire[-size:].index(prelude))
+        yield 'interleaved-same-path-' + name, wire, branch_roots, expected
+
     # The second requester may reuse "leaf" above. A repeated alias in
     # the same requester, even across another package's row, fails before Build.
     refused = b'\0' + struct.pack('<I', 3)

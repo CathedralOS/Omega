@@ -39,9 +39,11 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     }
 }
 
+// Source validation links aliases within each requester. The same alias
+// and path may resolve to entirely different files in another package.
 machine OmegaScalarCompiler::dependency_file(@mutable self, source: @[u8], requester: i32,
     alias: OmegaRelativeSpan, path: OmegaRelativeSpan) -> i32 {
-    transition true { true -> dependency(0) }
+    transition true { true -> dependency(self.parser.sources.first_dependency[requester]) }
     machine dependency(index: i32) {
         transition index < self.parser.sources.dependency_count {
             true -> edge(index, self.parser.sources.dependencies[index])
@@ -49,9 +51,9 @@ machine OmegaScalarCompiler::dependency_file(@mutable self, source: @[u8], reque
         }
     }
     machine edge(index: i32, edge: OmegaSourceDependency) {
-        transition (edge.requester == requester) && (self.parser.sources.equal_name(source, alias, edge.alias) == 1) {
-            true -> return self.package_file(source, edge.target, path)
-            _ -> dependency(index + 1)
+        transition self.parser.sources.equal_name(source, alias, edge.alias) {
+            1 -> return self.package_file(source, edge.target, path)
+            _ -> dependency(self.parser.sources.next_dependency[index])
         }
     }
 }
