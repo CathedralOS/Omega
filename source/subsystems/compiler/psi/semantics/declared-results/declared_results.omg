@@ -40,6 +40,8 @@ public const STATUS_ERR_ACCESS_EXCEEDED: u64 = 11u64;
 public const STATUS_ERR_REFERENT_MISMATCH: u64 = 12u64;
 public const STATUS_ERR_STORED_CARRIER: u64 = 13u64;
 
+public const CMP_INVALID: u64 = 3u64;
+
 public data PathSeg [copy] {
     kind: u64;
     id: u64;
@@ -119,6 +121,11 @@ public data GroupedRange [copy] {
     result_len: u64;
 }
 
+public data GroupSignatureResult [copy] {
+    ok: bool;
+    group_count: u64;
+}
+
 // 1:1 port of `StructuralAccess::admits_referent`.
 public machine admits_referent(
     needed: u64,
@@ -150,17 +157,17 @@ machine path_is_static_loop(
 {
     match off < len {
         false -> true,
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < segs.length {
+        true ->
+            match start <= segs.length && off < segs.length - start {
                 false -> false,
-                true ->
+                true -> {
+                    let idx: u64 = start + off;
                     match segs[idx].kind == SEG_RUNTIME_INDEX {
                         true -> false,
                         false -> path_is_static_loop(segs, start, len, off + 1u64)
                     }
+                }
             }
-        }
     }
 }
 
@@ -168,10 +175,13 @@ public machine declared_lifetime_path_is_static(
     segs: @[PathSeg],
     path: PathSlice
 ) -> bool {
-    path_is_static_loop(segs, path.start, path.len, 0u64)
+    match path.start <= segs.length && path.len <= segs.length - path.start {
+        false -> false,
+        true -> path_is_static_loop(segs, path.start, path.len, 0u64)
+    }
 }
 
-// Lexicographic comparison of two path slices: returns 0 (eq), 1 (lt), 2 (gt).
+// Lexicographic comparison of two path slices: returns 0 (eq), 1 (lt), 2 (gt), or CMP_INVALID (3) on OOB.
 machine cmp_path_loop(
     segs: @[PathSeg],
     a_start: u64,
@@ -194,12 +204,12 @@ machine cmp_path_loop(
                         false -> 0u64
                     }
             },
-        true -> {
-            let ai: u64 = a_start +% off;
-            let bi: u64 = b_start +% off;
-            match ai < segs.length && bi < segs.length {
-                false -> 0u64,
+        true ->
+            match a_start <= segs.length && off < segs.length - a_start && b_start <= segs.length && off < segs.length - b_start {
+                false -> CMP_INVALID,
                 true -> {
+                    let ai: u64 = a_start + off;
+                    let bi: u64 = b_start + off;
                     let sa: PathSeg = segs[ai];
                     let sb: PathSeg = segs[bi];
                     match sa.kind < sb.kind {
@@ -220,7 +230,6 @@ machine cmp_path_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -229,11 +238,16 @@ public machine cmp_path(
     a: PathSlice,
     b: PathSlice
 ) -> u64 {
-    let min_len: u64 = match a.len < b.len {
-        true -> a.len,
-        false -> b.len
-    };
-    cmp_path_loop(segs, a.start, a.len, b.start, b.len, min_len, 0u64)
+    match a.start <= segs.length && a.len <= segs.length - a.start && b.start <= segs.length && b.len <= segs.length - b.start {
+        false -> CMP_INVALID,
+        true -> {
+            let min_len: u64 = match a.len < b.len {
+                true -> a.len,
+                false -> b.len
+            };
+            cmp_path_loop(segs, a.start, a.len, b.start, b.len, min_len, 0u64)
+        }
+    }
 }
 
 public machine cmp_input(
@@ -241,32 +255,36 @@ public machine cmp_input(
     a: LifetimeInputRow,
     b: LifetimeInputRow
 ) -> u64 {
-    match a.kind < b.kind {
-        true -> 1u64,
-        false ->
-            match a.kind > b.kind {
-                true -> 2u64,
+    match a.path.start <= segs.length && a.path.len <= segs.length - a.path.start && b.path.start <= segs.length && b.path.len <= segs.length - b.path.start {
+        false -> CMP_INVALID,
+        true ->
+            match a.kind < b.kind {
+                true -> 1u64,
                 false ->
-                    match a.argument_index < b.argument_index {
-                        true -> 1u64,
+                    match a.kind > b.kind {
+                        true -> 2u64,
                         false ->
-                            match a.argument_index > b.argument_index {
-                                true -> 2u64,
-                                false -> {
-                                    let pcmp: u64 = cmp_path(segs, a.path, b.path);
-                                    match pcmp != 0u64 {
-                                        true -> pcmp,
-                                        false ->
-                                            match a.access < b.access {
-                                                true -> 1u64,
+                            match a.argument_index < b.argument_index {
+                                true -> 1u64,
+                                false ->
+                                    match a.argument_index > b.argument_index {
+                                        true -> 2u64,
+                                        false -> {
+                                            let pcmp: u64 = cmp_path(segs, a.path, b.path);
+                                            match pcmp != 0u64 {
+                                                true -> pcmp,
                                                 false ->
-                                                    match a.access > b.access {
-                                                        true -> 2u64,
-                                                        false -> 0u64
+                                                    match a.access < b.access {
+                                                        true -> 1u64,
+                                                        false ->
+                                                            match a.access > b.access {
+                                                                true -> 2u64,
+                                                                false -> 0u64
+                                                            }
                                                     }
                                             }
+                                        }
                                     }
-                                }
                             }
                     }
             }
@@ -296,12 +314,12 @@ machine cmp_input_slices_loop(
                         false -> 0u64
                     }
             },
-        true -> {
-            let ai: u64 = a_start +% off;
-            let bi: u64 = b_start +% off;
-            match ai < inputs.length && bi < inputs.length {
-                false -> 0u64,
+        true ->
+            match a_start <= inputs.length && off < inputs.length - a_start && b_start <= inputs.length && off < inputs.length - b_start {
+                false -> CMP_INVALID,
                 true -> {
+                    let ai: u64 = a_start + off;
+                    let bi: u64 = b_start + off;
                     let c: u64 = cmp_input(segs, inputs[ai], inputs[bi]);
                     match c != 0u64 {
                         true -> c,
@@ -309,7 +327,6 @@ machine cmp_input_slices_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -336,12 +353,12 @@ machine cmp_result_slices_loop(
                         false -> 0u64
                     }
             },
-        true -> {
-            let ai: u64 = a_start +% off;
-            let bi: u64 = b_start +% off;
-            match ai < results.length && bi < results.length {
-                false -> 0u64,
+        true ->
+            match a_start <= results.length && off < results.length - a_start && b_start <= results.length && off < results.length - b_start {
+                false -> CMP_INVALID,
                 true -> {
+                    let ai: u64 = a_start + off;
+                    let bi: u64 = b_start + off;
                     let c: u64 = cmp_path(segs, results[ai], results[bi]);
                     match c != 0u64 {
                         true -> c,
@@ -349,7 +366,6 @@ machine cmp_result_slices_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -360,19 +376,27 @@ machine cmp_group(
     a: LifetimeGroupRow,
     b: LifetimeGroupRow
 ) -> u64 {
-    let min_in: u64 = match a.input_len < b.input_len {
-        true -> a.input_len,
-        false -> b.input_len
-    };
-    let ic: u64 = cmp_input_slices_loop(segs, inputs, a.input_start, a.input_len, b.input_start, b.input_len, min_in, 0u64);
-    match ic != 0u64 {
-        true -> ic,
-        false -> {
-            let min_res: u64 = match a.result_len < b.result_len {
-                true -> a.result_len,
-                false -> b.result_len
+    let inputs_ok: bool = a.input_start <= inputs.length && a.input_len <= inputs.length - a.input_start && b.input_start <= inputs.length && b.input_len <= inputs.length - b.input_start;
+    let results_ok: bool = a.result_start <= results.length && a.result_len <= results.length - a.result_start && b.result_start <= results.length
+        && b.result_len <= results.length - b.result_start;
+    match inputs_ok && results_ok {
+        false -> CMP_INVALID,
+        true -> {
+            let min_in: u64 = match a.input_len < b.input_len {
+                true -> a.input_len,
+                false -> b.input_len
             };
-            cmp_result_slices_loop(segs, results, a.result_start, a.result_len, b.result_start, b.result_len, min_res, 0u64)
+            let ic: u64 = cmp_input_slices_loop(segs, inputs, a.input_start, a.input_len, b.input_start, b.input_len, min_in, 0u64);
+            match ic != 0u64 {
+                true -> ic,
+                false -> {
+                    let min_res: u64 = match a.result_len < b.result_len {
+                        true -> a.result_len,
+                        false -> b.result_len
+                    };
+                    cmp_result_slices_loop(segs, results, a.result_start, a.result_len, b.result_start, b.result_len, min_res, 0u64)
+                }
+            }
         }
     }
 }
@@ -409,20 +433,17 @@ machine check_inputs_canonical_and_static_loop(
 {
     match off < len {
         false -> STATUS_OK,
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < inputs.length {
+        true ->
+            match start <= inputs.length && off < inputs.length - start {
                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
                 true -> {
+                    let idx: u64 = start + off;
                     let row: LifetimeInputRow = inputs[idx];
                     let order_ok: bool = match off == 0u64 {
                         true -> true,
                         false -> {
-                            let prev_idx: u64 = start +% (off - 1u64);
-                            match prev_idx < inputs.length {
-                                true -> cmp_input(segs, inputs[prev_idx], row) == 1u64,
-                                false -> false
-                            }
+                            let prev_idx: u64 = idx - 1u64;
+                            cmp_input(segs, inputs[prev_idx], row) == 1u64
                         }
                     };
                     match order_ok {
@@ -430,7 +451,7 @@ machine check_inputs_canonical_and_static_loop(
                         true -> {
                             let static_ok: bool = match row.kind == INPUT_REFERENT {
                                 true -> row.access != ACCESS_OWNED,
-                                false -> row.access != ACCESS_OWNED && declared_lifetime_path_is_static(segs, row.path)
+                                false -> row.kind == INPUT_STORED && row.access != ACCESS_OWNED && declared_lifetime_path_is_static(segs, row.path)
                             };
                             match static_ok {
                                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
@@ -440,7 +461,6 @@ machine check_inputs_canonical_and_static_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -456,20 +476,17 @@ machine check_results_canonical_and_static_loop(
 {
     match off < len {
         false -> STATUS_OK,
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < results.length {
+        true ->
+            match start <= results.length && off < results.length - start {
                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
                 true -> {
+                    let idx: u64 = start + off;
                     let path: PathSlice = results[idx];
                     let order_ok: bool = match off == 0u64 {
                         true -> true,
                         false -> {
-                            let prev_idx: u64 = start +% (off - 1u64);
-                            match prev_idx < results.length {
-                                true -> cmp_path(segs, results[prev_idx], path) == 1u64,
-                                false -> false
-                            }
+                            let prev_idx: u64 = idx - 1u64;
+                            cmp_path(segs, results[prev_idx], path) == 1u64
                         }
                     };
                     match order_ok {
@@ -482,7 +499,6 @@ machine check_results_canonical_and_static_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -511,7 +527,11 @@ machine validate_groups_loop(
                             let s_res: u64 = check_results_canonical_and_static_loop(segs, results, g.result_start, g.result_len, 0u64);
                             match s_res == STATUS_OK {
                                 false -> GroupValidationResult { status: s_res, leaf_count: 0u64 },
-                                true -> validate_groups_loop(segs, inputs, results, groups, idx + 1u64, count +% g.result_len)
+                                true ->
+                                    match g.result_len <= 18446744073709551615u64 - count {
+                                        false -> GroupValidationResult { status: STATUS_ERR_LEAF_COUNT, leaf_count: 0u64 },
+                                        true -> validate_groups_loop(segs, inputs, results, groups, idx + 1u64, count + g.result_len)
+                                    }
                             }
                         }
                     }
@@ -565,17 +585,17 @@ machine find_field_loop(
 {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < fields.length {
+        true ->
+            match start <= fields.length && off < fields.length - start {
                 false -> LookupU64 { found: false, value: 0u64 },
-                true ->
+                true -> {
+                    let idx: u64 = start + off;
                     match fields[idx].identity == identity {
                         true -> LookupU64 { found: true, value: fields[idx].child_type },
                         false -> find_field_loop(fields, start, len, identity, off + 1u64)
                     }
+                }
             }
-        }
     }
 }
 
@@ -600,11 +620,11 @@ machine path_tip_loop(
         true ->
             match off < len {
                 false -> hit,
-                true -> {
-                    let si: u64 = start +% off;
-                    match si < segs.length {
+                true ->
+                    match start <= segs.length && off < segs.length - start {
                         false -> LookupU64 { found: false, value: 0u64 },
                         true -> {
+                            let si: u64 = start + off;
                             let seg: PathSeg = segs[si];
                             let row: TypeRow = types[hit.value];
                             match seg.kind == SEG_FIELD {
@@ -657,7 +677,6 @@ machine path_tip_loop(
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -752,9 +771,8 @@ public machine declared_region_with_access(
                                         append_referent: false
                                     }
                             },
-                        false -> {
-                            let src: LookupU64 = path_tip_loop(types, fields, segs, input.path.start, input.path.len, 0u64, param.structural_type, false);
-                            match src.found && src.value < types.length {
+                        false ->
+                            match input.kind == INPUT_STORED {
                                 false -> RegionCheckResult {
                                         status: STATUS_ERR_STORED_CARRIER,
                                         argument_index: 0u64,
@@ -762,39 +780,59 @@ public machine declared_region_with_access(
                                         append_referent: false
                                     },
                                 true -> {
-                                    let srow: TypeRow = types[src.value];
-                                    match srow.shape == SHAPE_REFERENCE && srow.access == input.access {
-                                        true ->
+                                    let src: LookupU64 = path_tip_loop(
+                                        types,
+                                        fields,
+                                        segs,
+                                        input.path.start,
+                                        input.path.len,
+                                        0u64,
+                                        param.structural_type,
+                                        false
+                                    );
+                                    match src.found && src.value < types.length {
+                                        false ->
                                             RegionCheckResult {
-                                                status: STATUS_OK,
-                                                argument_index: input.argument_index,
-                                                access: output_access,
-                                                append_referent: true
+                                                status: STATUS_ERR_STORED_CARRIER,
+                                                argument_index: 0u64,
+                                                access: 0u64,
+                                                append_referent: false
                                             },
-                                        false -> {
-                                            let ok_view: bool = (srow.shape == SHAPE_ELEMENT_VIEW || srow.shape == SHAPE_BORROWED_BYTE_VIEW || srow.shape == SHAPE_BOUNDED_BYTE_VIEW)
-                                                && srow.has_access && srow.access == input.access;
-                                            match ok_view || srow.shape == SHAPE_BORROWING_OPAQUE {
+                                        true -> {
+                                            let srow: TypeRow = types[src.value];
+                                            match srow.shape == SHAPE_REFERENCE && srow.access == input.access {
                                                 true ->
                                                     RegionCheckResult {
                                                         status: STATUS_OK,
                                                         argument_index: input.argument_index,
                                                         access: output_access,
-                                                        append_referent: false
+                                                        append_referent: true
                                                     },
-                                                false ->
-                                                    RegionCheckResult {
-                                                        status: STATUS_ERR_STORED_CARRIER,
-                                                        argument_index: 0u64,
-                                                        access: 0u64,
-                                                        append_referent: false
+                                                false -> {
+                                                    let ok_view: bool = (srow.shape == SHAPE_ELEMENT_VIEW || srow.shape == SHAPE_BORROWED_BYTE_VIEW
+                                                        || srow.shape == SHAPE_BOUNDED_BYTE_VIEW) && srow.has_access && srow.access == input.access;
+                                                    match ok_view || srow.shape == SHAPE_BORROWING_OPAQUE {
+                                                        true ->
+                                                            RegionCheckResult {
+                                                                status: STATUS_OK,
+                                                                argument_index: input.argument_index,
+                                                                access: output_access,
+                                                                append_referent: false
+                                                            },
+                                                        false ->
+                                                            RegionCheckResult {
+                                                                status: STATUS_ERR_STORED_CARRIER,
+                                                                argument_index: 0u64,
+                                                                access: 0u64,
+                                                                append_referent: false
+                                                            }
                                                     }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
                     }
             }
         }
@@ -814,17 +852,17 @@ machine group_contains_path_loop(
 {
     match off < len {
         false -> false,
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < results.length {
+        true ->
+            match start <= results.length && off < results.length - start {
                 false -> false,
-                true ->
+                true -> {
+                    let idx: u64 = start + off;
                     match cmp_path(segs, results[idx], target) == 0u64 {
                         true -> true,
                         false -> group_contains_path_loop(segs, results, start, len, target, off + 1u64)
                     }
+                }
             }
-        }
     }
 }
 
@@ -891,11 +929,11 @@ machine validate_group_inputs_loop(
 {
     match off < len {
         false -> STATUS_OK,
-        true -> {
-            let idx: u64 = start +% off;
-            match idx < inputs.length {
+        true ->
+            match start <= inputs.length && off < inputs.length - start {
                 false -> STATUS_ERR_BAD_PARAM_INDEX,
                 true -> {
+                    let idx: u64 = start + off;
                     let r: RegionCheckResult = declared_region_with_access(types, fields, segs, params, inputs[idx], output_access);
                     match r.status == STATUS_OK {
                         false -> r.status,
@@ -903,7 +941,6 @@ machine validate_group_inputs_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -984,6 +1021,7 @@ public machine validate_declared_frontier(
 data GroupCopyProgress [copy] {
     next_source_index: u64;
     next_output_pos: u64;
+    overflowed: bool;
 }
 
 machine advance_inputs_lt_loop(
@@ -1015,34 +1053,46 @@ machine copy_dedup_inputs_loop(
     out_pos: u64
 ) -> GroupCopyProgress
     requires input_cursor <= sig_inputs.length
+    requires out_start <= out_pos
+    requires out_pos <= out_inputs.length
     ensures result.next_source_index >= input_cursor && result.next_source_index <= sig_inputs.length
+    ensures result.next_output_pos >= out_pos && result.next_output_pos <= out_inputs.length
     terminates by sig_inputs.length - input_cursor
 {
     transition input_cursor < sig_inputs.length {
-        false -> GroupCopyProgress { next_source_index: input_cursor, next_output_pos: out_pos },
+        false -> GroupCopyProgress {
+                next_source_index: input_cursor,
+                next_output_pos: out_pos,
+                overflowed: false
+            },
         true -> {
             transition sig_inputs[input_cursor].lifetime == lifetime {
-                false -> GroupCopyProgress { next_source_index: input_cursor, next_output_pos: out_pos },
+                false -> GroupCopyProgress {
+                        next_source_index: input_cursor,
+                        next_output_pos: out_pos,
+                        overflowed: false
+                    },
                 true -> {
                     let key: u64 = sig_inputs[input_cursor].input_key;
                     let is_duplicate: bool = match out_pos > out_start {
                         false -> false,
                         true -> {
                             let prev_pos: u64 = out_pos - 1u64;
-                            match prev_pos < out_inputs.length {
-                                true -> out_inputs[prev_pos] == key,
-                                false -> false
-                            }
+                            out_inputs[prev_pos] == key
                         }
                     };
                     match is_duplicate {
                         true -> copy_dedup_inputs_loop(sig_inputs, lifetime, input_cursor + 1u64, out_inputs, out_start, out_pos),
                         false ->
                             match out_pos < out_inputs.length {
-                                false -> copy_dedup_inputs_loop(sig_inputs, lifetime, input_cursor + 1u64, out_inputs, out_start, out_pos),
+                                false -> GroupCopyProgress {
+                                        next_source_index: input_cursor,
+                                        next_output_pos: out_pos,
+                                        overflowed: true
+                                    },
                                 true -> {
                                     out_inputs[out_pos] = key;
-                                    copy_dedup_inputs_loop(sig_inputs, lifetime, input_cursor + 1u64, out_inputs, out_start, out_pos +% 1u64)
+                                    copy_dedup_inputs_loop(sig_inputs, lifetime, input_cursor + 1u64, out_inputs, out_start, out_pos + 1u64)
                                 }
                             }
                     }
@@ -1061,34 +1111,46 @@ machine copy_dedup_results_loop(
     out_pos: u64
 ) -> GroupCopyProgress
     requires result_cursor <= sig_results.length
+    requires out_start <= out_pos
+    requires out_pos <= out_results.length
     ensures result.next_source_index >= result_cursor && result.next_source_index <= sig_results.length
+    ensures result.next_output_pos >= out_pos && result.next_output_pos <= out_results.length
     terminates by sig_results.length - result_cursor
 {
     transition result_cursor < sig_results.length {
-        false -> GroupCopyProgress { next_source_index: result_cursor, next_output_pos: out_pos },
+        false -> GroupCopyProgress {
+                next_source_index: result_cursor,
+                next_output_pos: out_pos,
+                overflowed: false
+            },
         true -> {
             transition sig_results[result_cursor].lifetime == lifetime {
-                false -> GroupCopyProgress { next_source_index: result_cursor, next_output_pos: out_pos },
+                false -> GroupCopyProgress {
+                        next_source_index: result_cursor,
+                        next_output_pos: out_pos,
+                        overflowed: false
+                    },
                 true -> {
                     let key: u64 = sig_results[result_cursor].path_key;
                     let is_duplicate: bool = match out_pos > out_start {
                         false -> false,
                         true -> {
                             let prev_pos: u64 = out_pos - 1u64;
-                            match prev_pos < out_results.length {
-                                true -> out_results[prev_pos] == key,
-                                false -> false
-                            }
+                            out_results[prev_pos] == key
                         }
                     };
                     match is_duplicate {
                         true -> copy_dedup_results_loop(sig_results, lifetime, result_cursor + 1u64, out_results, out_start, out_pos),
                         false ->
                             match out_pos < out_results.length {
-                                false -> copy_dedup_results_loop(sig_results, lifetime, result_cursor + 1u64, out_results, out_start, out_pos),
+                                false -> GroupCopyProgress {
+                                        next_source_index: result_cursor,
+                                        next_output_pos: out_pos,
+                                        overflowed: true
+                                    },
                                 true -> {
                                     out_results[out_pos] = key;
-                                    copy_dedup_results_loop(sig_results, lifetime, result_cursor + 1u64, out_results, out_start, out_pos +% 1u64)
+                                    copy_dedup_results_loop(sig_results, lifetime, result_cursor + 1u64, out_results, out_start, out_pos + 1u64)
                                 }
                             }
                     }
@@ -1109,16 +1171,18 @@ machine group_sig_lifetimes_loop(
     out_inputs: @mutable [u64],
     out_results: @mutable [u64],
     out_groups: @mutable [GroupedRange]
-) -> u64
+) -> GroupSignatureResult
     requires input_cursor <= sig_inputs.length
     requires result_cursor <= sig_results.length
+    requires in_out_pos <= out_inputs.length
+    requires res_out_pos <= out_results.length
     terminates by sig_results.length - result_cursor
 {
     transition result_cursor < sig_results.length {
-        false -> group_pos,
+        false -> GroupSignatureResult { ok: true, group_count: group_pos },
         true -> {
             transition group_pos >= out_groups.length {
-                true -> group_pos,
+                true -> GroupSignatureResult { ok: false, group_count: group_pos },
                 false -> {
                     let group_lifetime: u64 = sig_results[result_cursor].lifetime;
                     let aligned_input_cursor: u64 = advance_inputs_lt_loop(sig_inputs, group_lifetime, input_cursor);
@@ -1138,30 +1202,35 @@ machine group_sig_lifetimes_loop(
                         res_out_pos,
                         res_out_pos
                     );
-                    out_groups[group_pos] = GroupedRange {
-                        lifetime: group_lifetime,
-                        input_start: in_out_pos,
-                        input_len: input_progress.next_output_pos -% in_out_pos,
-                        result_start: res_out_pos,
-                        result_len: result_progress.next_output_pos -% res_out_pos
-                    };
-                    let next_group_pos: u64 = group_pos + 1u64;
-                    let next_result_cursor: u64 = result_progress.next_source_index;
-                    transition next_result_cursor > result_cursor && next_result_cursor <= sig_results.length && sig_results.length - next_result_cursor < sig_results.length - result_cursor {
-                        false -> next_group_pos,
-                        true ->
-                            group_sig_lifetimes_loop(
-                                sig_inputs,
-                                sig_results,
-                                input_progress.next_source_index,
-                                next_result_cursor,
-                                input_progress.next_output_pos,
-                                result_progress.next_output_pos,
-                                next_group_pos,
-                                out_inputs,
-                                out_results,
-                                out_groups
-                            )
+                    match input_progress.overflowed || result_progress.overflowed {
+                        true -> GroupSignatureResult { ok: false, group_count: group_pos },
+                        false -> {
+                            out_groups[group_pos] = GroupedRange {
+                                lifetime: group_lifetime,
+                                input_start: in_out_pos,
+                                input_len: input_progress.next_output_pos - in_out_pos,
+                                result_start: res_out_pos,
+                                result_len: result_progress.next_output_pos - res_out_pos
+                            };
+                            let next_group_pos: u64 = group_pos + 1u64;
+                            let next_result_cursor: u64 = result_progress.next_source_index;
+                            transition next_result_cursor > result_cursor && next_result_cursor <= sig_results.length && sig_results.length - next_result_cursor < sig_results.length - result_cursor {
+                                false -> GroupSignatureResult { ok: false, group_count: next_group_pos },
+                                true ->
+                                    group_sig_lifetimes_loop(
+                                        sig_inputs,
+                                        sig_results,
+                                        input_progress.next_source_index,
+                                        next_result_cursor,
+                                        input_progress.next_output_pos,
+                                        result_progress.next_output_pos,
+                                        next_group_pos,
+                                        out_inputs,
+                                        out_results,
+                                        out_groups
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -1175,6 +1244,6 @@ public machine group_signature_lifetimes(
     out_inputs: @mutable [u64],
     out_results: @mutable [u64],
     out_groups: @mutable [GroupedRange]
-) -> u64 {
+) -> GroupSignatureResult {
     group_sig_lifetimes_loop(sig_inputs, sig_results, 0u64, 0u64, 0u64, 0u64, 0u64, out_inputs, out_results, out_groups)
 }

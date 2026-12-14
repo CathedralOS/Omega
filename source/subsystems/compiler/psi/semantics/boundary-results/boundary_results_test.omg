@@ -152,4 +152,19 @@ public machine test_reference_outputs_frontier_and_provider_origins()
     require_true(|br|::validate_provider_output_origins(false, false, @anchors[..], @origins_ok[..], |br|::ACCESS_SHARED_BORROW) == |br|::ERR_OK);
     require_true(|br|::validate_provider_output_origins(false, false, @anchors[..], @origins_bad[..], |br|::ACCESS_SHARED_BORROW) == |br|::ERR_OUTPUT_EXCEEDS_ANCHORS);
     require_true(|br|::validate_provider_output_origins(true, true, @anchors[..], @origins_bad[..], |br|::ACCESS_SHARED_BORROW) == |br|::ERR_OK);
+
+    // Negative twins: ACCESS_OWNED / unknown requested access must not be admitted by mutable ceiling.
+    require_true(|br|::validate_provider_output_origins(false, false, @anchors[..], @origins_ok[..], |br|::ACCESS_OWNED) == |br|::ERR_OUTPUT_EXCEEDS_ANCHORS);
+    require_true(|br|::validate_provider_output_origins(false, false, @anchors[..], @origins_ok[..], |br|::ACCESS_WRITE_ONLY_BORROW) == |br|::ERR_OUTPUT_EXCEEDS_ANCHORS);
+    require_true(|br|::validate_provider_output_origins(false, false, @anchors[..], @origins_ok[..], 99u64) == |br|::ERR_OUTPUT_EXCEEDS_ANCHORS);
+
+    // Negative twins: unknown dep.kind fails closed in both reference-output and lifetime-frontier checks.
+    let deps_bad_kind: [|br|::BoundaryDepRow; 1] = [|br|::BoundaryDepRow { kind: 99u64, argument_index: 0u64, path_hash: 7u64, access: |br|::ACCESS_SHARED_BORROW, leaf_valid: true }];
+    let outputs_bad_kind: [|br|::BoundaryRefOutputRow; 1] = [|br|::BoundaryRefOutputRow { dest_param: 1u64, path_hash: 9u64, access: |br|::ACCESS_MUTABLE_BORROW, leaf_valid: true, dep_start: 0u64, dep_len: 1u64 }];
+    require_true(|br|::validate_declared_reference_outputs(false, true, @params[..], @outputs_bad_kind[..], @deps_bad_kind[..]) == |br|::ERR_DEP_ACCESS_MISMATCH);
+    require_true(|br|::validate_result_lifetime_frontier(false, true, true, true, 1u64, @params[..], @deps_bad_kind[..]) == |br|::ERR_DEP_ACCESS_MISMATCH);
+
+    // Negative twin: wrapping dep_start near u64::MAX fails closed instead of reading deps[0].
+    let outputs_wrap_dep: [|br|::BoundaryRefOutputRow; 1] = [|br|::BoundaryRefOutputRow { dest_param: 1u64, path_hash: 9u64, access: |br|::ACCESS_MUTABLE_BORROW, leaf_valid: true, dep_start: 18446744073709551615u64, dep_len: 2u64 }];
+    require_true(|br|::validate_declared_reference_outputs(false, true, @params[..], @outputs_wrap_dep[..], @deps_ok[..]) == |br|::ERR_BAD_DEP_PARAM);
 }

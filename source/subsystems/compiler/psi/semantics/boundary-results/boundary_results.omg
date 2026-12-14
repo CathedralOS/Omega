@@ -107,12 +107,12 @@ machine family_path_covers_loop(
 {
     match off == len {
         true -> true,
-        false -> {
-            let pi: u64 = pat_start +% off;
-            let ai: u64 = act_start +% off;
-            match pi < segs.length && ai < segs.length {
+        false ->
+            match pat_start <= segs.length && off < segs.length - pat_start && act_start <= segs.length && off < segs.length - act_start {
                 false -> false,
                 true -> {
+                    let pi: u64 = pat_start + off;
+                    let ai: u64 = act_start + off;
                     let p: PathSegmentRow = segs[pi];
                     let a: PathSegmentRow = segs[ai];
                     let same: bool = (p.kind == a.kind && p.value == a.value) || (p.kind == SEG_ALL_ELEMENTS && a.kind == SEG_FIXED_INDEX);
@@ -122,7 +122,6 @@ machine family_path_covers_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -151,7 +150,11 @@ machine count_covering_declared_loop(
         true -> hits,
         false -> {
             let next_hits: u64 = match family_path_covers(segs, declared[idx], leaf) {
-                true -> hits +% 1u64,
+                true ->
+                    match hits < 2u64 {
+                        true -> hits + 1u64,
+                        false -> 2u64
+                    },
                 false -> hits
             };
             count_covering_declared_loop(segs, declared, leaf, idx + 1u64, next_hits)
@@ -308,11 +311,11 @@ machine has_dup_dep_before_loop(
 {
     match off == limit {
         true -> false,
-        false -> {
-            let idx: u64 = start +% off;
-            match idx < deps.length {
-                false -> false,
+        false ->
+            match start <= deps.length && off < deps.length - start {
+                false -> true,
                 true -> {
+                    let idx: u64 = start + off;
                     let d: BoundaryDepRow = deps[idx];
                     match d.kind == target.kind && d.argument_index == target.argument_index && d.path_hash == target.path_hash && d.access == target.access {
                         true -> true,
@@ -320,7 +323,6 @@ machine has_dup_dep_before_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -336,11 +338,11 @@ machine check_output_deps_loop(
 {
     match off == len {
         true -> ERR_OK,
-        false -> {
-            let idx: u64 = start +% off;
-            match idx < deps.length {
+        false ->
+            match start <= deps.length && off < deps.length - start {
                 false -> ERR_BAD_DEP_PARAM,
                 true -> {
+                    let idx: u64 = start + off;
                     let d: BoundaryDepRow = deps[idx];
                     match has_dup_dep_before_loop(deps, start, off, 0u64, d) {
                         true -> ERR_DUP_DEP,
@@ -356,12 +358,16 @@ machine check_output_deps_loop(
                                                 false -> check_output_deps_loop(param_accesses, deps, start, len, off + 1u64)
                                             },
                                         false ->
-                                            match p_acc == ACCESS_WRITE_ONLY_BORROW {
-                                                true -> ERR_DEP_WRITE_ONLY_READ,
-                                                false ->
-                                                    match d.leaf_valid {
-                                                        false -> ERR_BAD_LEAF,
-                                                        true -> check_output_deps_loop(param_accesses, deps, start, len, off + 1u64)
+                                            match d.kind == DEP_STORED {
+                                                false -> ERR_DEP_ACCESS_MISMATCH,
+                                                true ->
+                                                    match p_acc == ACCESS_WRITE_ONLY_BORROW {
+                                                        true -> ERR_DEP_WRITE_ONLY_READ,
+                                                        false ->
+                                                            match d.leaf_valid {
+                                                                false -> ERR_BAD_LEAF,
+                                                                true -> check_output_deps_loop(param_accesses, deps, start, len, off + 1u64)
+                                                            }
                                                     }
                                             }
                                     }
@@ -370,7 +376,6 @@ machine check_output_deps_loop(
                     }
                 }
             }
-        }
     }
 }
 
@@ -467,12 +472,16 @@ machine check_lifetime_inputs_loop(
                                 false -> check_lifetime_inputs_loop(param_accesses, inputs, idx + 1u64)
                             },
                         false ->
-                            match p_acc == ACCESS_WRITE_ONLY_BORROW {
-                                true -> ERR_DEP_WRITE_ONLY_READ,
-                                false ->
-                                    match inp.leaf_valid {
-                                        false -> ERR_DEP_ACCESS_MISMATCH,
-                                        true -> check_lifetime_inputs_loop(param_accesses, inputs, idx + 1u64)
+                            match inp.kind == DEP_STORED {
+                                false -> ERR_DEP_ACCESS_MISMATCH,
+                                true ->
+                                    match p_acc == ACCESS_WRITE_ONLY_BORROW {
+                                        true -> ERR_DEP_WRITE_ONLY_READ,
+                                        false ->
+                                            match inp.leaf_valid {
+                                                false -> ERR_DEP_ACCESS_MISMATCH,
+                                                true -> check_lifetime_inputs_loop(param_accesses, inputs, idx + 1u64)
+                                            }
                                     }
                             }
                     }
@@ -519,7 +528,11 @@ machine access_admits_referent(
 ) -> bool {
     match requested == ACCESS_SHARED_BORROW {
         true -> ceiling == ACCESS_SHARED_BORROW || ceiling == ACCESS_MUTABLE_BORROW,
-        false -> ceiling == ACCESS_MUTABLE_BORROW
+        false ->
+            match requested == ACCESS_MUTABLE_BORROW {
+                true -> ceiling == ACCESS_MUTABLE_BORROW,
+                false -> false
+            }
     }
 }
 
