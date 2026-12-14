@@ -119,6 +119,7 @@ public data WalkScratch {
     visited_maths: [u16; 32];
     visited_math_len: u64;
     synthetic_math_value_count: u64;
+    overflowed: bool;
 }
 
 public data WalkResult [copy] {
@@ -299,11 +300,10 @@ public machine value_set_contains(
     set: @ValueIdOccurrenceSet,
     value_id: u64
 ) -> bool {
-    let limit: u64 = match set.len <= MAX_VALUE_ID_ENTRIES {
-        true -> set.len,
-        false -> MAX_VALUE_ID_ENTRIES
-    };
-    scan(set, value_id, 0u64, limit)
+    match set.len > MAX_VALUE_ID_ENTRIES {
+        true -> false,
+        false -> scan(set, value_id, 0u64, set.len)
+    }
 
     machine scan(
         set: @ValueIdOccurrenceSet,
@@ -329,17 +329,21 @@ public machine value_set_insert(
     set: @mutable ValueIdOccurrenceSet,
     value_id: u64
 ) -> bool {
-    match value_set_contains(set, value_id) {
-        true -> true,
+    match set.len > MAX_VALUE_ID_ENTRIES {
+        true -> false,
         false ->
-            match set.len >= MAX_VALUE_ID_ENTRIES {
-                true -> false,
-                false -> {
-                    let slot: u64 = set.len;
-                    set.ids[slot] = value_id;
-                    set.len = slot + 1u64;
-                    true
-                }
+            match value_set_contains(set, value_id) {
+                true -> true,
+                false ->
+                    match set.len >= MAX_VALUE_ID_ENTRIES {
+                        true -> false,
+                        false -> {
+                            let slot: u64 = set.len;
+                            set.ids[slot] = value_id;
+                            set.len = slot + 1u64;
+                            true
+                        }
+                    }
             }
     }
 }
@@ -348,11 +352,10 @@ public machine value_set_union_into(
     target: @mutable ValueIdOccurrenceSet,
     other: @ValueIdOccurrenceSet
 ) -> bool {
-    let limit: u64 = match other.len <= MAX_VALUE_ID_ENTRIES {
-        true -> other.len,
-        false -> MAX_VALUE_ID_ENTRIES
-    };
-    scan(target, other, 0u64, limit)
+    match other.len > MAX_VALUE_ID_ENTRIES || target.len > MAX_VALUE_ID_ENTRIES {
+        true -> false,
+        false -> scan(target, other, 0u64, other.len)
+    }
 
     machine scan(
         target: @mutable ValueIdOccurrenceSet,
@@ -379,11 +382,11 @@ public machine remap_table_insert(
     old_id: u64,
     new_id: u64
 ) -> bool {
-    let limit: u64 = match table.len <= MAX_REMAP_ENTRIES {
-        true -> table.len,
-        false -> MAX_REMAP_ENTRIES
-    };
-    scan(table, old_id, new_id, 0u64, limit)
+    let limit: u64 = table.len;
+    match limit > MAX_REMAP_ENTRIES {
+        true -> false,
+        false -> scan(table, old_id, new_id, 0u64, limit)
+    }
 
     machine scan(
         table: @mutable ValueIdRemapTable,
@@ -424,13 +427,11 @@ public machine remap_table_apply(
 ) -> u64 {
     match table.use_offset {
         true -> value_id +% table.add_offset,
-        false -> {
-            let limit: u64 = match table.len <= MAX_REMAP_ENTRIES {
-                true -> table.len,
-                false -> MAX_REMAP_ENTRIES
-            };
-            lookup(table, value_id, 0u64, limit)
-        }
+        false ->
+            match table.len > MAX_REMAP_ENTRIES {
+                true -> value_id,
+                false -> lookup(table, value_id, 0u64, table.len)
+            }
     }
 
     machine lookup(
@@ -469,7 +470,10 @@ machine push_pending(
             scratch.pending[stack_len] = item;
             stack_len + 1u64
         },
-        false -> MAX_WALK_STACK
+        false -> {
+            scratch.overflowed = true;
+            MAX_WALK_STACK
+        }
     }
 }
 
@@ -483,7 +487,9 @@ machine record_value_id(
             scratch.visited_values[slot] = value_id;
             scratch.visited_value_len = slot + 1u64;
         },
-        false -> {}
+        false -> {
+            scratch.overflowed = true;
+        }
     };
 }
 
@@ -497,7 +503,9 @@ machine record_scalar_node(
             scratch.visited_scalars[slot] = scalar_node;
             scratch.visited_scalar_len = slot + 1u64;
         },
-        false -> {}
+        false -> {
+            scratch.overflowed = true;
+        }
     };
 }
 
@@ -511,7 +519,9 @@ machine record_math_node(
             scratch.visited_maths[slot] = math_node;
             scratch.visited_math_len = slot + 1u64;
         },
-        false -> {}
+        false -> {
+            scratch.overflowed = true;
+        }
     };
 }
 
@@ -535,6 +545,7 @@ machine run_occurrence_walk(
     scratch.visited_scalar_len = 0u64;
     scratch.visited_math_len = 0u64;
     scratch.synthetic_math_value_count = 0u64;
+    scratch.overflowed = false;
     scratch.pending[0u64] = WalkPendingItem {
         kind: start_kind,
         node_index: start_index,
@@ -554,14 +565,27 @@ machine run_occurrence_walk(
         budget: u64,
         scratch: @WalkScratch
     ) -> WalkResult {
-        WalkResult {
-            status: status,
-            complete: complete,
-            matched: matched,
-            remaining_budget: budget,
-            visited_value_count: scratch.visited_value_len,
-            visited_scalar_count: scratch.visited_scalar_len,
-            visited_math_count: scratch.visited_math_len
+        match scratch.overflowed && status != WALK_STATUS_STOPPED {
+            true ->
+                WalkResult {
+                    status: WALK_STATUS_EXHAUSTED,
+                    complete: false,
+                    matched: false,
+                    remaining_budget: 0u64,
+                    visited_value_count: scratch.visited_value_len,
+                    visited_scalar_count: scratch.visited_scalar_len,
+                    visited_math_count: scratch.visited_math_len
+                },
+            false ->
+                WalkResult {
+                    status: status,
+                    complete: complete,
+                    matched: matched,
+                    remaining_budget: budget,
+                    visited_value_count: scratch.visited_value_len,
+                    visited_scalar_count: scratch.visited_scalar_len,
+                    visited_math_count: scratch.visited_math_len
+                }
         }
     }
 
@@ -581,44 +605,25 @@ machine run_occurrence_walk(
         requires stack_len <= MAX_WALK_STACK
         terminates by remaining_steps
     {
-        match stack_len == 0u64 {
-            true -> finish(WALK_STATUS_COMPLETE, complete, false, budget, scratch),
+        match scratch.overflowed {
+            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
             false ->
-                match remaining_steps == 0u64 {
-                    true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
-                    false -> {
-                        let top_index: u64 = stack_len - 1u64;
-                        let item: WalkPendingItem = scratch.pending[top_index];
-                        match item.kind == PENDING_PROP_LIST {
-                            true ->
-                                step_prop_list(
-                                    props,
-                                    maths,
-                                    scalars,
-                                    bounded,
-                                    budget,
-                                    stop_on_match,
-                                    match_target_id,
-                                    complete,
-                                    item,
-                                    scratch,
-                                    top_index,
-                                    remaining_steps - 1u64
-                                ),
-                            false ->
-                                match bounded && budget == 0u64 {
-                                    true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
-                                    false -> {
-                                        let next_budget: u64 = match bounded {
-                                            true -> budget - 1u64,
-                                            false -> budget
-                                        };
-                                        dispatch_item(
+                match stack_len == 0u64 {
+                    true -> finish(WALK_STATUS_COMPLETE, complete, false, budget, scratch),
+                    false ->
+                        match remaining_steps == 0u64 {
+                            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
+                            false -> {
+                                let top_index: u64 = stack_len - 1u64;
+                                let item: WalkPendingItem = scratch.pending[top_index];
+                                match item.kind == PENDING_PROP_LIST {
+                                    true ->
+                                        step_prop_list(
                                             props,
                                             maths,
                                             scalars,
                                             bounded,
-                                            next_budget,
+                                            budget,
                                             stop_on_match,
                                             match_target_id,
                                             complete,
@@ -626,11 +631,34 @@ machine run_occurrence_walk(
                                             scratch,
                                             top_index,
                                             remaining_steps - 1u64
-                                        )
-                                    }
+                                        ),
+                                    false ->
+                                        match bounded && budget == 0u64 {
+                                            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
+                                            false -> {
+                                                let next_budget: u64 = match bounded {
+                                                    true -> budget - 1u64,
+                                                    false -> budget
+                                                };
+                                                dispatch_item(
+                                                    props,
+                                                    maths,
+                                                    scalars,
+                                                    bounded,
+                                                    next_budget,
+                                                    stop_on_match,
+                                                    match_target_id,
+                                                    complete,
+                                                    item,
+                                                    scratch,
+                                                    top_index,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        }
                                 }
+                            }
                         }
-                    }
                 }
         }
     }

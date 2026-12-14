@@ -977,4 +977,106 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     require_true(t_bad_ctor.some);
     let bad_ctor_idx: u64 = require_index(t_bad_ctor.term_index as u64, |proof_terms_ops|::MAX_PROOF_TERM_ENTRIES);
     require_true(|proof_terms_ops|::proof_term_arena_validate_entry(@bufs.proof_arena_a, @bufs.scalars_a, bad_ctor_idx) == |proof_terms|::PROOF_ERR_EMPTY_FIELD_IDENTITY);
+
+    // 5. Fail-closed twins for term/math/proposition/proof comparisons and walks:
+    //    Equal out-of-bounds indices must return EXPR_CMP_ERROR (eq == false), never EXPR_CMP_EQ.
+    require_true(|expression_ops|::scalar_term_cmp(@bufs.scalars_a, 99u16, @bufs.scalars_a, 99u16, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!|expression_ops|::scalar_term_eq(@bufs.scalars_a, 99u16, @bufs.scalars_a, 99u16, @mutable bufs.expr_scratch));
+    require_true(|expression_ops|::integer_math_cmp(
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @mutable bufs.math_scratch,
+        @mutable bufs.expr_scratch
+    ) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!|expression_ops|::integer_math_eq(
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @mutable bufs.math_scratch,
+        @mutable bufs.expr_scratch
+    ));
+    require_true(|value_operations|::full_prop_cmp(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @mutable bufs.prop_scratch
+    ) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!|value_operations|::full_prop_eq(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @mutable bufs.prop_scratch
+    ));
+    require_true(|proof_terms_ops|::proof_term_arena_cmp(
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        99u16,
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        99u16,
+        @mutable bufs.proof_scratch
+    ) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!|proof_terms_ops|::proof_term_arena_eq(
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        99u16,
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        99u16,
+        @mutable bufs.proof_scratch
+    ));
+
+    // Step-budget / stack exhaustion on a cyclic scalar node fails closed with EXPR_CMP_ERROR (eq == false).
+    reset_scalar_arena(@mutable bufs.scalars_b);
+    let cyc_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
+    let cyc_leaf: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_b, 1u64, |scalar_terms|::scalar_type_boolean());
+    let cyc_node: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(
+        @mutable bufs.scalars_b,
+        |scalar_terms|::SCALAR_KIND_BOOLEAN_NOT,
+        cyc_ty,
+        cyc_ty,
+        cyc_leaf.node_index
+    );
+    require_true(cyc_leaf.status == |scalar_terms|::SCALAR_OK && cyc_node.status == |scalar_terms|::SCALAR_OK);
+    bufs.scalars_b.nodes[1u64].left_node = 1u16;
+    require_true(|expression_ops|::scalar_term_cmp(@bufs.scalars_b, 1u16, @bufs.scalars_b, 1u16, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!|expression_ops|::scalar_term_eq(@bufs.scalars_b, 1u16, @bufs.scalars_b, 1u16, @mutable bufs.expr_scratch));
+
+    // Occurrence walk on cyclic scalar fails closed with WALK_STATUS_EXHAUSTED (overflows visited_scalars), never COMPLETE.
+    let cyc_walk: |value_ids|::WalkResult = |value_ids|::scalar_visit_terms(@bufs.props_a, @bufs.maths_a, @bufs.scalars_b, 1u16, @mutable bufs.walk_scratch);
+    require_true(cyc_walk.status == |value_ids|::WALK_STATUS_EXHAUSTED && !cyc_walk.complete);
+
+    // ProofTerm ValueId visit flags `scratch.overflowed = true` on out-of-bounds root.
+    _ = |proof_terms_ops|::proof_term_arena_visit_value_ids(
+        @bufs.proof_arena_a,
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        99u16,
+        @mutable bufs.proof_scratch
+    );
+    require_true(bufs.proof_scratch.overflowed);
+
+    // Oversized ValueIdOccurrenceSet and ValueIdRemapTable fail closed instead of clamping.
+    bufs.value_set.len = |value_ids|::MAX_VALUE_ID_ENTRIES + 1u64;
+    require_true(!|value_ids|::value_set_contains(@bufs.value_set, 1u64));
+    bufs.remap_table.len = |value_ids|::MAX_REMAP_ENTRIES + 1u64;
+    require_true(!|value_ids|::remap_table_insert(@mutable bufs.remap_table, 1u64, 2u64));
 }

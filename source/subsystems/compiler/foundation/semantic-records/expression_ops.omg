@@ -8,10 +8,11 @@ use semantic-records/scalars.omg;
 use semantic-records/integer_types.omg;
 use semantic-records/scalar_terms.omg;
 
-// Total ordering tags mirroring `std::cmp::Ordering`.
+// Total ordering tags mirroring `std::cmp::Ordering`, plus fail-closed `EXPR_CMP_ERROR`.
 public const EXPR_CMP_LT: u8 = 0u8;
 public const EXPR_CMP_EQ: u8 = 1u8;
 public const EXPR_CMP_GT: u8 = 2u8;
+public const EXPR_CMP_ERROR: u8 = 3u8;
 
 // FNV-1a 64-bit structural hash constants for deterministic hashing.
 public const HASH_OFFSET_BASIS: u64 = 14695981039346656037u64;
@@ -36,6 +37,7 @@ public data ExprWorkScratch {
     hash_stack: [u16; 64];
     remap_nodes: [u16; 32];
     mapped_flags: [bool; 32];
+    overflowed: bool;
 }
 
 // ---------------------------------------------------------------------------
@@ -522,12 +524,17 @@ machine push_step(
             scratch.steps[stack_len] = step;
             stack_len + 1u64
         },
-        false -> MAX_EXPR_WORK_STACK
+        false -> {
+            scratch.overflowed = true;
+            MAX_EXPR_WORK_STACK
+        }
     }
 }
 
 // Compares two scalar nodes in `left_arena` and `right_arena` using an explicit
 // worklist stack matching Rust's `Ord for ScalarTerm` (`expression_ops.rs`) 1:1.
+// Returns `EXPR_CMP_ERROR` if the worklist overflows, step budget exhausts, or
+// either index is out of bounds.
 public machine scalar_term_cmp(
     left_arena: @|scalar_terms|::FullScalarArena,
     left_root: u16,
@@ -535,6 +542,7 @@ public machine scalar_term_cmp(
     right_root: u16,
     scratch: @mutable ExprWorkScratch
 ) -> u8 {
+    scratch.overflowed = false;
     scratch.steps[0u64] = ExprPairStep {
         kind: CMP_STEP_TERM,
         order: EXPR_CMP_EQ,
@@ -553,28 +561,36 @@ public machine scalar_term_cmp(
         requires stack_len <= MAX_EXPR_WORK_STACK
         terminates by remaining_steps
     {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
-            true -> EXPR_CMP_EQ,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let current: ExprPairStep = scratch.steps[top_index];
-                match current.kind == CMP_STEP_ORDER {
-                    true ->
-                        match current.order != EXPR_CMP_EQ {
-                            true -> current.order,
-                            false -> loop_cmp(left_arena, right_arena, scratch, top_index, remaining_steps - 1u64)
-                        },
-                    false -> {
-                        let left_idx: u64 = current.left_index as u64;
-                        let right_idx: u64 = current.right_index as u64;
-                        match left_idx >= left_arena.node_len || left_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES || right_idx >= right_arena.node_len
-                                || right_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-                            true -> cmp_u64(left_idx, right_idx),
-                            false -> step_pair(left_arena, left_idx, right_arena, right_idx, scratch, top_index, remaining_steps - 1u64)
+        match scratch.overflowed {
+            true -> EXPR_CMP_ERROR,
+            false ->
+                match stack_len == 0u64 {
+                    true -> EXPR_CMP_EQ,
+                    false ->
+                        match remaining_steps == 0u64 {
+                            true -> EXPR_CMP_ERROR,
+                            false -> {
+                                let top_index: u64 = stack_len - 1u64;
+                                let current: ExprPairStep = scratch.steps[top_index];
+                                match current.kind == CMP_STEP_ORDER {
+                                    true ->
+                                        match current.order != EXPR_CMP_EQ {
+                                            true -> current.order,
+                                            false -> loop_cmp(left_arena, right_arena, scratch, top_index, remaining_steps - 1u64)
+                                        },
+                                    false -> {
+                                        let left_idx: u64 = current.left_index as u64;
+                                        let right_idx: u64 = current.right_index as u64;
+                                        match left_idx >= left_arena.node_len || left_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES || right_idx >= right_arena.node_len
+                                                || right_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES {
+                                            true -> EXPR_CMP_ERROR,
+                                            false -> step_pair(left_arena, left_idx, right_arena, right_idx, scratch, top_index, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -1391,6 +1407,7 @@ public machine integer_math_cmp(
     math_scratch: @mutable ExprWorkScratch,
     scalar_scratch: @mutable ExprWorkScratch
 ) -> u8 {
+    math_scratch.overflowed = false;
     math_scratch.steps[0u64] = ExprPairStep {
         kind: CMP_STEP_TERM,
         order: EXPR_CMP_EQ,
@@ -1412,29 +1429,38 @@ public machine integer_math_cmp(
         requires stack_len <= MAX_EXPR_WORK_STACK
         terminates by remaining_steps
     {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
-            true -> EXPR_CMP_EQ,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let left_idx: u64 = math_scratch.steps[top_index].left_index as u64;
-                let right_idx: u64 = math_scratch.steps[top_index].right_index as u64;
-                match left_idx >= left_math.node_len || left_idx >= |scalar_terms|::MAX_MATH_NODES || right_idx >= right_math.node_len || right_idx >= |scalar_terms|::MAX_MATH_NODES {
-                    true -> cmp_u64(left_idx, right_idx),
+        match math_scratch.overflowed {
+            true -> EXPR_CMP_ERROR,
+            false ->
+                match stack_len == 0u64 {
+                    true -> EXPR_CMP_EQ,
                     false ->
-                        step_math(
-                            left_math,
-                            left_scalars,
-                            left_idx,
-                            right_math,
-                            right_scalars,
-                            right_idx,
-                            math_scratch,
-                            scalar_scratch,
-                            top_index,
-                            remaining_steps - 1u64
-                        )
+                        match remaining_steps == 0u64 {
+                            true -> EXPR_CMP_ERROR,
+                            false -> {
+                                let top_index: u64 = stack_len - 1u64;
+                                let left_idx: u64 = math_scratch.steps[top_index].left_index as u64;
+                                let right_idx: u64 = math_scratch.steps[top_index].right_index as u64;
+                                match left_idx >= left_math.node_len || left_idx >= |scalar_terms|::MAX_MATH_NODES || right_idx >= right_math.node_len
+                                        || right_idx >= |scalar_terms|::MAX_MATH_NODES {
+                                    true -> EXPR_CMP_ERROR,
+                                    false ->
+                                        step_math(
+                                            left_math,
+                                            left_scalars,
+                                            left_idx,
+                                            right_math,
+                                            right_scalars,
+                                            right_idx,
+                                            math_scratch,
+                                            scalar_scratch,
+                                            top_index,
+                                            remaining_steps - 1u64
+                                        )
+                                }
+                            }
+                        }
                 }
-            }
         }
     }
 

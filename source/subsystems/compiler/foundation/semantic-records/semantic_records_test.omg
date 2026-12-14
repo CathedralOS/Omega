@@ -2136,6 +2136,30 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
     require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[78..83]));
     require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[83..86]));
 
+    // 7. Oversized entry_count and out-of-bounds spans fail closed instead of clamping or copying corrupt spans.
+    mutable oversized_table: |reach|::DependencyReachTable = small_table;
+    oversized_table.entry_count = |reach|::MAX_REACH_SERVICES + 1u64;
+    require_true(!|reach|::dependency_reach_is_subset_of(@oversized_table, @service_pool[..], @large_table, @service_pool[..]));
+    require_true(|reach|::dependency_reach_has_deferred(@oversized_table, @service_pool[..]));
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @oversized_table,
+        @service_pool[..],
+        @empty_mappings[0..0],
+        @resolved_pool_spans[0..0],
+        @mutable unchanged_table
+    ) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
+
+    mutable corrupt_span_table: |reach|::DependencyReachTable = small_table;
+    corrupt_span_table.entries[0u64] = |reach|::ServiceByteSpan { offset: 9999u64, length: 4u64 };
+    require_true(|reach|::dependency_reach_has_deferred(@corrupt_span_table, @service_pool[..]));
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @corrupt_span_table,
+        @service_pool[..],
+        @empty_mappings[0..0],
+        @resolved_pool_spans[0..0],
+        @mutable unchanged_table
+    ) == |reach|::REACH_ERR_INVALID_SPAN);
+
     machine fill_compacted_spans(
         out: @mutable [|reach|::ServiceByteSpan],
         s0: |reach|::ServiceByteSpan,
