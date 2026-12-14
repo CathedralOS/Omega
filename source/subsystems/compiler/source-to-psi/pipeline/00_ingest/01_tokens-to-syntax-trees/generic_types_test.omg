@@ -20,6 +20,57 @@ machine check(
     }
 }
 
+public machine test_static_name_capacity_and_reuse()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data A = Packet::;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.type_references.used == 0);
+
+    // A 129-member path overflows the name page. Removing its last
+    // separator and member must fill the page exactly on the next parse.
+    mutable source: [u8; 395];
+    write_path(@mutable source, 0);
+    source[394] = 59u8;
+    check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.tables.type_references.used == 0);
+    source[391] = 59u8;
+    check(|syntax|::parse_text(@source[0..392], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.used == file.roots.tables.type_references.names.length);
+    match file.roots.tables.type_references.nodes[0] {
+        |types|::TypeReferenceNode::Named { name } -> {
+            check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && name.path.count == 128);
+            check(file.roots.tables.type_references.names[0].source_span.span.start == 9);
+            check(file.roots.tables.type_references.names[127].source_span.span.end == 391);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    machine write_path(
+        source: @mutable [u8; 395],
+        index: u64
+    )
+        requires index <= 394
+        terminates by 394 - index
+    {
+        transition index < 394 {
+            true -> {
+                let prefix: [u8; 10] = "data A = T";
+                let member: [u8; 3] = "::T";
+                source[index] = match index < 10 {
+                    true -> prefix[index],
+                    false -> member[(index - 10) % 3]
+                };
+                write_path(source, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_nested_applications_keep_order_and_qualifiers()
     satisfies GenericTypeTests::run
     crashes? Trap
