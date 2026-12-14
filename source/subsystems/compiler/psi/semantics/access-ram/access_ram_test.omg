@@ -275,21 +275,55 @@ machine access_ram_region_resident_correspondence_test()
     expect(vol.status == |arc|::CORR_UNSUPPORTED_RESIDENT);
 }
 
+machine prefix_is(
+    prefix: |aro|::PrefixMatch,
+    expected: u64
+) -> bool {
+    match prefix {
+        |aro|::PrefixMatch::Selected { length } -> length == expected,
+        _ -> false
+    }
+}
+
+machine invalid_prefix(
+    prefix: |aro|::PrefixMatch
+) -> bool {
+    match prefix {
+        |aro|::PrefixMatch::Invalid -> true,
+        _ -> false
+    }
+}
+
 machine access_ram_origins_prefix_and_cycle_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
-    // Prefix search skips Case step at index 1 and matches accessor type 77 at index 2.
-    mutable steps: [|aro|::PrefixStep; 3];
-    steps[0u64] = |aro|::PrefixStep { is_case: false, projected_type: 50u32 };
-    steps[1u64] = |aro|::PrefixStep { is_case: true, projected_type: 77u32 };
-    steps[2u64] = |aro|::PrefixStep { is_case: false, projected_type: 77u32 };
-
-    let pm: |aro|::PrefixMatch = |aro|::select_descriptor_prefix(@steps[..], 3u64, 77u32, 88u32, 88u32);
-    expect(pm.found && pm.prefix_len == 2u64);
-
-    let bad_leaf: |aro|::PrefixMatch = |aro|::select_descriptor_prefix(@steps[..], 3u64, 77u32, 88u32, 99u32);
-    expect(!bad_leaf.found);
+    let high: u64 = 4294967373u64;
+    let steps: [|aro|::PrefixStep; 5] = [
+        |aro|::PrefixStep { is_case: false, projected_type: 77u64 },
+        |aro|::PrefixStep { is_case: true, projected_type: high },
+        |aro|::PrefixStep { is_case: false, projected_type: high },
+        |aro|::PrefixStep { is_case: false, projected_type: high },
+        |aro|::PrefixStep { is_case: false, projected_type: 88u64 }
+    ];
+    expect(prefix_is(|aro|::select_descriptor_prefix(@steps[..], 77u64, 88u64), 0u64));
+    expect(prefix_is(|aro|::select_descriptor_prefix(@steps[..], high, 88u64), 2u64));
+    expect(prefix_is(|aro|::select_descriptor_prefix(@steps[..], 88u64, 88u64), 4u64));
+    expect(prefix_is(|aro|::select_descriptor_prefix(@steps[..], 99u64, 77u64), 4u64));
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@steps[..], high, 4294967384u64)));
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@steps[..], 88u64, 99u64)));
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@steps[..2u64], high, 77u64)));
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@steps[..0u64], high, 77u64)));
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@steps[..], 0u64, 88u64)));
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@steps[..], high, 0u64)));
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@steps[1u64..], high, 88u64)));
+    let adjacent: [|aro|::PrefixStep; 4] = [steps[0], steps[1], steps[1], steps[2]];
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@adjacent[..], high, high)));
+    let missing: [|aro|::PrefixStep; 2] = [
+        steps[0],
+        |aro|::PrefixStep { is_case: false, projected_type: 0u64 }
+    ];
+    expect(invalid_prefix(|aro|::select_descriptor_prefix(@missing[..], 77u64, 88u64)));
 
     // The first pair leads to a private entry. The second pair cycles.
     // A callback cannot inherit the private entry through its caller.

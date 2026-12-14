@@ -67,35 +67,73 @@ pub fn structural_window_projection<'types>(
         types.clone(),
         root,
         &complete,
-        |current, segment| match segment {
-            StructuralPathSegment::Field(_)
-            | StructuralPathSegment::Case(_)
-            | StructuralPathSegment::Referent => true,
-            StructuralPathSegment::FixedIndex(_) => current.is_some_and(|current| {
-                types.any_with_id(current, |declaration| {
-                    matches!(
-                        declaration.shape,
-                        StructuralTypeShape::FixedArray {
-                            length: terminal_psi::ArrayExtent::Literal(_),
-                            ..
-                        }
-                    )
-                })
-            }),
-            StructuralPathSegment::RuntimeIndex { .. } => current.is_some_and(|current| {
-                types.any_with_id(current, |declaration| {
-                    matches!(
-                        declaration.shape,
-                        StructuralTypeShape::FixedArray { .. }
-                            | StructuralTypeShape::ElementView { .. }
-                    )
-                })
-            }),
-            _ => false,
-        },
+        |current, segment| structural_window_step_admitted(&types, current, segment),
     )??;
     Some(StructuralCarrier {
         path: complete,
         structural_type,
     })
+}
+
+pub(crate) fn structural_window_step_admitted<'types>(
+    types: &impl crate::StructuralDeclarations<'types>,
+    current: Option<StructuralTypeId>,
+    segment: &StructuralPathSegment,
+) -> bool {
+    match segment {
+        StructuralPathSegment::Field(_)
+        | StructuralPathSegment::Case(_)
+        | StructuralPathSegment::Referent => true,
+        StructuralPathSegment::FixedIndex(_) => current.is_some_and(|current| {
+            types.any_with_id(current, |declaration| {
+                matches!(
+                    declaration.shape,
+                    StructuralTypeShape::FixedArray {
+                        length: terminal_psi::ArrayExtent::Literal(_),
+                        ..
+                    }
+                )
+            })
+        }),
+        StructuralPathSegment::RuntimeIndex { .. } => current.is_some_and(|current| {
+            types.any_with_id(current, |declaration| {
+                matches!(
+                    declaration.shape,
+                    StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::ElementView { .. }
+                )
+            })
+        }),
+        _ => false,
+    }
+}
+
+#[test]
+fn window_origins_keep_full_place_identity() {
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
+    let low = PlaceId::new(7).unwrap();
+    let high = PlaceId::new((1_u64 << 32) + 7).unwrap();
+    let parameter = StructuralParameterDeclaration {
+        place: high,
+        position: 0,
+        structural_type: StructuralTypeId::new(1).unwrap(),
+        multiplicity: StructuralMultiplicity::Affine,
+        access: StructuralAccess::MutableBorrow,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let admits = |origins: &[PlaceId], live| {
+        structural_window_origins(
+            std::iter::once(&parameter),
+            origins.iter().copied(),
+            StructuralAccess::SharedBorrow,
+            |place| Some(place) == live,
+        )
+    };
+    assert!(admits(&[high], None));
+    assert!(!admits(&[low], None));
+    assert!(!admits(&[high, low], None));
+    assert!(admits(&[high, low], Some(low)));
+    assert!(!admits(&[], Some(low)));
 }

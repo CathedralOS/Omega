@@ -15,58 +15,60 @@ public const ORIGIN_CALLBACK_REJECTED: u8 = 3u8;
 public const ORIGIN_CARRIER_MISMATCH: u8 = 4u8;
 public const ORIGIN_NO_CALLER: u8 = 5u8;
 
+// Row zero is the root. Each following row describes the prefix ending
+// at that segment. A Case is incomplete until its payload field.
 public data PrefixStep [copy] {
     is_case: bool;
-    projected_type: u32;
+    projected_type: u64;
 }
 
 public data PrefixMatch [copy] {
-    found: bool;
-    prefix_len: u64;
+    case Invalid;
+    case Selected(length: u64);
 }
 
-// Mirrors `boundary_formations` prefix search: skips `Case` segments and selects
-// the shortest prefix whose projected type equals `field_accessor`.
-machine find_accessor_prefix_step(
+// Keep the entire path if no accessor occurs. Once an accessor matches,
+// the receiver must end at the boundary formal's type.
+public machine select_descriptor_prefix(
     steps: @[PrefixStep],
-    idx: u64,
-    len: u64,
-    field_accessor: u32
-) -> PrefixMatch
-    requires idx <= len
-    requires len <= steps.length
-    terminates by len - idx
-{
-    transition idx == len {
-        true -> PrefixMatch { found: false, prefix_len: 0u64 },
-        false -> {
-            let st: PrefixStep = steps[idx];
-            transition idx > 0u64 && st.is_case {
-                true -> find_accessor_prefix_step(steps, idx + 1u64, len, field_accessor),
-                false -> {
-                    transition st.projected_type == field_accessor {
-                        true -> PrefixMatch { found: true, prefix_len: idx },
-                        false -> find_accessor_prefix_step(steps, idx + 1u64, len, field_accessor)
-                    }
+    field_accessor: u64,
+    formal_type: u64
+) -> PrefixMatch {
+    transition {
+        steps.length == 0u64 || field_accessor == 0u64 || formal_type == 0u64 -> PrefixMatch::Invalid,
+        _ -> scan(steps, field_accessor, formal_type, 0u64, 0u64)
+    }
+
+    // A one-based handle keeps a match at the root distinct from no match.
+    machine scan(
+        steps: @[PrefixStep],
+        field_accessor: u64,
+        formal_type: u64,
+        position: u64,
+        accessor_handle: u64
+    ) -> PrefixMatch
+        requires position < steps.length
+        terminates by steps.length - position
+    {
+        let step: PrefixStep = steps[position];
+        let last: bool = position + 1u64 == steps.length;
+        transition {
+            step.is_case && (position == 0u64 || last || steps[position - 1u64].is_case) -> PrefixMatch::Invalid,
+            step.is_case -> scan(steps, field_accessor, formal_type, position + 1u64, accessor_handle),
+            step.projected_type == 0u64 -> PrefixMatch::Invalid,
+            _ -> {
+                let handle: u64 = match accessor_handle == 0u64 && step.projected_type == field_accessor {
+                    true -> position + 1u64,
+                    false -> accessor_handle
+                };
+                transition {
+                    !last -> scan(steps, field_accessor, formal_type, position + 1u64, handle),
+                    handle == 0u64 -> PrefixMatch::Selected { length: position },
+                    step.projected_type != formal_type -> PrefixMatch::Invalid,
+                    _ -> PrefixMatch::Selected { length: handle - 1u64 }
                 }
             }
         }
-    }
-}
-
-public machine select_descriptor_prefix(
-    steps: @[PrefixStep],
-    len: u64,
-    field_accessor: u32,
-    leaf_type: u32,
-    formal_type: u32
-) -> PrefixMatch
-    requires len <= steps.length
-{
-    let m: PrefixMatch = find_accessor_prefix_step(steps, 0u64, len, field_accessor);
-    transition m.found && leaf_type == formal_type {
-        true -> m,
-        false -> PrefixMatch { found: false, prefix_len: 0u64 }
     }
 }
 

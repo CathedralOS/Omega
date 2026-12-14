@@ -4,7 +4,41 @@ use crate::descriptors::descriptor_results::{
     DescriptorMachine, DescriptorSourceOrigin,
 };
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId};
-use terminal_psi::{OperationKind, StructuralArgument, StructuralTypeShape, TerminalModule};
+use terminal_psi::{
+    OperationKind, StructuralArgument, StructuralPathSegment, StructuralTypeShape, TerminalModule,
+};
+
+/// Keep the first accessor prefix, but validate the whole receiver in the
+/// same walk. A case leaves its owner unchanged until the payload field.
+pub(crate) fn select_descriptor_prefix<'types, 'path>(
+    types: impl crate::StructuralDeclarations<'types>,
+    root: StructuralTypeId,
+    path: &'path [StructuralPathSegment],
+    field_accessor: StructuralTypeId,
+    formal_type: StructuralTypeId,
+) -> Option<&'path [StructuralPathSegment]> {
+    let mut accessor_length = None;
+    let mut position = 0;
+    let leaf = crate::structural::primitive_place::projection_tip_with_policy(
+        types.clone(),
+        root,
+        path,
+        |current, segment| {
+            if accessor_length.is_none() && current == Some(field_accessor) {
+                accessor_length = Some(position);
+            }
+            position += 1;
+            crate::structural::structural_window::structural_window_step_admitted(
+                &types, current, segment,
+            )
+        },
+    )??;
+    match accessor_length {
+        Some(length) => (leaf == formal_type).then_some(&path[..length]),
+        None if leaf == field_accessor && leaf != formal_type => None,
+        None => Some(path),
+    }
+}
 
 type OriginQuery<'a> = (
     MachineId,
@@ -222,38 +256,13 @@ impl<'a> AccessRamOriginAnalysis<'a> {
             }
         };
         let types = self.analysis.type_index();
-        let mut descriptor_prefix = argument.path.as_slice();
-        for prefix_length in 0..=argument.path.len() {
-            if prefix_length > 0
-                && matches!(
-                    argument.path[prefix_length - 1],
-                    terminal_psi::StructuralPathSegment::Case(_)
-                )
-            {
-                continue;
-            }
-            let selected = crate::structural_window_projection(
-                types,
-                root_type,
-                &argument.path[..prefix_length],
-                None,
-            )?;
-            if selected.structural_type == field.accessor {
-                let leaf = crate::structural_window_projection(
-                    types,
-                    field.accessor,
-                    &argument.path[prefix_length..],
-                    None,
-                )?;
-                if declaration.structural_parameters.first()?.structural_type
-                    != leaf.structural_type
-                {
-                    return None;
-                }
-                descriptor_prefix = &argument.path[..prefix_length];
-                break;
-            }
-        }
+        let descriptor_prefix = select_descriptor_prefix(
+            types,
+            root_type,
+            &argument.path,
+            field.accessor,
+            declaration.structural_parameters.first()?.structural_type,
+        )?;
         let location =
             types.descriptor_location(argument.place, root_type, descriptor_prefix, None)?;
         let formations = self.resolve(machine, position, location)?;

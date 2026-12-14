@@ -1512,6 +1512,31 @@ mod declaration_lookup_tests {
     }
 
     #[test]
+    fn window_descriptor_prefix_borrows_the_first_accessor_and_checks_the_leaf() {
+        use crate::access::access_ram_origins::select_descriptor_prefix;
+        use StructuralPathSegment::FixedIndex;
+
+        let types = declarations();
+        let path = [field_step(2), FixedIndex(3)];
+        let select = |accessor, formal| {
+            select_descriptor_prefix(types.iter(), id(1), &path, id(accessor), id(formal))
+        };
+        assert_eq!(select(1, 2), Some(&path[..0]));
+        assert!(std::ptr::eq(select(3, 2).unwrap(), &path[..1]));
+        assert_eq!(select(2, 2), Some(&path[..]));
+        assert_eq!(select(3, 1), None);
+        assert_eq!(select(2, 1), None);
+        assert_eq!(select((1_u64 << 32) + 3, 1), Some(&path[..]));
+        let invalid = [field_step(2), FixedIndex(4)];
+        assert!(select_descriptor_prefix(types.iter(), id(1), &invalid, id(3), id(2)).is_none());
+        let runtime = [field_step(2), runtime_step(1)];
+        assert_eq!(
+            select_descriptor_prefix(types.iter(), id(1), &runtime, id(3), id(2)),
+            Some(&runtime[..1])
+        );
+    }
+
+    #[test]
     fn canonical_and_qualification_paths_keep_distinct_field_identities() {
         use semantic_vocabulary::{CanonicalStructuralPathSegment as Canonical, StructuralCaseId};
         use terminal_psi::{StructuralCaseDeclaration, StructuralPathSegment as Runtime};
@@ -1579,6 +1604,19 @@ mod declaration_lookup_tests {
                 Runtime::FixedIndex(3)
             ]
         );
+        let prefix = |length, accessor, formal| {
+            crate::access::access_ram_origins::select_descriptor_prefix(
+                types.iter(),
+                root,
+                &stored[..length],
+                accessor,
+                formal,
+            )
+        };
+        assert_eq!(prefix(3, root, leaf), Some(&stored[..0]));
+        assert_eq!(prefix(3, id(2), leaf), Some(&stored[..2]));
+        assert_eq!(prefix(3, id(2), id(2)), None);
+        assert_eq!(prefix(1, root, leaf), None);
         stored[2] = Runtime::AllElements;
         assert_eq!(
             crate::qualification_path_carrier(types.iter(), root, &stored),
