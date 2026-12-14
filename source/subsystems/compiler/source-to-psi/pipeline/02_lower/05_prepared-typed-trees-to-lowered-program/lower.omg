@@ -52,7 +52,6 @@ public machine lifecycle_example(
         req_count: 0,
         first_contract: 0,
         contract_count: 0,
-        first_lifetime: 0,
         lifetime_count: 0,
         first_gparam: 0,
         gparam_count: 0,

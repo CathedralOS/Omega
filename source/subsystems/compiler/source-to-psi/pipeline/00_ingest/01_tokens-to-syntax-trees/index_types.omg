@@ -186,8 +186,7 @@ public machine scan_one_gparam(
     {
         let s: u64 = ts.tokens[i].start;
         let l: u64 = ts.tokens[i].len;
-        let ok1: bool = |arena|::push_lifetime(prog, |ptab|::LifetimeParam { name_start: s, name_len: l }, s);
-        let ok2: bool = ok1 && |arena|::push_gparam(
+        let ok: bool = |arena|::push_gparam(
             prog,
             |ptab|::GenericParam {
                 kind: |arena|::GPARAM_LIFETIME,
@@ -201,7 +200,7 @@ public machine scan_one_gparam(
             },
             s
         );
-        transition ok2 {
+        transition ok {
             true -> |icor|::OneGParamRes { next_tok: i + 1, pending_gt: 0, is_lt: 1 },
             _ -> |icor|::OneGParamRes { next_tok: 0, pending_gt: 0, is_lt: 0 }
         }
@@ -1900,7 +1899,6 @@ public machine scan_const(
             req_count: 0,
             first_contract: 0,
             contract_count: 0,
-            first_lifetime: 0,
             lifetime_count: 0,
             first_gparam: 0,
             gparam_count: 0,
@@ -3221,26 +3219,27 @@ public machine resolve_machine_lifetimes(
     requires did < |arena|::MAX_DECLS
 {
     let d: |ptab|::Decl = prog.decls[did];
-    let eff_flt: u64 = match d.lifetime_count == 0 && d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
-        true -> prog.decls[d.parent_decl].first_lifetime,
-        _ -> d.first_lifetime
+    let owner: u64 = match d.lifetime_count == 0 && d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
+        true -> d.parent_decl,
+        _ -> did
     };
-    let eff_ltc: u64 = match d.lifetime_count == 0 && d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
-        true -> prog.decls[d.parent_decl].lifetime_count,
-        _ -> d.lifetime_count
+    let first_gp: u64 = prog.decls[owner].first_gparam;
+    let gp_count: u64 = match prog.decls[owner].lifetime_count > 0 && prog.decls[owner].lifetime_count <= 8 {
+        true -> prog.decls[owner].gparam_count,
+        _ -> 0
     };
     prog.ret_projected_mask[did] = 0;
     let ret_is_ref: bool = d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64;
     let ret_lt_id: u8 = match {
-        ret_is_ref -> |icor|::match_span_lifetime_id(src, prog, eff_flt, eff_ltc, d.ret_type_start, d.ret_type_len),
-        eff_ltc > 0 && d.ret_type_len > 0 && d.ret_type_start < src.length && d.ret_type_len <= src.length - d.ret_type_start ->
-            match_agg_ret_lifetime_id(src, prog, eff_flt, eff_ltc, d.ret_type_start, d.ret_type_start + d.ret_type_len),
+        ret_is_ref -> |icor|::match_span_lifetime_id(src, prog, first_gp, gp_count, d.ret_type_start, d.ret_type_len),
+        gp_count > 0 && d.ret_type_len > 0 && d.ret_type_start < src.length && d.ret_type_len <= src.length - d.ret_type_start ->
+            match_agg_ret_lifetime_id(src, prog, first_gp, gp_count, d.ret_type_start, d.ret_type_start + d.ret_type_len),
         _ -> 0
     };
     let fp: u64 = d.first_param;
     let pc: u64 = d.param_count;
     transition fp <= |arena|::MAX_PARAMS && pc <= 255 && fp + pc <= |arena|::MAX_PARAMS {
-        true -> walk_p(src, prog, did, fp, pc, eff_flt, eff_ltc, ret_is_ref, ret_lt_id, 0, 0, 0, 0, 0),
+        true -> walk_p(src, prog, did, fp, pc, first_gp, gp_count, ret_is_ref, ret_lt_id, 0, 0, 0, 0, 0),
         _ -> true
     }
     machine walk_p(
@@ -3249,8 +3248,8 @@ public machine resolve_machine_lifetimes(
         did: u64,
         fp: u64,
         pc: u64,
-        flt: u64,
-        ltc: u64,
+        first_gp: u64,
+        gp_count: u64,
         ret_is_ref: bool,
         ret_lt_id: u8,
         k: u64,
@@ -3268,9 +3267,9 @@ public machine resolve_machine_lifetimes(
                 let p: |ptab|::Param = prog.params[p_slot];
                 let is_ref: bool = p.type_len > 0 && p.type_start < src.length && src[p.type_start] == 64;
                 let plt: u8 = match {
-                    is_ref -> |icor|::match_span_lifetime_id(src, prog, flt, ltc, p.type_start, p.type_len),
-                    ltc > 0 && p.type_len > 0 && p.type_start < src.length && p.type_len <= src.length - p.type_start ->
-                        match_agg_ret_lifetime_id(src, prog, flt, ltc, p.type_start, p.type_start + p.type_len),
+                    is_ref -> |icor|::match_span_lifetime_id(src, prog, first_gp, gp_count, p.type_start, p.type_len),
+                    gp_count > 0 && p.type_len > 0 && p.type_start < src.length && p.type_len <= src.length - p.type_start ->
+                        match_agg_ret_lifetime_id(src, prog, first_gp, gp_count, p.type_start, p.type_start + p.type_len),
                     _ -> 0
                 };
                 prog.params[p_slot].lifetime_id = plt;
@@ -3286,7 +3285,7 @@ public machine resolve_machine_lifetimes(
                 // In @'outer Record<'inner>, copying a view from the record
                 // can retain 'inner without allowing the reference to escape.
                 let projected: bool = is_ref && !ret_is_ref && ret_lt_id > 0 && plt != ret_lt_id && k < 16 && p.type_start < src.length && p.type_len <= src.length - p.type_start
-                    && match_agg_ret_lifetime_id(src, prog, flt, ltc, p.type_start, p.type_start + p.type_len) == ret_lt_id;
+                    && match_agg_ret_lifetime_id(src, prog, first_gp, gp_count, p.type_start, p.type_start + p.type_len) == ret_lt_id;
                 match projected && k < 16 {
                     true -> {
                         prog.ret_projected_mask[did] = prog.ret_projected_mask[did] | ((1u64 << k) as u16);
@@ -3302,7 +3301,7 @@ public machine resolve_machine_lifetimes(
                     true -> (match_mask | ((1u64 << k) as u16)),
                     _ -> match_mask
                 };
-                walk_p(src, prog, did, fp, pc, flt, ltc, ret_is_ref, ret_lt_id, k + 1, n_rc, n_lrp, n_mp, n_mm)
+                walk_p(src, prog, did, fp, pc, first_gp, gp_count, ret_is_ref, ret_lt_id, k + 1, n_rc, n_lrp, n_mp, n_mm)
             },
             _ -> finish_lt(prog, did, ret_is_ref, ret_lt_id, ref_cnt, last_ref_p, match_p, match_mask)
         }
@@ -3349,8 +3348,8 @@ public machine resolve_machine_lifetimes(
     machine match_agg_ret_lifetime_id(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        first_lifetime: u64,
-        lifetime_count: u64,
+        first_gp: u64,
+        gp_count: u64,
         span_start: u64,
         span_end: u64
     ) -> u8
@@ -3365,8 +3364,8 @@ public machine resolve_machine_lifetimes(
             true -> scan_ident(src, tick_pos + 1, span_end),
             _ -> tick_pos
         };
-        transition tick_pos < span_end && ident_end > tick_pos + 1 && first_lifetime < 128 && lifetime_count <= 8 {
-            true -> find_lt_slot(src, prog, first_lifetime, lifetime_count, tick_pos, ident_end - tick_pos, 0),
+        transition tick_pos < span_end && ident_end > tick_pos + 1 {
+            true -> |arena|::lifetime_binder_id(src, prog, first_gp, gp_count, tick_pos, ident_end - tick_pos),
             _ -> 0
         }
         machine find_angle(
@@ -3409,29 +3408,6 @@ public machine resolve_machine_lifetimes(
                     && src[cursor] <= 57) || src[cursor] == 95) {
                 true -> scan_ident(src, cursor + 1, limit),
                 _ -> cursor
-            }
-        }
-        machine find_lt_slot(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            first_lifetime: u64,
-            lifetime_count: u64,
-            name_start: u64,
-            name_len: u64,
-            offset: u64
-        ) -> u8
-            requires first_lifetime < 128, lifetime_count <= 8, offset <= lifetime_count
-            terminates by lifetime_count - offset
-        {
-            transition offset < lifetime_count && first_lifetime + offset < 128 {
-                true -> {
-                    let binder: |ptab|::LifetimeParam = prog.lifetimes[first_lifetime + offset];
-                    transition binder.name_len == name_len && |icor|::spans_eq(src, binder.name_start, binder.name_len, name_start, name_len) {
-                        true -> ((offset + 1) as u8),
-                        _ -> find_lt_slot(src, prog, first_lifetime, lifetime_count, name_start, name_len, offset + 1)
-                    }
-                },
-                _ -> 0
             }
         }
     }
@@ -3547,7 +3523,6 @@ public machine lookup_or_synth_core_trait(
             req_count: 0,
             first_contract: 0,
             contract_count: 0,
-            first_lifetime: 0,
             lifetime_count: 0,
             first_gparam: fgp,
             gparam_count: arity,

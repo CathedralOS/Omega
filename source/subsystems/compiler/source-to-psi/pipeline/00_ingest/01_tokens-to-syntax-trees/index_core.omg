@@ -606,7 +606,6 @@ public data VariantPayloadRes [copy] {
 
 public data GParamScanResult [copy] {
     next_tok: u64; // 0 = error, else next token index after '>' (or original i if no '<').
-    first_lt: u64;
     lt_count: u64;
     first_gp: u64;
     gp_count: u64;
@@ -3128,29 +3127,29 @@ public machine rebase_variant_fields(
 public machine match_span_lifetime_id(
     src: @[u8],
     prog: @|pops|::ProgramArena,
-    first_lt: u64,
-    lt_cnt: u64,
+    first_gp: u64,
+    gp_count: u64,
     ty_s: u64,
     ty_l: u64
 ) -> u8 {
     transition ty_l > 2 && ty_s <= 1000000000 && ty_l <= 1000000000 && ty_s < src.length && ty_l <= src.length - ty_s && ty_s + ty_l <= src.length
-            && ty_s + 1 < src.length && ty_s + 1 < ty_s + ty_l && src[ty_s] == 64 && src[ty_s + 1] == 39 && first_lt < 128 && lt_cnt <= 8 {
-        true -> find_end(src, prog, first_lt, lt_cnt, ty_s + 1, ty_s + ty_l),
+            && ty_s + 1 < src.length && ty_s + 1 < ty_s + ty_l && src[ty_s] == 64 && src[ty_s + 1] == 39 {
+        true -> find_end(src, prog, first_gp, gp_count, ty_s + 1, ty_s + ty_l),
         _ -> 0
     }
     machine find_end(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        flt: u64,
-        ltc: u64,
+        first_gp: u64,
+        gp_count: u64,
         lt_s: u64,
         end: u64
     ) -> u8
-        requires flt < 128, ltc <= 8, lt_s < end, end <= src.length
+        requires lt_s < end, end <= src.length
     {
         let lt_e: u64 = scan_lt_end(src, lt_s + 1, end);
         transition lt_e > lt_s {
-            true -> search_lt(src, prog, flt, ltc, lt_s, lt_e - lt_s, 0),
+            true -> |arena|::lifetime_binder_id(src, prog, first_gp, gp_count, lt_s, lt_e - lt_s),
             _ -> 0
         }
     }
@@ -3171,29 +3170,6 @@ public machine match_span_lifetime_id(
                 }
             },
             _ -> i
-        }
-    }
-    machine search_lt(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        flt: u64,
-        ltc: u64,
-        ns: u64,
-        nl: u64,
-        k: u64
-    ) -> u8
-        requires flt < 128, ltc <= 8, k <= ltc
-        terminates by ltc - k
-    {
-        transition k < ltc && flt + k < 128 {
-            true -> {
-                let lp: |ptab|::LifetimeParam = prog.lifetimes[flt + k];
-                transition spans_eq(src, lp.name_start, lp.name_len, ns, nl) {
-                    true -> ((k + 1) as u8),
-                    _ -> search_lt(src, prog, flt, ltc, ns, nl, k + 1)
-                }
-            },
-            _ -> 0
         }
     }
 }
@@ -4738,9 +4714,9 @@ public machine prog_near_capacity(
     prog: @|pops|::ProgramArena
 ) -> bool {
     prog.decl_count >= 2048 || prog.param_count >= 8192 || prog.member_count >= 2048 || prog.import_count >= 256 || prog.variant_count >= 256
-        || prog.req_count >= 2048 || prog.contract_count >= 2048 || prog.lifetime_count >= 256 || prog.gparam_count >= (|arena|::MAX_GPARAMS / 2)
-        || prog.type_count >= (|arena|::MAX_TYPES / 2) || prog.trait_op_count >= (|arena|::MAX_TRAIT_OPS / 2) || prog.trait_parent_count >= (|arena|::MAX_TRAIT_PARENTS / 2)
-        || prog.sat_row_count >= (|arena|::MAX_SAT_ROWS / 2) || prog.domain_count >= 32 || prog.qual_type_count >= 64
+        || prog.req_count >= 2048 || prog.contract_count >= 2048 || prog.gparam_count >= (|arena|::MAX_GPARAMS / 2) || prog.type_count >= (|arena|::MAX_TYPES / 2)
+        || prog.trait_op_count >= (|arena|::MAX_TRAIT_OPS / 2) || prog.trait_parent_count >= (|arena|::MAX_TRAIT_PARENTS / 2) || prog.sat_row_count >= (|arena|::MAX_SAT_ROWS / 2)
+        || prog.domain_count >= 32 || prog.qual_type_count >= 64
 }
 
 public machine begin_stream_file_batch(

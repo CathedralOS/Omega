@@ -1028,11 +1028,6 @@ public data TypeEntry [copy] {
     align: u64; // Required byte alignment (1, 2, 4, 8).
 }
 
-public data LifetimeParam [copy] {
-    name_start: u64; // Byte offset of `'a` token in src.
-    name_len: u64;
-}
-
 public data GenericParam [copy] {
     kind: u8; // GPARAM_*
     prop_bound: u8; // BOUND_* (for GPARAM_TYPE)
@@ -1127,7 +1122,6 @@ public data Decl [copy] {
     req_count: u64;
     first_contract: u64; // Contiguous slice start in ProgramArena.contracts[].
     contract_count: u64;
-    first_lifetime: u64; // Contiguous slice start in ProgramArena.lifetimes[].
     lifetime_count: u64;
     first_gparam: u64; // Contiguous slice start in ProgramArena.gparams[].
     gparam_count: u64; // Total generic params (lifetimes prefix + type/const params).
@@ -1185,7 +1179,6 @@ public const MAX_MEMBERS: u64 = 4096;
 public const MAX_VARIANTS: u64 = 512;
 public const MAX_REQS: u64 = 4096;
 public const MAX_CONTRACTS: u64 = 4096;
-public const MAX_LIFETIMES: u64 = 512;
 public const MAX_GPARAMS: u64 = 1024;
 public const MAX_TYPES: u64 = 512;
 public const MAX_TRAIT_OPS: u64 = 1024;

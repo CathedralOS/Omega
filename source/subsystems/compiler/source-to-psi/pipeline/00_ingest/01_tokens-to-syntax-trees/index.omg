@@ -84,7 +84,6 @@ machine scan_trait(
             req_count: 0,
             first_contract: 0,
             contract_count: 0,
-            first_lifetime: gp_res.first_lt,
             lifetime_count: gp_res.lt_count,
             first_gparam: gp_res.first_gp,
             gparam_count: gp_res.gp_count,
@@ -434,7 +433,7 @@ machine scan_satisfies(
         _ -> flags
     };
     transition gp_res.next_tok > 0 && gp_res.next_tok < 4093 && |icor|::tok_kind(ts, gp_res.next_tok) == |lex|::TOK_SATISFIES {
-        true -> scan_target(src, ts, gp_res.next_tok + 1, name_idx, next_fl, gp_res.first_lt, gp_res.lt_count, gp_res.first_gp, gp_res.gp_count, prog),
+        true -> scan_target(src, ts, gp_res.next_tok + 1, name_idx, next_fl, gp_res.lt_count, gp_res.first_gp, gp_res.gp_count, prog),
         _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
     }
 
@@ -444,7 +443,6 @@ machine scan_satisfies(
         start_i: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -484,7 +482,6 @@ machine scan_satisfies(
             req_count: 0,
             first_contract: 0,
             contract_count: 0,
-            first_lifetime: flt,
             lifetime_count: ltc,
             first_gparam: fgp,
             gparam_count: gpc,
