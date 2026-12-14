@@ -39,6 +39,15 @@ public machine format(
     write_usage(text, error)
 }
 
+public machine analyze(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega source analyze (<root.omg> | --artifact <file>) [options]\n  --target <name>                 Select the target layout (default host)\n  --padding --sparse-access --allocations\n                                  Combine rules or use --all (default)\n  --min-padding <bytes>           Minimum saving per record (16)\n  --min-padding-percent <0-100>   Minimum saving as a percentage (20)\n  --min-element-size <bytes>      Minimum element size (64)\n  --max-access-percent <0-100>    Maximum direct field storage (25)\n  --min-allocation <bytes>        Positive values exclude unknown sizes (0)\n  --summary | --details | --finding <number>\n                                  Counts only, all evidence, or one finding\n  --wire <new-file>               Save the complete binary report\n  --timings                       Show stage progress, time and rule scratch on stderr\n  --max-psi-input-bytes <bytes>   Limit --artifact input";
+    write_usage(text, error)
+}
+
 public machine psi_inspect(
     error: bool
 )

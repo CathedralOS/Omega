@@ -53,8 +53,10 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/source-files/custody" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution_policy" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cli_argument_policies" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cli_subcommand_arguments" }));

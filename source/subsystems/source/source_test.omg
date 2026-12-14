@@ -5,8 +5,8 @@ use format/format.omg as fmt;
 use rewrite/rules.omg as rw_rules;
 use rewrite/transaction.omg as rw_txn;
 use complexity/work_algebra.omg as cx_work;
-use analysis/model.omg as an_model;
-use analysis/timings.omg as an_timings;
+use {source_analysis}/model.omg as an_model;
+use {source_analysis}/timings.omg as an_timings;
 
 public data SourceTestWorkspace {
     source_workspace: |src|::SourceWorkspace;
