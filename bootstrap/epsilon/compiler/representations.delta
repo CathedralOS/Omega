@@ -32,8 +32,8 @@
   (EpsilonDeltaScalarBinding Bytes)
   (EpsilonDeltaScalarExpression))
 
-; Names in scope after a stored operand succeeds.
-(data EpsilonDeltaEffects (EpsilonDeltaEffectsAt Bytes Bytes))
+; Scalar atom, store and output in scope after a stored operand succeeds.
+(data EpsilonDeltaScalarResult (EpsilonDeltaScalarResultAt Bytes Bytes Bytes))
 
 ; The module names its runtime requirement separately from expression fragments.
 ; Pure modules keep direct arithmetic and named cases. Storage modules share

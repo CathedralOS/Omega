@@ -19,7 +19,9 @@ machine Main::main(@mutable self) {
         9 -> compare_right_failure()
         10 -> captured_locals()
         11 -> literal_effects()
-        _ -> missed_literal()
+        12 -> missed_literal()
+        13 -> literal_arms()
+        _ -> invalid_right_literal()
     }
     machine normal() {
         let value: i32 = 0;
@@ -54,6 +56,18 @@ machine Main::main(@mutable self) {
         self.console.write_byte(previous);
         self.console.write_byte(3 > self.mark());
         self.console.exit_process(self.count);
+    }
+    machine literal_arms() {
+        self.console.write_byte(2147483647 > self.mark());
+        self.console.write_byte('A' - 23);
+        transition (42) {
+            41 -> after_literal(99)
+            42 -> after_literal(self.count)
+        }
+    }
+    machine invalid_right_literal() {
+        self.console.write_byte(84);
+        self.console.write_byte(true && (2));
     }
     machine missed_literal() {
         self.console.write_byte(84);

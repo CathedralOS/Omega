@@ -15,7 +15,7 @@
       (epsilon_delta_stored_expression context expression store output))))
 
 (def epsilon_delta_stored_arms ((context EpsilonDeltaContext)
-  (arms EpsilonArmList) (coordinate Int) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (arms EpsilonArmList) (scalar Bytes) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
     (match arms
       (NoEpsilonArms (EpsilonDeltaCompiled
@@ -25,10 +25,9 @@
           ((EpsilonArmSyntax start end pattern continuation)
             (match (epsilon_delta_stored_continuation context continuation store output)
               ((EpsilonDeltaCompiled selected)
-                (match (epsilon_delta_stored_arms context rest coordinate store output)
+                (match (epsilon_delta_stored_arms context rest scalar store output)
                   ((EpsilonDeltaCompiled otherwise)
-                    (epsilon_delta_arm_selector context pattern
-                      (epsilon_pool_gen_scalar pool coordinate) selected otherwise))
+                    (epsilon_delta_arm_selector context pattern scalar selected otherwise))
                   ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                   ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                   ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
@@ -279,7 +278,7 @@
                       ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaInternal coordinate))
                       ((EpsilonDataDeclaration start end name members)
                         (if (epsilon_delta_is_closed_enum members)
-                          (match (epsilon_delta_stored_arms context arms coordinate
+                          (match (epsilon_delta_stored_arms context arms (epsilon_pool_gen_scalar pool coordinate)
                             (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate))
                             ((EpsilonDeltaCompiled armText)
                               (epsilon_delta_stored_subject pool kind coordinate subjectText armText))
@@ -294,9 +293,9 @@
                 (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context subject)
                   (match (epsilon_delta_stored_operand context subject operand store output)
                     ((EpsilonDeltaCompiled subjectText)
-                      (match (epsilon_delta_operand_effects pool operand coordinate store output)
-                        ((EpsilonDeltaEffectsAt nextStore nextOutput)
-                          (match (epsilon_delta_stored_arms context arms coordinate nextStore nextOutput)
+                      (match (epsilon_delta_operand_result pool operand coordinate subjectText store output)
+                        ((EpsilonDeltaScalarResultAt scalar nextStore nextOutput)
+                          (match (epsilon_delta_stored_arms context arms scalar nextStore nextOutput)
                             ((EpsilonDeltaCompiled armText)
                               (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
                                 subjectText store output armText)))
