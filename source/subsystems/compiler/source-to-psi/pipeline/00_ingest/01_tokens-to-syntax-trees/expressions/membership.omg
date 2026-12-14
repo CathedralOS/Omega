@@ -1,0 +1,122 @@
+// expressions/membership.rs. A connected test keeps its original
+// arithmetic subject even as its left-hand boolean result grows.
+use paths.omg;
+use static_calls.omg as generic;
+use operators.omg;
+use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as patterns;
+use {compiler_foundation}/numerics/arithmetic.omg as domain;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+
+public data Test [copy] {
+    base: u64;
+    depth: u64;
+    first: |input|::ParserCursor;
+    node: |values|::TableMembershipExpression;
+    left: |rel|::PageHandle;
+    connector: |patterns|::MembershipConnector;
+}
+
+public data Action [copy] {
+    case Path(test: Test);
+    case Arguments(test: Test, cursor: |input|::ParserCursor);
+    case Publish(test: Test, rest: |input|::ParserCursor);
+    case Complete(value: |rel|::PageHandle, rest: |input|::ParserCursor, depth: u64);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case Full;
+}
+
+public machine begin(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    value: |rel|::PageHandle,
+    base: u64,
+    depth: u64
+) -> Action {
+    Action::Path {
+        test: Test {
+            base: base,
+            depth: depth,
+            first: |input|::cursor_advance(stream, cursor),
+            node: |values|::TableMembershipExpression { value: value, .. },
+            connector: |patterns|::MembershipConnector::None,
+            ..
+        }
+    }
+}
+
+public machine read_path(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    test: Test
+) -> Action {
+    transition |paths|::parse_path_handle_span(source, stream, test.first, test.node.value.generation, table, |paths|::PathSpelling::LastMember) {
+        |paths|::PathResult::Full -> Action::Full,
+        |paths|::PathResult::Expected { expected, site } -> Action::Expected { code: expected, site: site },
+        |paths|::PathResult::Parsed { members, rest,.. } -> {
+            mutable next: Test = test;
+            next.node.domain = members;
+            transition |generic|::at_expression_arguments(stream, rest) {
+                true -> Action::Arguments {
+                        test: next,
+                        cursor: |input|::cursor_advance(stream, |input|::cursor_advance(stream, rest))
+                    },
+                false -> Action::Publish { test: next, rest: rest }
+            }
+        }
+    }
+}
+
+public machine publish(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    test: Test,
+    rest: |input|::ParserCursor
+) -> Action {
+    let first: |input|::ParserCursor = test.first;
+    let generation: u32 = test.node.value.generation;
+    transition first.pos < rest.pos && rest.pos <= |tokens|::COMPACT_MAX_TOKENS && rest.pos <= first.end {
+        false -> Action::Full,
+        true -> {
+            let end: u64 = |input|::trim_trailing_trivia(stream, first.pos, rest.pos);
+            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                source_id: first.source_id as u64,
+                span: |rel|::SyntaxSpan {
+                    start: |tokens|::stream_span(stream, first.pos).start as u64,
+                    end: |tokens|::stream_span(stream, end - 1).end as u64
+                }
+            };
+            let right: |rel|::PageHandle = |values|::insert(table, generation, location, |values|::ExpressionNode::Membership { expression: test.node });
+            let value: |rel|::PageHandle = match right.arena_index == 0 || (test.connector in |patterns|::MembershipConnector::None) {
+                true -> right,
+                false -> {
+                    let op: |values|::BinaryOperator = match test.connector {
+                        |patterns|::MembershipConnector::And -> |values|::BinaryOperator::And,
+                        _ -> |values|::BinaryOperator::Or
+                    };
+                    let infix: |operators|::Infix = |operators|::Infix { operator: op, policy: |domain|::ARITH_EXACT, .. };
+                    |values|::insert(table, generation, |rel|::SyntaxSourceSpan { .. }, |operators|::binary_node(test.left, infix, right))
+                }
+            };
+            let connector: |patterns|::MembershipConnector = |patterns|::membership_connector(|input|::cursor_code(stream, rest));
+            transition {
+                value.arena_index == 0 -> Action::Full,
+                connector in |patterns|::MembershipConnector::None -> Action::Complete { value: value, rest: rest, depth: test.depth },
+                _ ->
+                    Action::Path {
+                        test: Test {
+                            base: test.base,
+                            depth: test.depth,
+                            first: |input|::cursor_advance(stream, rest),
+                            node: |values|::TableMembershipExpression { value: test.node.value, .. },
+                            connector: connector,
+                            left: value
+                        }
+                    }
+            }
+        }
+    }
+}

@@ -31,6 +31,12 @@ public data Operator [copy] {
     rest: |input|::ParserCursor;
 }
 
+public machine is_arithmetic(
+    infix: Infix
+) -> bool {
+    infix.precedence >= BITWISE_OR
+}
+
 public machine is_comparison(
     infix: Infix
 ) -> bool {
