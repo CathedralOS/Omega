@@ -1635,7 +1635,16 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
     (
         "source/subsystems/package-manager",
-        &["omega", "wire", "compiler_foundation", "omega_source"],
+        &[
+            "omega",
+            "wire",
+            "compiler_foundation",
+            "omega_source",
+            "package_manager_local_capture_policy_and_identity",
+            "package_manager_lockfile_primitives",
+            "package_manager_transaction_review_and_state",
+            "pm_publication_transaction",
+        ],
         "omega_package_manager must not depend on compiler pipelines or interpreter",
     ),
 ];
@@ -1852,6 +1861,22 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "interpreter_numeric_imports",
     ),
     ("source/subsystems/package-manager", "omega_package_manager"),
+    (
+        "source/subsystems/package-manager/local-capture-policy-and-identity",
+        "package_manager_local_capture_policy_and_identity",
+    ),
+    (
+        "source/subsystems/package-manager/lockfile",
+        "package_manager_lockfile_primitives",
+    ),
+    (
+        "source/subsystems/package-manager/publication-transaction",
+        "pm_publication_transaction",
+    ),
+    (
+        "source/subsystems/package-manager/transaction-review-and-state",
+        "package_manager_transaction_review_and_state",
+    ),
     (
         "source/subsystems/package-manager/review/evidence",
         "review_evidence",

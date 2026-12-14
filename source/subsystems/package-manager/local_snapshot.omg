@@ -14,6 +14,7 @@ M28 deterministic local content-addressed snapshots & drift detection
 */
 
 use package_key.omg as pkey;
+use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as local_capture;
 
 public const CHK_SNAPSHOT_DRIFT: u8 = 232;
 
@@ -54,8 +55,7 @@ public machine reset_snap_tree(
                 t.content_hash[i] = 0;
                 clr(t, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -102,7 +102,7 @@ machine eq_ci(
 public machine local_snap_is_excluded_control_path(
     rel_path: @[u8]
 ) -> bool {
-    eq_ci(rel_path, "omega.lock") || eq_ci(rel_path, ".git") || eq_ci(rel_path, "build/.omega-owner")
+    |local_capture|::is_root_control_file(rel_path) || eq_ci(rel_path, ".git") || eq_ci(rel_path, "build/.omega-owner")
 }
 
 machine put_u64_le(

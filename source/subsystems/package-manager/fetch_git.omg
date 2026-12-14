@@ -20,6 +20,7 @@ Fail-closed live Git source acquisition pipeline (`wiki/spec/packages/resolver_s
 
 use security.omg as sec;
 use package_key.omg as pkey;
+use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lockfile_hex;
 
 public const GIT_ACQ_OK: u8 = 0;
 public const GIT_ACQ_ERR_OFFLINE: u8 = 161;
@@ -93,8 +94,7 @@ public machine validate_commit_hex(
     {
         transition i < h.length {
             true -> {
-                let c: u8 = h[i];
-                let is_hex: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+                let is_hex: bool = |lockfile_hex|::decode_lower_hex_nibble(h[i]) < 16;
                 transition is_hex {
                     true -> walk(h, i + 1),
                     _ -> false
