@@ -2577,6 +2577,7 @@ machine check_uninst_user_tpls(
     mt: @mutable |mcor|::MonoTable,
     did: u64,
     lim: u64,
+    root_only: bool,
     ph_tid: u16,
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
@@ -2584,7 +2585,7 @@ machine check_uninst_user_tpls(
     terminates?
 {
     transition did <= lim && did < |arena|::MAX_DECLS {
-        true -> step_tpl(src, ts, prog, prov, ef, mt, did, lim, ph_tid, ir, cs),
+        true -> step_tpl(src, ts, prog, prov, ef, mt, did, lim, root_only, ph_tid, ir, cs),
         _ -> true
     }
     machine step_tpl(
@@ -2596,6 +2597,7 @@ machine check_uninst_user_tpls(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         lim: u64,
+        root_only: bool,
         ph_tid: u16,
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
@@ -2609,6 +2611,7 @@ machine check_uninst_user_tpls(
         let dc: u64 = prog.decl_count;
         let is_user_m: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
             && d.mono_origin_decl == 0 && d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA && !par_tpl
+            && (!root_only || prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_ROOT || prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_INVALID)
             && !check_tpl_is_inst(prog, did, 1, dc);
         let next_ph: u16 = match is_user_m && ph_tid == 0 && check_tpl_needs_ph(prog, did, 0) {
             true -> check_mk_ph(prog, ph_tid),
@@ -2626,10 +2629,38 @@ machine check_uninst_user_tpls(
             _ -> true
         };
         transition ok {
-            true -> check_uninst_user_tpls(src, ts, prog, prov, ef, mt, did + 1, lim, next_ph, ir, cs),
+            true -> check_uninst_user_tpls(src, ts, prog, prov, ef, mt, did + 1, lim, root_only, next_ph, ir, cs),
             _ -> false
         }
     }
+}
+
+machine has_root_entry(
+    program: @|pops|::ProgramArena,
+    file: u64
+) -> bool {
+    file > 0 && file < |arena|::MAX_FILES && program.mods.file_pkg_id[file] == |arena|::PKG_ROOT
+}
+
+// Check unused templates after the selected bodies have instantiated the
+// ones they call. These diagnostic instances are never emission roots.
+machine finish_direct_bodies(
+    src: @[u8],
+    entry_file: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    mt: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    let count: u64 = prog.decl_count;
+    let root_only: bool = has_root_entry(prog, entry_file);
+    |driver|::check_finite_types(src, prog, prov, mt, ts, ir, cs)
+        && check_uninst_user_tpls(src, ts, prog, prov, ef, mt, 1, count, root_only, 0, ir, cs)
 }
 
 public machine cli_check_loaded_prog_prov_excl(
@@ -2667,7 +2698,6 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     mutable check_prov: |ptab|::ProviderTable;
     copy_providers(prov, @mutable check_prov);
     check_prov.allow_unbound = true;
-    let orig_dc: u64 = prog.decl_count;
     // Checking and publication must visit the same dependency bodies. Keep
     // root diagnostics even for unused machines, then drain calls discovered
     // while checking those roots, including cleanup and selected providers.
@@ -2678,8 +2708,8 @@ public machine cli_check_loaded_prog_prov_excl_entry(
         src, entry_fid, entry_name_s, entry_name_l, @deferred, 0, false, ts, prog,
         prov, @check_prov, ef, @mutable mt, @mutable checked, @mutable needed, ir, cs
     );
-    let ok0: bool = discovery.ok && |driver|::check_finite_types(src, prog, @check_prov, @mutable mt, ts, ir, cs)
-        && check_uninst_user_tpls(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, 0, ir, cs) && |chk|::verify_program_termination(prog, cs);
+    let ok0: bool = discovery.ok && finish_direct_bodies(src, entry_fid, ts, prog, @check_prov, ef, @mutable mt, ir, cs)
+        && |chk|::verify_program_termination(prog, cs);
     let unb_rc: u8 = match ok0 && ef.any_unbound {
         true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, entry_fid, entry_name_s, entry_name_l, 0, 9223372036854775808u64),
         _ -> 0
@@ -2893,7 +2923,7 @@ machine initial_product_body(
     let file: u64 = program.decls[declaration].file_id;
     transition {
         !|driver|::selects_body(program, declaration, true) -> false,
-        entry_file == 0 || entry_file >= |arena|::MAX_FILES || program.mods.file_pkg_id[entry_file] != |arena|::PKG_ROOT -> true,
+        !has_root_entry(program, entry_file) -> true,
         file == 0 || file >= |arena|::MAX_FILES -> true,
         _ -> {
             let owner: u16 = program.mods.file_pkg_id[file];
@@ -3318,7 +3348,7 @@ public machine cli_publish_loaded_psi_execution(
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_sorted_exec(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod),
             _ ->
-                match |driver|::check_finite_types(src, prog, check_prov, mt, ts, ir, cs) {
+                match finish_direct_bodies(src, efid, ts, prog, check_prov, ef, mt, ir, cs) {
                     true ->
                         match verify_publication_closure(src, efid, ens, enl, prog, prov, ef, cs) && prog.ok && main_id != 0 {
                             true -> {
@@ -3571,7 +3601,7 @@ public machine cli_publish_loaded_psi_scoped(
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod, publication),
             _ ->
-                match |driver|::check_finite_types(src, prog, check_prov, mt, ts, ir, cs) {
+                match finish_direct_bodies(src, efid, ts, prog, check_prov, ef, mt, ir, cs) {
                     true ->
                         match verify_publication_closure(src, efid, ens, enl, prog, prov, ef, cs) {
                             true -> finish_publication(prog, main_id, psi_mod, publication),
@@ -3889,7 +3919,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
         transition {
             nd == 0 ->
-                match |driver|::check_finite_types(src, prog, check_prov, mt, ts, ir, cs) {
+                match finish_direct_bodies(src, efid, ts, prog, check_prov, ef, mt, ir, cs) {
                     true -> finish_build_check(src, efid, ens, enl, prog, prov, ef, main_id, cs),
                     _ -> 0
                 },
