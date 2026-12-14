@@ -3,6 +3,9 @@ use {syntax_trees_text}/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use pattern_rows.omg as pr;
 
 public data Trap {}
@@ -94,21 +97,111 @@ public machine test_dispatch_row_routing()
         |delimiters|::COMMA,
         |cm|::KIND_IDENTIFIER
     ];
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[..], false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[2u64..8u64], false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..8u64], false) == |pr|::ROW_PATH_SUBJECTLESS_TUPLE);
-    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..5u64], false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], true) == |pr|::ROW_PATH_DECOMPOSITION);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], false) == |pr|::ROW_PATH_SINGLE_VALUE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[0u64..9u64], false) == |pr|::ROW_PATH_MULTI_VALUE);
-    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], true) == |pr|::ROW_PATH_DECOMPOSITION);
-    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[3u64..8u64], false) == |pr|::ROW_PATH_TUPLE_PATTERN);
-    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[2u64..3u64], false) == |pr|::ROW_PATH_SINGLE_VALUE);
+    let value: |values|::MatchPattern = |values|::MatchPattern::Value { value: |relocation|::PageHandle { arena_index: 1u32,.. } };
+    let destructure: |values|::MatchPattern = |values|::MatchPattern::Destructure {
+        pattern: |values|::TableDestructurePattern { has_rest: true, .. }
+    };
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[..], value) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[2u64..8u64], value) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..8u64], value) == |pr|::ROW_PATH_SUBJECTLESS_TUPLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, @guard[3u64..5u64], value) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], destructure) == |pr|::ROW_PATH_DECOMPOSITION);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[2u64..3u64], value) == |pr|::ROW_PATH_SINGLE_VALUE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[0u64..9u64], value) == |pr|::ROW_PATH_MULTI_VALUE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, @guard[3u64..8u64], destructure) == |pr|::ROW_PATH_DECOMPOSITION);
+    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[3u64..8u64], value) == |pr|::ROW_PATH_TUPLE_PATTERN);
+    assert_true(|pr|::classify_dispatch_row_path(2u64, @guard[2u64..3u64], value) == |pr|::ROW_PATH_SINGLE_VALUE);
 
     assert_true(!|pr|::needs_arm_duplicate_check(0u64, 0u64));
     assert_true(!|pr|::needs_arm_duplicate_check(1u64, 0u64));
     assert_true(|pr|::needs_arm_duplicate_check(1u64, 1u64));
     assert_true(|pr|::needs_arm_duplicate_check(2u64, 0u64));
+}
+
+public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = " count/*x*/if count";
+    mutable stream: |cm|::CompactTokenStream;
+    |cm|::stream_init(@mutable stream, 19u32);
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 0u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 1u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_COMMENT_BLOCK, 6u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::compact_encode_keyword(|keywords|::KW_IF), 11u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 13u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 14u32));
+    |cm|::stream_finish(@mutable stream);
+    match stream.finished && stream.token_len == 6u64 {
+        true -> {
+            let capture: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
+            let name: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 9u32, generation: 4u32 };
+            let saved: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 10u32, generation: 4u32 };
+            let row: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 0u64, 6u64, capture, name, saved);
+            match row {
+                |pr|::BareDecomposition::Bound { dispatch, field, next_pos } -> {
+                    assert_true(next_pos == 3u64 && field.binding.start == 1u32 && field.binding.end == 6u32);
+                    assert_true(dispatch.capture.arena_index == 2u32 && dispatch.capture.generation == 3u32);
+                    assert_true(|pr|::classify_dispatch_row_path(1u64, @stream.kinds[..6u64], dispatch.pattern) == |pr|::ROW_PATH_DECOMPOSITION);
+                    assert_true(|pr|::classify_dispatch_row_path(0u64, @stream.kinds[..6u64], dispatch.pattern) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+                    let pending: [|control_flow|::DispatchPattern; 1] = [dispatch];
+                    mutable page: [|values|::MatchPattern; 1];
+                    let span: |relocation|::PageHandleSpan = |pr|::insert_match_patterns(@mutable page[..], 0u32, 4u32, @pending[..]);
+                    assert_true(
+                        span.count == 1u32 && match page[0] {
+                            |values|::MatchPattern::Destructure { pattern } ->
+                                pattern.has_rest && pattern.subject_binding.arena_index == 9u32 && pattern.subject_binding.generation == 4u32
+                                    && pattern.head.arena_index == 0u32 && pattern.fields.count == 0u32,
+                            _ -> false
+                        }
+                    );
+                    let fields: [|bindings|::BoundFieldDescriptor; 1] = [field];
+                    let read: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(
+                        source,
+                        false,
+                        1u64,
+                        |cm|::stream_span(@stream, 5u64),
+                        @fields[..]
+                    );
+                    assert_true(read.kind == |bindings|::REWRITE_SAVED_SUBJECT && read.subject_expression.arena_index == 10u32 && read.subject_expression.generation == 4u32);
+                },
+                _ -> assert_true(false)
+            };
+        },
+        _ -> assert_true(false)
+    };
+}
+
+public machine test_bare_row_respects_the_input_limit()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "count::other";
+    mutable stream: |cm|::CompactTokenStream;
+    |cm|::stream_init(@mutable stream, 12u32);
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 0u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON), 5u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 7u32));
+    |cm|::stream_finish(@mutable stream);
+    match stream.finished && stream.token_len == 3u64 {
+        true -> {
+            let capture: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, .. };
+            let name: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, .. };
+            let saved: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, .. };
+            let path: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 0u64, 3u64, capture, name, saved);
+            let empty: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 2u64, 2u64, capture, name, saved);
+            let short: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, @source[..4u64], 0u64, 1u64, capture, name, saved);
+            assert_true((path in |pr|::BareDecomposition::None) && (empty in |pr|::BareDecomposition::None) && (short in |pr|::BareDecomposition::None));
+            let bounded: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 2u64, 3u64, capture, name, saved);
+            assert_true(
+                match bounded {
+                    |pr|::BareDecomposition::Bound { field, next_pos,.. } -> next_pos == 3u64 && field.binding.start == 7u32 && field.binding.end == 12u32,
+                    _ -> false
+                }
+            );
+        },
+        _ -> assert_true(false)
+    };
 }
 
 public machine test_binding_subjects_compare_full_spellings()
