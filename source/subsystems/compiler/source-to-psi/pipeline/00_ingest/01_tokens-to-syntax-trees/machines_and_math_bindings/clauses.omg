@@ -22,7 +22,7 @@ public data Issue [copy] {
     case RetiredVia;
     case RetiredCrashNone;
     case UnknownCause(name: |tokens|::TokenSpan);
-    case MissingBody;
+    case MissingBody(found: u8);
 }
 
 public data Result [copy] {
@@ -88,8 +88,9 @@ machine scan(
             };
             Result::Parsed { declaration: item, rest: cursor }
         },
-        cursor.pos == cursor.end -> Result::Invalid {
-                issue: Issue::MissingBody,
+        cursor.pos == cursor.end || code == |input|::PUNCT_PIPE ->
+            Result::Invalid {
+                issue: Issue::MissingBody { found: code },
                 site: |input|::expected_one_of_here(stream, cursor, 12u8).source_span
             },
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,

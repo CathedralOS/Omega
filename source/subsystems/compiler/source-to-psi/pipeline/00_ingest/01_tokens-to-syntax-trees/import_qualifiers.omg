@@ -1,5 +1,5 @@
 // parser.rs::parse_input_items and declarations/imports.rs::mark_product_operand_imports.
-// Collect only committed type nodes. A failed or speculative parse leaves no uses.
+// Collect only committed machine heads and type nodes. A failed or speculative parse leaves no uses.
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/import_qualifiers.omg as page;
@@ -18,18 +18,20 @@ public data QualifierPage {
     used: u64;
 }
 
-public machine close_types(
+public machine close_declaration(
     pending: @mutable Pending,
     table: @|types|::TypeReferenceTable,
     first: u64,
     region: |spans|::SyntaxSpan,
-    owner: |spans|::SyntaxSpan
+    owner: |spans|::SyntaxSpan,
+    head: |ids|::Identifier
 ) -> bool {
     let end: u64 = table.count;
     let used: u64 = table.constraint_count;
     let start: u64 = pending.count;
     transition {
         first > end || end > table.nodes.length || used > table.constraints.length || owner.start >= owner.end -> false,
+        !record_qualifier(pending, head, owner.start) -> false,
         !collect(pending, @table.nodes[first..end], @table.constraints[0..used], 0) -> false,
         _ -> {
             let limit: u64 = pending.count;
@@ -99,10 +101,18 @@ public machine close_types(
         pending: @mutable Pending,
         name: |types|::StaticName
     ) -> bool {
-        let alias: |spans|::SyntaxSpan = name.qualifier.source_span.span;
-        match name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+        record_qualifier(pending, name.qualifier, name.qualifier_offset)
+    }
+
+    machine record_qualifier(
+        pending: @mutable Pending,
+        qualifier: |ids|::Identifier,
+        offset: u64
+    ) -> bool {
+        let alias: |spans|::SyntaxSpan = qualifier.source_span.span;
+        match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
             false -> true,
-            true -> alias.start < alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, name.qualifier_offset, alias)
+            true -> alias.start < alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, offset, alias)
         }
     }
 }

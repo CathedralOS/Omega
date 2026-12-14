@@ -692,12 +692,21 @@ machine clause_message(
                 "bare `terminates` is retired: termination is the uniform default — omit it to promise termination, write `terminates?` to opt out, or write `terminates by <subjects> [-> View]` for a cyclic witness"
             ),
         |clauses|::Issue::ConflictingRank -> |src|::append_bytes(out, 0, "`terminates by` cannot be combined with `terminates?`"),
-        |clauses|::Issue::MissingBody ->
-            |src|::append_bytes(
+        |clauses|::Issue::MissingBody { found } -> {
+            let prefix: u64 = |src|::append_bytes(
                 out,
                 0,
-                "expected one of `terminates`, `decreases`, `reaches`, `invokes <binding>`, `suspends`, `blocks`, `crashes <Cause>`, `boundary`, `requires`, `ensures`, `->`, `{`, found EOF"
-            ),
+                "expected one of `terminates`, `decreases`, `reaches`, `invokes <binding>`, `suspends`, `blocks`, `crashes <Cause>`, `boundary`, `requires`, `ensures`, `->`, `{`, found "
+            );
+            transition |tokens|::compact_decode(found) {
+                |tokens|::TokenKind::Punctuation { punctuation } -> {
+                    let opening: u64 = |src|::append_bytes(out, prefix, "punctuation `");
+                    let end: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
+                    |src|::append_bytes(out, end, "`")
+                },
+                _ -> |src|::append_bytes(out, prefix, "EOF")
+            }
+        },
         |clauses|::Issue::UnknownCause { name } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;

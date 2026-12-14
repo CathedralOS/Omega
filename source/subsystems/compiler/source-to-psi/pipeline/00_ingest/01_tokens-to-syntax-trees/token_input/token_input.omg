@@ -19,6 +19,8 @@ public const PUNCT_LEFT_PAREN: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT
 public const PUNCT_RIGHT_BRACE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
 public const PUNCT_RIGHT_BRACKET: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
 public const PUNCT_RIGHT_PAREN: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
+public const PUNCT_PIPE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
+public const PUNCT_COLON_COLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON;
 public const PUNCT_SEMICOLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
 
 public const REFUSAL_UNEXPECTED_TOKEN: u8 = 0u8;
@@ -340,6 +342,46 @@ public machine take_identifier(
             IdentifierResult::Taken {
                 member: |identifiers|::ident_source_backed(source_generation, location),
                 rest: cursor_advance(stream, cursor)
+            }
+        }
+    }
+}
+
+// token_input/cursor.rs::take_file_qualified_head. Keep the prefix separate
+// from the path so the alias and the first member both retain their spans.
+public data FileQualifierResult [copy] {
+    case Taken(qualifier: |identifiers|::Identifier, offset: u64, rest: ParserCursor);
+    case Expected(site: ParserCursor, code: u8);
+}
+
+public machine take_optional_file_qualifier(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    generation: u32
+) -> FileQualifierResult {
+    transition cursor_code(stream, cursor) == PUNCT_PIPE {
+        false -> FileQualifierResult::Taken {
+                qualifier: |identifiers|::ident_missing(),
+                offset: 0,
+                rest: cursor
+            },
+        true -> {
+            let alias: ParserCursor = cursor_advance(stream, cursor);
+            transition take_identifier(stream, alias, generation) {
+                IdentifierResult::Refused { refusal } -> FileQualifierResult::Expected { site: alias, code: |cm|::KIND_IDENTIFIER },
+                IdentifierResult::Taken { member, rest } -> {
+                    let separator: ParserCursor = cursor_advance(stream, rest);
+                    transition {
+                        cursor_code(stream, rest) != PUNCT_PIPE -> FileQualifierResult::Expected { site: rest, code: PUNCT_PIPE },
+                        cursor_code(stream, separator) != PUNCT_COLON_COLON -> FileQualifierResult::Expected { site: separator, code: PUNCT_COLON_COLON },
+                        _ ->
+                            FileQualifierResult::Taken {
+                                qualifier: member,
+                                offset: |cm|::stream_span(stream, cursor.pos).start as u64,
+                                rest: cursor_advance(stream, separator)
+                            }
+                    }
+                }
             }
         }
     }

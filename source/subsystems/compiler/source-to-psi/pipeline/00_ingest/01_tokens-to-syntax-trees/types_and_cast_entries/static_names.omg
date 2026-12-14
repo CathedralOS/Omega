@@ -7,9 +7,6 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
 
-const PIPE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE;
-const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
-
 public data NameResult [copy] {
     case Parsed(name: |types|::StaticName, rest: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
@@ -22,32 +19,10 @@ public machine parse_static_name(
     generation: u32,
     table: @mutable |types|::TypeReferenceTable
 ) -> NameResult {
-    transition |input|::cursor_code(stream, cursor) == PIPE {
-        false -> members(stream, cursor, generation, |ids|::ident_missing(), 0u64, table.used, table, |tokens|::COMPACT_MAX_TOKENS),
-        true -> {
-            let alias: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |input|::take_identifier(stream, alias, generation) {
-                |input|::IdentifierResult::Refused { refusal } -> NameResult::Expected { site: alias, code: |tokens|::KIND_IDENTIFIER },
-                |input|::IdentifierResult::Taken { member, rest } -> {
-                    let sep: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition {
-                        |input|::cursor_code(stream, rest) != PIPE -> NameResult::Expected { site: rest, code: PIPE },
-                        |input|::cursor_code(stream, sep) != SEPARATOR -> NameResult::Expected { site: sep, code: SEPARATOR },
-                        _ ->
-                            members(
-                                stream,
-                                |input|::cursor_advance(stream, sep),
-                                generation,
-                                member,
-                                |tokens|::stream_span(stream, cursor.pos).start as u64,
-                                table.used,
-                                table,
-                                |tokens|::COMPACT_MAX_TOKENS
-                            )
-                    }
-                }
-            }
-        }
+    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+        |input|::FileQualifierResult::Expected { site, code } -> NameResult::Expected { site: site, code: code },
+        |input|::FileQualifierResult::Taken { qualifier, offset, rest } ->
+            members(stream, rest, generation, qualifier, offset, table.used, table, |tokens|::COMPACT_MAX_TOKENS)
     }
 }
 
@@ -73,7 +48,7 @@ machine members(
                     table.names[slot] = member;
                     table.used = slot + 1;
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition |input|::cursor_code(stream, rest) == SEPARATOR && |input|::cursor_code(stream, next) != |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
+                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON && |input|::cursor_code(stream, next) != |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
                         true -> {
                             transition remaining > 0 {
                                 true -> members(stream, next, generation, qualifier, offset, start, table, remaining - 1),

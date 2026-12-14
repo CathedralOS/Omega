@@ -233,10 +233,20 @@ machine parse_input_items(
                                 false -> ParseResult::Incomplete,
                                 true -> {
                                     let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
-                                        start: roots.members[used as u64].source_span.span.start,
+                                        start: match declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                            true -> declaration.qualifier_offset,
+                                            false -> roots.members[used as u64].source_span.span.start
+                                        },
                                         end: roots.members[(used + n - 1u32) as u64].source_span.span.end
                                     };
-                                    transition |qualifiers|::close_types(pending, @roots.tables.type_references, first, declaration.span.span, owner) {
+                                    transition |qualifiers|::close_declaration(
+                                            pending,
+                                            @roots.tables.type_references,
+                                            first,
+                                            declaration.span.span,
+                                            owner,
+                                            declaration.file_qualifier
+                                        ) {
                                         false -> ParseResult::Incomplete,
                                         true -> {
                                             roots.items[slot] = Root::Machine { declaration: declaration };
@@ -249,6 +259,7 @@ machine parse_input_items(
                             }
                         },
                         |machines|::MachineResult::Statement { issue, site } -> ParseResult::Refused { error: |expected|::statement_error(stream, site, issue) },
+                        |machines|::MachineResult::Expected { site, code } -> ParseResult::Refused { error: |expected|::token(stream, site, code) },
                         |machines|::MachineResult::InvalidOperator { site, symbol_end, policy } ->
                             ParseResult::Refused {
                                 error: |expected|::operator_spelling(stream, site, symbol_end, policy)
@@ -266,7 +277,7 @@ machine parse_input_items(
                         |records|::DataResult::Parsed { item, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
-                            transition |qualifiers|::close_types(pending, @roots.tables.type_references, first, owner, owner) {
+                            transition |qualifiers|::close_declaration(pending, @roots.tables.type_references, first, owner, owner, |ids|::ident_missing()) {
                                 false -> ParseResult::Incomplete,
                                 true -> {
                                     roots.items[slot] = Root::Data { item: item };

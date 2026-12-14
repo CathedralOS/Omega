@@ -40,6 +40,8 @@ public data ParameterPage {
 public data Machine [copy] {
     spelling: |semantics|::OperatorSpellingResult;
     boundary: bool;
+    file_qualifier: |ids|::Identifier;
+    qualifier_offset: u64;
     path: |spans|::PageHandleSpan;
     entry_name: |ids|::Identifier;
     parameters: |spans|::PageHandleSpan;
