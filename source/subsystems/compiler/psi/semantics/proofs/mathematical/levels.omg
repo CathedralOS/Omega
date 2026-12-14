@@ -200,46 +200,52 @@ public machine level_parameter_arity(
         requires sp <= MAX_WORK_STACK
         terminates by remaining_steps
     {
-        transition sp > 0u64 && remaining_steps > 0u64 {
-            true -> {
-                let next_sp: u64 = sp - 1u64;
-                let cur: u32 = pending[next_sp];
-                let idx: u64 = cur as u64;
-                match cur < len && idx < nodes.length {
-                    true -> {
-                        let n: LevelNode = nodes[idx];
-                        match n.tag {
-                            1u8 -> {
-                                let req: u32 = match n.payload == U32_MAX {
-                                    true -> U32_MAX,
-                                    _ -> n.payload + 1u32
-                                };
-                                let next_arity: u32 = match req > arity {
-                                    true -> req,
-                                    _ -> arity
-                                };
-                                walk(nodes, len, pending, next_sp, next_arity, remaining_steps - 1u64)
-                            },
-                            2u8 -> {
-                                pending[next_sp] = n.left;
-                                walk(nodes, len, pending, sp, arity, remaining_steps - 1u64)
-                            },
-                            3u8 ->
-                                match sp < MAX_WORK_STACK {
-                                    true -> {
-                                        pending[next_sp] = n.right;
-                                        pending[sp] = n.left;
-                                        walk(nodes, len, pending, sp + 1u64, arity, remaining_steps - 1u64)
+        transition sp == 0u64 {
+            true -> arity,
+            _ -> {
+                transition remaining_steps == 0u64 {
+                    true -> U32_MAX,
+                    _ -> {
+                        let next_sp: u64 = sp - 1u64;
+                        let cur: u32 = pending[next_sp];
+                        let idx: u64 = cur as u64;
+                        match cur < len && idx < nodes.length {
+                            true -> {
+                                let n: LevelNode = nodes[idx];
+                                match n.tag {
+                                    0u8 -> walk(nodes, len, pending, next_sp, arity, remaining_steps - 1u64),
+                                    1u8 -> {
+                                        let req: u32 = match n.payload == U32_MAX {
+                                            true -> U32_MAX,
+                                            _ -> n.payload + 1u32
+                                        };
+                                        let next_arity: u32 = match req > arity {
+                                            true -> req,
+                                            _ -> arity
+                                        };
+                                        walk(nodes, len, pending, next_sp, next_arity, remaining_steps - 1u64)
                                     },
-                                    _ -> arity
-                                },
-                            _ -> walk(nodes, len, pending, next_sp, arity, remaining_steps - 1u64)
+                                    2u8 -> {
+                                        pending[next_sp] = n.left;
+                                        walk(nodes, len, pending, sp, arity, remaining_steps - 1u64)
+                                    },
+                                    3u8 ->
+                                        match sp < MAX_WORK_STACK {
+                                            true -> {
+                                                pending[next_sp] = n.right;
+                                                pending[sp] = n.left;
+                                                walk(nodes, len, pending, sp + 1u64, arity, remaining_steps - 1u64)
+                                            },
+                                            _ -> U32_MAX
+                                        },
+                                    _ -> U32_MAX
+                                }
+                            },
+                            _ -> U32_MAX
                         }
-                    },
-                    _ -> arity
+                    }
                 }
-            },
-            _ -> arity
+            }
         }
     }
 }

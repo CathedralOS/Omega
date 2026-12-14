@@ -18,8 +18,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -38,8 +37,7 @@ machine zero_nodes(
             buf[slot_index] = |lv|::level_node_empty();
             zero_nodes(buf, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -101,6 +99,9 @@ public machine test_level_folding_arity_and_instantiation()
     let short_args: [u32; 2] = [c2.handle, c3.handle];
     let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @short_args[..]);
     require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
+
+    // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
+    require_true(|lv|::level_parameter_arity(@arena[..], len, 63u32) == |lv|::U32_MAX);
 }
 
 public machine test_normal_form_equality_inequality_and_sorts()
@@ -172,8 +173,7 @@ machine zero_terms(
             buf[slot_index] = |tw|::term_node_dummy();
             zero_terms(buf, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -614,6 +614,7 @@ public machine test_inductive_head_match_and_iota_reduction()
         @mutable out_idx[..]
     );
     require_true(bad_head.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
+    require_true(|ind|::contains_any_inductive(@arena[..], len, 63u32, 10u32, 1u32));
 
     // Head-first constructor matching: `cons Two TwoZero (nil Two)` -> ctor 1 with fields `[TwoZero, nil Two]`.
     let nil_two: |tw|::TermOpResult = |tw|::term_push(

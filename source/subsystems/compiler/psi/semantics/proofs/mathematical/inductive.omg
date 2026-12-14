@@ -68,8 +68,7 @@ machine zero_seen(
             seen[slot_index] = false;
             zero_seen(seen, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -89,12 +88,10 @@ machine reverse_u32(
             buf[last] = tmp;
             transition lo + 1u64 < last {
                 true -> reverse_u32(buf, lo + 1u64, last),
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -140,7 +137,7 @@ public machine contains_any_inductive(
                         let top: u64 = sp - 1u64;
                         let h: u64 = pending[top] as u64;
                         match h >= eff_len || h >= 64u64 || h >= arena.length {
-                            true -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64),
+                            true -> true,
                             _ ->
                                 match seen[h] {
                                     true -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64),
@@ -477,16 +474,13 @@ public machine match_constructor(
                                 out_fields[pos] = node.c1;
                                 extract_fields(arena, eff_len, node.c0, out_fields, pos)
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

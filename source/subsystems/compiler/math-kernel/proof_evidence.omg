@@ -174,7 +174,7 @@ machine dag_visit_root(
                                                 let t: u8 = ks.ta.tag[h];
                                                 let nsp2: u32 = push_ch(ks, st_h, st_l, nsp + 1, h, 0, |tm|::term_subterm_count(t));
                                                 let next_rem: u32 = rem_unvisited - 1;
-                                                transition 257 * next_rem + nsp2 < 257 * rem_unvisited + sp {
+                                                transition nsp2 <= 256 && 257 * next_rem + nsp2 < 257 * rem_unvisited + sp {
                                                     true -> walk(ks, st_h, st_l, nsp2, plen, next_rem),
                                                     false -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
                                                 }
@@ -199,12 +199,17 @@ machine dag_visit_root(
         n: u32
     ) -> u32
         requires sp <= 256, i <= 4
-        ensures result <= 256
+        ensures result <= 257
         terminates by 4 - i
     {
-        transition i < n && i < 4 && sp < 256 {
-            true -> p_one(ks, st_h, st_l, sp, h, i, n),
-            _ -> sp
+        transition i < n && i < 4 {
+            false -> sp,
+            true -> {
+                transition sp < 256 {
+                    true -> p_one(ks, st_h, st_l, sp, h, i, n),
+                    _ -> 257
+                }
+            }
         }
     }
     machine p_one(
@@ -217,7 +222,7 @@ machine dag_visit_root(
         n: u32
     ) -> u32
         requires sp < 256, i < 4
-        ensures result <= 256
+        ensures result <= 257
     {
         st_h[sp] = |tm|::term_get_child(@ks.ta, h, i);
         st_l[sp] = 0;
@@ -761,7 +766,14 @@ public machine verify_mathematical_proof_evidence_batch(
     evidence_batch: @mutable [MathematicalProofEvidence],
     budget: @mutable |lvl|::Budget
 ) -> BatchVerifyRes {
-    walk(ks, evidence_batch, 0, false, 0, budget)
+    transition evidence_batch.length <= 65535u64 {
+        true -> walk(ks, evidence_batch, 0, false, 0, budget),
+        _ -> BatchVerifyRes {
+                failed_ordinal: 65535,
+                cache_hits: 0,
+                err: |lvl|::ERR_ARENA_OVERFLOW
+            }
+    }
 
     machine walk(
         ks: @mutable MathKernelState,
@@ -1276,15 +1288,19 @@ public machine verify_math_decl_slice(
         budget: @mutable |lvl|::Budget
     ) -> MathVerifyResult {
         mutable env: |dexpr|::MathNameEnv;
-        transition aliases.length <= 128 {
+        transition aliases.length <= 128 && decls.length <= 64u64 {
             true -> {
                 copy_aliases(@mutable env, aliases, 0);
                 env.alias_count = aliases.length;
                 walk(ks, @mutable env, src, decls, parameters, 0, budget)
             },
-            false -> MathVerifyResult {
+            false ->
+                MathVerifyResult {
                     err: |lvl|::ERR_ARENA_OVERFLOW,
-                    failed_index: 0,
+                    failed_index: match decls.length > 64u64 {
+                        true -> 64u32,
+                        _ -> 0u32
+                    },
                     verified_count: 0,
                     assumption_mask: 0
                 }
@@ -1303,8 +1319,7 @@ public machine verify_math_decl_slice(
                 env.aliases[i] = aliases[i];
                 copy_aliases(env, aliases, i + 1)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
     machine walk(
