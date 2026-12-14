@@ -1,3 +1,4 @@
+use {psi_tokens}/compact.omg as cm;
 use pattern_rows.omg as pr;
 
 public data Trap {}
@@ -20,7 +21,7 @@ machine assert_true(
     };
 }
 
-public machine test_dispatch_row_routing_and_binding_subject_collisions()
+public machine test_dispatch_row_routing()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
 {
@@ -35,22 +36,57 @@ public machine test_dispatch_row_routing_and_binding_subject_collisions()
     assert_true(!|pr|::needs_arm_duplicate_check(1u64, 0u64));
     assert_true(|pr|::needs_arm_duplicate_check(1u64, 1u64));
     assert_true(|pr|::needs_arm_duplicate_check(2u64, 0u64));
+}
 
-    let name_x: [u8; 1] = [120u8];
-    let name_y: [u8; 1] = [121u8];
-    let hash_x: u64 = |pr|::hash_binding_name(@name_x[..]);
-    let hash_y: u64 = |pr|::hash_binding_name(@name_y[..]);
-    assert_true(hash_x != hash_y);
-
-    let empty_entry: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry { name_hash: 0u64, subject_index: 0u64 };
-    mutable entries: [|pr|::BindingSubjectEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
-
-    let after_x: |pr|::RecordSubjectResult = |pr|::record_binding_subject(@mutable entries[..], 0u64, hash_x, 0u64);
-    assert_true(!after_x.is_duplicate && after_x.entry_count == 1u64);
-
-    let after_y: |pr|::RecordSubjectResult = |pr|::record_binding_subject(@mutable entries[..], after_x.entry_count, hash_y, 1u64);
-    assert_true(!after_y.is_duplicate && after_y.entry_count == 2u64);
-
-    let dup_x: |pr|::RecordSubjectResult = |pr|::record_binding_subject(@mutable entries[..], after_y.entry_count, hash_x, 1u64);
-    assert_true(dup_x.is_duplicate && dup_x.existing_subject == 0u64 && dup_x.entry_count == 2u64);
+public machine test_binding_subjects_compare_full_spellings()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "nameX nameY nameX name";
+    let empty: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        name: |cm|::TokenSpan { start: 0u32, end: 0u32 },
+        subject_index: 0u64
+    };
+    mutable entries: [|pr|::BindingSubjectEntry; 2] = [empty, empty];
+    let first: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        name: |cm|::TokenSpan { start: 0u32, end: 5u32 },
+        subject_index: 0u64
+    };
+    let second: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        name: |cm|::TokenSpan { start: 6u32, end: 11u32 },
+        subject_index: 1u64
+    };
+    let repeated: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        name: |cm|::TokenSpan { start: 12u32, end: 17u32 },
+        subject_index: 2u64
+    };
+    let prefix: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
+        name: |cm|::TokenSpan { start: 18u32, end: 22u32 },
+        subject_index: 3u64
+    };
+    match |pr|::record_binding_subject(source, @mutable entries[..], 0u64, first) {
+        |pr|::RecordSubjectResult::Inserted { entry_count } -> assert_true(entry_count == 1u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pr|::record_binding_subject(source, @mutable entries[..], 1u64, second) {
+        |pr|::RecordSubjectResult::Inserted { entry_count } -> assert_true(entry_count == 2u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pr|::record_binding_subject(source, @mutable entries[..], 2u64, repeated) {
+        |pr|::RecordSubjectResult::Duplicate { existing_subject } -> assert_true(existing_subject == 0u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pr|::record_binding_subject(source, @mutable entries[..], 2u64, prefix) {
+        |pr|::RecordSubjectResult::Full -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(entries[0u64].name.start == 0u32 && entries[1u64].name.start == 6u32);
 }

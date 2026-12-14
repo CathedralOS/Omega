@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use pattern_rows_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage01_pattern_rows" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../token_input" }));
     _ = builder.tests.group::<|test|::Stage01PatternRowsTests::run>();
 }

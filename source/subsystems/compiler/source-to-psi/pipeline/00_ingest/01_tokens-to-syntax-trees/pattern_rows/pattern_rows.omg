@@ -1,6 +1,9 @@
 // Stage 01 dispatch row routing and flat binding subject tracking.
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/rows.rs`.
 
+use {psi_tokens}/compact.omg as cm;
+use {source_parser_token_input}/token_input.omg as ti;
+
 public const ROW_PATH_DECOMPOSITION: u8 = 1u8;
 public const ROW_PATH_TUPLE_PATTERN: u8 = 2u8;
 public const ROW_PATH_SUBJECTLESS_SINGLE: u8 = 3u8;
@@ -9,14 +12,14 @@ public const ROW_PATH_SINGLE_VALUE: u8 = 5u8;
 public const ROW_PATH_MULTI_VALUE: u8 = 6u8;
 
 public data BindingSubjectEntry [copy] {
-    name_hash: u64;
+    name: |cm|::TokenSpan;
     subject_index: u64;
 }
 
 public data RecordSubjectResult [copy] {
-    is_duplicate: bool;
-    existing_subject: u64;
-    entry_count: u64;
+    case Full;
+    case Inserted(entry_count: u64);
+    case Duplicate(existing_subject: u64);
 }
 
 // Mirrors `parse_dispatch_row` fast-path routing without heap `Vec` allocation for single/subjectless arms.
@@ -44,82 +47,45 @@ public machine needs_arm_duplicate_check(
     binding_count > 1u64 || (binding_count > 0u64 && proof_selector_count > 0u64)
 }
 
-machine fnv1a_bytes_loop(
-    bytes: @[u8],
-    byte_index: u64,
-    hash_state: u64
-) -> u64
-    requires byte_index <= bytes.length
-    terminates by (bytes.length - byte_index)
-{
-    transition byte_index < bytes.length {
-        false -> (hash_state ^ (hash_state >>% 32u64)),
-        true -> {
-            let mixed: u64 = (hash_state ^ (bytes[byte_index] as u64)) *% 1099511628211u64;
-            fnv1a_bytes_loop(bytes, byte_index + 1u64, mixed)
-        }
-    }
-}
-
-// Mirrors `FlatBindingSubjectSet::hash_name` FNV-1a 64-bit hash.
-public machine hash_binding_name(
-    bytes: @[u8]
-) -> u64 {
-    fnv1a_bytes_loop(bytes, 0u64, 14695981039346656037u64)
-}
-
-machine find_subject_entry_loop(
-    entries: @[BindingSubjectEntry],
-    entry_count: u64,
-    scan_index: u64,
-    name_hash: u64
-) -> u64
-    requires scan_index <= entry_count, entry_count <= entries.length
-    ensures result <= entry_count
-    terminates by (entry_count - scan_index)
-{
-    transition scan_index < entry_count {
-        false -> entry_count,
-        true ->
-            match entries[scan_index].name_hash == name_hash {
-                true -> scan_index,
-                false -> find_subject_entry_loop(entries, entry_count, scan_index + 1u64, name_hash)
-            }
-    }
-}
-
-// Mirrors `FlatBindingSubjectSet::record` for cross-subject tuple binding collision detection.
+// All recorded names refer to the same source. Check for duplicates even
+// when the caller's scratch storage has no room for another name.
 public machine record_binding_subject(
+    source: @[u8],
     entries: @mutable [BindingSubjectEntry],
     entry_count: u64,
-    name_hash: u64,
-    subject_index: u64
+    candidate: BindingSubjectEntry
 ) -> RecordSubjectResult
-    requires entry_count <= entries.length
-    ensures result.entry_count <= entries.length
+    requires entry_count <= entries.length, candidate.name.start < candidate.name.end && (candidate.name.end as u64) <= source.length
 {
-    let found_index: u64 = find_subject_entry_loop(entries, entry_count, 0u64, name_hash);
-    match found_index < entry_count {
-        true -> RecordSubjectResult {
-                is_duplicate: true,
-                existing_subject: entries[found_index].subject_index,
-                entry_count: entry_count
-            },
-        false ->
-            match entry_count < entries.length {
-                false -> RecordSubjectResult {
-                        is_duplicate: false,
-                        existing_subject: subject_index,
-                        entry_count: entry_count
-                    },
-                true -> {
-                    entries[entry_count] = BindingSubjectEntry { name_hash: name_hash, subject_index: subject_index };
-                    RecordSubjectResult {
-                        is_duplicate: false,
-                        existing_subject: subject_index,
-                        entry_count: entry_count + 1u64
-                    }
+    let found_index: u64 = find_subject_entry(source, entries, entry_count, 0u64, candidate.name);
+    match {
+        found_index < entry_count -> RecordSubjectResult::Duplicate { existing_subject: entries[found_index].subject_index },
+        entry_count == entries.length -> RecordSubjectResult::Full,
+        _ -> {
+            entries[entry_count] = candidate;
+            RecordSubjectResult::Inserted { entry_count: entry_count + 1u64 }
+        }
+    }
+
+    machine find_subject_entry(
+        source: @[u8],
+        entries: @[BindingSubjectEntry],
+        entry_count: u64,
+        scan_index: u64,
+        name: |cm|::TokenSpan
+    ) -> u64
+        requires scan_index <= entry_count, entry_count <= entries.length
+        ensures result <= entry_count
+        terminates by entry_count - scan_index
+    {
+        transition scan_index < entry_count {
+            false -> entry_count,
+            true -> {
+                transition |ti|::same_spelling(source, entries[scan_index].name, name) {
+                    true -> scan_index,
+                    false -> find_subject_entry(source, entries, entry_count, scan_index + 1u64, name)
                 }
             }
+        }
     }
 }
