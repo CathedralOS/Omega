@@ -55,6 +55,8 @@ pub(crate) fn shared_reading_with_cpu_policies(
         service_declaration_commitments: Default::default(),
         sealed_collections: Default::default(),
         width_parameter_types: Default::default(),
+        private_reference_queries: Default::default(),
+        private_target_references: Default::default(),
     })
 }
 
@@ -379,6 +381,14 @@ pub(crate) struct SharedProgram {
     /// indexed once per dependency scope (`Product`, `Build`) instead of
     /// scanning every machine on each array/byte indexing operation.
     sealed_collections: [std::sync::OnceLock<SealedCollectionCatalog>; 2],
+    /// Count of small-module outside-reference queries answered directly
+    /// before building `private_target_references` for repeated callers.
+    private_reference_queries: std::sync::atomic::AtomicUsize,
+    /// References to private non-conformance machines and their state symbols,
+    /// indexed once per typed program when multiple small modules query the
+    /// same program (such as generic forms and closures).
+    private_target_references:
+        std::sync::OnceLock<crate::declare::references::PrivateTargetReferences>,
 }
 
 type CallingCatalog = Result<
@@ -456,6 +466,40 @@ impl SharedProgram {
             })
             .as_deref()
             .map_err(String::as_str)
+    }
+
+    pub(crate) fn targets_referenced_outside(
+        &self,
+        typed: &TypedTrees,
+        targets: &[SymbolHandle],
+        lowered: &crate::declare::references::LoweredSymbols,
+    ) -> Vec<(u32, u32)> {
+        if let Some(table) = self.private_target_references.get() {
+            return table.targets_referenced_outside(typed, targets, lowered);
+        }
+        // A full-program module (such as the main closure) skips most
+        // declarations during a direct walk, so indexing every declaration
+        // would do more work than scanning only the unlowered remainder.
+        if lowered.len().saturating_mul(2) >= typed.machines().len() {
+            return crate::declare::references::DeclarationReferences::targets_referenced_outside(
+                typed, targets, lowered,
+            );
+        }
+        // Only build the shared index once several small modules (such as
+        // generic forms) query the same typed program, so single- or
+        // two-query programs keep the direct early-exiting scan.
+        if self
+            .private_reference_queries
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            < 2
+        {
+            return crate::declare::references::DeclarationReferences::targets_referenced_outside(
+                typed, targets, lowered,
+            );
+        }
+        self.private_target_references
+            .get_or_init(|| crate::declare::references::PrivateTargetReferences::build(typed))
+            .targets_referenced_outside(typed, targets, lowered)
     }
 
     pub(crate) fn calling_catalog(
