@@ -13,8 +13,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -291,75 +290,161 @@ machine access_ram_origins_prefix_and_cycle_test()
     let bad_leaf: |aro|::PrefixMatch = |aro|::select_descriptor_prefix(@steps[..], 3u64, 77u32, 88u32, 99u32);
     expect(!bad_leaf.found);
 
-    // Origin graph:
-    // node 0: callee incoming -> caller node 1 (entry machine 1, private entry carrier 42)
-    // node 1: entry incoming -> private entry carrier 42
-    // node 2: cycle node -> caller node 3
-    // node 3: cycle node -> caller node 2
-    // node 4: callback incoming -> rejected
-    mutable nodes: [|aro|::OriginNode; 5];
-    nodes[0u64] = |aro|::OriginNode {
-        machine_id: 2u32,
+    // The first pair leads to a private entry. The second pair cycles.
+    // A callback cannot inherit the private entry through its caller.
+    let nodes: [|aro|::OriginNode; 5] = [
+        |aro|::OriginNode {
+            machine_id: 2,
+            kind: |aro|::SRC_KIND_INCOMING,
+            has_caller: true,
+            caller_node_idx: 1,
+            ..
+        },
+        |aro|::OriginNode {
+            machine_id: 1,
+            kind: |aro|::SRC_KIND_INCOMING,
+            has_private_entry: true,
+            private_entry_carrier: 42,
+            ..
+        },
+        |aro|::OriginNode {
+            machine_id: 3,
+            kind: |aro|::SRC_KIND_INCOMING,
+            has_caller: true,
+            caller_node_idx: 3,
+            ..
+        },
+        |aro|::OriginNode {
+            machine_id: 4,
+            kind: |aro|::SRC_KIND_INCOMING,
+            has_caller: true,
+            caller_node_idx: 2,
+            ..
+        },
+        |aro|::OriginNode {
+            machine_id: 5,
+            kind: |aro|::SRC_KIND_INCOMING,
+            is_callback: true,
+            has_caller: true,
+            caller_node_idx: 1,
+            ..
+        }
+    ];
+
+    let entry: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0, 1, 42);
+    expect(entry.status == |aro|::ORIGIN_OK && entry.origin_kind == |aro|::ORIGIN_PRIVATE_ENTRY && entry.carrier == 42);
+    expect(|aro|::resolve_origin_chain(@nodes[..], 0, 1, 99).status == |aro|::ORIGIN_CARRIER_MISMATCH);
+    expect(|aro|::resolve_origin_chain(@nodes[..], 2, 1, 42).status == |aro|::ORIGIN_CYCLE);
+    expect(|aro|::resolve_origin_chain(@nodes[..], 4, 1, 42).status == |aro|::ORIGIN_CALLBACK_REJECTED);
+}
+
+machine access_ram_origins_preserve_full_identities_and_reject_invalid_nodes()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
+    let entry_machine: u64 = 4294967297u64;
+    let carrier: u64 = 4294967338u64;
+    mutable nodes: [|aro|::OriginNode; 3] = zero_value::<[|aro|::OriginNode; 3]>();
+    nodes[0] = |aro|::OriginNode {
+        machine_id: 1,
         kind: |aro|::SRC_KIND_INCOMING,
-        carrier: 0u32,
-        is_callback: false,
-        has_private_entry: false,
-        private_entry_carrier: 0u32,
-        caller_node_idx: 1u64,
-        has_caller: true
+        has_caller: true,
+        caller_node_idx: 1,
+        ..
     };
-    nodes[1u64] = |aro|::OriginNode {
-        machine_id: 1u32,
+    nodes[1] = |aro|::OriginNode {
+        machine_id: entry_machine,
         kind: |aro|::SRC_KIND_INCOMING,
-        carrier: 0u32,
-        is_callback: false,
         has_private_entry: true,
-        private_entry_carrier: 42u32,
-        caller_node_idx: 0u64,
-        has_caller: false
+        private_entry_carrier: carrier,
+        ..
     };
-    nodes[2u64] = |aro|::OriginNode {
-        machine_id: 3u32,
+    let entry: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier);
+    expect(entry.status == |aro|::ORIGIN_OK && entry.origin_kind == |aro|::ORIGIN_PRIVATE_ENTRY && entry.carrier == carrier);
+    let mismatch: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0, entry_machine, 42);
+    expect(mismatch.status == |aro|::ORIGIN_CARRIER_MISMATCH && mismatch.carrier == carrier);
+    expect(|aro|::resolve_origin_chain(@nodes[..], 2, entry_machine, carrier).status == |aro|::ORIGIN_EMPTY);
+    expect(|aro|::resolve_origin_chain(@nodes[..], 3, entry_machine, carrier).status == |aro|::ORIGIN_EMPTY);
+    expect(|aro|::resolve_origin_chain(@nodes[..], 0, 0, carrier).status == |aro|::ORIGIN_EMPTY);
+    expect(|aro|::resolve_origin_chain(@nodes[..], 0, entry_machine, 0).status == |aro|::ORIGIN_EMPTY);
+
+    nodes[1] = |aro|::OriginNode {
+        machine_id: 7,
+        kind: |aro|::SRC_KIND_FORMATION,
+        carrier: carrier,
+        ..
+    };
+    let formation: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier);
+    expect(formation.status == |aro|::ORIGIN_OK && formation.origin_kind == |aro|::ORIGIN_FORMATION);
+    nodes[1] = |aro|::OriginNode {
+        machine_id: 7,
         kind: |aro|::SRC_KIND_INCOMING,
-        carrier: 0u32,
-        is_callback: false,
-        has_private_entry: false,
-        private_entry_carrier: 0u32,
-        caller_node_idx: 3u64,
-        has_caller: true
+        has_caller: true,
+        caller_node_idx: 1,
+        ..
     };
-    nodes[3u64] = |aro|::OriginNode {
-        machine_id: 4u32,
+    expect(|aro|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier).status == |aro|::ORIGIN_CYCLE);
+    nodes[1] = |aro|::OriginNode {
+        machine_id: entry_machine,
+        kind: 255u8,
+        has_private_entry: true,
+        private_entry_carrier: carrier,
+        ..
+    };
+    expect(|aro|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier).status == |aro|::ORIGIN_EMPTY);
+}
+
+machine access_ram_origins_follow_long_chains_and_detect_back_edges()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
+    mutable nodes: [|aro|::OriginNode; 66] = zero_value::<[|aro|::OriginNode; 66]>();
+    link_callers(@mutable nodes[..], 0);
+    nodes[65] = |aro|::OriginNode {
+        machine_id: 3,
+        kind: |aro|::SRC_KIND_PROVIDER_FORMATION,
+        carrier: 42,
+        ..
+    };
+
+    let high_start: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 64, 1, 42);
+    expect(high_start.status == |aro|::ORIGIN_OK && high_start.origin_kind == |aro|::ORIGIN_PROVIDER_FORMATION);
+    let long_chain: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0, 1, 42);
+    expect(long_chain.status == |aro|::ORIGIN_OK && long_chain.carrier == 42);
+
+    nodes[65] = |aro|::OriginNode {
+        machine_id: 2,
         kind: |aro|::SRC_KIND_INCOMING,
-        carrier: 0u32,
-        is_callback: false,
-        has_private_entry: false,
-        private_entry_carrier: 0u32,
-        caller_node_idx: 2u64,
-        has_caller: true
+        has_caller: true,
+        caller_node_idx: 64,
+        ..
     };
-    nodes[4u64] = |aro|::OriginNode {
-        machine_id: 5u32,
-        kind: |aro|::SRC_KIND_INCOMING,
-        carrier: 0u32,
-        is_callback: true,
-        has_private_entry: false,
-        private_entry_carrier: 0u32,
-        caller_node_idx: 1u64,
-        has_caller: true
-    };
+    let back_edge: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0, 1, 42);
+    expect(back_edge.status == |aro|::ORIGIN_CYCLE);
+    let missing_caller: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[0..65], 0, 1, 42);
+    expect(missing_caller.status == |aro|::ORIGIN_NO_CALLER);
 
-    let r_entry: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0u64, 1u32, 42u32);
-    expect(r_entry.status == |aro|::ORIGIN_OK && r_entry.origin_kind == |aro|::ORIGIN_PRIVATE_ENTRY && r_entry.carrier == 42u32);
-
-    let r_mismatch: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 0u64, 1u32, 99u32);
-    expect(r_mismatch.status == |aro|::ORIGIN_CARRIER_MISMATCH);
-
-    let r_cyc: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 2u64, 1u32, 42u32);
-    expect(r_cyc.status == |aro|::ORIGIN_CYCLE);
-
-    let r_cb: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 4u64, 1u32, 42u32);
-    expect(r_cb.status == |aro|::ORIGIN_CALLBACK_REJECTED);
+    machine link_callers(
+        nodes: @mutable [|aro|::OriginNode],
+        node_index: u64
+    )
+        requires node_index <= nodes.length
+        terminates by nodes.length - node_index
+    {
+        transition node_index < nodes.length {
+            false -> {},
+            true -> {
+                nodes[node_index] = |aro|::OriginNode {
+                    machine_id: 2,
+                    kind: |aro|::SRC_KIND_INCOMING,
+                    has_caller: true,
+                    caller_node_idx: node_index + 1,
+                    ..
+                };
+                link_callers(nodes, node_index + 1)
+            }
+        }
+    }
 }
 
 machine flat_access_origins_and_caller_index_test()

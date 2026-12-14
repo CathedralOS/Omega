@@ -6,12 +6,42 @@ use crate::descriptors::descriptor_results::{
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::{OperationKind, StructuralArgument, StructuralTypeShape, TerminalModule};
 
-type OriginQuery = (
+type OriginQuery<'a> = (
     MachineId,
     DescriptorPosition,
     Option<DescriptorInvocationOwner>,
-    DescriptorSourceOrigin,
+    &'a DescriptorSourceOrigin,
 );
+
+// Only incoming substitutions recurse. Borrow their full queries from
+// the active calls so sibling branches can revisit the same source.
+enum ActiveOriginQueries<'a> {
+    Root,
+    Incoming {
+        query: OriginQuery<'a>,
+        parent: &'a Self,
+    },
+}
+
+impl<'a> ActiveOriginQueries<'a> {
+    fn descend(&'a self, query: OriginQuery<'a>) -> Option<Self> {
+        let mut ancestors = self;
+        while let Self::Incoming {
+            query: active,
+            parent,
+        } = ancestors
+        {
+            if *active == query {
+                return None;
+            }
+            ancestors = parent;
+        }
+        Some(Self::Incoming {
+            query,
+            parent: self,
+        })
+    }
+}
 
 type CalleeCallerEdge = (
     MachineId,
@@ -226,7 +256,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         }
         let location =
             types.descriptor_location(argument.place, root_type, descriptor_prefix, None)?;
-        let formations = self.resolve(machine, position, location, &mut Vec::new())?;
+        let formations = self.resolve(machine, position, location)?;
         if formations
             .iter()
             .any(|origin| !matches!(origin, AccessRamOrigin::ProviderFormation(_)))
@@ -250,13 +280,19 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         machine: MachineId,
         position: DescriptorPosition,
         location: DescriptorLocation,
-        pending: &mut Vec<OriginQuery>,
     ) -> Option<Vec<AccessRamOrigin>> {
         let origins = self
             .analysis
             .symbolic_source_origins(machine, position, &location)?;
         let mut complete = Vec::new();
-        self.resolve_origins(machine, position, None, origins, pending, &mut complete)?;
+        self.resolve_origins(
+            machine,
+            position,
+            None,
+            origins,
+            &ActiveOriginQueries::Root,
+            &mut complete,
+        )?;
         canonicalize_origins(complete)
     }
     fn ensure_callers_by_callee(&mut self) -> &[CalleeCallerEdge] {
@@ -286,7 +322,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         position: DescriptorPosition,
         owner: Option<DescriptorInvocationOwner>,
         origins: Vec<DescriptorSourceOrigin>,
-        pending: &mut Vec<OriginQuery>,
+        ancestors: &ActiveOriginQueries<'_>,
         complete: &mut Vec<AccessRamOrigin>,
     ) -> Option<()> {
         if origins.is_empty() {
@@ -294,11 +330,6 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         }
         let start_len = complete.len();
         for origin in origins {
-            let query = (machine, position, owner, origin.clone());
-            if pending.contains(&query) {
-                return None;
-            }
-            pending.push(query);
             match origin {
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::AccessFormation {
                     machine,
@@ -421,9 +452,9 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                             input: row.clone(),
                             carrier: parameter.structural_type,
                         });
-                        pending.pop();
                         continue;
                     }
+                    let active = ancestors.descend((machine, position, owner, &incoming))?;
                     let current = self.graph.iter().find(|row| row.id == machine)?;
                     let parameter = current
                         .places
@@ -459,14 +490,13 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                             position,
                             Some(owner),
                             actual,
-                            pending,
+                            &active,
                             complete,
                         )?;
                     }
                 }
                 _ => return None,
             }
-            pending.pop();
         }
         (complete.len() > start_len).then_some(())
     }
@@ -586,6 +616,53 @@ mod tests {
         let deduped = canonicalize_origins(vec![b.clone(), a.clone(), b.clone(), a.clone()])
             .expect("non-empty origins must canonicalize");
         assert_eq!(deduped, vec![a, b]);
+    }
+
+    #[test]
+    fn origin_cycles_require_a_repeated_query_on_the_active_path() {
+        fn follow(ancestors: &ActiveOriginQueries<'_>, first: OriginQuery<'_>, step: u32) {
+            let (machine, (block, _), owner, source) = first;
+            let query = (machine, (block, step), owner, source);
+            let child = ancestors.descend(query).unwrap();
+            if step == 65 {
+                let same_source = source.clone();
+                assert!(
+                    child
+                        .descend((machine, (block, 0), owner, &same_source))
+                        .is_none()
+                );
+                let other_source = DescriptorSourceOrigin::IncomingSlot(DescriptorLocation {
+                    root: PlaceId::new(2).unwrap(),
+                    path: Vec::new(),
+                });
+                assert!(
+                    child
+                        .descend((machine, (block, step), owner, &other_source))
+                        .is_some()
+                );
+                assert!(
+                    child
+                        .descend((machine, (block, step), None, source))
+                        .is_some()
+                );
+            } else {
+                follow(&child, first, step + 1);
+            }
+            assert!(ancestors.descend(query).is_some());
+        }
+
+        let machine = MachineId::new(u64::MAX).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let owner = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+        let source = DescriptorSourceOrigin::IncomingSlot(DescriptorLocation {
+            root: PlaceId::new(1).unwrap(),
+            path: Vec::new(),
+        });
+        follow(
+            &ActiveOriginQueries::Root,
+            (machine, (block, 0), Some(owner), &source),
+            0,
+        );
     }
 
     #[test]
