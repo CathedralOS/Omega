@@ -509,7 +509,14 @@ impl<'a> Analysis<'a> {
             let fenced = self.fenced(&state, fence, site)?;
             self.operation_with_accessor(&mut state, operation, stable_accessor, pass.settled())
                 .map_err(|error| error.at(site))?;
-            state.residents.check_claims(&state.claims)?;
+            if let Some(flow) = &mut self.claim_flow
+                && !state.residents.is_empty()
+            {
+                state.claims.check_resident_claims(
+                    state.residents.installed_claims(),
+                    &mut flow.resident_claim_words,
+                )?;
+            }
             self.unavailable.extend(fenced);
         }
         let at = (

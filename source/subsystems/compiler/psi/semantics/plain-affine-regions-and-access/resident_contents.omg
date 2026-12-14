@@ -7,7 +7,6 @@ Semantics/plain-affine-regions-and-access/resident_contents.omg:
 */
 
 public const RC_MAX_SLOTS: u64 = 16u64;
-public const RC_MAX_CLAIMS: u64 = 32u64;
 
 public const RC_FIELD_VACANT: u8 = 0u8;
 public const RC_FIELD_INSTALLED: u8 = 1u8;
@@ -17,6 +16,8 @@ public const RC_ERR_DUP_RESIDENT_CLAIM: u8 = 1u8;
 public const RC_ERR_LOCAL_OVERLAP_CLAIM: u8 = 2u8;
 public const RC_ERR_UNRESTORED: u8 = 3u8;
 public const RC_ERR_MEET_MISMATCH: u8 = 4u8;
+public const RC_ERR_INVALID_CLAIM: u8 = 5u8;
+public const RC_ERR_CLAIM_SCRATCH: u8 = 6u8;
 
 public data ResidentSlot [copy] {
     owner_place: u64;
@@ -31,22 +32,13 @@ public data ResidentSlot [copy] {
 public data ResidentEntry [copy] {
     slot: ResidentSlot;
     field_kind: u8;
-    claim_count: u8;
-    claim0: u64;
-    claim1: u64;
+    claim_start: u64;
+    claim_count: u64;
 }
 
 public data ResidentContents [copy] {
     entries: [ResidentEntry; 16];
     len: u64;
-}
-
-public data ResidentLookup [copy] {
-    found: bool;
-    field_kind: u8;
-    claim_count: u8;
-    claim0: u64;
-    claim1: u64;
 }
 
 public data VacantOwnerResult [copy] {
@@ -152,13 +144,49 @@ public machine slot_intersects(
     a.owner_place == b.owner_place && owner_overlap && ((a.carrier != b.carrier) || field_overlap)
 }
 
-machine field_eq(
-    a: ResidentEntry,
-    b: ResidentEntry
+machine valid_claim_span(
+    entry: ResidentEntry,
+    claim_length: u64
 ) -> bool
     reaches none
 {
-    a.field_kind == b.field_kind && a.claim_count == b.claim_count && a.claim0 == b.claim0 && a.claim1 == b.claim1
+    transition {
+        entry.field_kind == RC_FIELD_VACANT -> entry.claim_count == 0u64,
+        entry.field_kind != RC_FIELD_INSTALLED -> false,
+        _ -> entry.claim_start <= claim_length && entry.claim_count <= claim_length - entry.claim_start
+    }
+}
+
+machine field_eq(
+    left: ResidentEntry,
+    right: ResidentEntry,
+    claims: @[u64]
+) -> bool
+    reaches none
+{
+    transition {
+        left.field_kind != right.field_kind || left.claim_count != right.claim_count -> false,
+        !valid_claim_span(left, claims.length) || !valid_claim_span(right, claims.length) -> false,
+        left.claim_start == right.claim_start -> true,
+        _ -> equal_claims(claims, left.claim_start, right.claim_start, left.claim_count)
+    }
+
+    machine equal_claims(
+        claims: @[u64],
+        left: u64,
+        right: u64,
+        remaining: u64
+    ) -> bool
+        reaches none
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            left >= claims.length || right >= claims.length -> false,
+            claims[left] != claims[right] -> false,
+            _ -> equal_claims(claims, left + 1u64, right + 1u64, remaining - 1u64)
+        }
+    }
 }
 
 public machine rc_reset(
@@ -234,53 +262,24 @@ machine rc_shift_left(
     }
 }
 
-// Mirrors Rust `Contents::get`: O(log N) binary search over sorted slots.
+// One-based position of the borrowed field. A mutation can shift later entries.
 public machine rc_get(
     contents: @ResidentContents,
     slot: ResidentSlot
-) -> ResidentLookup
+) -> u64
     reaches none
+    ensures result <= RC_MAX_SLOTS
 {
-    let len: u64 = contents.len;
-    transition len > 0u64 && len <= RC_MAX_SLOTS {
+    let count: u64 = contents.len;
+    transition count > 0u64 && count <= RC_MAX_SLOTS {
+        false -> 0u64,
         true -> {
-            let pos: u64 = rc_lower_bound(@contents.entries[0u64..len], 0u64, len, slot);
-            transition pos < len {
-                true -> {
-                    let e: ResidentEntry = contents.entries[pos];
-                    transition slot_cmp(e.slot, slot) == 0i8 {
-                        true -> ResidentLookup {
-                                found: true,
-                                field_kind: e.field_kind,
-                                claim_count: e.claim_count,
-                                claim0: e.claim0,
-                                claim1: e.claim1
-                            },
-                        _ -> ResidentLookup {
-                                found: false,
-                                field_kind: 0u8,
-                                claim_count: 0u8,
-                                claim0: 0u64,
-                                claim1: 0u64
-                            }
-                    }
-                },
-                _ -> ResidentLookup {
-                        found: false,
-                        field_kind: 0u8,
-                        claim_count: 0u8,
-                        claim0: 0u64,
-                        claim1: 0u64
-                    }
+            let position: u64 = rc_lower_bound(@contents.entries[..count], 0u64, count, slot);
+            transition position < count && slot_same_location(contents.entries[position].slot, slot) {
+                true -> position + 1u64,
+                false -> 0u64
             }
-        },
-        _ -> ResidentLookup {
-                found: false,
-                field_kind: 0u8,
-                claim_count: 0u8,
-                claim0: 0u64,
-                claim1: 0u64
-            }
+        }
     }
 }
 
@@ -384,211 +383,177 @@ public machine rc_vacant_owner(
     }
 }
 
-machine claim_lower_bound(
-    ids: @[u64],
-    lo: u64,
-    span: u64,
-    target: u64
-) -> u64
-    requires lo <= ids.length && span <= ids.length - lo
-    reaches none
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < ids.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match ids[mid] < target {
-                        true -> claim_lower_bound(ids, mid + 1u64, span_m1 - half, target),
-                        false -> claim_lower_bound(ids, lo, half, target)
-                    }
-                },
-                false -> lo
-            }
-        }
-    }
+// The machine's sorted, unique claim roster supplies dense slots. Only the
+// local liveness column changes as the frontier moves.
+public data ClaimSlot [copy] {
+    identity: u64;
+    live_local: bool;
 }
 
-machine claim_shift_right(
-    ids: @mutable [u64],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < ids.length
-    reaches none
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            ids[cur] = ids[cur - 1u64];
-            claim_shift_right(ids, pos, cur - 1u64)
-        },
-        _ -> {}
-    }
-}
-
-machine insert_sorted_claim(
-    ids: @mutable [u64],
-    len: u64,
-    claim_id: u64
+machine claim_slot(
+    roster: @[ClaimSlot],
+    identity: u64
 ) -> u64
-    requires len <= ids.length
-    ensures result <= ids.length
     reaches none
 {
-    // Returns new len, or 0u64 on duplicate/capacity error (since valid new_len >= 1).
-    match len == 0u64 {
-        true ->
-            match ids.length > 0u64 {
-                true -> {
-                    ids[0u64] = claim_id;
-                    1u64
-                },
-                _ -> 0u64
-            },
-        _ -> {
-            let tail_claim: u64 = ids[len - 1u64];
-            match tail_claim == claim_id {
-                true -> 0u64,
-                _ ->
-                    match tail_claim < claim_id {
-                        true ->
-                            match len < ids.length {
-                                true -> {
-                                    ids[len] = claim_id;
-                                    len + 1u64
-                                },
-                                _ -> 0u64
-                            },
-                        _ -> {
-                            let pos: u64 = claim_lower_bound(@ids[0u64..len], 0u64, len, claim_id);
-                            match pos < len && ids[pos] == claim_id {
-                                true -> 0u64,
-                                _ ->
-                                    match len < ids.length && pos <= len {
-                                        true -> {
-                                            claim_shift_right(ids, pos, len);
-                                            ids[pos] = claim_id;
-                                            len + 1u64
-                                        },
-                                        _ -> 0u64
-                                    }
-                            }
+    transition {
+        identity == 0u64 -> 0u64,
+        identity <= roster.length && roster[identity - 1u64].identity == identity -> identity,
+        _ -> search(roster, identity, 0u64, roster.length)
+    }
+
+    machine search(
+        roster: @[ClaimSlot],
+        identity: u64,
+        start: u64,
+        count: u64
+    ) -> u64
+        requires start <= roster.length, count <= roster.length - start
+        reaches none
+        terminates by count
+    {
+        transition count == 0u64 {
+            true -> 0u64,
+            false -> {
+                let remaining: u64 = count - 1u64;
+                let half: u64 = count / 2u64;
+                transition half <= remaining && half < roster.length - start {
+                    false -> 0u64,
+                    true -> {
+                        let middle: u64 = start + half;
+                        let candidate: u64 = roster[middle].identity;
+                        transition {
+                            candidate == identity -> middle + 1u64,
+                            candidate < identity -> search(roster, identity, middle + 1u64, remaining - half),
+                            _ -> search(roster, identity, start, half)
                         }
                     }
+                }
             }
         }
     }
 }
 
-machine collect_claims_loop(
-    contents: @ResidentContents,
-    idx: u64,
-    len: u64,
-    installed: @mutable [u64],
-    inst_len: u64
-) -> u64
-    requires len <= RC_MAX_SLOTS && idx <= len && inst_len <= installed.length
-    reaches none
-    terminates by len - idx
-{
-    // Returns inst_len + 1 on ok (so 0 means duplicate error).
-    transition idx < len {
-        true -> {
-            let e: ResidentEntry = contents.entries[idx];
-            transition e.field_kind == RC_FIELD_INSTALLED && e.claim_count > 0u8 {
-                true -> {
-                    let n1: u64 = insert_sorted_claim(installed, inst_len, e.claim0);
-                    transition n1 == 0u64 {
-                        true -> 0u64,
-                        _ -> {
-                            transition e.claim_count > 1u8 {
-                                true -> {
-                                    let n2: u64 = insert_sorted_claim(installed, n1, e.claim1);
-                                    transition n2 == 0u64 {
-                                        true -> 0u64,
-                                        _ -> collect_claims_loop(contents, idx + 1u64, len, installed, n2)
-                                    }
-                                },
-                                _ -> collect_claims_loop(contents, idx + 1u64, len, installed, n1)
-                            }
-                        }
-                    }
-                },
-                _ -> collect_claims_loop(contents, idx + 1u64, len, installed, inst_len)
-            }
-        },
-        _ -> {
-            match inst_len < 1000u64 {
-                true -> inst_len + 1u64,
-                _ -> 0u64
-            }
-        }
-    }
-}
-
-machine check_local_overlap_loop(
-    installed: @[u64],
-    locals: @[u64],
-    idx: u64
+machine prepare_claim_words(
+    words: @mutable [u64],
+    slot_count: u64
 ) -> bool
-    requires idx <= locals.length
     reaches none
-    terminates by locals.length - idx
 {
-    transition idx < locals.length {
+    let needed: u64 = match slot_count == 0u64 {
+        true -> 0u64,
+        false -> ((slot_count - 1u64) >> 6u64) + 1u64
+    };
+    transition needed <= words.length {
+        false -> false,
         true -> {
-            let cid: u64 = locals[idx];
-            let pos: u64 = claim_lower_bound(installed, 0u64, installed.length, cid);
-            let hit: bool = match pos < installed.length {
-                true -> installed[pos] == cid,
-                _ -> false
-            };
-            transition hit {
-                true -> true,
-                _ -> check_local_overlap_loop(installed, locals, idx + 1u64)
-            }
-        },
-        _ -> false
+            clear_claim_words(words, needed);
+            true
+        }
     }
 }
 
-// Mirrors Rust `Contents::check_claims`: flat sorted Vec duplicate & local-overlap check.
+machine clear_claim_words(
+    words: @mutable [u64],
+    remaining: u64
+)
+    reaches none
+    requires remaining <= words.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            words[remaining - 1u64] = 0u64;
+            clear_claim_words(words, remaining - 1u64)
+        }
+    }
+}
+
+machine check_installed_claims(
+    claims: @[u64],
+    index: u64,
+    roster: @[ClaimSlot],
+    words: @mutable [u64],
+    status: u8
+) -> u8
+    reaches none
+    requires index <= claims.length
+    terminates by claims.length - index
+{
+    transition index < claims.length {
+        false -> status,
+        true -> {
+            let handle: u64 = claim_slot(roster, claims[index]);
+            transition handle > 0u64 && handle <= roster.length {
+                false -> RC_ERR_INVALID_CLAIM,
+                true -> {
+                    let slot: u64 = handle - 1u64;
+                    let word: u64 = slot >> 6u64;
+                    let mask: u64 = 1u64 << (slot & 63u64);
+                    transition {
+                        word >= words.length -> RC_ERR_CLAIM_SCRATCH,
+                        (words[word] & mask) != 0u64 -> RC_ERR_DUP_RESIDENT_CLAIM,
+                        _ -> {
+                            words[word] = words[word] | mask;
+                            // A later duplicate takes precedence over a local conflict.
+                            let next_status: u8 = match roster[slot].live_local {
+                                true -> RC_ERR_LOCAL_OVERLAP_CLAIM,
+                                false -> status
+                            };
+                            check_installed_claims(claims, index + 1u64, roster, words, next_status)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors ClaimsState::check_resident_claims over Contents::installed_claims.
+// The caller reuses one scratch word per 64 declared slots across operations.
 public machine rc_check_claims(
-    contents: @ResidentContents,
-    local_claims: @[u64]
+    entries: @[ResidentEntry],
+    claims: @[u64],
+    roster: @[ClaimSlot],
+    words: @mutable [u64]
 ) -> u8
     reaches none
 {
-    let len: u64 = contents.len;
-    transition len == 0u64 {
-        true -> RC_OK,
-        _ -> {
-            transition len <= RC_MAX_SLOTS {
-                true -> {
-                    mutable installed: [u64; 32];
-                    let res: u64 = collect_claims_loop(contents, 0u64, len, @mutable installed[..], 0u64);
-                    transition res == 0u64 {
-                        true -> RC_ERR_DUP_RESIDENT_CLAIM,
-                        _ -> {
-                            let inst_len: u64 = res - 1u64;
-                            transition inst_len > 0u64 && inst_len <= RC_MAX_CLAIMS {
-                                true -> {
-                                    match check_local_overlap_loop(@installed[0u64..inst_len], local_claims, 0u64) {
-                                        true -> RC_ERR_LOCAL_OVERLAP_CLAIM,
-                                        false -> RC_OK
-                                    }
-                                },
-                                _ -> RC_OK
-                            }
+    walk(entries, 0u64, claims, roster, words, false, RC_OK)
+
+    machine walk(
+        entries: @[ResidentEntry],
+        index: u64,
+        claims: @[u64],
+        roster: @[ClaimSlot],
+        words: @mutable [u64],
+        initialized: bool,
+        status: u8
+    ) -> u8
+        reaches none
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition index < entries.length {
+            false -> status,
+            true -> {
+                let entry: ResidentEntry = entries[index];
+                let start: u64 = entry.claim_start;
+                let count: u64 = entry.claim_count;
+                transition {
+                    !valid_claim_span(entry, claims.length) -> RC_ERR_INVALID_CLAIM,
+                    count == 0u64 -> walk(entries, index + 1u64, claims, roster, words, initialized, status),
+                    !initialized && !prepare_claim_words(words, roster.length) -> RC_ERR_CLAIM_SCRATCH,
+                    start <= claims.length && count <= claims.length - start -> {
+                        let checked: u8 = check_installed_claims(@claims[start..start + count], 0u64, roster, words, status);
+                        transition {
+                            checked == RC_OK || checked == RC_ERR_LOCAL_OVERLAP_CLAIM -> walk(entries, index + 1u64, claims, roster, words, true, checked),
+                            _ -> checked
                         }
-                    }
-                },
-                _ -> RC_ERR_DUP_RESIDENT_CLAIM
+                    },
+                    _ -> RC_ERR_INVALID_CLAIM
+                }
             }
         }
     }
@@ -597,6 +562,7 @@ public machine rc_check_claims(
 machine rc_meet_loop(
     a: @ResidentContents,
     b: @ResidentContents,
+    claims: @[u64],
     idx: u64,
     len: u64
 ) -> bool
@@ -608,8 +574,8 @@ machine rc_meet_loop(
         true -> {
             let ea: ResidentEntry = a.entries[idx];
             let eb: ResidentEntry = b.entries[idx];
-            transition slot_same_location(ea.slot, eb.slot) && field_eq(ea, eb) {
-                true -> rc_meet_loop(a, b, idx + 1u64, len),
+            transition slot_same_location(ea.slot, eb.slot) && field_eq(ea, eb, claims) {
+                true -> rc_meet_loop(a, b, claims, idx + 1u64, len),
                 _ -> false
             }
         },
@@ -620,7 +586,8 @@ machine rc_meet_loop(
 // Mirrors Rust `Contents::meet`: sorted entries must match elementwise.
 public machine rc_meet_agrees(
     a: @ResidentContents,
-    b: @ResidentContents
+    b: @ResidentContents,
+    claims: @[u64]
 ) -> u8
     reaches none
 {
@@ -631,7 +598,7 @@ public machine rc_meet_agrees(
         _ -> {
             transition la <= RC_MAX_SLOTS {
                 true -> {
-                    match rc_meet_loop(a, b, 0u64, la) {
+                    match rc_meet_loop(a, b, claims, 0u64, la) {
                         true -> RC_OK,
                         false -> RC_ERR_MEET_MISMATCH
                     }
