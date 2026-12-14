@@ -123,6 +123,113 @@ public machine test_installation_assumptions_and_supplier_dag()
     ];
     |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], cyclic_nodes[0u64..2u64], @mutable dag_result);
     require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CYCLE);
+
+    // Unknown assumption kind must fail closed rather than aliasing onto interrupt-delivery.
+    let unknown_kind_rows: [|inputs_mod|::InstallationAssumptionRow; 1] = [|inputs_mod|::InstallationAssumptionRow { description_valid: true, psi_id: 7u64, profile_id: 3u64, entry_machine_id: 10u64, installation_operation_id: 100u64, assumption_kind: 99u64 }];
+    require_true(|inputs_mod|::validate_installation_assumptions(
+        7u64,
+        3u64,
+        10u64,
+        callbacks[0u64..1u64],
+        installations[0u64..2u64],
+        unknown_kind_rows[0u64..1u64]
+    ) == |inputs_mod|::ASSUMPTION_ERR_UNKNOWN_KIND);
+
+    // More than MAX_ASSUMPTIONS (16) unique assumptions must report ASSUMPTION_ERR_CAPACITY.
+    let seventeen_installations: [u64; 17] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64
+    ];
+    mutable seventeen_rows: [|inputs_mod|::InstallationAssumptionRow; 17];
+    fill_assumptions(@mutable seventeen_rows, 0u64);
+    require_true(|inputs_mod|::validate_installation_assumptions(
+        7u64,
+        3u64,
+        10u64,
+        callbacks[0u64..1u64],
+        seventeen_installations[0u64..17u64],
+        seventeen_rows[0u64..17u64]
+    ) == |inputs_mod|::ASSUMPTION_ERR_CAPACITY);
+
+    // Supplier node with dependency_count > 4 must report SUPPLIER_VERIFY_ERR_CAPACITY.
+    let over_deps_nodes: [|inputs_mod|::SupplierNodeSpec; 1] = [|inputs_mod|::SupplierNodeSpec { package_id: 1u64, published_owner_id: 1u64, dependency_count: 5u64, dependency_ids: [2u64, 3u64, 4u64, 5u64] }];
+    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], over_deps_nodes[0u64..1u64], @mutable dag_result);
+    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CAPACITY);
+
+    // More than MAX_SUPPLIERS (16) distinct reachable suppliers must report SUPPLIER_VERIFY_ERR_CAPACITY.
+    mutable chain_nodes: [|inputs_mod|::SupplierNodeSpec; 17];
+    fill_supplier_chain(@mutable chain_nodes, 0u64);
+    |inputs_mod|::verify_supplier_dag_closure(roots[0u64..1u64], chain_nodes[0u64..17u64], @mutable dag_result);
+    require_true(dag_result.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CAPACITY);
+
+    machine fill_assumptions(
+        rows: @mutable [|inputs_mod|::InstallationAssumptionRow; 17],
+        idx: u64
+    )
+        requires idx <= 17u64
+        terminates by 17u64 - idx
+    {
+        match idx < 17u64 {
+            false -> {},
+            true -> {
+                rows[idx] = |inputs_mod|::InstallationAssumptionRow {
+                    description_valid: true,
+                    psi_id: 7u64,
+                    profile_id: 3u64,
+                    entry_machine_id: 10u64,
+                    installation_operation_id: idx + 1u64,
+                    assumption_kind: |inputs_mod|::ASSUMPTION_KIND_BOOTSTRAP
+                };
+                fill_assumptions(rows, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_supplier_chain(
+        nodes: @mutable [|inputs_mod|::SupplierNodeSpec; 17],
+        idx: u64
+    )
+        requires idx <= 17u64
+        terminates by 17u64 - idx
+    {
+        match idx < 17u64 {
+            false -> {},
+            true -> {
+                let id: u64 = idx + 1u64;
+                let has_next: bool = idx + 1u64 < 17u64;
+                let dep_count: u64 = match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let next_id: u64 = match has_next {
+                    true -> id + 1u64,
+                    false -> 0u64
+                };
+                nodes[idx] = |inputs_mod|::SupplierNodeSpec {
+                    package_id: id,
+                    published_owner_id: id,
+                    dependency_count: dep_count,
+                    dependency_ids: [next_id, 0u64, 0u64, 0u64]
+                };
+                fill_supplier_chain(nodes, idx + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_scalars_description_mode_and_shared_library_anchors()
