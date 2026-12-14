@@ -20,6 +20,7 @@ public const ANON_OWNER_ERR_UNORDERED_CORE: u8 = 4u8;
 public const ANON_OWNER_ERR_INVALID_SPAN: u8 = 5u8;
 public const ANON_OWNER_ERR_ZERO_DIGEST: u8 = 6u8;
 public const ANON_OWNER_NOT_SELECTED: u8 = 7u8;
+public const ANON_OWNER_ERR_INVALID_ENTRY_KIND: u8 = 8u8;
 
 public data ResolvedDependencyEdgeRow [copy] {
     purpose: u8;
@@ -93,8 +94,7 @@ public machine retain_revision(
                 inputs.rows[i] = prev;
                 shift(inputs, start, i - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -152,24 +152,29 @@ machine hash_snapshot_entries(
                 let cl: u64 = cur.path_len;
                 let ps: u64 = cur.payload_start;
                 let pl: u64 = cur.payload_len;
-                transition cur.kind <= |tree|::ENTRY_SYMLINK && cl > 0 && cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
-                    false -> ANON_OWNER_ERR_INVALID_SPAN,
+                transition cur.kind > |tree|::ENTRY_SYMLINK {
+                    true -> ANON_OWNER_ERR_INVALID_ENTRY_KIND,
                     _ -> {
-                        transition idx > 0u64 {
-                            true -> {
-                                let prev: |tree|::TreeEntryRef = rows[idx - 1u64];
-                                let prs: u64 = prev.path_start;
-                                let prl: u64 = prev.path_len;
-                                transition prs <= pool.length && prl <= pool.length - prs {
-                                    true ->
-                                        match |tree|::cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) >= 0i8 {
-                                            true -> ANON_OWNER_ERR_UNORDERED_ENTRIES,
-                                            _ -> check_order(pool, rows, idx + 1u64)
-                                        },
-                                    _ -> ANON_OWNER_ERR_INVALID_SPAN
+                        transition cl > 0 && cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
+                            false -> ANON_OWNER_ERR_INVALID_SPAN,
+                            _ -> {
+                                transition idx > 0u64 {
+                                    true -> {
+                                        let prev: |tree|::TreeEntryRef = rows[idx - 1u64];
+                                        let prs: u64 = prev.path_start;
+                                        let prl: u64 = prev.path_len;
+                                        transition prs <= pool.length && prl <= pool.length - prs {
+                                            true ->
+                                                match |tree|::cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) >= 0i8 {
+                                                    true -> ANON_OWNER_ERR_UNORDERED_ENTRIES,
+                                                    _ -> check_order(pool, rows, idx + 1u64)
+                                                },
+                                            _ -> ANON_OWNER_ERR_INVALID_SPAN
+                                        }
+                                    },
+                                    _ -> check_order(pool, rows, idx + 1u64)
                                 }
-                            },
-                            _ -> check_order(pool, rows, idx + 1u64)
+                            }
                         }
                     }
                 }
@@ -199,18 +204,23 @@ machine hash_snapshot_entries(
                     _ -> {
                         |dde|::dde_bytes(enc, @pool[rs..(rs + rl)]);
                         match row.kind {
-                            |tree|::ENTRY_DIRECTORY -> |dde|::dde_byte(enc, 0u8),
+                            |tree|::ENTRY_DIRECTORY -> {
+                                |dde|::dde_byte(enc, 0u8);
+                                emit_entries(enc, pool, rows, idx + 1u64)
+                            },
                             |tree|::ENTRY_FILE -> {
                                 |dde|::dde_byte(enc, 1u8);
                                 |dde|::dde_bool(enc, row.executable);
                                 |dde|::dde_bytes(enc, @pool[ps..(ps + pl)]);
+                                emit_entries(enc, pool, rows, idx + 1u64)
                             },
-                            _ -> {
+                            |tree|::ENTRY_SYMLINK -> {
                                 |dde|::dde_byte(enc, 2u8);
                                 |dde|::dde_bytes(enc, @pool[ps..(ps + pl)]);
-                            }
-                        };
-                        emit_entries(enc, pool, rows, idx + 1u64)
+                                emit_entries(enc, pool, rows, idx + 1u64)
+                            },
+                            _ -> ANON_OWNER_ERR_INVALID_ENTRY_KIND
+                        }
                     }
                 }
             },
@@ -451,8 +461,7 @@ public machine derive_anonymous_content_owner(
                 |dde|::dde_bytes(enc, @row[..]);
                 emit_core(enc, rows, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

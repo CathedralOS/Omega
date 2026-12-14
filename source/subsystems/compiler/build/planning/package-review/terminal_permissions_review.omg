@@ -165,7 +165,7 @@ machine has_duplicate_sig_key(
 {
     transition sigs.length >= 2u64 && idx < sigs.length - 1u64 {
         true ->
-            match sigs[idx].callable_id_key == sigs[idx + 1u64].callable_id_key {
+            match sigs[idx].callable_id_key >= sigs[idx + 1u64].callable_id_key {
                 true -> true,
                 _ -> has_duplicate_sig_key(sigs, idx + 1u64)
             },
@@ -186,8 +186,7 @@ machine clear_used_flags(
             used[idx] = false;
             clear_used_flags(used, n, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -344,8 +343,7 @@ machine sort_permissions(
             insert_perm(rows, i);
             sort_permissions(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_perm(
@@ -365,12 +363,10 @@ machine sort_permissions(
                         rs[j] = tmp;
                         insert_perm(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -302,6 +302,17 @@ public data BfsCallPathScratch {
     path_count: u64;
 }
 
+public machine callable_node_in_bounds(
+    node: CallableNode,
+    max_machine: u64,
+    max_boundary: u64
+) -> bool {
+    match node.is_boundary {
+        true -> (node.id as u64) < max_boundary,
+        _ -> (node.id as u64) < max_machine
+    }
+}
+
 public machine callable_node_index(
     node: CallableNode,
     max_machine: u64
@@ -338,11 +349,11 @@ public machine csr_build(
             graph.total_nodes = total;
             graph.edge_count = edges.length;
             zero_offsets(graph, 0u64, total + 1u64);
-            let counted: bool = count_degrees(graph, edges, 0u64, max_machine, total);
+            let counted: bool = count_degrees(graph, edges, 0u64, max_machine, max_boundary, total);
             match counted {
                 true -> {
                     prefix_sum(graph, 0u64, total);
-                    fill_targets(graph, edges, 0u64, max_machine, total)
+                    fill_targets(graph, edges, 0u64, max_machine, max_boundary, total)
                 },
                 _ -> false
             }
@@ -363,8 +374,7 @@ public machine csr_build(
                 g.offsets[i] = 0u32;
                 zero_offsets(g, i + 1u64, limit)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -373,6 +383,7 @@ public machine csr_build(
         es: @[CallableEdge],
         i: u64,
         mm: u64,
+        mb: u64,
         total: u64
     ) -> bool
         requires i <= es.length && total <= 64u64 && es.length <= 256u64
@@ -380,15 +391,17 @@ public machine csr_build(
     {
         transition i < es.length {
             true -> {
+                let from_ok: bool = callable_node_in_bounds(es[i].from, mm, mb);
+                let to_ok: bool = callable_node_in_bounds(es[i].to, mm, mb);
                 let fi: u64 = callable_node_index(es[i].from, mm);
                 let ti: u64 = callable_node_index(es[i].to, mm);
-                match fi < total && ti < total {
+                match from_ok && to_ok && fi < total && ti < total {
                     true -> {
                         let slot: u64 = fi + 1u64;
                         match g.offsets[slot] < 256u32 {
                             true -> {
                                 g.offsets[slot] = g.offsets[slot] + 1u32;
-                                count_degrees(g, es, i + 1u64, mm, total)
+                                count_degrees(g, es, i + 1u64, mm, mb, total)
                             },
                             _ -> false
                         }
@@ -420,8 +433,7 @@ public machine csr_build(
                 g.offsets[i + 1u64] = sum;
                 prefix_sum(g, i + 1u64, total)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -430,6 +442,7 @@ public machine csr_build(
         es: @[CallableEdge],
         i: u64,
         mm: u64,
+        mb: u64,
         total: u64
     ) -> bool
         requires i <= es.length && total <= 64u64 && es.length <= 256u64
@@ -437,15 +450,17 @@ public machine csr_build(
     {
         transition i < es.length {
             true -> {
+                let from_ok: bool = callable_node_in_bounds(es[i].from, mm, mb);
+                let to_ok: bool = callable_node_in_bounds(es[i].to, mm, mb);
                 let fi: u64 = callable_node_index(es[i].from, mm);
-                match fi < total {
+                match from_ok && to_ok && fi < total {
                     true -> {
                         let dst: u64 = g.write_cursor[fi] as u64;
                         match dst < es.length && dst < 256u64 {
                             true -> {
                                 g.targets[dst] = es[i].to;
                                 g.write_cursor[fi] = (dst as u32) + 1u32;
-                                fill_targets(g, es, i + 1u64, mm, total)
+                                fill_targets(g, es, i + 1u64, mm, mb, total)
                             },
                             _ -> false
                         }
@@ -458,6 +473,11 @@ public machine csr_build(
     }
 }
 
+data ExpandNeighborsResult [copy] {
+    ok: bool;
+    tail: u64;
+}
+
 // Runs generation-stamped BFS from every root machine over `graph`, recording
 // shortest paths to every boundary in `target_boundaries` using O(1) CSR slices
 // and O(1) dense target-slot lookup.
@@ -467,7 +487,8 @@ public machine bfs_collect_boundary_paths(
     target_boundaries: @[u32],
     sc: @mutable BfsCallPathScratch
 ) -> bool {
-    match graph.total_nodes <= CSR_MAX_NODES && graph.max_boundary <= CSR_MAX_NODES && target_boundaries.length <= CSR_MAX_TARGETS {
+    match graph.max_machine <= CSR_MAX_NODES && graph.max_boundary <= CSR_MAX_NODES - graph.max_machine && graph.total_nodes == graph.max_machine + graph.max_boundary
+            && target_boundaries.length <= CSR_MAX_TARGETS {
         true -> {
             sc.generation = 0u32;
             sc.step_len = 0u64;
@@ -508,8 +529,7 @@ public machine bfs_collect_boundary_paths(
                 s.has_parent[i] = false;
                 zero_visited(s, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -526,8 +546,7 @@ public machine bfs_collect_boundary_paths(
                 s.boundary_target_slot[i] = NO_SLOT;
                 init_target_slots(s, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -573,8 +592,9 @@ public machine bfs_collect_boundary_paths(
             true -> {
                 let root_id: u32 = rs[ri];
                 let start: CallableNode = CallableNode { is_boundary: false, id: root_id };
+                let start_ok: bool = callable_node_in_bounds(start, g.max_machine, g.max_boundary);
                 let start_idx: u64 = callable_node_index(start, g.max_machine);
-                match start_idx < g.total_nodes {
+                match start_ok && start_idx < g.total_nodes {
                     true -> {
                         let gen: u32 = match s.generation < 4294967294u32 {
                             true -> s.generation + 1u32,
@@ -613,16 +633,17 @@ public machine bfs_collect_boundary_paths(
                 let rec_ok: bool = maybe_record_target(g, s, node);
                 match rec_ok {
                     true -> {
+                        let node_ok: bool = callable_node_in_bounds(node, g.max_machine, g.max_boundary);
                         let idx: u64 = callable_node_index(node, g.max_machine);
-                        match idx < g.total_nodes {
+                        match node_ok && idx < g.total_nodes {
                             true -> {
                                 let estart: u64 = g.offsets[idx] as u64;
                                 let eend: u64 = g.offsets[idx + 1u64] as u64;
                                 match estart <= eend && eend <= g.edge_count && eend <= 256u64 {
                                     true -> {
-                                        let next_tail: u64 = expand_neighbors(g, s, node, estart, eend, tail, gen);
-                                        match next_tail <= 64u64 && next_tail >= tail {
-                                            true -> bfs_loop(g, s, head + 1u64, next_tail, gen),
+                                        let exp: ExpandNeighborsResult = expand_neighbors(g, s, node, estart, eend, tail, gen);
+                                        match exp.ok && exp.tail <= 64u64 && exp.tail >= tail {
+                                            true -> bfs_loop(g, s, head + 1u64, exp.tail, gen),
                                             _ -> false
                                         }
                                     },
@@ -647,15 +668,17 @@ public machine bfs_collect_boundary_paths(
         eend: u64,
         tail: u64,
         gen: u32
-    ) -> u64
+    ) -> ExpandNeighborsResult
         requires ei <= eend && eend <= 256u64 && tail <= 64u64 && g.total_nodes <= 64u64
         terminates by eend - ei
     {
         transition ei < eend {
             true -> {
                 let next: CallableNode = g.targets[ei];
+                let next_ok: bool = callable_node_in_bounds(next, g.max_machine, g.max_boundary);
                 let nidx: u64 = callable_node_index(next, g.max_machine);
-                let next_tail: u64 = match nidx < g.total_nodes {
+                match next_ok && nidx < g.total_nodes {
+                    false -> ExpandNeighborsResult { ok: false, tail: tail },
                     true ->
                         match s.visited_gen[nidx] != gen {
                             true ->
@@ -665,17 +688,15 @@ public machine bfs_collect_boundary_paths(
                                         s.has_parent[nidx] = true;
                                         s.parent[nidx] = from;
                                         s.queue[tail] = next;
-                                        tail + 1u64
+                                        expand_neighbors(g, s, from, ei + 1u64, eend, tail + 1u64, gen)
                                     },
-                                    _ -> tail
+                                    _ -> ExpandNeighborsResult { ok: false, tail: tail }
                                 },
-                            _ -> tail
-                        },
-                    _ -> tail
-                };
-                expand_neighbors(g, s, from, ei + 1u64, eend, next_tail, gen)
+                            _ -> expand_neighbors(g, s, from, ei + 1u64, eend, tail, gen)
+                        }
+                }
             },
-            _ -> tail
+            _ -> ExpandNeighborsResult { ok: true, tail: tail }
         }
     }
 
@@ -775,8 +796,7 @@ public machine bfs_collect_boundary_paths(
                 s.steps[dst_start + k] = s.temp_rev[src_idx];
                 copy_reversed(s, rev_len, k + 1u64, dst_start)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

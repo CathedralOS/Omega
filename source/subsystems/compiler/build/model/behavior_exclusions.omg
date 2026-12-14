@@ -39,6 +39,11 @@ public data PublishedBehaviorExclusion [copy] {
     source_span: SourceSpanRecord;
 }
 
+public data PublishExclusionResult [copy] {
+    ok: bool;
+    exclusion: PublishedBehaviorExclusion;
+}
+
 public data PublishBatchResult [copy] {
     ok: bool;
     count: u64;
@@ -53,44 +58,70 @@ public machine source_span_eq(
 
 // Mirrors `From<&AuthoredBehaviorExclusion> for PublishedBehaviorExclusion`:
 // strips symbol table handles and short authored names while preserving kind,
-// canonical identity/tag, and source span.
+// canonical identity/tag, and source span, rejecting unknown kinds or oversized identities.
 public machine publish_behavior_exclusion(
     authored: @AuthoredBehaviorExclusion
-) -> PublishedBehaviorExclusion {
+) -> PublishExclusionResult {
+    mutable empty_id: [u8; 128];
     match authored.kind {
-        2u8 -> {
-            let clamped_len: u64 = match authored.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
-                true -> authored.service_identity_len,
-                _ -> MAX_SERVICE_IDENTITY_LEN
-            };
-            PublishedBehaviorExclusion {
-                kind: EXCLUSION_SERVICE,
-                tag: 0u8,
-                service_identity: authored.service_identity,
-                service_identity_len: clamped_len,
-                source_span: authored.source_span
+        0u8 ->
+            PublishExclusionResult {
+                ok: true,
+                exclusion: PublishedBehaviorExclusion {
+                    kind: EXCLUSION_CRASH_CAUSE,
+                    tag: authored.tag,
+                    service_identity: empty_id,
+                    service_identity_len: 0u64,
+                    source_span: authored.source_span
+                }
+            },
+        1u8 ->
+            PublishExclusionResult {
+                ok: true,
+                exclusion: PublishedBehaviorExclusion {
+                    kind: EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+                    tag: authored.tag,
+                    service_identity: empty_id,
+                    service_identity_len: 0u64,
+                    source_span: authored.source_span
+                }
+            },
+        2u8 ->
+            match authored.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
+                true ->
+                    PublishExclusionResult {
+                        ok: true,
+                        exclusion: PublishedBehaviorExclusion {
+                            kind: EXCLUSION_SERVICE,
+                            tag: 0u8,
+                            service_identity: authored.service_identity,
+                            service_identity_len: authored.service_identity_len,
+                            source_span: authored.source_span
+                        }
+                    },
+                _ ->
+                    PublishExclusionResult {
+                        ok: false,
+                        exclusion: PublishedBehaviorExclusion {
+                            kind: 0u8,
+                            tag: 0u8,
+                            service_identity: empty_id,
+                            service_identity_len: 0u64,
+                            source_span: authored.source_span
+                        }
+                    }
+            },
+        _ ->
+            PublishExclusionResult {
+                ok: false,
+                exclusion: PublishedBehaviorExclusion {
+                    kind: 0u8,
+                    tag: 0u8,
+                    service_identity: empty_id,
+                    service_identity_len: 0u64,
+                    source_span: authored.source_span
+                }
             }
-        },
-        1u8 -> {
-            mutable empty_id: [u8; 128];
-            PublishedBehaviorExclusion {
-                kind: EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
-                tag: authored.tag,
-                service_identity: empty_id,
-                service_identity_len: 0u64,
-                source_span: authored.source_span
-            }
-        },
-        _ -> {
-            mutable empty_id: [u8; 128];
-            PublishedBehaviorExclusion {
-                kind: EXCLUSION_CRASH_CAUSE,
-                tag: authored.tag,
-                service_identity: empty_id,
-                service_identity_len: 0u64,
-                source_span: authored.source_span
-            }
-        }
     }
 }
 
@@ -102,12 +133,14 @@ public machine published_exclusion_kind_eq(
         true -> false,
         _ ->
             match a.kind {
+                0u8 -> a.tag == b.tag,
+                1u8 -> a.tag == b.tag,
                 2u8 ->
                     match a.service_identity_len == b.service_identity_len && a.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
                         true -> bytes_prefix_eq(@a.service_identity[..], @b.service_identity[..], a.service_identity_len, 0u64),
                         _ -> false
                     },
-                _ -> a.tag == b.tag
+                _ -> false
             }
     }
 
@@ -145,28 +178,29 @@ public machine publish_behavior_exclusions_batch(
 ) -> PublishBatchResult {
     match authored.length > out.length {
         true -> PublishBatchResult { ok: false, count: 0u64 },
-        _ -> {
-            copy_loop(authored, out, 0u64);
-            PublishBatchResult { ok: true, count: authored.length }
-        }
+        _ -> copy_loop(authored, out, 0u64)
     }
 
     machine copy_loop(
         src: @[AuthoredBehaviorExclusion],
         dst: @mutable [PublishedBehaviorExclusion],
         i: u64
-    )
+    ) -> PublishBatchResult
         requires src.length <= dst.length && i <= src.length
         terminates by src.length - i
     {
         transition i < src.length {
             true -> {
-                dst[i] = publish_behavior_exclusion(@src[i]);
-                copy_loop(src, dst, i + 1u64)
+                let res: PublishExclusionResult = publish_behavior_exclusion(@src[i]);
+                match res.ok {
+                    true -> {
+                        dst[i] = res.exclusion;
+                        copy_loop(src, dst, i + 1u64)
+                    },
+                    _ -> PublishBatchResult { ok: false, count: 0u64 }
+                }
             },
-            _ -> done()
-        }
-        machine done() {
+            _ -> PublishBatchResult { ok: true, count: src.length }
         }
     }
 }

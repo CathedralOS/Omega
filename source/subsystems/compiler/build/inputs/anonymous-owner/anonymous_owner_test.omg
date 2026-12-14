@@ -132,6 +132,14 @@ machine test_anonymous_owner_domains_and_edge_binding()
     ];
     let c_both: |ao|::OwnerDigestResult = |ao|::derive_anonymous_content_owner(@mutable enc, pool, @entries[..], @distinct_purposes[..], @core_d[..]);
     require_true(c_both.status == |ao|::ANON_OWNER_OK && !bytes_eq(@c_both.digest[..], @c_edge_1.digest[..]));
+
+    // Valid symlink hashes cleanly; unknown entry kind fails closed instead of hashing as symlink.
+    let sym_entries: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 0u64, path_len: 9u64, kind: |tree|::ENTRY_SYMLINK, executable: false, payload_start: 9u64, payload_len: 18u64 }];
+    let sym_ok: |ao|::OwnerDigestResult = |ao|::core_snapshot_identity(@mutable enc, pool, @sym_entries[..]);
+    require_true(sym_ok.status == |ao|::ANON_OWNER_OK);
+    let bad_kind_entries: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 0u64, path_len: 9u64, kind: 99u8, executable: false, payload_start: 9u64, payload_len: 18u64 }];
+    let bad_kind: |ao|::OwnerDigestResult = |ao|::core_snapshot_identity(@mutable enc, pool, @bad_kind_entries[..]);
+    require_true(bad_kind.status == |ao|::ANON_OWNER_ERR_INVALID_ENTRY_KIND);
 }
 
 machine test_canonical_fs_and_build_source_selection()

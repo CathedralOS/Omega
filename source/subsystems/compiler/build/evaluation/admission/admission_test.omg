@@ -14,8 +14,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -117,6 +116,8 @@ public machine test_provider_execution_host_binding_dedup_and_settlement()
     require_true(|provider_execution|::validate_network_demand(true, |provider_execution|::NETWORK_GRANT_NO_PEER) == |provider_execution|::ADMISSION_MISSING_UDP_PEER);
     require_true(|provider_execution|::validate_diagnostic_sink_demand(true, false) == |provider_execution|::ADMISSION_MISSING_DIAGNOSTIC_SINK);
     require_true(|provider_execution|::validate_filesystem_demand(|provider_execution|::FILESYSTEM_ACTION_MUTATE, true, false) == |provider_execution|::ADMISSION_MISSING_PRIVATE_STAGING);
+    require_true(|provider_execution|::validate_filesystem_demand(|provider_execution|::FILESYSTEM_ACTION_MEMORY, false, false) == |provider_execution|::ADMISSION_OK);
+    require_true(|provider_execution|::validate_filesystem_demand(99u8, true, true) == |provider_execution|::ADMISSION_INVALID_FILESYSTEM_ACTION);
 }
 
 public machine test_program_launch_admission()
