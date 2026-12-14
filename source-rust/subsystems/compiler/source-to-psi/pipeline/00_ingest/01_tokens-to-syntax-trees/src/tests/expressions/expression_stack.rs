@@ -84,6 +84,31 @@ fn parse_expression(source: &str) -> (SyntaxTrees, ExpressionHandle) {
 }
 
 #[test]
+fn string_expressions_retain_decoded_bytes_and_quoted_spans() {
+    let source = r#"data Buffers { count: [T; 18446744073709551616]; raw: [T; "\xFF\0"]; empty: [T; ""]; last: [T; "tail"] }"#;
+    let parsed = crate::tests::parse_source(source);
+    let expressions = &parsed.expressions;
+    let mut strings = expressions
+        .iter_expressions()
+        .filter_map(|(handle, expression)| {
+            let ExpressionNode::String(bytes) = expression else {
+                return None;
+            };
+            let span = expressions.source_span(handle).span;
+            Some((&source[span.start..span.end], bytes.as_ref()))
+        });
+    let expected: [(&str, &[u8]); 3] = [
+        (r#""\xFF\0""#, &[255, 0]),
+        (r#""""#, b""),
+        (r#""tail""#, b"tail"),
+    ];
+    for literal in expected {
+        assert_eq!(strings.next(), Some(literal));
+    }
+    assert_eq!(strings.next(), None);
+}
+
+#[test]
 fn nested_calls_and_arrays_publish_only_their_own_values() {
     let source =
         "outer(before, [head, inner(left, right; proof), [], tail /* gap */], empty(), after,)";
