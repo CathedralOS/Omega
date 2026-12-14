@@ -24,133 +24,87 @@ public data TargetUnitOperationDesc [copy] {
     kind: u8;
     psi_operation: u64;
     view_place: u64;
-    has_direct_result: bool;
+    // Direct results require a place. An absent home has no origin ID.
     direct_result: StructuralOperationResultDesc;
-    has_result_home: bool;
     result_home: |tvops|::TargetStructuralHomeRequirement;
 }
 
-public data OptOperationId [copy] {
-    some: bool;
-    operation: u64;
-}
-
+// A zero operation ID denotes an absent result in both queries.
 public data StructuralHomeQuery [copy] {
-    found: bool;
     operation: u64;
     home: |tvops|::TargetStructuralHomeRequirement;
 }
 
 public data StructuralResultQuery [copy] {
-    found: bool;
     operation: u64;
     result: StructuralOperationResultDesc;
 }
 
-// Mirrors `TargetUnitOperation::installation_operation`.
 public machine installation_operation(
-    op: TargetUnitOperationDesc
-) -> OptOperationId {
-    match op.kind == OP_INSTALL_STATIC_INTERRUPT {
-        true -> OptOperationId { some: true, operation: op.psi_operation },
-        _ -> OptOperationId { some: false, operation: 0u64 }
+    operation: @TargetUnitOperationDesc
+) -> u64 {
+    match operation.kind == OP_INSTALL_STATIC_INTERRUPT {
+        true -> operation.psi_operation,
+        _ -> 0u64
     }
 }
 
-// Mirrors `TargetUnitOperation::structural_result_home`.
+// A block parameter can supply a home, but it cannot produce an operation result.
+machine has_structural_result_home(
+    operation: @TargetUnitOperationDesc
+) -> bool {
+    let kind: u8 = operation.kind;
+    let home: @|tvops|::TargetStructuralHomeRequirement = @operation.result_home;
+    (kind == OP_IEEE_FLOAT_CLASSIFY || kind == OP_HOME_PRODUCER || kind == OP_CALL_STRUCTURAL || kind == OP_OPTIONAL_HOME_PRODUCER || kind == OP_BOUNDARY_OR_FOREIGN)
+        && operation.psi_operation != 0u64 && (home.origin_kind == |tvops|::HOME_ORIGIN_OP_RESULT || home.origin_kind == |tvops|::HOME_ORIGIN_BLOCK_PARAM)
+        && home.operation_or_block_id != 0u64 && home.place_id != 0u64 && home.structural_type_id != 0u64
+}
+
 public machine structural_result_home(
-    op: TargetUnitOperationDesc
+    operation: @TargetUnitOperationDesc
 ) -> StructuralHomeQuery {
-    let empty_home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
-        origin_kind: 0u8,
-        operation_or_block_id: 0u64,
-        place_id: 0u64,
-        structural_type_id: 0u64,
-        multiplicity: 0u8,
-        block_param_access: 0u8,
-        claim_count: 0u32,
-        layout: |tvops|::TargetStructuralHomeLayout {
-            kind: 0u8,
-            shape: |tvops|::ValueShape { byte_size: 0u32, alignment: 0u16 },
-            sum_layout_digest: 0u64
-        }
-    };
-    let always_home: bool = op.kind == OP_IEEE_FLOAT_CLASSIFY || op.kind == OP_HOME_PRODUCER;
-    let opt_home: bool = op.kind == OP_CALL_STRUCTURAL || op.kind == OP_OPTIONAL_HOME_PRODUCER || op.kind == OP_BOUNDARY_OR_FOREIGN;
-    transition always_home || (opt_home && op.has_result_home) {
+    match has_structural_result_home(operation) {
         true -> StructuralHomeQuery {
-                found: true,
-                operation: op.psi_operation,
-                home: op.result_home
+                operation: operation.psi_operation,
+                home: operation.result_home
             },
-        _ -> StructuralHomeQuery { found: false, operation: 0u64, home: empty_home }
+        _ -> StructuralHomeQuery { .. }
     }
 }
 
-// Mirrors `TargetUnitOperation::structural_result`.
 public machine structural_result(
-    op: TargetUnitOperationDesc
+    operation: @TargetUnitOperationDesc
 ) -> StructuralResultQuery {
-    let empty_res: StructuralOperationResultDesc = StructuralOperationResultDesc { place: 0u64, structural_type: 0u64, multiplicity: 0u8 };
-    transition op.kind == OP_IEEE_FLOAT_CLASSIFY {
-        true -> {
-            transition op.result_home.origin_kind == |tvops|::HOME_ORIGIN_OP_RESULT {
-                true ->
-                    StructuralResultQuery {
-                        found: true,
-                        operation: op.psi_operation,
-                        result: StructuralOperationResultDesc {
-                            place: op.result_home.place_id,
-                            structural_type: op.result_home.structural_type_id,
-                            multiplicity: op.result_home.multiplicity
-                        }
-                    },
-                _ -> StructuralResultQuery { found: false, operation: 0u64, result: empty_res }
+    let kind: u8 = operation.kind;
+    let producer: u64 = operation.psi_operation;
+    transition {
+        producer == 0u64 -> StructuralResultQuery { .. },
+        // A structural call always declares its own result. Its optional
+        // storage home cannot supply a missing declaration.
+        kind == OP_VIEW_SUBSLICE_OR_ESTABLISH || kind == OP_ESTABLISH_PRIMITIVE_OR_CONCAT || kind == OP_CALL_STRUCTURAL -> {
+            let result: StructuralOperationResultDesc = operation.direct_result;
+            transition {
+                result.place == 0u64 || result.structural_type == 0u64 -> StructuralResultQuery { .. },
+                kind == OP_VIEW_SUBSLICE_OR_ESTABLISH && operation.view_place != result.place -> StructuralResultQuery { .. },
+                _ -> StructuralResultQuery { operation: producer, result: result }
             }
         },
         _ -> {
-            transition op.kind == OP_VIEW_SUBSLICE_OR_ESTABLISH {
-                true -> {
-                    transition op.has_direct_result && op.view_place == op.direct_result.place {
-                        true -> StructuralResultQuery {
-                                found: true,
-                                operation: op.psi_operation,
-                                result: op.direct_result
-                            },
-                        _ -> fallback_from_home(op, empty_res)
+            let home: @|tvops|::TargetStructuralHomeRequirement = @operation.result_home;
+            transition {
+                !has_structural_result_home(operation) || home.origin_kind != |tvops|::HOME_ORIGIN_OP_RESULT -> StructuralResultQuery { .. },
+                // Classification takes its producer from the instruction.
+                kind != OP_IEEE_FLOAT_CLASSIFY && home.operation_or_block_id != producer -> StructuralResultQuery { .. },
+                _ ->
+                    StructuralResultQuery {
+                        operation: producer,
+                        result: StructuralOperationResultDesc {
+                            place: home.place_id,
+                            structural_type: home.structural_type_id,
+                            multiplicity: home.multiplicity
+                        }
                     }
-                },
-                _ -> {
-                    transition (op.kind == OP_ESTABLISH_PRIMITIVE_OR_CONCAT || op.kind == OP_CALL_STRUCTURAL) && op.has_direct_result {
-                        true -> StructuralResultQuery {
-                                found: true,
-                                operation: op.psi_operation,
-                                result: op.direct_result
-                            },
-                        _ -> fallback_from_home(op, empty_res)
-                    }
-                }
             }
-        }
-    }
-
-    machine fallback_from_home(
-        op: TargetUnitOperationDesc,
-        empty_res: StructuralOperationResultDesc
-    ) -> StructuralResultQuery {
-        let q: StructuralHomeQuery = structural_result_home(op);
-        transition q.found && q.home.origin_kind == |tvops|::HOME_ORIGIN_OP_RESULT && q.home.operation_or_block_id == q.operation {
-            true ->
-                StructuralResultQuery {
-                    found: true,
-                    operation: q.operation,
-                    result: StructuralOperationResultDesc {
-                        place: q.home.place_id,
-                        structural_type: q.home.structural_type_id,
-                        multiplicity: q.home.multiplicity
-                    }
-                },
-            _ -> StructuralResultQuery { found: false, operation: 0u64, result: empty_res }
         }
     }
 }

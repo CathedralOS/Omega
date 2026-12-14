@@ -67,13 +67,17 @@ mod tests {
     use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
     use terminal_psi::{StructuralMultiplicity, StructuralOperationResult};
 
-    fn sample_home(operation: u64, place: u64, ty: u64) -> TargetStructuralHomeRequirement {
+    fn sample_home(
+        operation: u64,
+        place: u64,
+        structural_type: u64,
+    ) -> TargetStructuralHomeRequirement {
         TargetStructuralHomeRequirement {
             origin: TargetStructuralHomeOrigin::OperationResult {
                 operation: OperationId::new(operation).unwrap(),
                 result: StructuralOperationResult {
                     place: PlaceId::new(place).unwrap(),
-                    structural_type: StructuralTypeId::new(ty).unwrap(),
+                    structural_type: StructuralTypeId::new(structural_type).unwrap(),
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     qualifications: Vec::new(),
                     projected_qualifications: Vec::new(),
@@ -88,28 +92,84 @@ mod tests {
 
     #[test]
     fn structural_result_checks_matching_operation_and_case_source_accessors() {
-        let op12 = OperationId::new(12).unwrap();
-        let place500 = PlaceId::new(500).unwrap();
-        let ty77 = StructuralTypeId::new(77).unwrap();
+        let producer = OperationId::new(12).unwrap();
+        let place = PlaceId::new(500).unwrap();
+        let structural_type = StructuralTypeId::new(77).unwrap();
 
         let matching = TargetUnitOperation::EstablishZeroedStructural {
-            psi_operation: op12,
+            psi_operation: producer,
             result_home: sample_home(12, 500, 77),
         };
         assert_eq!(matching.installation_operation(), None);
-        let (op_id, result) = matching.structural_result().expect("matching producer");
-        assert_eq!(op_id, op12);
-        assert_eq!(result.place, place500);
+        let (operation, result) = matching.structural_result().expect("matching producer");
+        assert_eq!(operation, producer);
+        assert_eq!(result.place, place);
 
         let mismatched = TargetUnitOperation::EstablishZeroedStructural {
-            psi_operation: op12,
+            psi_operation: producer,
             result_home: sample_home(99, 501, 78),
         };
         assert!(mismatched.structural_result_home().is_some());
         assert!(mismatched.structural_result().is_none());
 
-        let case_src = TargetStructuralCaseSource::Home(sample_home(12, 500, 77));
-        assert_eq!(case_src.place(), place500);
-        assert_eq!(case_src.structural_type(), ty77);
+        let case_source = TargetStructuralCaseSource::Home(sample_home(12, 500, 77));
+        assert_eq!(case_source.place(), place);
+        assert_eq!(case_source.structural_type(), structural_type);
+    }
+
+    #[test]
+    fn classification_keeps_its_producer_and_requires_an_operation_result() {
+        use semantic_vocabulary::{
+            BlockId, BoundaryMachineId, IeeeFloatFormat, ScalarType, ValueId,
+        };
+        use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
+
+        let producer = OperationId::new(20).unwrap();
+        let classify = |result_home| {
+            let operation = IeeeFloatArithmeticOperation::Classify;
+            let format = IeeeFloatFormat::Binary32;
+            TargetUnitOperation::IeeeFloatClassify {
+                psi_operation: producer,
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                execution: BoundaryExecutionBinding::CompilerBuiltin(
+                    CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format },
+                ),
+                realization: NearestIeeeFloatArithmeticRealization {
+                    operation,
+                    format,
+                    x86_scalar_fma: None,
+                },
+                result_home,
+                argument: TargetUnitScalarArgumentSource::Parameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                    scalar_type: ScalarType::IeeeFloat(format),
+                },
+            }
+        };
+        let classification = classify(sample_home(99, 501, 78));
+        let (operation, result) = classification.structural_result().unwrap();
+        assert_eq!(operation, producer);
+        assert_eq!(result.place, PlaceId::new(501).unwrap());
+
+        let block_home = TargetStructuralHomeRequirement {
+            origin: TargetStructuralHomeOrigin::BlockParameter {
+                block: BlockId::new(1).unwrap(),
+                declaration: StructuralParameterDeclaration {
+                    place: result.place,
+                    position: 0,
+                    structural_type: result.structural_type,
+                    multiplicity: result.multiplicity,
+                    access: StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                },
+            },
+            layout: TargetStructuralHomeLayout::Aggregate(ValueShape::integer(8, 8)),
+        };
+        let from_block = classify(block_home);
+        assert!(from_block.structural_result_home().is_some());
+        assert!(from_block.structural_result().is_none());
     }
 }

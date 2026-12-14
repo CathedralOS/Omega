@@ -704,13 +704,6 @@ impl TargetUnitOperation {
 
     pub fn structural_result(&self) -> Option<(OperationId, &StructuralOperationResult)> {
         match self {
-            Self::IeeeFloatClassify {
-                psi_operation,
-                result_home,
-                ..
-            } => result_home
-                .operation_result()
-                .map(|(_, result)| (*psi_operation, result)),
             Self::ByteSequenceSubslice {
                 result,
                 view:
@@ -755,14 +748,11 @@ impl TargetUnitOperation {
             } => Some((*psi_operation, result)),
             _ => {
                 let (producer, home) = self.structural_result_home()?;
-                match &home.origin {
-                    crate::TargetStructuralHomeOrigin::OperationResult { operation, result }
-                        if *operation == producer =>
-                    {
-                        Some((producer, result))
-                    }
-                    _ => None,
-                }
+                let (origin, result) = home.operation_result()?;
+                // Classification uses the classifying operation's identity
+                // even when the home records a different operation.
+                (origin == producer || matches!(self, Self::IeeeFloatClassify { .. }))
+                    .then_some((producer, result))
             }
         }
     }
