@@ -1205,6 +1205,7 @@ machine index_constant_diagnostics(
     reject("const X = x as ;", |tables|::PARSE_IDENTIFIER, |lex|::TOK_SEMI, 15, 1, ts, prog);
     reject("const X = 1u8", |tables|::PARSE_EOF, |lex|::TOK_EOF, 13, 0, ts, prog);
     reject("const X = [1u8; 2];", |tables|::PARSE_IDENTIFIER, |lex|::TOK_INT, 11, 3, ts, prog);
+    reject("const X = [2 + 3; 4];", |tables|::PARSE_IDENTIFIER, |lex|::TOK_INT, 11, 1, ts, prog);
     reject("const X = x as T + 2;", |tables|::PARSE_ADD_PATH, |lex|::TOK_EOF, 19, 1, ts, prog);
     reject("const X = x as T - F;", |tables|::PARSE_REMOVE_AFTER_TYPE, |lex|::TOK_EOF, 17, 1, ts, prog);
     reject("const X = a[1 as u8<2,3];", |tables|::PARSE_STATIC_ARGUMENT, |lex|::TOK_EOF, 22, 1, ts, prog);
@@ -1689,6 +1690,37 @@ machine index_postfix_selectors(
     }
 }
 
+machine index_inline_assembly_statements(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let lanes: @[u8] = "machine f() { asm { nop } asm { nop } [low[0], high[0]] }";
+    require_true(|index|::parse_file(lanes, tokens, program));
+    require_true(|index|::scan_file(lanes, tokens, program));
+    require_true(|index|::parse_file("machine f() { asm { nop } [u8; 4] }", tokens, program));
+    require_true(|index|::parse_file("machine f() { asm { nop } [Box<Box<T>>; 4] }", tokens, program));
+    require_true(|index|::parse_file("machine f() { asm { nop } [[u8; 2]; 4] }", tokens, program));
+    require_true(!|index|::parse_file("machine f() { asm { nop } [[1,2]; 4] }", tokens, program));
+    require_true(!|index|::parse_file("machine f() { asm { nop } [1;4] }", tokens, program) && program.err_parse == |tables|::PARSE_IDENTIFIER
+        && program.err_pos == 27);
+    require_true(|index|::parse_file("machine f() { g(); asm requires true clobbers none { nop } [] }", tokens, program));
+    require_true(|index|::parse_file("machine f() { asm { nop } let x: u32 = 1; [x,x] }", tokens, program));
+    require_true(!|index|::parse_file("machine f() { asm { nop } [1,] }", tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION
+        && program.err_pos == 29);
+    require_true(!|index|::parse_file("machine f() { asm { nop } let x = 1; x }", tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE
+        && program.err_pos == 32);
+    require_true(!|index|::parse_file("machine f() { asm { nop } a[1,2] }", tokens, program) && program.err_kind == |tables|::CHK_EXPECT_INDEX_CLOSE
+        && program.err_pos == 29);
+    require_true(!|index|::parse_file("machine f() { T { x: 1 }[1,2] }", tokens, program) && program.err_kind == |tables|::CHK_EXPECT_INDEX_CLOSE
+        && program.err_pos == 26);
+    require_true(!|index|::parse_file("machine f() { match true { _ -> [1,2] }[1,2] }", tokens, program) && program.err_kind == |tables|::CHK_EXPECT_INDEX_CLOSE
+        && program.err_pos == 41);
+}
+
 machine index_body_delimiters(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena
@@ -1758,6 +1790,23 @@ machine index_delimiters_between_windows(
     require_true(|index|::scan_file(@source[..], tokens, program));
     source[4115] = 93;
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
+}
+
+machine index_assembly_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4119];
+    window_prefix(@mutable source);
+    // The instruction is token 4095. Its closing brace starts the next window.
+    write(@mutable source[4106..4119], "asm{nop}[]  }", 0);
+    require_true(|index|::parse_file(@source[..], tokens, program));
+    write(@mutable source[4106..4119], "asm{nop}[1,]}", 0);
+    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4117);
 }
 
 machine index_borrow_between_windows(

@@ -702,9 +702,15 @@ public machine is_access_ident_tok(
 // Size the stack by the syntax depth limit, independent of lexer windows.
 const BRACKET_ARRAY: u8 = 1;
 const PAREN_GROUP: u8 = 2;
-const BRACKET_INDEX: u8 = 3;
-const BRACKET_RANGE: u8 = 4;
-const BRACKET_TYPE: u8 = 5;
+const BRACE_MACHINE: u8 = 3;
+const BRACE_ASSEMBLY: u8 = 4;
+const BRACKET_INDEX: u8 = 5;
+const BRACKET_RANGE: u8 = 6;
+const BRACKET_TYPE: u8 = 7;
+
+const ARRAY_VALUE: u8 = 1;
+const ARRAY_TYPE: u8 = 2;
+const ARRAY_INVALID_HEAD: u8 = 3;
 
 const CAST_HEAD: u8 = 1;
 const CAST_TYPE: u8 = 2;
@@ -722,6 +728,7 @@ public data BodyDelimiter [copy] {
     cast: u8;
     call_required: bool;
     argument_group: bool;
+    array_head: u8;
     application: u64;
 }
 
@@ -743,6 +750,7 @@ public data BodyDelimiters {
     application: u64;
     binding: u8;
     nested_header: bool;
+    assembly_header: bool;
     borrow_mode: bool;
     type_head: bool;
     qualifier: bool;
@@ -927,6 +935,44 @@ machine check_index(
     }
 }
 
+// At the array's own depth a semicolon selects [Type; length]. A literal
+// or an expression inside the brackets cannot become the element type.
+// Preserve the opening operand across a lexer refill for [1; length].
+machine check_array_head(
+    delimiters: @mutable BodyDelimiters,
+    slot: u64,
+    token: |lex|::Token,
+    program: @mutable |pops|::ProgramArena
+) -> bool
+    requires slot < MAX_SYNTAX_DEPTH
+{
+    let kind: u16 = token.kind;
+    let previous: u16 = delimiters.previous;
+    let first: bool = previous == |lex|::TOK_LBRACKET;
+    let literal: bool = kind == |lex|::TOK_INT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_STRING;
+    let head: u8 = delimiters.expected[slot].array_head;
+    transition {
+        kind == |lex|::TOK_SEMI && head == ARRAY_INVALID_HEAD -> fail_expected(program, |ptab|::PARSE_IDENTIFIER, delimiters.pending),
+        kind == |lex|::TOK_SEMI && head == ARRAY_VALUE -> fail_expected(program, |ptab|::PARSE_RBRACKET, token),
+        head != 0 -> true,
+        // Generic arguments and length expressions have their own grammar.
+        kind == |lex|::TOK_LT || kind == |lex|::TOK_SEMI -> {
+            delimiters.expected[slot].array_head = ARRAY_TYPE;
+            true
+        },
+        first && (literal || kind == |lex|::TOK_MINUS || kind == |lex|::TOK_LBRACE) -> {
+            delimiters.pending = token;
+            delimiters.expected[slot].array_head = ARRAY_INVALID_HEAD;
+            true
+        },
+        kind == |lex|::TOK_COMMA || kind == |lex|::TOK_DOT || (|lex|::is_word_token(previous) && !delimiters.borrow_mode && (kind == |lex|::TOK_LPAREN || kind == |lex|::TOK_LBRACKET || kind == |lex|::TOK_PLUS || kind == |lex|::TOK_AS)) -> {
+            delimiters.expected[slot].array_head = ARRAY_VALUE;
+            true
+        },
+        _ -> true
+    }
+}
+
 machine missing_operand(
     delimiters: @BodyDelimiters,
     kind: u16
@@ -973,6 +1019,7 @@ public machine start_body(
     delimiters.scrutinee = 0;
     delimiters.binding = 0;
     delimiters.nested_header = false;
+    delimiters.assembly_header = false;
     delimiters.borrow_mode = false;
     delimiters.type_head = false;
     delimiters.qualifier = false;
@@ -986,9 +1033,9 @@ machine equality(
     kind == |lex|::TOK_EQ2 || kind == |lex|::TOK_NEQ
 }
 
-// An applied type is an expression operand on either side of equality.
+// An applied type can be a fixed array's element or an operand of equality.
 // Look through grouping parentheses, but never through a call argument.
-machine equality_type(
+machine applied_type_operand(
     ts: @|lex|::TokenStream,
     at: u64,
     delimiters: @BodyDelimiters
@@ -1008,6 +1055,8 @@ machine equality_type(
         let k: u16 = tok_kind(ts, after);
         transition {
             equality(k) -> true,
+            k == |lex|::TOK_SEMI && depth == delimiters.count && depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == BRACKET_ARRAY && delimiters.expected[depth - 1].array_head == 0 ->
+                true,
             k == |lex|::TOK_RPAREN && depth > 0 && depth <= MAX_SYNTAX_DEPTH && after < |lex|::TOK_CAP && delimiters.expected[depth - 1].role == PAREN_GROUP ->
                 operand(ts, after + 1, delimiters, depth - 1, delimiters.expected[depth - 1].comparison),
             equality(comparison) ->
@@ -1102,7 +1151,7 @@ public machine check_body_syntax(
     let in_properties: bool = binding == LOCAL_RELEVANCE || binding == AFTER_ERASED || binding == AFTER_ERASED_COMMA;
     let path: bool = binding == LOCAL_PATH;
     match (named && kind == |lex|::TOK_COLON) || kind == |lex|::TOK_LT && (pattern_name || path || (delimiters.angles == 0 && !delimiters.type_head
-            && |lex|::is_word_token(previous) && equality_type(ts, at, delimiters))) {
+            && |lex|::is_word_token(previous) && applied_type_operand(ts, at, delimiters))) {
         true -> {
             delimiters.type_head = true;
         },
@@ -1186,6 +1235,8 @@ public machine check_body_syntax(
         delimiters.angles > 0 && !check_static_arguments(delimiters, token, program) -> false,
         delimiters.angles == 0 && delimiters.cast != 0 && !check_cast(delimiters, token, program) -> false,
         missing_operand(delimiters, kind) -> |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
+        depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.angles == 0 && delimiters.expected[depth - 1].role == BRACKET_ARRAY && !check_array_head(delimiters, depth - 1, token, program) ->
+            false,
         depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role >= BRACKET_INDEX && !check_index(delimiters, depth - 1, token, program) ->
             false,
         !check_comparison(delimiters, token, tok_kind(ts, at + 1), program) -> false,
@@ -1254,7 +1305,14 @@ public machine accept_body_token(
     delimiters.angles = next_angles;
     // The whole-file walk also crosses nested machine parameter lists.
     // Their property brackets are checked when the nested header is indexed.
+    let machine_body: bool = depth == 0 || (depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == BRACE_MACHINE);
+    let opens_machine: bool = delimiters.nested_header;
     match {
+        // Only a statement can introduce inline assembly. Keep its header
+        // through contract clauses and token refills until the block opens.
+        kind == |lex|::TOK_ASM && machine_body && !delimiters.constant && (previous == |lex|::TOK_LBRACE || previous == |lex|::TOK_SEMI) -> {
+            delimiters.assembly_header = true;
+        },
         kind == |lex|::TOK_MACHINE && depth == delimiters.braces && previous != |lex|::TOK_DOT -> {
             delimiters.comparison = 0;
             delimiters.nested_header = true;
@@ -1309,9 +1367,17 @@ public machine accept_body_token(
                 _ -> {}
             };
             let role: u8 = match {
+                kind == |lex|::TOK_LBRACE && opens_machine -> BRACE_MACHINE,
+                kind == |lex|::TOK_LBRACE && machine_body && delimiters.assembly_header -> BRACE_ASSEMBLY,
                 kind == |lex|::TOK_LBRACKET -> bracket,
                 kind == |lex|::TOK_LPAREN && (starts_array(previous) || previous == |lex|::TOK_BANG || previous == |lex|::TOK_TILDE) -> PAREN_GROUP,
                 _ -> 0
+            };
+            match role == BRACE_ASSEMBLY || role == BRACE_MACHINE {
+                true -> {
+                    delimiters.assembly_header = false;
+                },
+                _ -> {}
             };
             delimiters.expected[depth] = BodyDelimiter {
                 closer: closer,
@@ -1322,6 +1388,7 @@ public machine accept_body_token(
                 cast: delimiters.cast,
                 call_required: delimiters.call_required,
                 argument_group: role == PAREN_GROUP && delimiters.application != 0 && (previous == |lex|::TOK_LT || previous == |lex|::TOK_COMMA),
+                array_head: 0,
                 application: delimiters.application
             };
             delimiters.cast = match {
@@ -1351,6 +1418,26 @@ public machine accept_body_token(
                     delimiters.comparison = delimiters.expected[depth - 1].comparison;
                     delimiters.scrutinee = delimiters.expected[depth - 1].scrutinee;
                     delimiters.count = depth - 1;
+                    // An inner literal cannot serve as an outer element
+                    // type. The only parenthesized type here is Unit.
+                    match depth >= 2 && delimiters.expected[depth - 2].role == BRACKET_ARRAY && delimiters.expected[depth - 2].array_head == 0
+                            && (delimiters.expected[depth - 1].array_head == ARRAY_VALUE || delimiters.expected[depth - 1].array_head == ARRAY_INVALID_HEAD
+                            || (kind == |lex|::TOK_RPAREN && previous != |lex|::TOK_LPAREN)) {
+                        true -> {
+                            delimiters.expected[depth - 2].array_head = ARRAY_VALUE;
+                        },
+                        _ -> {}
+                    };
+                    // An inline assembly statement ends at its own brace.
+                    // An expression's brace can still take a postfix index.
+                    match delimiters.expected[depth - 1].role == BRACE_ASSEMBLY {
+                        true -> {
+                            delimiters.previous = |lex|::TOK_SEMI;
+                            delimiters.comparison = 0;
+                            delimiters.cast = 0;
+                        },
+                        _ -> {}
+                    };
                     match kind == |lex|::TOK_RBRACE && delimiters.braces > 0 {
                         true -> {
                             delimiters.braces = delimiters.braces - 1;
