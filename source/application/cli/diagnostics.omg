@@ -498,6 +498,7 @@ public machine chk_message(
             181 -> "invalid host filesystem path",
             182 -> "invalid exact-file import path or missing alias",
             183 -> "duplicate file import alias in source file",
+            184 -> "Build selected more than one representation for the same opaque declaration",
             185 -> "missing file or non-direct package dependency",
             186 -> "private declaration cannot be selected across packages",
             187 -> "duplicate logical filename in package source view",

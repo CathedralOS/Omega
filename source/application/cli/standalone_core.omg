@@ -41,6 +41,7 @@ public const TGT_UEFI_X86_64: u8 = 12;
 public const CHK_BUILD_UNKNOWN_TARGET: u8 = 77;
 public const CHK_BUILD_DUP_ENTRY: u8 = 78;
 public const CHK_BUILD_MISSING_ENTRY: u8 = 79;
+public const CHK_BUILD_DUP_REPRESENTATION: u8 = 184;
 
 public const CMD_NONE: u8 = 0;
 public const CMD_CHECK: u8 = 1;
@@ -51,6 +52,7 @@ public const MAX_BUILD_EXCL_SVC: u64 = 16;
 // A Build lists choices for every target. Only the active choices enter
 // the provider table after machine reachability and target filtering.
 public const MAX_BUILD_SEL_PROV: u64 = 256;
+public const MAX_BUILD_REPRESENTATIONS: u64 = 64;
 public const MAX_BUILD_NATIVE_BINDINGS: u64 = 512;
 public const MAX_BUILD_MACHINES: u64 = 128;
 public const MAX_BUILD_MCALLS: u64 = 512;
@@ -64,9 +66,16 @@ public data SelectionName [copy] {
 
 public data ProviderSelection [copy] {
     test_only: bool;
+    independent: bool;
     slot: SelectionName;
     provider: SelectionName;
     target: u8;
+    owner: u8;
+}
+
+public data RepresentationSelection [copy] {
+    subject: SelectionName;
+    conformance: SelectionName;
     owner: u8;
 }
 
@@ -113,6 +122,8 @@ public data BuildConfig {
     enable_unsafe_is_unqual: [bool; 16];
     selection_count: u64;
     selections: [ProviderSelection; MAX_BUILD_SEL_PROV];
+    representation_count: u64;
+    representations: [RepresentationSelection; MAX_BUILD_REPRESENTATIONS];
     has_system_dep: bool;
     has_interp_disallowed_policy: bool;
     uses_program_launch: bool;
@@ -306,6 +317,7 @@ public machine reset_build_config(
     cfg.excl_svc_count = 0;
     cfg.enable_unsafe_count = 0;
     cfg.selection_count = 0;
+    cfg.representation_count = 0;
     cfg.has_system_dep = false;
     cfg.has_interp_disallowed_policy = false;
     cfg.uses_program_launch = false;

@@ -74,7 +74,9 @@ machine parse_build_call_with_scan(
         };
         transition {
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_bind) -> do_bind(src, ts, idx + 3, cfg, st),
-            mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_sel) -> do_sel(src, ts, idx + 3, cfg, st.cur_m),
+            mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_sel) -> do_sel(src, ts, idx + 3, cfg, st.cur_m, false),
+            mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, "select_representation") ->
+                do_sel(src, ts, idx + 3, cfg, st.cur_m, true),
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_nat) -> do_nat(src, ts, idx + 3, cfg, st),
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_eu) -> do_enable_unsafe(src, ts, idx + 3, cfg, prov, st),
             mtok.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(src, mtok.start, mtok.len, s_es) -> do_exclude_service(ts, idx + 3, cfg, st.cur_m),
@@ -265,18 +267,19 @@ machine parse_build_call_with_scan(
         st.bind_count = bc + 1;
         t_idx + 4
     }
-    // Build::select_provider::<Slot, Impl>(builder [, target])
+    // Both selections take two qualified type references before the builder.
     machine do_sel(
         src: @[u8],
         ts: @|lex|::TokenStream,
         i: u64,
         cfg: @mutable |sa_cor|::BuildConfig,
-        owner_m: u8
+        owner_m: u8,
+        representation: bool
     ) -> u64
         terminates?
     {
         transition i < 4093 && i + 2 <= ts.count && ts.tokens[i].kind == |lex|::TOK_COLON2 && ts.tokens[i + 1].kind == |lex|::TOK_LT {
-            true -> parse_sel_refs(src, ts, i + 2, cfg, owner_m),
+            true -> parse_sel_refs(src, ts, i + 2, cfg, owner_m, representation),
             _ -> i
         }
     }
@@ -285,13 +288,14 @@ machine parse_build_call_with_scan(
         ts: @|lex|::TokenStream,
         i: u64,
         cfg: @mutable |sa_cor|::BuildConfig,
-        owner_m: u8
+        owner_m: u8,
+        representation: bool
     ) -> u64
         terminates?
     {
         let r_slot: |sa_cor|::TypeRefRes = |sa_cor|::parse_type_ref(ts, i);
         match r_slot.ok && r_slot.next_tok < 4094 && r_slot.next_tok + 1 <= ts.count && ts.tokens[r_slot.next_tok].kind == |lex|::TOK_COMMA {
-            true -> parse_sel_impl(src, ts, @r_slot, r_slot.next_tok + 1, cfg, owner_m),
+            true -> parse_sel_impl(src, ts, @r_slot, r_slot.next_tok + 1, cfg, owner_m, representation),
             _ -> i
         }
     }
@@ -301,7 +305,8 @@ machine parse_build_call_with_scan(
         r_slot: @|sa_cor|::TypeRefRes,
         i: u64,
         cfg: @mutable |sa_cor|::BuildConfig,
-        owner_m: u8
+        owner_m: u8,
+        representation: bool
     ) -> u64
         terminates?
     {
@@ -310,6 +315,21 @@ machine parse_build_call_with_scan(
         let std_ok: bool = r_impl.ok && !r_impl.closed_outer_gt && r_impl.next_tok < 4093 && r_impl.next_tok + 2 <= ts.count && ts.tokens[r_impl.next_tok].kind == |lex|::TOK_GT
             && ts.tokens[r_impl.next_tok + 1].kind == |lex|::TOK_LPAREN;
         match {
+            representation && (closed_ok || std_ok) -> {
+                let row: u64 = cfg.representation_count;
+                match row < |sa_cor|::MAX_BUILD_REPRESENTATIONS {
+                    true -> {
+                        cfg.representations[row] = |sa_cor|::RepresentationSelection {
+                            subject: selection_name(r_slot),
+                            conformance: selection_name(@r_impl),
+                            owner: owner_m
+                        };
+                        cfg.representation_count = row + 1;
+                        r_impl.next_tok
+                    },
+                    _ -> fail_cfg(cfg, |arena|::CHK_SLAB_CAPACITY, r_slot.name_start)
+                }
+            },
             closed_ok -> parse_sel_args(src, ts, r_slot, @r_impl, r_impl.next_tok + 1, cfg, owner_m),
             std_ok -> parse_sel_args(src, ts, r_slot, @r_impl, r_impl.next_tok + 2, cfg, owner_m),
             _ -> i
@@ -383,6 +403,7 @@ machine parse_build_call_with_scan(
             _ -> {
                 cfg.selections[row] = |sa_cor|::ProviderSelection {
                     test_only: group,
+                    independent: option && !group && tail < 4093 && |sa_cor|::span_eq(src, ts.tokens[tail + 2].start, ts.tokens[tail + 2].len, "Independent"),
                     slot: selection_name(r_slot),
                     provider: selection_name(r_impl),
                     target: tgt,
@@ -2054,9 +2075,69 @@ machine parse_build_file_ex(
                 prov.admitted_unsafe_mask = 0;
                 reapply_eu(cfg, prov, 0);
                 cfg.admitted_unsafe_mask = prov.admitted_unsafe_mask;
-                let proof_ok: bool = binds_ok && apply_machine_policies(cfg, st, rm, 0);
+                let proof_ok: bool = binds_ok && apply_machine_policies(cfg, st, rm, 0) && unique_representations(src, cfg, 0, 0);
                 cfg.ok = proof_ok;
                 proof_ok
+            }
+        }
+    }
+    // Compare reachable choices within this activation only. The same name
+    // in a different imported file can name a different opaque declaration.
+    machine unique_representations(
+        src: @[u8],
+        cfg: @mutable |sa_cor|::BuildConfig,
+        row: u64,
+        prior: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            row >= cfg.representation_count || row >= |sa_cor|::MAX_BUILD_REPRESENTATIONS -> true,
+            prior >= row || !|sa_cor|::is_m_reachable(cfg, cfg.representations[row].owner) -> unique_representations(src, cfg, row + 1, 0),
+            _ -> {
+                let current: |sa_cor|::SelectionName = cfg.representations[row].subject;
+                let other: |sa_cor|::RepresentationSelection = cfg.representations[prior];
+                transition |sa_cor|::is_m_reachable(cfg, other.owner) && same_subject(src, cfg, current, other.subject) {
+                    true -> {
+                        cfg.err_code = |sa_cor|::CHK_BUILD_DUP_REPRESENTATION;
+                        cfg.err_pos = current.name_start;
+                        false
+                    },
+                    _ -> unique_representations(src, cfg, row, prior + 1)
+                }
+            }
+        }
+    }
+    machine same_subject(
+        src: @[u8],
+        cfg: @|sa_cor|::BuildConfig,
+        a: |sa_cor|::SelectionName,
+        b: |sa_cor|::SelectionName
+    ) -> bool
+        terminates?
+    {
+        transition {
+            !|index_core|::spans_eq(src, a.name_start, a.name_len, b.name_start, b.name_len) -> false,
+            |index_core|::spans_eq(src, a.alias_start, a.alias_len, b.alias_start, b.alias_len) -> true,
+            a.alias_len == 0 || b.alias_len == 0 -> false,
+            _ -> {
+                let left: u64 = |build_imports|::find(src, @cfg.imports, a.alias_start, a.alias_len);
+                let right: u64 = |build_imports|::find(src, @cfg.imports, b.alias_start, b.alias_len);
+                transition left < |arena|::MAX_IMPORTS && right < |arena|::MAX_IMPORTS {
+                    true -> {
+                        let x: |index_core|::ImportBinding = cfg.imports.entries[left];
+                        let y: |index_core|::ImportBinding = cfg.imports.entries[right];
+                        |index_core|::spans_eq(src, x.root_start, x.root_len, y.root_start, y.root_len) && |sa_cor|::pol_norm_paths_eq(
+                            src,
+                            x.rel_start,
+                            x.rel_len,
+                            src,
+                            y.rel_start,
+                            y.rel_len
+                        )
+                    },
+                    _ -> false
+                }
             }
         }
     }
