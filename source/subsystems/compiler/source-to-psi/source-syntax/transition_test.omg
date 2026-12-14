@@ -1,0 +1,178 @@
+use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/expressions/values.omg;
+
+public trait TransitionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_transition_subjects_and_successors()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { transition x { 0 -> next(x), 1 if ready -> next(x) + 1, _ -> {} } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.count == 1 && file.roots.tables.statements.target_count == 3);
+    match file.roots.tables.statements.statements[0] {
+        |flow|::StatementNode::Dispatch { handle } -> {
+            check(handle.arena_index == 1 && handle.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let dispatch: |flow|::TableDispatch = file.roots.tables.statements.dispatches.items[0];
+    check(dispatch.subjects.count == 1 && dispatch.arms.count == 3 && dispatch.source_span.span.start == 14);
+    check(dispatch.subjects_span.span.start == 25 && dispatch.subjects_span.span.end == 26);
+    check(file.roots.tables.statements.dispatches.subjects[0].arena_index == 1);
+    check(file.roots.tables.statements.dispatches.arms[0].source_span.span.start == 31);
+    check(file.roots.tables.statements.dispatches.arms[0].patterns.count == 1);
+    check(file.roots.tables.statements.dispatches.arms[1].guard in |flow|::TransitionGuardNode::When);
+    check(file.roots.tables.statements.dispatches.arms[2].patterns.count == 0);
+    check(file.roots.tables.statements.targets[0] in |flow|::TransitionTargetNode::Named);
+    check(file.roots.tables.statements.targets[1] in |flow|::TransitionTargetNode::Value);
+    check(file.roots.tables.statements.targets[2] in |flow|::TransitionTargetNode::Terminal);
+}
+
+public machine test_anonymous_transition_conditions_and_value_calls()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { transition { (a + b) > c -> T::choose(x), _ -> next::<u32>(x), } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.dispatches.items[0].subjects.count == 0);
+    check(file.roots.tables.statements.dispatches.items[0].arms.count == 2);
+    check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::When);
+    check(file.roots.tables.statements.dispatches.arms[1].guard in |flow|::TransitionGuardNode::Always);
+    check(file.roots.tables.statements.dispatches.used.patterns == 0);
+    check(file.roots.tables.statements.targets[0] in |flow|::TransitionTargetNode::Value);
+    check(file.roots.tables.statements.targets[1] in |flow|::TransitionTargetNode::Value);
+}
+
+public machine test_tuple_transition_captures_once_and_orders_rows()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { transition (pair(a,b), flag) { (1, _) -> yes(), (2, true) if ready -> 3, _ -> 0 } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.subject_count == 2 && file.roots.tables.statements.dispatches.used.subjects == 2);
+    check(file.roots.tables.statements.dispatches.subjects[0].arena_index == 4 && file.roots.tables.statements.dispatches.subjects[1].arena_index == 5);
+    check(file.roots.tables.statements.dispatches.used.patterns == 4);
+    check(file.roots.tables.statements.dispatches.patterns[1].pattern in |values|::MatchPattern::Wildcard);
+    check(file.roots.tables.statements.dispatches.arms[1].patterns.start.arena_index == 3);
+    check(file.roots.tables.statements.dispatches.arms[1].guard in |flow|::TransitionGuardNode::When);
+    check(file.roots.tables.statements.dispatches.arms[2].patterns.count == 0);
+}
+
+public machine test_transition_refusals_rewind_subjects_and_prior_arms()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { transition {} }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { transition a }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { transition x { 1 -> true,, _ -> false } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { transition (a,b) { (1,2) -> next(), (1,2,3) -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.statements.dispatches.used.arms == 0 && file.roots.tables.statements.dispatches.used.patterns == 0);
+    check(file.roots.tables.expressions.subject_count == 0 && file.roots.tables.statements.target_count == 0);
+    check(file.roots.tables.statements.dispatches.used.subjects == 0 && file.roots.tables.statements.dispatches.used.count == 0);
+}
+
+public machine test_blocks_keep_nested_dispatch_targets_and_outer_arm_order()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { transition x { 0 -> a(), 1 -> { transition y { true -> b(), _ -> {} } 5 }, _ -> c() } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.dispatches.used.count == 2 && file.roots.tables.statements.dispatches.used.arms == 5);
+    let inner: |flow|::TableDispatch = file.roots.tables.statements.dispatches.items[0];
+    let outer: |flow|::TableDispatch = file.roots.tables.statements.dispatches.items[1];
+    check(inner.arms.start.arena_index == 1 && inner.arms.count == 2);
+    check(outer.arms.start.arena_index == 3 && outer.arms.count == 3);
+    check(file.roots.tables.statements.dispatches.arms[2].target.arena_index == 1);
+    check(file.roots.tables.statements.dispatches.arms[0].target.arena_index == 2);
+    check(file.roots.tables.statements.dispatches.arms[1].target.arena_index == 3);
+    // The block's tail takes a value transition before the block itself.
+    check(file.roots.tables.statements.dispatches.arms[3].target.arena_index == 5);
+    check(file.roots.tables.statements.dispatches.arms[4].target.arena_index == 6);
+    check(file.roots.tables.statements.handle_count == 1 && file.roots.tables.statements.block_count == 1);
+    check(file.roots.tables.statements.block_statements[0].arena_index == 1 && file.roots.tables.statements.handles[0].arena_index == 3);
+    match file.roots.tables.statements.targets[4] {
+        |flow|::TransitionTargetNode::Value { expression } -> {
+            let index: u64 = expression.arena_index as u64;
+            match index > 0 && index <= file.roots.tables.expressions.nodes.length {
+                true -> {
+                    match file.roots.tables.expressions.nodes[index - 1] {
+                        |values|::ExpressionNode::Block { value } -> {
+                            check(value.statements.start.arena_index == 1 && value.statements.count == 1 && value.tail.arena_index != 0);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_dispatch_and_match_resume_each_other()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { transition x { 0 -> { let y: u32 = 2; next(y) }, _ -> {} } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.targets[1] in |flow|::TransitionTargetNode::Value);
+    check(file.roots.tables.statements.targets[2] in |flow|::TransitionTargetNode::Terminal);
+    check(|syntax|::parse_text("machine f() { transition { true -> { foo(); }, _ -> { crash Trap; } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() { transition { _ -> match flag { true -> { let a: u32 = 1; a }, _ -> 0 } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.handle_count == 1 && file.roots.tables.statements.block_count == 1);
+    check(|syntax|::parse_text("machine f() { let n: u32 = match flag { true -> { transition { _ -> { run(); 4 } } 6 }, _ -> 0 }; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.handle_count == 1 && file.roots.tables.statements.block_count == 2);
+    check(|syntax|::parse_text(
+        "machine f() { transition x { 0 -> { transition y { true -> { transition z { _ -> {} } }, _ -> {} } }, _ -> {} } }",
+        @mutable file
+    ) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.dispatches.used.count == 3);
+}
+
+public machine test_invalid_block_target_rewinds_nested_pages()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { transition { _ -> { let a: u32 = 1; a } _ -> {} } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { transition { _ -> { transition {} } } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { transition { _ -> { let y: u32 = 1; } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { transition { _ -> { let y: u32 = ; } } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { transition x { 0 -> a(), _ -> { transition y { _ -> {} } 5 },, } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.statements.dispatches.used.count == 0 && file.roots.tables.statements.dispatches.used.arms == 0);
+    check(file.roots.tables.statements.count == 0 && file.roots.tables.statements.target_count == 0);
+    check(file.roots.tables.statements.block_count == 0 && file.roots.tables.statements.handle_count == 0);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.subject_count == 0);
+    check(|syntax|::parse_text("machine f() { transition { _ -> {} } transition { _ -> { f(); } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.dispatches.used.count == 2 && file.roots.tables.statements.dispatches.used.arms == 2);
+}

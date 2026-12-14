@@ -26,6 +26,7 @@ use source-syntax/ranking_test.omg;
 use source-syntax/constructors_test.omg;
 use source-syntax/calls_test.omg;
 use source-syntax/match_test.omg;
+use source-syntax/transition_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -134,6 +135,7 @@ machine build(
     _ = builder.tests.group::<|machines_test|::MachineTests::run>();
     _ = builder.tests.group::<|contract_facts_test|::ContractFactTests::run>();
     _ = builder.tests.group::<|ranking_test|::RankingTests::run>();
+    _ = builder.tests.group::<|transition_test|::TransitionTests::run>();
     _ = builder.tests.group::<|constructors_test|::ConstructorTests::run>();
     _ = builder.tests.group::<|calls_test|::CallTests::run>();
     _ = builder.tests.group::<|match_test|::MatchTests::run>();

@@ -11,6 +11,7 @@ use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 use {stage01_machines_and_math_bindings}/clauses.omg;
 use {stage01_statements_and_transitions}/sequence.omg as body;
+use {stage01_statements_and_transitions}/transition_blocks.omg as blocks;
 use {stage01_parameters_and_properties}/callable.omg;
 
 use {psi_tokens}/punctuation.omg as punct;
@@ -55,6 +56,7 @@ data Reason [copy] {
     case InvalidCompoundTarget;
     case BareArrow;
     case BlockStatement;
+    case Dispatch(error: |blocks|::Issue);
     case RetiredTrap;
     case RetiredRelax;
     case RetiredSpawn;
@@ -730,6 +732,26 @@ public machine error_message(
                 0,
                 "a block value holds `let` bindings, assignments, calls, `transition` and `crash` statements before its final expression; an `asm`, root or proof-output binding statement cannot appear in it"
             ),
+        Reason::Dispatch { error as issue } -> {
+            transition issue {
+                |blocks|::Issue::Empty -> |src|::append_bytes(out, 0, "a transition block must carry at least one arm; an empty dispatch can never proceed"),
+                |blocks|::Issue::MissingBlock -> |src|::append_bytes(out, 0, "expected transition block delimiter"),
+                |blocks|::Issue::Subject -> |src|::append_bytes(out, 0, "expected transition subject expression"),
+                |blocks|::Issue::Pattern -> |src|::append_bytes(out, 0, "expected transition pattern"),
+                |blocks|::Issue::AnonymousTuple -> |src|::append_bytes(out, 0, "anonymous transition blocks do not support tuple patterns"),
+                |blocks|::Issue::Excess { expected } -> {
+                    let begin: u64 = |src|::append_bytes(out, 0, "pattern has more than the ");
+                    let count: u64 = |src|::append_u64_decimal(out, begin, expected);
+                    |src|::append_bytes(out, count, " components its subjects require")
+                },
+                |blocks|::Issue::Arity { expected, actual } -> {
+                    let begin: u64 = |src|::append_bytes(out, 0, "pattern arity ");
+                    let count: u64 = |src|::append_u64_decimal(out, begin, actual);
+                    let middle: u64 = |src|::append_bytes(out, count, " does not match subject arity ");
+                    |src|::append_u64_decimal(out, middle, expected)
+                }
+            }
+        },
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
             transition issue {
@@ -916,6 +938,7 @@ public machine statement_error(
         |body|::Issue::InvalidCompoundTarget -> here(stream, cursor, Reason::InvalidCompoundTarget),
         |body|::Issue::DiscardNonCall -> here(stream, cursor, Reason::DiscardNonCall),
         |body|::Issue::BlockStatement -> here(stream, cursor, Reason::BlockStatement),
+        |body|::Issue::Dispatch { error } -> here(stream, cursor, Reason::Dispatch { error: error }),
         |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
         |body|::Issue::RetiredTrap -> here(stream, cursor, Reason::RetiredTrap),
         |body|::Issue::RetiredRelax -> here(stream, cursor, Reason::RetiredRelax),
