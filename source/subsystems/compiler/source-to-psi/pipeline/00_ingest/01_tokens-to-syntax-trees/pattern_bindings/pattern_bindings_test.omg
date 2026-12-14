@@ -21,25 +21,29 @@ machine assert_true(
     };
 }
 
-public machine test_capture_remapping_and_single_pass_name_rewrite()
+public machine test_capture_lookup_respects_active_and_pending_scopes()
     satisfies Stage01PatternBindingsTests::run
     crashes? Trap
 {
-    // Innermost copy of capture 3 (copied_capture = 30) shadows outer copy (copied_capture = 20).
-    let captures: [|pb|::CaptureCopyEntry; 3] = [
+    mutable captures: [|pb|::CaptureCopyEntry; 3] = [
         |pb|::CaptureCopyEntry { source_capture: 3u32, copied_capture: 20u32 },
         |pb|::CaptureCopyEntry { source_capture: 4u32, copied_capture: 25u32 },
-        |pb|::CaptureCopyEntry { source_capture: 3u32, copied_capture: 30u32 }
+        |pb|::CaptureCopyEntry { source_capture: 0u32, copied_capture: 30u32 }
     ];
-    let hit_inner: |pb|::CaptureLookupResult = |pb|::lookup_copied_capture(@captures[..], 3u64, 3u32);
-    assert_true(hit_inner.found && hit_inner.copied_capture == 30u32);
+    assert_true(|pb|::lookup_copied_capture(@captures[..], 0u32) == 0u32);
+    assert_true(|pb|::lookup_copied_capture(@captures[..], 3u32) == 20u32);
+    captures[2u64].source_capture = 3u32;
+    assert_true(|pb|::lookup_copied_capture(@captures[..], 3u32) == 30u32);
+    assert_true(|pb|::lookup_copied_capture(@captures[..], 4u32) == 25u32);
+    assert_true(|pb|::lookup_copied_capture(@captures[..], 9u32) == 0u32);
+    assert_true(|pb|::lookup_copied_capture(@captures[..2u64], 3u32) == 20u32);
+    assert_true(|pb|::lookup_copied_capture(@captures[..0u64], 3u32) == 0u32);
+}
 
-    let hit_other: |pb|::CaptureLookupResult = |pb|::lookup_copied_capture(@captures[..], 3u64, 4u32);
-    assert_true(hit_other.found && hit_other.copied_capture == 25u32);
-
-    let miss: |pb|::CaptureLookupResult = |pb|::lookup_copied_capture(@captures[..], 3u64, 9u32);
-    assert_true(!miss.found);
-
+public machine test_single_pass_name_rewrite()
+    satisfies Stage01PatternBindingsTests::run
+    crashes? Trap
+{
     let source: @[u8] = "aa ab aa ab ac";
     let member: |cm|::TokenSpan = |cm|::TokenSpan { start: 6u32, end: 8u32 };
     let whole: |cm|::TokenSpan = |cm|::TokenSpan { start: 9u32, end: 11u32 };

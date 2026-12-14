@@ -27,7 +27,28 @@ pub(crate) fn bare_binding(trees: &SyntaxTrees, head: ExpressionHandle) -> Optio
     Some(name.clone())
 }
 
-type SubjectCopies = Vec<(Handle<MatchSubjectCapture>, Handle<MatchSubjectCapture>)>;
+#[derive(Clone, Copy)]
+struct CaptureCopyEntry {
+    source_capture: Handle<MatchSubjectCapture>,
+    copied_capture: Handle<MatchSubjectCapture>,
+}
+
+type SubjectCopies = Vec<CaptureCopyEntry>;
+
+fn lookup_copied_capture(
+    captures: &[CaptureCopyEntry],
+    target: Handle<MatchSubjectCapture>,
+) -> Handle<MatchSubjectCapture> {
+    if !target.is_valid() {
+        return Handle::invalid();
+    }
+    for entry in captures.iter().rev() {
+        if entry.source_capture == target {
+            return entry.copied_capture;
+        }
+    }
+    Handle::invalid()
+}
 
 #[derive(Clone)]
 pub(crate) struct DestructureBinding {
@@ -193,11 +214,8 @@ fn rewrite_expression(
         | ExpressionNode::RequirementBinding(_)
         | ExpressionNode::ZeroValue(_) => RewritePlan::Identity,
         ExpressionNode::SavedSubject(saved) => {
-            if let Some(copied) = captures
-                .iter()
-                .rev()
-                .find_map(|(source, copied)| (*source == saved.capture).then_some(*copied))
-            {
+            let copied = lookup_copied_capture(captures, saved.capture);
+            if copied.is_valid() {
                 RewritePlan::SavedSubject(TableSavedSubject {
                     component: saved.component,
                     capture: copied,
@@ -250,19 +268,29 @@ fn rewrite_expression(
         RewritePlan::Identity => return expression,
         RewritePlan::Match(dispatch) => {
             use syntax_trees::expression::{MatchFieldAction, MatchPattern, TableMatchExpression};
-            let originals = syntax_trees.expressions.match_captures(dispatch).to_vec();
             let outer_captures = captures.len();
-            let mut copies = Vec::with_capacity(originals.len());
-            for capture in originals {
+            captures.reserve(dispatch.subjects.len());
+            for index in 0..dispatch.subjects.len() {
+                let capture = syntax_trees.expressions.match_captures(dispatch)[index];
                 let original = syntax_trees.expressions.match_subject(capture).subject;
                 let rewritten = rewrite_expression(syntax_trees, original, fields, captures);
-                let copy = syntax_trees.expressions.insert_match_subject(rewritten);
-                copies.push((capture, copy));
+                // Sibling subjects still resolve against the enclosing scope.
+                // Publish this match's mappings only after its last subject.
+                captures.push(CaptureCopyEntry {
+                    source_capture: Handle::invalid(),
+                    copied_capture: syntax_trees.expressions.insert_match_subject(rewritten),
+                });
+            }
+            let copies = &mut captures[outer_captures..];
+            for (entry, &source) in copies
+                .iter_mut()
+                .zip(syntax_trees.expressions.match_captures(dispatch))
+            {
+                entry.source_capture = source;
             }
             let subjects = syntax_trees
                 .expressions
-                .insert_match_captures(copies.iter().map(|&(_, copy)| copy));
-            captures.extend(copies);
+                .insert_match_captures(copies.iter().map(|entry| entry.copied_capture));
             let mut arms = syntax_trees.expressions.match_arms(dispatch.arms).to_vec();
             for arm in &mut arms {
                 let mut patterns = syntax_trees
@@ -878,7 +906,31 @@ fn single_destructured_field_name<'fields>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Cow, filter_shadowed_bindings};
+    use super::{CaptureCopyEntry, Cow, Handle, filter_shadowed_bindings, lookup_copied_capture};
+
+    #[test]
+    fn capture_lookup_respects_active_and_pending_scopes() {
+        let target = Handle::from_arena_index(3);
+        let outer = Handle::from_arena_index(20);
+        let inner = Handle::from_arena_index(30);
+        let mut captures = [
+            CaptureCopyEntry {
+                source_capture: target,
+                copied_capture: outer,
+            },
+            CaptureCopyEntry {
+                source_capture: Handle::invalid(),
+                copied_capture: inner,
+            },
+        ];
+        assert!(!lookup_copied_capture(&captures, Handle::invalid()).is_valid());
+        assert_eq!(lookup_copied_capture(&captures, target), outer);
+        captures[1].source_capture = target;
+        assert_eq!(lookup_copied_capture(&captures, target), inner);
+        assert_eq!(lookup_copied_capture(&captures[..1], target), outer);
+        assert!(!lookup_copied_capture(&captures, Handle::from_parts(3, 2)).is_valid());
+        assert!(!lookup_copied_capture(&[], target).is_valid());
+    }
 
     #[test]
     fn shadowing_checks_each_binding_once_and_borrows_contiguous_survivors() {

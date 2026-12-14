@@ -221,6 +221,54 @@ fn dispatch_rejects_missing_or_doubled_arm_commas_at_the_offending_token() {
 }
 
 #[test]
+fn nested_matches_keep_each_saved_subject_in_its_own_scope() {
+    let source = "match read() {
+        outer_value -> match (outer_value, match outer_value { inner_value -> inner_value }) {
+            (first, second) -> first + second
+        }
+    }";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
+    assert!(rest.is_empty());
+    let table = &trees.expressions;
+    let dispatch = |expression| {
+        let ExpressionNode::Match(value) = table.expression(expression) else {
+            panic!("expected a nested match");
+        };
+        (
+            table.match_captures(*value),
+            table.match_arms(value.arms)[0].value,
+        )
+    };
+    let saved_capture = |expression| {
+        let ExpressionNode::SavedSubject(saved) = table.expression(expression) else {
+            panic!("expected a reference to a saved subject");
+        };
+        saved.capture
+    };
+    let ([outer], tuple) = dispatch(expression) else {
+        panic!("one outer subject")
+    };
+    let ([first, second], sum) = dispatch(tuple) else {
+        panic!("two tuple subjects")
+    };
+    assert_eq!(saved_capture(table.match_subject(*first).subject), *outer);
+    let ([inner], inner_value) = dispatch(table.match_subject(*second).subject) else {
+        panic!("one inner subject");
+    };
+    assert_eq!(saved_capture(table.match_subject(*inner).subject), *outer);
+    assert_eq!(saved_capture(inner_value), *inner);
+    let ExpressionNode::Binary(sum) = table.expression(sum) else {
+        panic!("sum of both bindings")
+    };
+    assert_eq!(saved_capture(sum.left), *first);
+    assert_eq!(saved_capture(sum.right), *second);
+}
+
+#[test]
 fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
     let source = "match (first(), second()) { (0, _) if ready() -> selected(), _ -> fallback() }";
     let source_id = SourceId::default();

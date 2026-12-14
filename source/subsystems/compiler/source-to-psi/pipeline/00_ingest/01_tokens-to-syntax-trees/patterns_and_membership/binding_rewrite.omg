@@ -19,32 +19,26 @@ public machine classify_rewrite_expression_action(
     visible_field_count: u64,
     active_capture_count: u64,
     node_kind: u8,
-    capture_remapped: bool,
+    copied_capture: u32,
     name_has_application: bool,
     name_matches_binding: bool,
     binding_is_field_component: bool
 ) -> u8 {
-    match visible_field_count == 0u64 && active_capture_count == 0u64 {
-        true -> REWRITE_ACTION_IDENTITY,
-        false ->
-            match node_kind {
-                0u8 -> REWRITE_ACTION_IDENTITY,
-                1u8 ->
-                    match capture_remapped {
-                        true -> REWRITE_ACTION_REMAP_CAPTURE,
-                        false -> REWRITE_ACTION_IDENTITY
-                    },
-                2u8 ->
-                    match name_has_application || !name_matches_binding {
-                        true -> REWRITE_ACTION_IDENTITY,
-                        false ->
-                            match binding_is_field_component {
-                                true -> REWRITE_ACTION_TO_MEMBER_FIELD,
-                                false -> REWRITE_ACTION_TO_SAVED_SUBJECT
-                            }
-                    },
-                _ -> REWRITE_ACTION_DESCEND_COPY_ON_CHANGE
-            }
+    match {
+        visible_field_count == 0u64 && active_capture_count == 0u64 -> REWRITE_ACTION_IDENTITY,
+        node_kind == REWRITE_NODE_LEAF_LITERAL -> REWRITE_ACTION_IDENTITY,
+        node_kind == REWRITE_NODE_SAVED_SUBJECT ->
+            match copied_capture != 0u32 {
+                true -> REWRITE_ACTION_REMAP_CAPTURE,
+                false -> REWRITE_ACTION_IDENTITY
+            },
+        node_kind == REWRITE_NODE_NAME ->
+            match {
+                name_has_application || !name_matches_binding -> REWRITE_ACTION_IDENTITY,
+                binding_is_field_component -> REWRITE_ACTION_TO_MEMBER_FIELD,
+                _ -> REWRITE_ACTION_TO_SAVED_SUBJECT
+            },
+        _ -> REWRITE_ACTION_DESCEND_COPY_ON_CHANGE
     }
 }
 
