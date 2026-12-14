@@ -384,7 +384,7 @@ pub(crate) fn validate_establish_reference(
             )
             .map_err(CodecError::MalformedStructuralFoundation)?
         }
-        Some(storage) => {
+        Some(_) => {
             let observed = (*access == StructuralAccess::SharedBorrow)
                 .then(|| {
                     borrowed_primitive_projection_declaration(
@@ -402,12 +402,12 @@ pub(crate) fn validate_establish_reference(
             validate_storage_interpretation(module, presentation, result.structural_type, *access)?;
             // A field's displayed type can be wider than its stored codec.
             // Keep the original coordinates when measuring its backing.
-            terminal_semantics::reference_view_compatible(
+            terminal_semantics::reference_formation_view_compatible(
                 module,
+                machine,
+                operation,
                 source_type,
                 source_path,
-                result.structural_type,
-                storage.stored_scalar,
             )
             .map_err(CodecError::MalformedStructuralFoundation)?
         }

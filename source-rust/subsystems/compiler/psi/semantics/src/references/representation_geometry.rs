@@ -119,6 +119,111 @@ pub fn reference_view_compatible(
     check_view_layouts(module, source, path, reference, stored, None)
 }
 
+const UNKNOWN_BACKING: &str =
+    "reference view crossing requires its captured physical storage correspondence";
+
+/// A reborrow keeps the descriptor as its immediate lender. Only the layout
+/// check follows the parent to the storage it captured. Neither a parameter
+/// nor an earlier view's presentation proves the physical scalar footprint.
+pub fn reference_formation_view_compatible(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<bool, &'static str> {
+    use terminal_psi::OperationKind::EstablishReference;
+
+    let EstablishReference {
+        source,
+        storage: Some(storage),
+    } = &operation.kind
+    else {
+        return Err("missing reference view formation");
+    };
+    let reference = operation
+        .result
+        .structural()
+        .ok_or("missing reference result")?
+        .structural_type;
+    let stored = storage.stored_scalar;
+    if path != [StructuralPathSegment::Referent] {
+        return reference_view_compatible(module, root, path, reference, stored);
+    }
+    let (producer, declared) = machine
+        .producing_operation(source.place)
+        .ok_or(UNKNOWN_BACKING)?;
+    let EstablishReference {
+        source: backing,
+        storage: None,
+    } = &producer.kind
+    else {
+        return Err(UNKNOWN_BACKING);
+    };
+    let parent = producer.result.structural().ok_or(UNKNOWN_BACKING)?;
+    let StructuralTypeShape::Reference { referent, access } =
+        module.structural_type(root).ok_or(UNKNOWN_BACKING)?.shape
+    else {
+        return Err(UNKNOWN_BACKING);
+    };
+    if declared != root
+        || parent.structural_type != root
+        || parent.place != source.place
+        || backing.access != access
+        || !source.access.admits_referent(access)
+        || !matches!(
+            module
+                .structural_type(referent)
+                .ok_or(UNKNOWN_BACKING)?
+                .shape,
+            StructuralTypeShape::PrimitiveScalar(_)
+        )
+        || !first_descriptor_use(machine, producer, operation, source.place)
+    {
+        return Err(UNKNOWN_BACKING);
+    }
+    let original = machine
+        .structural_place_type(backing.place)
+        .ok_or(UNKNOWN_BACKING)?;
+    validate_reference_view_source(module, machine, backing.place)?;
+    // Both the actual field (including its selected codec and alignment)
+    // and the scalar seen through the descriptor must support this view.
+    Ok(
+        reference_view_compatible(module, original, &backing.path, reference, stored)?
+            && reference_view_compatible(module, referent, &[], reference, stored)?,
+    )
+}
+
+/// Before its first use in the producing block a fresh descriptor cannot
+/// have escaped, been replaced, or acquired a different reaching definition.
+fn first_descriptor_use(
+    machine: &terminal_psi::TerminalMachine,
+    producer: &terminal_psi::Operation,
+    consumer: &terminal_psi::Operation,
+    place: semantic_vocabulary::PlaceId,
+) -> bool {
+    for block in &machine.blocks {
+        let Some(index) = block.operations.iter().position(|op| op.id == producer.id) else {
+            continue;
+        };
+        for op in &block.operations[index + 1..] {
+            if op.id == consumer.id {
+                return true;
+            }
+            let mut used = false;
+            op.kind.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| used |= crate::storage::storage_use_root(storage) == Some(place),
+            );
+            if used {
+                return false;
+            }
+        }
+        return false;
+    }
+    false
+}
+
 /// Return each distinct layout condition the same pair of byte endpoints must
 /// meet. The caller must prove them all at reference formation.
 pub fn reference_byte_window_layouts(
@@ -217,9 +322,7 @@ fn check_view_layouts(
     // A descriptor may present a wider scalar than its physical codec. Its
     // nominal referent cannot supply the backing extent for another view.
     if path.contains(&StructuralPathSegment::Referent) {
-        return Err(
-            "reference view crossing requires its captured physical storage correspondence",
-        );
+        return Err(UNKNOWN_BACKING);
     }
     let types = StructuralTypeIndex::new(&module.types.structural_types);
     let Some(StructuralTypeShape::Reference { referent, access }) =
