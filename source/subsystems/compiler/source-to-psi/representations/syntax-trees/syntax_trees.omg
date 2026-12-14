@@ -1,6 +1,7 @@
 // syntax_trees.rs::SyntaxTreeTables. Declarations and their nested types
 // and expressions refer to the same file's pages by one-based handles.
 use owner.omg;
+use identifiers.omg as ids;
 use declarations.omg;
 use expressions/values.omg;
 use types.omg;
@@ -23,6 +24,7 @@ public machine clear(
     |values|::rewind(@mutable tables.expressions, |values|::ExpressionCheckpoint { .. });
     tables.statements.count = 0;
     tables.statements.target_count = 0;
+    |ids|::ident_text_arena_init(@mutable tables.type_references.generated_names);
     tables.type_references.count = 0;
     tables.type_references.used = 0;
     tables.type_references.constraint_count = 0;

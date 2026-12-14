@@ -37,3 +37,12 @@ public data DataMember [copy] {
     case Field(name: |ids|::Identifier, type_reference: |spans|::PageHandle);
     case Variant(name: |ids|::Identifier);
 }
+
+// item::ConstSyntax. An omitted annotation can leave the type for typing.
+public data ConstSyntax [copy] {
+    scope: |ids|::Identifier;
+    name: |ids|::Identifier;
+    is_public: bool;
+    type_reference: |spans|::PageHandle;
+    initializer: |spans|::PageHandle;
+}

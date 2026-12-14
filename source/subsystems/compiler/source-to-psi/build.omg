@@ -13,6 +13,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/compound_assignment_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/float_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/domain_suffix_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/generic_types_test.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/constants_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/namespaces_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/machines_test.omg;
@@ -93,6 +94,7 @@ machine build(
     _ = builder.tests.group::<|float_test|::FloatTests::run>();
     _ = builder.tests.group::<|domain_suffix_test|::DomainSuffixTests::run>();
     _ = builder.tests.group::<|generic_types_test|::GenericTypeTests::run>();
+    _ = builder.tests.group::<|constants_test|::ConstantTests::run>();
     _ = builder.tests.group::<|data_test|::DataTests::run>();
     _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
     _ = builder.tests.group::<|machines_test|::MachineTests::run>();

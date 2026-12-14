@@ -1,0 +1,146 @@
+// declarations/constants.rs::initializer_shown_type. Read only the
+// initializer's syntax. A reference to another name needs typing later.
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/float_spelling.omg as floats;
+use {psi_tokens}/keywords.omg;
+
+public data Result [copy] {
+    case Parsed(value: |spans|::PageHandle);
+    case Anonymous;
+    case Incomplete;
+}
+
+machine needs_typing(
+) -> Result {
+    Result::Parsed { value: |spans|::PageHandle { .. } }
+}
+
+// Use the validated literal span. The FloatSpelling default format is
+// not a suffix, and a trailing exponent does not land the literal.
+machine float_suffix(
+    source: @[u8],
+    spelling: |floats|::FloatSpelling
+) -> @[u8] {
+    let start: u64 = spelling.span_start as u64;
+    let end: u64 = spelling.span_end as u64;
+    transition start + 3 < end && end <= source.length {
+        false -> "",
+        true -> {
+            let suffix: @[u8] = @source[end - 3..end];
+            transition |keywords|::lexeme_equals(suffix, "f32") || |keywords|::lexeme_equals(suffix, "f64") {
+                true -> suffix,
+                false -> ""
+            }
+        }
+    }
+}
+
+public machine initializer_shown_type(
+    source: @[u8],
+    tables: @mutable |trees|::SyntaxTreeTables,
+    value: |spans|::PageHandle,
+    region: |input|::SourceSpan,
+    first: u64
+) -> Result {
+    let index: u64 = value.arena_index as u64;
+    transition first < index && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+        false -> Result::Incomplete,
+        true -> {
+            let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Boolean { .. } -> named(@mutable tables.type_references, value.generation, region, "bool"),
+                |values|::ExpressionNode::Integer { value as literal, digits } -> {
+                    let end: u64 = tables.expressions.spans[index - 1].span.end;
+                    transition {
+                        !literal.has_landing -> Result::Anonymous,
+                        digits.end < end && end <= source.length -> named(@mutable tables.type_references, value.generation, region, @source[digits.end..end]),
+                        _ -> Result::Incomplete
+                    }
+                },
+                |values|::ExpressionNode::Float { spelling } -> {
+                    let name: @[u8] = float_suffix(source, spelling);
+                    transition name.length == 0 {
+                        true -> Result::Anonymous,
+                        false -> named(@mutable tables.type_references, value.generation, region, name)
+                    }
+                },
+                |values|::ExpressionNode::Binary { .. } -> {
+                    transition wholly_anonymous(source, @tables.expressions, first, index) {
+                        true -> Result::Anonymous,
+                        false -> needs_typing()
+                    }
+                },
+                _ -> needs_typing()
+            }
+        }
+    }
+}
+
+// The expression cursor appends the initializer in postorder and
+// rewinds abandoned probes. A typed operand makes the whole chain a
+// typing question, even if the other operands are anonymous literals.
+machine wholly_anonymous(
+    source: @[u8],
+    expressions: @|values|::ExpressionTable,
+    index: u64,
+    end: u64
+) -> bool
+    requires index <= end && end <= expressions.nodes.length
+    terminates by end - index
+{
+    transition index == end {
+        true -> true,
+        false -> {
+            let node: |values|::ExpressionNode = expressions.nodes[index];
+            let anonymous: bool = match node {
+                |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
+                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, spelling).length == 0,
+                |values|::ExpressionNode::Binary { .. } -> true,
+                _ -> false
+            };
+            transition anonymous {
+                false -> false,
+                true -> wholly_anonymous(source, expressions, index + 1, end)
+            }
+        }
+    }
+}
+
+machine named(
+    table: @mutable |types|::TypeReferenceTable,
+    generation: u32,
+    region: |input|::SourceSpan,
+    text: @[u8]
+) -> Result {
+    let slot: u64 = table.count;
+    let first: u64 = table.used;
+    transition slot < table.nodes.length && first < table.names.length {
+        false -> Result::Incomplete,
+        true -> {
+            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: region.source_id as u64,
+                span: |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 }
+            };
+            let member: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.generated_names, text, location);
+            transition member.kind == |ids|::IDENT_KIND_OWNED {
+                false -> Result::Incomplete,
+                true -> {
+                    table.names[first] = member;
+                    table.used = first + 1;
+                    let head: |spans|::PageHandle = |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation };
+                    let name: |types|::StaticName = |types|::StaticName { path: |spans|::PageHandleSpan { start: head, count: 1 }, .. };
+                    table.nodes[slot] = |types|::TypeReferenceNode::Named { name: name };
+                    table.count = slot + 1;
+                    Result::Parsed {
+                        value: |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }
+                    }
+                }
+            }
+        }
+    }
+}
