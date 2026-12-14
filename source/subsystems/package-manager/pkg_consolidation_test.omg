@@ -407,6 +407,27 @@ public machine test_security_git_exec_and_buffer_consolidation_twins()
     require_true(|security|::check_git_executable("/usr/bin/git", false, true) == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_git_executable("C:\\tools\\git.bat", true, false) == |security|::CHK_RESOLVER_SECURITY);
     require_true(|security|::check_git_executable("C:\\tools\\git.cmd", true, false) == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_git_executable("1:\\tools\\git.exe", true, false) == |security|::CHK_RESOLVER_SECURITY);
+
+    // Transport locator fail-closed checks: case-insensitive schemes, SSH passwords, leading-dash SCP, query/fragment.
+    require_true(|security|::check_transport_locator("https://github.com/omega/core.git") == 0);
+    require_true(|security|::check_transport_locator("HTTPS://github.com/omega/core.git") == 0);
+    require_true(|security|::check_transport_locator("ssh://git@github.com/omega/core.git") == 0);
+    require_true(|security|::check_transport_locator("git@github.com:omega/core.git") == 0);
+    require_true(|security|::check_transport_locator("HTTP://github.com/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("FILE:///etc/passwd") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("EXT::sh -c id") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("ssh://user:pass@github.com/omega/core.git") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("-oProxyCommand=pwn@host:repo") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("https://github.com/omega/core.git?x=1") == |security|::CHK_RESOLVER_SECURITY);
+    require_true(|security|::check_transport_locator("git@github.com:") == |security|::CHK_RESOLVER_SECURITY);
+
+    // `fetch_git`: huge `bytes_per_blob` (> 1TB) and unsafe `member_prefix` must fail closed.
+    let ls_tree_row: [u8; 64] = "100644 blob 0123456789abcdef0123456789abcdef01234567\ta/b.omg\0\0\0\0";
+    let huge_blob_res: |fetch_git|::ResolvedGitSource = |fetch_git|::parse_and_validate_ls_tree(@ls_tree_row[0..61], "", 16, 8, 4096, 2000000000000);
+    require_true(!huge_blob_res.ok && huge_blob_res.err_code == |fetch_git|::GIT_ACQ_ERR_CEILING);
+    let bad_mem_res: |fetch_git|::ResolvedGitSource = |fetch_git|::parse_and_validate_ls_tree(@ls_tree_row[0..61], "../escape", 16, 8, 4096, 100);
+    require_true(!bad_mem_res.ok && bad_mem_res.err_code == |fetch_git|::GIT_ACQ_ERR_TREE_SECURITY);
 
     // Shared path-escape hazard check across `security.omg` and `fetch_git.omg`.
     require_true(!|security|::path_has_escape_hazard("src/main.omg"));

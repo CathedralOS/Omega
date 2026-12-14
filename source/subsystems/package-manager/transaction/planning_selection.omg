@@ -26,14 +26,23 @@ public data SelectionResult [copy] {
     count: u64;
 }
 
+machine to_ascii_lower(
+    b: u8
+) -> u8 {
+    match b >= 65u8 && b <= 90u8 {
+        true -> b + 32u8,
+        false -> b
+    }
+}
+
 machine starts_with_file_scheme(
     text: @[u8]
 ) -> bool {
     match text.length < 7u64 {
         true -> false,
         false ->
-            text[0u64] == 102u8 && text[1u64] == 105u8 && text[2u64] == 108u8 && text[3u64] == 101u8 && text[4u64] == 58u8 && text[5u64] == 47u8
-                && text[6u64] == 47u8
+            to_ascii_lower(text[0u64]) == 102u8 && to_ascii_lower(text[1u64]) == 105u8 && to_ascii_lower(text[2u64]) == 108u8 && to_ascii_lower(text[3u64]) == 101u8
+                && text[4u64] == 58u8 && text[5u64] == 47u8 && text[6u64] == 47u8
     }
 }
 
@@ -116,6 +125,11 @@ machine contains_u64_step(
     }
 }
 
+data AliasCollectResult [copy] {
+    overflow: bool;
+    count: u64;
+}
+
 machine collect_unique_aliased_step(
     root_pkg: u64,
     edges: @[DepEdgeRow],
@@ -124,30 +138,29 @@ machine collect_unique_aliased_step(
     query_alias: u32,
     scratch: @mutable [u64],
     scratch_len: u64
-) -> u64
+) -> AliasCollectResult
     requires index <= edge_count
     terminates by edge_count - index
 {
     match index >= edge_count || index >= edges.length {
-        true -> scratch_len,
+        true -> AliasCollectResult { overflow: false, count: scratch_len },
         false -> {
             let edge: DepEdgeRow = edges[index];
-            let next_len: u64 = match edge.requester_id == root_pkg && edge.alias_id == query_alias {
+            match edge.requester_id == root_pkg && edge.alias_id == query_alias {
                 true ->
                     match contains_u64_step(scratch, scratch_len, 0u64, edge.selected_pkg_id) {
-                        true -> scratch_len,
+                        true -> collect_unique_aliased_step(root_pkg, edges, edge_count, index + 1u64, query_alias, scratch, scratch_len),
                         false ->
                             match scratch_len >= scratch.length {
-                                true -> scratch_len,
+                                true -> AliasCollectResult { overflow: true, count: scratch_len },
                                 false -> {
                                     scratch[scratch_len] = edge.selected_pkg_id;
-                                    scratch_len + 1u64
+                                    collect_unique_aliased_step(root_pkg, edges, edge_count, index + 1u64, query_alias, scratch, scratch_len + 1u64)
                                 }
                             }
                     },
-                false -> scratch_len
-            };
-            collect_unique_aliased_step(root_pkg, edges, edge_count, index + 1u64, query_alias, scratch, next_len)
+                false -> collect_unique_aliased_step(root_pkg, edges, edge_count, index + 1u64, query_alias, scratch, scratch_len)
+            }
         }
     }
 }
@@ -234,54 +247,71 @@ machine select_packages_step(
         true -> SelectionResult { status: SelectionStatus::Ok, count: selected_len },
         false -> {
             let query: u32 = query_ids[index];
-            let alias_count: u64 = collect_unique_aliased_step(root_pkg, edges, edges.length, 0u64, query, aliased_scratch, 0u64);
-            match alias_count == 0u64 {
-                true -> {
-                    let matched: NameMatch = find_unique_named_pkg_step(root_pkg, packages, packages.length, 0u64, query, 0u64, 0u64);
-                    match matched.hits == 0u64 {
-                        true -> SelectionResult { status: SelectionStatus::NotFound, count: selected_len },
-                        false ->
-                            match matched.hits > 1u64 {
-                                true -> SelectionResult { status: SelectionStatus::AmbiguousName, count: selected_len },
+            let alias_res: AliasCollectResult = collect_unique_aliased_step(root_pkg, edges, edges.length, 0u64, query, aliased_scratch, 0u64);
+            match alias_res.overflow {
+                true -> SelectionResult {
+                        status: SelectionStatus::CapacityExceeded,
+                        count: selected_len
+                    },
+                false ->
+                    match alias_res.count == 0u64 {
+                        true -> {
+                            let matched: NameMatch = find_unique_named_pkg_step(root_pkg, packages, packages.length, 0u64, query, 0u64, 0u64);
+                            match matched.hits == 0u64 {
+                                true -> SelectionResult { status: SelectionStatus::NotFound, count: selected_len },
                                 false ->
-                                    match contains_u64_step(selected_out, selected_len, 0u64, matched.pkg_id) {
-                                        true -> SelectionResult {
-                                                status: SelectionStatus::DuplicateSelection,
-                                                count: selected_len
-                                            },
+                                    match matched.hits > 1u64 {
+                                        true -> SelectionResult { status: SelectionStatus::AmbiguousName, count: selected_len },
                                         false ->
-                                            match selected_len >= selected_out.length {
+                                            match contains_u64_step(selected_out, selected_len, 0u64, matched.pkg_id) {
                                                 true -> SelectionResult {
-                                                        status: SelectionStatus::CapacityExceeded,
+                                                        status: SelectionStatus::DuplicateSelection,
                                                         count: selected_len
                                                     },
-                                                false -> {
-                                                    selected_out[selected_len] = matched.pkg_id;
-                                                    select_packages_step(
-                                                        root_pkg,
-                                                        edges,
-                                                        packages,
-                                                        query_ids,
-                                                        query_count,
-                                                        index + 1u64,
-                                                        aliased_scratch,
-                                                        selected_out,
-                                                        selected_len + 1u64
-                                                    )
-                                                }
+                                                false ->
+                                                    match selected_len >= selected_out.length {
+                                                        true -> SelectionResult {
+                                                                status: SelectionStatus::CapacityExceeded,
+                                                                count: selected_len
+                                                            },
+                                                        false -> {
+                                                            selected_out[selected_len] = matched.pkg_id;
+                                                            select_packages_step(
+                                                                root_pkg,
+                                                                edges,
+                                                                packages,
+                                                                query_ids,
+                                                                query_count,
+                                                                index + 1u64,
+                                                                aliased_scratch,
+                                                                selected_out,
+                                                                selected_len + 1u64
+                                                            )
+                                                        }
+                                                    }
                                             }
                                     }
                             }
+                        },
+                        false -> {
+                            let appended: SelectionResult = append_scratch_to_selected_step(aliased_scratch, alias_res.count, 0u64, selected_out, selected_len);
+                            match appended.status {
+                                SelectionStatus::Ok ->
+                                    select_packages_step(
+                                        root_pkg,
+                                        edges,
+                                        packages,
+                                        query_ids,
+                                        query_count,
+                                        index + 1u64,
+                                        aliased_scratch,
+                                        selected_out,
+                                        appended.count
+                                    ),
+                                _ -> appended
+                            }
+                        }
                     }
-                },
-                false -> {
-                    let appended: SelectionResult = append_scratch_to_selected_step(aliased_scratch, alias_count, 0u64, selected_out, selected_len);
-                    match appended.status {
-                        SelectionStatus::Ok ->
-                            select_packages_step(root_pkg, edges, packages, query_ids, query_count, index + 1u64, aliased_scratch, selected_out, appended.count),
-                        _ -> appended
-                    }
-                }
             }
         }
     }
@@ -296,9 +326,8 @@ public machine select_packages(
     aliased_scratch: @mutable [u64],
     selected_out: @mutable [u64]
 ) -> SelectionResult {
-    let bound: u64 = match query_count <= query_ids.length {
-        true -> query_count,
-        false -> query_ids.length
-    };
-    select_packages_step(root_pkg, edges, packages, query_ids, bound, 0u64, aliased_scratch, selected_out, 0u64)
+    match query_count > query_ids.length {
+        true -> SelectionResult { status: SelectionStatus::CapacityExceeded, count: 0u64 },
+        false -> select_packages_step(root_pkg, edges, packages, query_ids, query_count, 0u64, aliased_scratch, selected_out, 0u64)
+    }
 }

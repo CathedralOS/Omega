@@ -136,42 +136,42 @@ machine seed_requester_loop(
     pos: u64,
     len: u64,
     state: @mutable MemberPathResult
-)
+) -> u64
     requires len <= 64u64
     requires pos <= len
     terminates by 64u64 - pos
 {
     transition (pos >= len) {
-        true -> {
-        },
+        true -> PATH_OK,
         false -> {
             let next_slash: u64 = find_slash(req, pos, len);
             transition (next_slash < pos || next_slash > len) {
-                true -> {
-                },
+                true -> PATH_NOT_PORTABLE,
                 false -> {
                     let seg_len: u64 = next_slash - pos;
-                    let idx: u64 = state.seg_count;
-                    transition (idx < 8u64) {
-                        true -> {
-                            state.seg_starts[idx] = pos;
-                            state.seg_lens[idx] = seg_len;
-                            state.seg_from_req[idx] = true;
-                            state.seg_count = idx + 1u64;
-                            transition (next_slash >= len) {
+                    transition (seg_len == 0u64) {
+                        true -> PATH_EMPTY_COMPONENT,
+                        false -> {
+                            let idx: u64 = state.seg_count;
+                            transition (idx < 8u64) {
                                 true -> {
-                                },
-                                false -> {
-                                    let next_pos: u64 = next_slash + 1u64;
-                                    transition (64u64 - next_pos < 64u64 - pos) {
-                                        true -> seed_requester_loop(req, next_pos, len, state),
+                                    state.seg_starts[idx] = pos;
+                                    state.seg_lens[idx] = seg_len;
+                                    state.seg_from_req[idx] = true;
+                                    state.seg_count = idx + 1u64;
+                                    transition (next_slash >= len) {
+                                        true -> PATH_OK,
                                         false -> {
+                                            let next_pos: u64 = next_slash + 1u64;
+                                            transition (64u64 - next_pos < 64u64 - pos) {
+                                                true -> seed_requester_loop(req, next_pos, len, state),
+                                                false -> PATH_NOT_PORTABLE
+                                            }
                                         }
                                     }
-                                }
+                                },
+                                false -> PATH_NOT_PORTABLE
                             }
-                        },
-                        false -> {
                         }
                     }
                 }
@@ -294,20 +294,28 @@ public machine normalize_member_path(
                     state
                 },
                 false -> {
-                    maybe_seed_requester(has_requester, requester, requester_len, @mutable state);
-                    let status: u64 = apply_location_loop(location, 0u64, location_len, @mutable state);
-                    transition (status != PATH_OK) {
+                    let req_status: u64 = maybe_seed_requester(has_requester, requester, requester_len, @mutable state);
+                    transition (req_status != PATH_OK) {
                         true -> {
-                            state.err = status;
+                            state.err = req_status;
                             state
                         },
                         false -> {
-                            transition (state.seg_count == 0u64) {
+                            let status: u64 = apply_location_loop(location, 0u64, location_len, @mutable state);
+                            transition (status != PATH_OK) {
                                 true -> {
-                                    state.err = PATH_IS_ROOT;
+                                    state.err = status;
                                     state
                                 },
-                                false -> state
+                                false -> {
+                                    transition (state.seg_count == 0u64) {
+                                        true -> {
+                                            state.err = PATH_IS_ROOT;
+                                            state
+                                        },
+                                        false -> state
+                                    }
+                                }
                             }
                         }
                     }
@@ -322,10 +330,21 @@ machine maybe_seed_requester(
     requester: @[u8; 64],
     requester_len: u64,
     state: @mutable MemberPathResult
-) {
-    transition (has_requester && requester_len > 0u64 && requester_len <= 64u64) {
-        true -> seed_requester_loop(requester, 0u64, requester_len, state),
+) -> u64 {
+    transition (!has_requester) {
+        true -> PATH_OK,
         false -> {
+            transition (requester_len == 0u64 || requester_len > 64u64) {
+                true -> PATH_NOT_PORTABLE,
+                false -> {
+                    let last_idx: u64 = (requester_len - 1u64) & 63u64;
+                    let bad_edge: bool = requester[0u64] == 47u8 || requester[last_idx] == 47u8;
+                    transition (bad_edge || has_bad_location_bytes_loop(requester, 0u64, requester_len)) {
+                        true -> PATH_NOT_PORTABLE,
+                        false -> seed_requester_loop(requester, 0u64, requester_len, state)
+                    }
+                }
+            }
         }
     }
 }

@@ -383,8 +383,13 @@ public machine parse_and_validate_ls_tree(
     max_bytes: u64,
     bytes_per_blob: u64
 ) -> ResolvedGitSource {
-    mutable res: ResolvedGitSource;
-    walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, 0, res)
+    transition member_prefix.length > 0 && |sec|::check_snapshot_entry(member_prefix, 16384) != 0 {
+        true -> fail_resolved(GIT_ACQ_ERR_TREE_SECURITY),
+        _ -> {
+            mutable res: ResolvedGitSource;
+            walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, 0, res)
+        }
+    }
 
     machine walk(
         raw: @[u8],
@@ -413,24 +418,18 @@ public machine parse_and_validate_ls_tree(
                                 let oid_ok: bool = validate_commit_hex(@raw[sp2 + 1..tab]);
                                 let path_slice: @[u8] = @raw[tab + 1..nul_pos];
                                 let depth: u64 = count_path_depth(path_slice);
-                                let next_entries: u64 = match acc.entry_count < 1000000000 {
-                                    true -> acc.entry_count + 1,
-                                    _ -> acc.entry_count
-                                };
-                                let next_bytes: u64 = match acc.total_bytes <= 1000000000000 && bytes_per_blob <= 1000000000000 {
-                                    true -> acc.total_bytes + bytes_per_blob,
-                                    _ -> acc.total_bytes
-                                };
+                                let entries_exceeded: bool = acc.entry_count >= max_entries || acc.entry_count >= 1000000000;
+                                let bytes_exceeded: bool = acc.total_bytes > max_bytes || bytes_per_blob > max_bytes - acc.total_bytes;
                                 let in_sel: bool = path_in_member(path_slice, member_prefix);
                                 transition {
                                     !oid_ok || path_slice.length == 0 -> fail_resolved(GIT_ACQ_ERR_PARSE),
-                                    next_entries > max_entries || depth > max_depth || next_bytes > max_bytes -> fail_resolved(GIT_ACQ_ERR_CEILING),
+                                    entries_exceeded || depth > max_depth || bytes_exceeded -> fail_resolved(GIT_ACQ_ERR_CEILING),
                                     in_sel && |sec|::check_snapshot_entry(path_slice, mode) != 0 -> fail_resolved(GIT_ACQ_ERR_TREE_SECURITY),
                                     !in_sel && path_has_escape_hazard(path_slice) -> fail_resolved(GIT_ACQ_ERR_TREE_SECURITY),
                                     _ -> {
                                         mutable next_acc: ResolvedGitSource = acc;
-                                        next_acc.entry_count = next_entries;
-                                        next_acc.total_bytes = next_bytes;
+                                        next_acc.entry_count = acc.entry_count + 1;
+                                        next_acc.total_bytes = acc.total_bytes + bytes_per_blob;
                                         next_acc.max_depth_seen = match depth > acc.max_depth_seen {
                                             true -> depth,
                                             _ -> acc.max_depth_seen
