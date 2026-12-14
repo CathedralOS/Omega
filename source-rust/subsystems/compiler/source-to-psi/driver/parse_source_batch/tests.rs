@@ -73,6 +73,63 @@ fn stage_batch_preserves_lexical_error_priority_and_source_order() {
 }
 
 #[test]
+fn reuse_errors_are_parsing_failures_after_fresh_errors() {
+    // Only standalone units may be relocated. Give the first file a second
+    // page so that reuse fails even though the new coordinates are valid.
+    let mut syntax = SyntaxTrees::new_with_generation(SourceId(0), 1);
+    syntax.begin_page(2);
+    let retained = syntax_trees::ParsedUnit {
+        syntax,
+        source: Arc::from(""),
+        root_items: Vec::new(),
+        import_root_range: 0..0,
+    };
+    let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
+    for mut timings in [CompileTimings::default(), CompileTimings::enabled()] {
+        let mut failure = |texts: &[&str]| {
+            let mut units = [
+                Some(ReusableUnit::Borrowed(&retained)),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ];
+            let errors = budget.run(|| {
+                SourceInput(loaded(texts))
+                    .parse_batch(1, Layout::Reuse(&mut units[..texts.len()]), &mut timings)
+                    .unwrap_err()
+            });
+            assert_eq!(errors.len(), 1);
+            errors.into_iter().next().unwrap()
+        };
+        let reuse = failure(&[""]);
+        assert_eq!(reuse.stage, Some(DiagnosticStage::Parsing));
+        assert_eq!(
+            reuse.refusal_kind,
+            Some(RefusalKind::Driver(DriverRefusalKind::ParsedSourceMismatch))
+        );
+
+        // Five fresh files share pages two at a time. A later lexical
+        // failure on the first fresh page supersedes its earlier parse error.
+        let parse = failure(&["", "machine", "", "data", "", ""]);
+        assert_eq!(parse.stage, Some(DiagnosticStage::Parsing));
+        assert_eq!(
+            parse.refusal_kind,
+            Some(RefusalKind::Parse(ParseRefusalKind::UnexpectedEnd))
+        );
+        assert!(parse.message.starts_with("source-1.omg:1:8:"));
+        let lex = failure(&["", "machine", "\"first", "\"second", "", ""]);
+        assert_eq!(lex.stage, Some(DiagnosticStage::Lexing));
+        assert_eq!(
+            lex.refusal_kind,
+            Some(RefusalKind::Lex(LexRefusalKind::UnterminatedStringLiteral))
+        );
+        assert!(lex.message.starts_with("source-2.omg:1:1:"));
+    }
+}
+
+#[test]
 fn stage_batch_preserves_page_identity_metadata_and_owned_literals() {
     const FIRST_PAGE: u32 = 5;
     let texts = (0..97)

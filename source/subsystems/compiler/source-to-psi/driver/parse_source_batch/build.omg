@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_driver_parse_source_batch" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../advisories" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/diagnostics" }));
     _ = builder.tests.group::<|batch_tests|::CompilerDriverParseSourceBatchTests::run>();
 }
