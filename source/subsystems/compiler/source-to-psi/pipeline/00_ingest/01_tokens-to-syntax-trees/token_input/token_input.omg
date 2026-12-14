@@ -123,24 +123,28 @@ public machine cursor_advance(
     }
 }
 
-public machine cursor_can_deepen(
-    cursor: ParserCursor
-) -> bool {
-    cursor.depth < PARSER_MAX_NESTING_DEPTH
+public data DeepenResult {
+    case NestingLimit(refusal: ParseRefusal);
+    case Deepened(cursor: ParserCursor);
 }
 
 public machine cursor_deepen(
+    stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
-) -> ParserCursor {
-    let next_depth: u16 = match cursor.depth < PARSER_MAX_NESTING_DEPTH {
-        true -> cursor.depth + 1u16,
-        _ -> PARSER_MAX_NESTING_DEPTH
-    };
-    ParserCursor {
-        source_id: cursor.source_id,
-        pos: cursor.pos,
-        depth: next_depth,
-        constant_position: cursor.constant_position
+) -> DeepenResult {
+    match cursor.depth < PARSER_MAX_NESTING_DEPTH {
+        true ->
+            DeepenResult::Deepened {
+                cursor: ParserCursor {
+                    source_id: cursor.source_id,
+                    pos: cursor.pos,
+                    depth: cursor.depth + 1u16,
+                    constant_position: cursor.constant_position
+                }
+            },
+        false -> DeepenResult::NestingLimit {
+                refusal: refusal_here(stream, cursor, REFUSAL_INVALID_SYNTAX, 0u8)
+            }
     }
 }
 
@@ -317,16 +321,29 @@ public machine expected_one_of_here(
     cursor: ParserCursor,
     expected_count: u8
 ) -> ParseRefusal {
+    refusal_here(stream, cursor, REFUSAL_UNEXPECTED_TOKEN, expected_count)
+}
+
+machine refusal_here(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor,
+    token_refusal_kind: u8,
+    expected_count: u8
+) -> ParseRefusal {
     let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
         _ -> |cm|::COMPACT_MAX_TOKENS
     };
     match cursor.pos < limit {
         true -> {
-            let sp: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
             ParseRefusal {
-                kind: REFUSAL_UNEXPECTED_TOKEN,
-                source_span: SourceSpan { source_id: cursor.source_id, start: sp.start, end: sp.end },
+                kind: token_refusal_kind,
+                source_span: SourceSpan {
+                    source_id: cursor.source_id,
+                    start: token_span.start,
+                    end: token_span.end
+                },
                 expected_count: expected_count,
                 found_eof: false,
                 found_kind: stream.kinds[cursor.pos]
