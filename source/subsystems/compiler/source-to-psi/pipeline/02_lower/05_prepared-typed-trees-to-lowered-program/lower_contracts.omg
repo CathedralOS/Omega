@@ -4239,6 +4239,18 @@ machine emit_domain_conjuncts(
                     _ -> |lcor|::err_expr_d(ir, 119, err_pos)
                 };
                 ts.count = count;
+                // Preserve the declaration of a named domain predicate on the
+                // assumption. The application itself owns the argument list.
+                let predicate: u64 = match emit_op == |psi|::OP_ASSUME && ir.inst_count > 0 && ir.inst_count < |psi|::MAX_INSTS {
+                    true -> {
+                        let app: |psi|::Inst = ir.insts[ir.inst_count];
+                        match app.op == |psi|::OP_MATH_APP && app.dst == res.val_id {
+                            true -> app.arg0,
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                };
                 let iid: u64 = match res.val_id > 0 && res.next_tok == end {
                     true ->
                         |psi|::push_inst(
@@ -4248,7 +4260,7 @@ machine emit_domain_conjuncts(
                                 type_id: |psi|::TY_BOOL,
                                 dst: 0,
                                 arg0: res.val_id,
-                                arg1: 0,
+                                arg1: predicate,
                                 imm: imm_val,
                                 src_tok: err_pos
                             },

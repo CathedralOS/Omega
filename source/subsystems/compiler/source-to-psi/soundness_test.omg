@@ -1905,3 +1905,77 @@ machine soundness_remaining_length(
         }
     );
 }
+
+machine soundness_domain_predicate_inputs(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Item [copy] { base:address; length:u64; } let sane(base:address,length:u64):Prop = embed(base) + embed(length) <= address::Bound; domain Item::Ready requires sane(self.base,self.length); machine read(item:Item in Item::Ready)->u64 { item.length }";
+    expect(|drv|::check_source(source, tokens, program, body, state));
+    let index: u64 = assumption(body, 1);
+    let def: u64 = match index > 0 && index < |psi|::MAX_INSTS {
+        true -> |psi|::defining_inst(body, body.insts[index].arg0, index),
+        _ -> 0
+    };
+    transition index > 0 && index < |psi|::MAX_INSTS && def > 0 && def < |psi|::MAX_INSTS {
+        true -> {
+            let declared: u64 = body.insts[index].arg1;
+            expect(declared > 0 && body.insts[def].arg0 == declared);
+
+            body.insts[index].arg1 = 0;
+            expect(!|chk|::check_machine(program, body, state) && state.err_kind == |cst|::CHK_BAD_IR);
+            body.insts[index].arg1 = declared;
+
+            let first: u64 = body.insts[def].arg1;
+            match first > 0 && first < |psi|::MAX_CALL_ARGS - 1 {
+                true -> {
+                    let base: u64 = body.call_args[first];
+                    let length: u64 = body.call_args[first + 1];
+                    body.call_args[first] = length;
+                    expect(!|chk|::check_machine(program, body, state));
+                    body.call_args[first + 1] = base;
+                    expect(!|chk|::check_machine(program, body, state));
+                    body.call_args[first] = base;
+                    body.call_args[first + 1] = length;
+                    expect(|chk|::check_machine(program, body, state));
+                },
+                _ -> expect(false)
+            };
+
+            body.insts[def].arg0 = 1;
+            expect(!|chk|::check_machine(program, body, state));
+        },
+        _ -> expect(false)
+    }
+    machine expect(
+        condition: bool
+    )
+        crashes? Trap
+    {
+        require_zero(
+            match condition {
+                true -> 0u64,
+                _ -> 1u64
+            }
+        );
+    }
+    machine assumption(
+        body: @|psi|::TerminalMachine,
+        index: u64
+    ) -> u64
+        requires index <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - index
+    {
+        transition {
+            index > body.inst_count || index >= |psi|::MAX_INSTS -> 0,
+            body.insts[index].op == |psi|::OP_ASSUME -> index,
+            _ -> assumption(body, index + 1)
+        }
+    }
+}

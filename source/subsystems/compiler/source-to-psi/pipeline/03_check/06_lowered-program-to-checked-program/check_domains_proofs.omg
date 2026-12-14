@@ -4475,8 +4475,9 @@ public machine check_assume_inst(
         };
         let has_contract: bool = slot_authorized_for_assume(prog, ir, idx, slot, cs);
         let has_domain: bool = prog.domain_count > 3 && ins.imm >= 4 && ins.imm <= prog.domain_count && ins.imm < 64 && prog.domains[ins.imm].pred_len > 0
-            && match field {
-            true -> field_supplies_domain(ir, ins.arg1, ins.imm, idx),
+            && match {
+            field -> field_supplies_domain(ir, ins.arg1, ins.imm, idx),
+            ins.arg1 != 0 -> predicate_supplies_domain(prog, ir, ins, idx, cs),
             _ -> val_tree_carries_domain(prog, ir, ins.arg0, idx, ins.imm, 0)
         };
         let asm_header_ok: bool = ir.has_m18_ops != 0 && has_asm_begin_inst(ir, 1) && in_asm_cycle_header_block(ir, idx);
@@ -4485,6 +4486,78 @@ public machine check_assume_inst(
             _ -> in_formation || has_contract || has_domain || asm_header_ok
         }
     }
+    // A named domain clause is a predicate application. Its declaration
+    // is not a value. Every argument must come from the same entry subject.
+    machine predicate_supplies_domain(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        assumption: |psi|::Inst,
+        at: u64,
+        cs: @|cst|::CheckState
+    ) -> bool
+        requires assumption.imm < 64
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, assumption.arg0, at);
+        let predicate: u64 = assumption.arg1;
+        transition definition > 0 && definition < |psi|::MAX_INSTS && predicate > 0 && predicate <= prog.decl_count && predicate < |arena|::MAX_DECLS {
+            true -> {
+                let app: |psi|::Inst = ir.insts[definition];
+                let domain: |ptab|::DomainEntry = prog.domains[assumption.imm];
+                let count: u64 = app.imm;
+                let first: u64 = app.arg1;
+                app.op == |psi|::OP_MATH_APP && app.type_id == |psi|::TY_BOOL && (ir.inst_flags[definition] & |psi|::INST_ERASED) != 0 && app.arg0 == predicate
+                    && prog.decls[predicate].kind == |arena|::DECL_MATH_DEF && prog.decls[predicate].param_count == count && app.src_tok >= domain.pred_start
+                    && app.src_tok - domain.pred_start < domain.pred_len && count > 0 && count <= 7 && first > 0 && first < |psi|::MAX_CALL_ARGS
+                    && count <= |psi|::MAX_CALL_ARGS - first && first + count - 1 <= ir.call_arg_count && inputs(
+                    prog,
+                    ir,
+                    cs,
+                    assumption.imm,
+                    definition,
+                    first + count - 1,
+                    count,
+                    0
+                )
+            },
+            _ -> false
+        }
+        // Field projections are emitted left to right. Walk backwards with
+        // a shrinking definition range so an earlier operand cannot reuse
+        // or replace a later one, even when both read the same parameter.
+        machine inputs(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            bit: u64,
+            before: u64,
+            last: u64,
+            remaining: u64,
+            subject: u64
+        ) -> bool
+            requires bit < 64, remaining <= 7
+            terminates by remaining
+        {
+            transition {
+                remaining == 0 -> subject != 0,
+                last > 0 && last < |psi|::MAX_CALL_ARGS -> {
+                    let def: u64 = |psi|::defining_inst(ir, ir.call_args[last], before);
+                    let root: u64 = match def > 0 && def < |psi|::MAX_INSTS && (ir.inst_flags[def] & |psi|::INST_ERASED) != 0 && (ir.insts[def].op == |psi|::OP_FIELD_READ
+                            || ir.insts[def].op == |psi|::OP_READ) {
+                        true -> ir.insts[def].arg0,
+                        _ -> 0
+                    };
+                    transition root > 0 && root <= ir.place_count && root < |psi|::MAX_PLACES && (subject == 0 || subject == root) && ir.places[root].kind == |psi|::PLACE_PARAM
+                            && cs.place_state[root] == |cst|::PSTATE_INIT && cs.place_ver[root] == 0 && (|psi|::type_domain_mask(prog, ir.places[root].type_id) & |arena|::bit_u64(bit as u8)) != 0 {
+                        true -> inputs(prog, ir, cs, bit, def, last - 1, remaining - 1, root),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
     // A field assumption carries a loan value, not a place number. Check
     // the exact projection here. entry_field_intact still checks writes
     // between entry and the observation of the projected bytes.
