@@ -1108,7 +1108,10 @@ machine resolve_layouts_ex(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, prog, did, continue_on_err),
-            _ -> relayout_data_pass(src, prog, 1, continue_on_err, prog.decl_count, 0)
+            _ -> {
+                let limit: u64 = prog.decl_count;
+                relayout_data_pass(src, prog, 1, continue_on_err, limit, 0)
+            }
         }
     }
     // The first walk binds names and signatures. A field may refer to a
