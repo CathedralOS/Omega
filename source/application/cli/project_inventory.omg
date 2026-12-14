@@ -28,17 +28,25 @@ public machine lookup(
     path: @[u8]
 ) -> Input {
     let base: u64 = inventory.prefix_len;
-    let count: u64 = inventory.snapshot.files.count;
-    let used: u64 = inventory.snapshot.files.end;
-    transition base <= 512 && base < path.length && |tree|::cmp_bytes(@inventory.prefix[..base], @path[..base]) == 0 && count <= inventory.snapshot.files.rows.length
-            && used <= inventory.snapshot.pool.length {
+    transition base <= 512 && base < path.length && |tree|::cmp_bytes(@inventory.prefix[..base], @path[..base]) == 0 {
+        true -> lookup_file(@inventory.snapshot.files, @inventory.snapshot.pool[..], @path[base..]),
+        _ -> Input::Missing
+    }
+}
+
+// A tree may occupy only a prefix of the caller's storage. Both the path
+// and the complete payload must belong to the published capture.
+public machine lookup_file(
+    files: @|capture|::Selection,
+    pool: @[u8],
+    relative: @[u8]
+) -> Input {
+    let count: u64 = files.count;
+    let used: u64 = files.end;
+    transition count <= files.rows.length && used <= pool.length {
         true -> {
-            let found: |sources|::SnapshotLookupResult = |sources|::captured_source_lookup(
-                @inventory.snapshot.files.rows[..count],
-                @inventory.snapshot.pool[..used],
-                @path[base..]
-            );
-            transition found.status == |sources|::SNAP_OK && found.kind == |tree|::ENTRY_FILE {
+            let found: |sources|::SnapshotLookupResult = |sources|::captured_source_lookup(@files.rows[..count], @pool[..used], relative);
+            transition found.status == |sources|::SNAP_OK && found.kind == |tree|::ENTRY_FILE && found.payload_start <= used && found.payload_len <= used - found.payload_start {
                 true -> Input::Captured { offset: found.payload_start, remaining: found.payload_len },
                 _ -> Input::Missing
             }
@@ -101,14 +109,33 @@ public machine read(
     transition current {
         Input::Host { file } -> blocks? |fs|::Filesystem::read(file, buffer, requested),
         Input::Captured { offset, remaining } -> {
+            let used: u64 = inventory.snapshot.files.end;
+            transition used <= inventory.snapshot.pool.length {
+                true -> read_captured(@inventory.snapshot.pool[..used], cursor, buffer, requested),
+                _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+            }
+        },
+        _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::NotFound }
+    }
+}
+
+public machine read_captured(
+    pool: @[u8],
+    cursor: @mutable Input,
+    buffer: @mutable [u8],
+    requested: u64
+) -> |fs|::IoResult {
+    let current: Input = $cursor;
+    transition current {
+        Input::Captured { offset, remaining } -> {
             let n: u64 = match requested < remaining {
                 true -> requested,
                 _ -> remaining
             };
-            transition n <= remaining && offset <= inventory.snapshot.pool.length && n <= inventory.snapshot.pool.length - offset && |bytes|::write_bytes(
+            transition n <= remaining && offset <= pool.length && remaining <= pool.length - offset && |bytes|::write_bytes(
                     buffer,
                     0,
-                    @inventory.snapshot.pool[offset..offset + n]
+                    @pool[offset..offset + n]
                 ).ok {
                 true -> {
                     $cursor = Input::Captured { offset: offset + n, remaining: remaining - n };

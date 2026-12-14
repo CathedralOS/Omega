@@ -149,7 +149,12 @@ public machine capture_requested(
     // The queue expands each selected subtree. Only the original requests
     // can be below an ancestor that the queue did not itself visit.
     let roots: u64 = snapshot.files.count;
-    let ready: bool = accepted && blocks? capture_entries(root, snapshot, 0) && add_parents(@mutable snapshot.files, @snapshot.pool[..], roots, 0);
+    let ready: bool = accepted && blocks? capture_entries(root, @mutable snapshot.pool[..], @mutable snapshot.files, 0) && add_parents(
+        @mutable snapshot.files,
+        @snapshot.pool[..],
+        roots,
+        0
+    );
     transition ready && snapshot.files.count <= MAX_FILES {
         true -> {
             sort_entries(@snapshot.pool[..], @mutable snapshot.files.rows[..snapshot.files.count], 0);
@@ -249,15 +254,42 @@ public machine capture_requested(
                             |fs|::FileKind::Directory -> {
                                 transition end < path.length {
                                     true -> blocks? component(path, base, end + 1, end + 1, optional, snapshot),
-                                    _ -> enqueue(snapshot, "", @path[base..end])
+                                    _ -> enqueue(@mutable snapshot.pool[..], @mutable snapshot.files, "", @path[base..end])
                                 }
                             },
-                            |fs|::FileKind::File -> end == path.length && enqueue(snapshot, "", @path[base..end]),
+                            |fs|::FileKind::File -> end == path.length && enqueue(@mutable snapshot.pool[..], @mutable snapshot.files, "", @path[base..end]),
                             _ -> false
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+// The library and core have different storage budgets. Capture each directly
+// into its caller's storage, with the same exclusions, EOF checks and order.
+public machine capture_tree(
+    root: @[u8],
+    pool: @mutable [u8],
+    files: @mutable Selection
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    files.count = 0;
+    files.end = 0;
+    let ok: bool = |obs|::no_nul(root) && blocks? enumerate(root, "", pool, files) && blocks? capture_entries(root, pool, files, 0);
+    transition ok && files.end <= pool.length && files.count <= MAX_FILES {
+        true -> {
+            sort_entries(@pool[..files.end], @mutable files.rows[..files.count], 0);
+            true
+        },
+        _ -> {
+            files.count = 0;
+            files.end = 0;
+            false
         }
     }
 }
@@ -273,12 +305,9 @@ machine retain_core(
     terminates?
 {
     mutable snapshot: Capture;
-    snapshot.files.count = 0;
-    snapshot.files.end = 0;
-    let ok: bool = |obs|::no_nul(root) && blocks? enumerate(root, "", @mutable snapshot) && blocks? capture_entries(root, @mutable snapshot, 0);
+    let ok: bool = blocks? capture_tree(root, @mutable snapshot.pool[..], @mutable snapshot.files);
     transition ok && snapshot.files.end <= MAX_BYTES && snapshot.files.count <= MAX_FILES {
         true -> {
-            sort_entries(@snapshot.pool[..], @mutable snapshot.files.rows[0..snapshot.files.count], 0);
             retain_snapshot(inputs, @snapshot.pool[0..snapshot.files.end], @snapshot.files.rows[0..snapshot.files.count])
         },
         _ -> false
@@ -310,7 +339,8 @@ machine retain_core(
 machine enumerate(
     path: @[u8],
     relative: @[u8],
-    capture: @mutable Capture
+    pool: @mutable [u8],
+    files: @mutable Selection
 ) -> bool
     requires |obs|::no_nul(path)
     blocks?
@@ -321,7 +351,7 @@ machine enumerate(
     transition opened {
         |fs|::OpenDirResult::Ok { directory } -> {
             mutable cursor: |fs|::ReadDir = directory;
-            let ok: bool = blocks? drain(@mutable cursor, relative, capture);
+            let ok: bool = blocks? drain(@mutable cursor, relative, pool, files);
             let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(cursor);
             match closed {
                 |fs|::UnitResult::Ok -> ok,
@@ -334,7 +364,8 @@ machine enumerate(
     machine drain(
         cursor: @mutable |fs|::ReadDir,
         relative: @[u8],
-        capture: @mutable Capture
+        pool: @mutable [u8],
+        files: @mutable Selection
     ) -> bool
         blocks?
         reaches |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
@@ -349,8 +380,8 @@ machine enumerate(
                         |policy|::POLICY_LOCAL_PACKAGE,
                         relative.length,
                         @entry.name[0..name_length]
-                    ) || enqueue(capture, relative, @entry.name[0..name_length])) {
-                    true -> blocks? drain(cursor, relative, capture),
+                    ) || enqueue(pool, files, relative, @entry.name[0..name_length])) {
+                    true -> blocks? drain(cursor, relative, pool, files),
                     _ -> false
                 }
             },
@@ -360,26 +391,27 @@ machine enumerate(
 }
 
 machine enqueue(
-    capture: @mutable Capture,
+    pool: @mutable [u8],
+    files: @mutable Selection,
     parent: @[u8],
     name: @[u8]
 ) -> bool {
-    let start: u64 = capture.files.end;
-    let at: u64 = capture.files.count;
-    let directory: |bytes|::WriteResult = |bytes|::write_bytes(@mutable capture.pool[..], start, parent);
+    let start: u64 = files.end;
+    let at: u64 = files.count;
+    let directory: |bytes|::WriteResult = |bytes|::write_bytes(pool, start, parent);
     let separator: |bytes|::WriteResult = match directory.ok && parent.length != 0 {
-        true -> |bytes|::write_byte(@mutable capture.pool[..], directory.next_pos, 47),
+        true -> |bytes|::write_byte(pool, directory.next_pos, 47),
         _ -> directory
     };
     let written: |bytes|::WriteResult = match separator.ok {
-        true -> |bytes|::write_bytes(@mutable capture.pool[..], separator.next_pos, name),
+        true -> |bytes|::write_bytes(pool, separator.next_pos, name),
         _ -> separator
     };
-    transition written.ok && written.next_pos > start && written.next_pos <= MAX_BYTES && at < MAX_FILES {
+    transition written.ok && written.next_pos > start && written.next_pos <= pool.length && at < MAX_FILES {
         true -> {
-            capture.files.rows[at] = |tree|::TreeEntryRef { path_start: start, path_len: written.next_pos - start, .. };
-            capture.files.count = at + 1;
-            capture.files.end = written.next_pos;
+            files.rows[at] = |tree|::TreeEntryRef { path_start: start, path_len: written.next_pos - start, .. };
+            files.count = at + 1;
+            files.end = written.next_pos;
             true
         },
         _ -> false
@@ -388,7 +420,8 @@ machine enqueue(
 
 machine capture_entries(
     root: @[u8],
-    capture: @mutable Capture,
+    pool: @mutable [u8],
+    files: @mutable Selection,
     at: u64
 ) -> bool
     blocks?
@@ -396,15 +429,16 @@ machine capture_entries(
     terminates?
 {
     transition {
-        at == capture.files.count -> true,
-        at < MAX_FILES && at < capture.files.count && blocks? capture_entry(root, capture, at) -> blocks? capture_entries(root, capture, at + 1),
+        at == files.count -> true,
+        at < MAX_FILES && at < files.count && blocks? capture_entry(root, pool, files, at) -> blocks? capture_entries(root, pool, files, at + 1),
         _ -> false
     }
 }
 
 machine capture_entry(
     root: @[u8],
-    capture: @mutable Capture,
+    pool: @mutable [u8],
+    files: @mutable Selection,
     at: u64
 ) -> bool
     requires at < MAX_FILES
@@ -412,7 +446,7 @@ machine capture_entry(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
     terminates?
 {
-    let row: |tree|::TreeEntryRef = capture.files.rows[at];
+    let row: |tree|::TreeEntryRef = files.rows[at];
     let path_start: u64 = row.path_start;
     let path_length: u64 = row.path_len;
     mutable path: [u8; 1024];
@@ -421,12 +455,12 @@ machine capture_entry(
         true -> |bytes|::write_byte(@mutable path[..], base.next_pos, 47),
         _ -> base
     };
-    let written: |bytes|::WriteResult = match separator.ok && path_start <= MAX_BYTES && path_length <= MAX_BYTES - path_start {
-        true -> |bytes|::write_bytes(@mutable path[..], separator.next_pos, @capture.pool[path_start..path_start + path_length]),
+    let written: |bytes|::WriteResult = match separator.ok && path_start <= pool.length && path_length <= pool.length - path_start {
+        true -> |bytes|::write_bytes(@mutable path[..], separator.next_pos, @pool[path_start..path_start + path_length]),
         _ -> |bytes|::WriteResult { ok: false, next_pos: 0 }
     };
     transition written.ok && separator.next_pos <= written.next_pos && written.next_pos <= MAX_PATH {
-        true -> blocks? inspect_entry(@path[0..written.next_pos], @path[separator.next_pos..written.next_pos], capture, at),
+        true -> blocks? inspect_entry(@path[0..written.next_pos], @path[separator.next_pos..written.next_pos], pool, files, at),
         _ -> false
     }
 }
@@ -434,7 +468,8 @@ machine capture_entry(
 machine inspect_entry(
     path: @[u8],
     relative: @[u8],
-    capture: @mutable Capture,
+    pool: @mutable [u8],
+    files: @mutable Selection,
     at: u64
 ) -> bool
     requires at < MAX_FILES
@@ -444,14 +479,15 @@ machine inspect_entry(
 {
     transition |obs|::no_nul(path) {
         true -> {
-            blocks? read_entry(path, relative, capture, at)
+            blocks? read_entry(path, relative, pool, files, at)
         },
         _ -> false
     }
     machine read_entry(
         path: @[u8],
         relative: @[u8],
-        capture: @mutable Capture,
+        pool: @mutable [u8],
+        files: @mutable Selection,
         at: u64
     ) -> bool
         requires at < MAX_FILES, |obs|::no_nul(path)
@@ -464,10 +500,10 @@ machine inspect_entry(
             |fs|::MetadataResult::Ok { meta } ->
                 match meta.kind {
                     |fs|::FileKind::Directory -> {
-                        capture.files.rows[at].kind = |tree|::ENTRY_DIRECTORY;
-                        blocks? enumerate(path, relative, capture)
+                        files.rows[at].kind = |tree|::ENTRY_DIRECTORY;
+                        blocks? enumerate(path, relative, pool, files)
                     },
-                    |fs|::FileKind::File -> blocks? capture_file(path, @meta, capture, at),
+                    |fs|::FileKind::File -> blocks? capture_file(path, @meta, pool, files, at),
                     _ -> false
                 },
             _ -> false
@@ -487,7 +523,8 @@ machine executable(
 machine capture_file(
     path: @[u8],
     meta: @|fs|::Metadata,
-    capture: @mutable Capture,
+    pool: @mutable [u8],
+    files: @mutable Selection,
     at: u64
 ) -> bool
     requires at < MAX_FILES, |obs|::no_nul(path)
@@ -495,20 +532,20 @@ machine capture_file(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
     terminates?
 {
-    let start: u64 = capture.files.end;
-    transition start <= MAX_BYTES && meta.length >= 0 && (meta.length as u64) < MAX_BYTES - start {
+    let start: u64 = files.end;
+    transition start <= pool.length && meta.length >= 0 && (meta.length as u64) < pool.length - start {
         true -> {
             let size: u64 = meta.length as u64;
-            let read: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |fshost|::Path, @mutable capture.pool[start..MAX_BYTES], size + 1);
+            let read: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |fshost|::Path, @mutable pool[start..], size + 1);
             transition read {
                 |fs|::IoResult::Ok { count } ->
-                    match count == size && count <= MAX_BYTES - start {
+                    match count == size && count <= pool.length - start {
                         true -> {
-                            capture.files.rows[at].kind = |tree|::ENTRY_FILE;
-                            capture.files.rows[at].executable = executable(meta);
-                            capture.files.rows[at].payload_start = start;
-                            capture.files.rows[at].payload_len = count;
-                            capture.files.end = start + count;
+                            files.rows[at].kind = |tree|::ENTRY_FILE;
+                            files.rows[at].executable = executable(meta);
+                            files.rows[at].payload_start = start;
+                            files.rows[at].payload_len = count;
+                            files.end = start + count;
                             true
                         },
                         _ -> false
@@ -758,11 +795,12 @@ machine retain_contracts(
                 let relative: @[u8] = |entry_contract|::contract_source(index);
                 contracts.files.end = 0;
                 contracts.files.count = 0;
-                transition relative.length > 0 && enqueue(contracts, "", relative) && blocks? capture_entry(root, contracts, 0) && admit_contract(
-                        inputs,
-                        contracts,
-                        relative
-                    ) {
+                transition relative.length > 0 && enqueue(@mutable contracts.pool[..], @mutable contracts.files, "", relative) && blocks? capture_entry(
+                        root,
+                        @mutable contracts.pool[..],
+                        @mutable contracts.files,
+                        0
+                    ) && admit_contract(inputs, contracts, relative) {
                     true -> blocks? walk(inputs, root, contracts, index + 1),
                     _ -> false
                 }
