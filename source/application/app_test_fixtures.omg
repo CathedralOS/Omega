@@ -11,6 +11,7 @@ use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/pe64.omg;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
+use {system}/virtual_memory.omg as vm;
 use cli/command_spec.omg as cspec;
 
 public machine require_true(
@@ -440,4 +441,37 @@ public machine with_cli_argv<const Test: AppCliArgvTestFn>()
 {
     mutable argv: |cspec|::CliArgv;
     Test(@mutable argv);
+}
+
+public trait AppPsiPublicationTests {
+    machine run(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates?;
+}
+
+public data AppPsiPublicationTestFn = machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) reaches |vm|::OsPageMemory crashes? Trap crashes? Abort terminates?;
+
+public machine with_psi_publication_arenas<const Test: AppPsiPublicationTestFn>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    Test(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
 }

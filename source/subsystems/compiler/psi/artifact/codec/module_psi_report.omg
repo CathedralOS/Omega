@@ -80,6 +80,15 @@ public machine inspect_non_scalar(
     limits: |closed|::PsiLoadLimits,
     out: @mutable [u8]
 ) -> ReportWriteResult {
+    inspect_non_scalar_selected(bytes, limits, "artifact", out)
+}
+
+public machine inspect_non_scalar_selected(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    selected: @[u8],
+    out: @mutable [u8]
+) -> ReportWriteResult {
     mutable identities: [|prefix|::IdentitySlot; 8192];
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable tables: |catalog|::ModuleCatalogTables;
@@ -89,7 +98,7 @@ public machine inspect_non_scalar(
             let start: u64 = summary.sections.semantic_start;
             let len: u64 = summary.sections.semantic_len;
             match summary.matched_seal_count == summary.seal_count && has_reportable_declarations(@summary.counts) && start <= bytes.length && len <= bytes.length - start {
-                true -> format_summary(@bytes[start..start + len], @identities[..], @summary, @tables, true, out),
+                true -> format_summary(@bytes[start..start + len], @identities[..], @summary, @tables, selected, out),
                 _ -> ReportWriteResult { ok: false, written: 0 }
             }
         },
@@ -107,7 +116,7 @@ public machine format_module_summary(
     tables: @|catalog|::ModuleCatalogTables,
     out: @mutable [u8]
 ) -> ReportWriteResult {
-    format_summary(semantic, identities, summary, tables, false, out)
+    format_summary(semantic, identities, summary, tables, "None", out)
 }
 
 machine format_summary(
@@ -115,7 +124,7 @@ machine format_summary(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    artifact: bool,
+    selected: @[u8],
     out: @mutable [u8]
 ) -> ReportWriteResult {
     let counts: |catalog|::ModuleSectionCounts = summary.counts;
@@ -144,7 +153,7 @@ machine format_summary(
                 false -> ReportWriteResult { ok: false, written: 0u64 },
                 true -> {
                     mutable cursor: ReportCursor = ReportCursor { pos: 0u64, ok: true };
-                    write_header(@mutable cursor, out, summary.entry, artifact);
+                    write_header(@mutable cursor, out, summary.entry, selected);
                     write_provider_candidates(@mutable cursor, out, semantic, live_identities, live_candidates, 0u64);
                     write_structural_types(@mutable cursor, out, semantic, live_identities, live_types, 0u64);
                     write_structural_domains(@mutable cursor, out, semantic, live_identities, @tables.structural_domains[0u64..sd_count], 0u64);
@@ -400,12 +409,11 @@ machine write_header(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
     entry: |prefix|::CallableEntry,
-    artifact: bool
+    selected: @[u8]
 ) {
-    match artifact {
-        true -> write_slice(cursor, out, "psi selected_machine=artifact entry="),
-        _ -> write_slice(cursor, out, "psi selected_machine=None entry=")
-    };
+    write_slice(cursor, out, "psi selected_machine=");
+    write_slice(cursor, out, selected);
+    write_slice(cursor, out, " entry=");
     match entry {
         |prefix|::CallableEntry::None -> write_slice(cursor, out, "None\n"),
         |prefix|::CallableEntry::Machine { id } -> {

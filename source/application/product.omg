@@ -131,4 +131,5 @@ machine build(
     _ = builder.tests.group::<|app_fix|::AppPsiMemTests::run, |app_fix|::with_psi_mem>();
     _ = builder.tests.group::<|app_fix|::AppPsiMemHostTests::run, |app_fix|::with_psi_mem_host>();
     _ = builder.tests.group::<|app_fix|::AppCliArgvTests::run, |app_fix|::with_cli_argv>();
+    _ = builder.tests.group::<|app_fix|::AppPsiPublicationTests::run, |app_fix|::with_psi_publication_arenas>();
 }
