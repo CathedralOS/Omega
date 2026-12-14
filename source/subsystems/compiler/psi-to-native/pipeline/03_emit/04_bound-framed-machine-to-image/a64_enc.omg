@@ -931,7 +931,7 @@ public machine a64_add_scaled_reg(
 ) -> bool {
     transition {
         stride == 1 -> emit_word(out, enc_add_reg(rd, rn, rm)),
-        stride >= 2 && stride <= 16777216 -> {
+        stride >= 2 -> {
             let shift: u32 = |ra|::pow2_log2_u64(stride);
             transition shift < 64u32 {
                 true -> emit_word(out, enc_add_reg_lsl(rd, rn, rm, shift)),

@@ -261,6 +261,13 @@ machine test_materialization_offsets_and_fail_closed_limits(
     require_ok(!|enc|::a64_add_reg_off(|enc|::REG_X16, |enc|::REG_SP, 16777216u64, @mutable bufs.out) && bufs.out.len == 0u64);
     require_ok(|enc|::a64_add_reg_off(|enc|::REG_X16, |enc|::REG_X9, 16777216u64, @mutable bufs.out) && bufs.out.len == 8u64);
 
+    // Use the GPR address calculation for large slice element strides.
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.ok = true;
+    require_ok(!|enc|::a64_add_scaled_reg(9u32, 9u32, 10u32, 0u64, @mutable bufs.out));
+    require_ok(|enc|::a64_add_scaled_reg(9u32, 9u32, 10u32, 33554432u64, @mutable bufs.out) && bufs.out.len == 4u64);
+    require_ok(|enc|::a64_add_scaled_reg(9u32, 9u32, 10u32, 16777217u64, @mutable bufs.out) && bufs.out.len == 16u64);
+
     // Negative twin: unaligned pair stack offsets fail closed.
     |obuf|::reset_output(@mutable bufs.out);
     bufs.out.ok = true;

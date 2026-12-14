@@ -269,12 +269,17 @@ machine test_memory_param_spill_scale_and_scalar_forms(
     require_ok(sp_r8b.ok && bufs.scratch[0u64] == 68u8);
     expect_out_matches_slice(@bufs.out, @bufs.scratch[..], sp_r8b.next_len);
 
-    // emit_scale_add_r11_rcx across scale 4 (`lea`) and stride 300 (`imul imm32 + add`).
+    // Scale four uses a single LEA.
     reset_ready(@mutable bufs.out);
-    require_ok(|xops|::emit_scale_add_r11_rcx(@mutable bufs.out, 4u64));
+    require_ok(|xops|::emit_scale_add_rcx(@mutable bufs.out, 11u8, 4u64));
     let lea4: |sfe|::AppendResult = |sff|::encode_lea_scaled(11u8, 1u8, 2u8, 11u8, @mutable bufs.scratch[..]);
     require_ok(lea4.ok);
     expect_out_matches_slice(@bufs.out, @bufs.scratch[..], lea4.next_len);
+    // A stride just beyond 16 MiB still fits the signed multiplier.
+    reset_ready(@mutable bufs.out);
+    require_ok(|xops|::emit_scale_add_rcx(@mutable bufs.out, 0u8, 16777217u64));
+    let large: [u8; 10] = [72u8, 105u8, 201u8, 1u8, 0u8, 0u8, 1u8, 72u8, 1u8, 200u8];
+    expect_out_matches_slice(@bufs.out, @large[..], large.length);
 
     // emit_packed_zero (`xmm0` 2-byte VEX and `xmm15` 3-byte VEX).
     reset_ready(@mutable bufs.out);
@@ -309,8 +314,8 @@ machine test_memory_param_spill_scale_and_scalar_forms(
     require_ok(!|xops|::emit_rbp_store_typed(@mutable bufs.out, 33554433u64, |psi|::TY_U64));
     require_ok(!|xops|::emit_param_spill_typed(@mutable bufs.out, 8u64, |obuf|::ABI_WIN64, 4u64, |psi|::TY_U64));
     require_ok(!|xops|::emit_param_spill_typed(@mutable bufs.out, 8u64, |obuf|::ABI_SYSV64, 6u64, |psi|::TY_U64));
-    require_ok(!|xops|::emit_scale_add_r11_rcx(@mutable bufs.out, 0u64));
-    require_ok(!|xops|::emit_scale_add_r11_rcx(@mutable bufs.out, 16777217u64));
+    require_ok(!|xops|::emit_scale_add_rcx(@mutable bufs.out, 11u8, 0u64));
+    require_ok(!|xops|::emit_scale_add_rcx(@mutable bufs.out, 11u8, 2147483648u64));
     require_ok(!|xops|::emit_movaps_rr(@mutable bufs.out, 16u8, 0u8));
     require_ok(!bufs.out.ok && bufs.out.len == 0u64);
 }

@@ -897,48 +897,57 @@ public machine emit_add_r11_imm(
     }
 }
 
-// Scaled index addition `r11 += rcx * stride` (clobbers rcx for stride > 8).
-// Uses single-insn `add r11, rcx` (1), `lea r11, [r11+rcx*scale]` (2/4/8), `shl+add` (pow2 >= 16),
-// or `imul imm8/imm32 + add`.
-public machine emit_scale_add_r11_rcx(
+// Both indexed addresses and subslices add a scaled RCX to their base.
+// The multiplier is a sign-extended imm32. The stack frame size does
+// not limit the stride of elements in caller-owned memory.
+public machine emit_scale_add_rcx(
     out: @mutable |obuf|::OutputBuffer,
+    base: u8,
     stride: u64
 ) -> bool {
     transition {
-        stride == 1 -> emit_add_r11_rcx(out),
-        stride == 2 -> emit_lea_r11_rcx(out, 1u8),
-        stride == 4 -> emit_lea_r11_rcx(out, 2u8),
-        stride == 8 -> emit_lea_r11_rcx(out, 3u8),
-        stride > 0 && stride <= 16777216 -> do_scaled(out, stride),
+        base > 15 || base == 1 || base == 4 -> false,
+        stride == 1 -> add_index(out, base),
+        stride == 2 -> lea_index(out, base, 1u8),
+        stride == 4 -> lea_index(out, base, 2u8),
+        stride == 8 -> lea_index(out, base, 3u8),
+        stride > 0 && stride <= 2147483647 -> do_scaled(out, base, stride),
         _ -> false
     }
-    machine emit_add_r11_rcx(
-        out: @mutable |obuf|::OutputBuffer
-    ) -> bool {
+    machine add_index(
+        out: @mutable |obuf|::OutputBuffer,
+        base: u8
+    ) -> bool
+        requires base < 16u8
+    {
         mutable buf: [u8; 8];
-        let encoded: |sfe|::AppendResult = |sfe|::append_rr64(@mutable buf[..], 0u64, 1u8, 1u8, 11u8);
+        let encoded: |sfe|::AppendResult = |sfe|::append_rr64(@mutable buf[..], 0u64, 1u8, 1u8, base);
         push_isa_result(out, @buf[..], encoded)
     }
-    machine emit_lea_r11_rcx(
+    machine lea_index(
         out: @mutable |obuf|::OutputBuffer,
+        base: u8,
         shift: u8
-    ) -> bool {
+    ) -> bool
+        requires base < 16u8
+    {
         mutable buf: [u8; 8];
-        let encoded: |sfe|::AppendResult = |sff|::encode_lea_scaled(11u8, 1u8, shift, 11u8, @mutable buf[..]);
+        let encoded: |sfe|::AppendResult = |sff|::encode_lea_scaled(base, 1u8, shift, base, @mutable buf[..]);
         push_isa_result(out, @buf[..], encoded)
     }
     machine do_scaled(
         out: @mutable |obuf|::OutputBuffer,
+        base: u8,
         stride: u64
     ) -> bool
-        requires stride > 0, stride <= 16777216
+        requires base < 16u8, stride > 0, stride <= 2147483647
     {
         mutable buf: [u8; 16];
         let encoded: |sfe|::AppendResult = match stride >= 16 && (stride & (stride - 1)) == 0 {
             true -> |sff|::encode_shift_rotate_imm64(|sff|::SH_LEFT, 1u8, 1u8, pow2_sh(stride, 0), @mutable buf[..]),
             _ -> |sff|::encode_multiply_i64_immediate(1u8, 1u8, stride as i64, @mutable buf[..])
         };
-        push_isa_result(out, @buf[..], encoded) && emit_add_r11_rcx(out)
+        push_isa_result(out, @buf[..], encoded) && add_index(out, base)
     }
     machine pow2_sh(
         v: u64,

@@ -3062,6 +3062,30 @@ machine index_retries_unresolved_applied_field(
     require_true(prog.decls[2].byte_size == 224 && prog.applied_data_layout_count == 2);
 }
 
+machine index_forward_field_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Box [copy] { prefix:u8; first:Pair; last:Pair; } data Pair [copy] { kind:u8; cell:Cell; } data Cell [copy] { sign:u8; width:u64; } data Use [copy] { box:Box; many:[Pair;2]; }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(prog.decls[1].byte_size == 56 && prog.decls[2].byte_size == 24 && prog.decls[3].byte_size == 16);
+    require_true(prog.members[2].byte_offset == 8 && prog.members[3].byte_offset == 32 && prog.members[5].byte_offset == 8);
+    let pair: u64 = prog.members[2].type_id as u64;
+    let outer: u64 = prog.members[8].type_id as u64;
+    let array: u64 = prog.members[9].type_id as u64;
+    require_true(pair > 0 && pair < |arena|::MAX_TYPES && prog.types[pair].byte_size == 24 && prog.types[pair].align == 8);
+    require_true(outer > 0 && outer < |arena|::MAX_TYPES && prog.types[outer].byte_size == 56 && prog.types[outer].align == 8);
+    require_true(array > 0 && array < |arena|::MAX_TYPES && prog.types[array].byte_size == 48 && prog.members[9].byte_offset == 56);
+    let count: u64 = prog.type_count;
+    require_true(|index|::resolve_layouts(source, prog) && prog.type_count == count && prog.decls[4].byte_size == 104);
+    let recursive: @[u8] = "data Loop [copy] { byte:u8; next:Loop; }";
+    require_true(!|index|::scan_file(recursive, ts, prog));
+}
+
 machine index_stream_data_types(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
