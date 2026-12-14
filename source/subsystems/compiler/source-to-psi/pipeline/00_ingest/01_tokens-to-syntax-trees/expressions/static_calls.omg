@@ -1,0 +1,193 @@
+// expressions/postfix.rs::try_parse_static_machine_arguments. The enclosing
+// expression checkpoint owns all appends, including names and qualifiers.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_token_input}/literals.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+use paths.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+
+const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
+const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
+const APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
+const DOT: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT;
+
+public data StaticCallArguments [copy] {
+    lifetimes: |rel|::PageHandleSpan;
+    arguments: |rel|::PageHandleSpan;
+}
+
+public data Result [copy] {
+    case Call(items: StaticCallArguments, opening: |input|::ParserCursor);
+    case Uninvoked;
+    case Invalid;
+    case Incomplete;
+}
+
+public machine at_expression_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    |input|::cursor_code(stream, cursor) == |input|::PUNCT_COLON_COLON && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) == LESS
+}
+
+public machine try_parse_static_machine_arguments(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> Result {
+    let less: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+    let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
+    let base: u32 = table.static_count;
+    let lifetime_base: u32 = table.lifetime_count;
+    argument_list(source, stream, first, generation, table, base, lifetime_base, |tokens|::COMPACT_MAX_TOKENS)
+}
+
+machine argument_list(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    base: u32,
+    lifetime_base: u32,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    transition take_argument(source, stream, cursor, generation, table, base) {
+        Taken::Invalid -> Result::Invalid,
+        Taken::Incomplete -> Result::Incomplete,
+        Taken::Next { rest } -> {
+            let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+            let next: |input|::ParserCursor = match comma {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> rest
+            };
+            transition {
+                |input|::cursor_code(stream, next) == GREATER -> {
+                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, next);
+                    transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
+                        true ->
+                            Result::Call {
+                                items: StaticCallArguments {
+                                    arguments: span(base, table.static_count, generation),
+                                    lifetimes: span(lifetime_base, table.lifetime_count, generation)
+                                },
+                                opening: after
+                            },
+                        // A name with an application may be a value on its own.
+                        false -> Result::Uninvoked
+                    }
+                },
+                comma && remaining > 0 -> argument_list(source, stream, next, generation, table, base, lifetime_base, remaining - 1),
+                |input|::cursor_code(stream, next) == LESS || at_expression_arguments(stream, next) -> Result::Incomplete,
+                _ -> Result::Invalid
+            }
+        }
+    }
+}
+
+machine span(
+    base: u32,
+    end: u32,
+    generation: u32
+) -> |rel|::PageHandleSpan {
+    transition end > base && base < 4294967295u32 {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> |rel|::PageHandleSpan {
+                start: |rel|::PageHandle { arena_index: base + 1u32, generation: generation },
+                count: end - base
+            }
+    }
+}
+
+data Taken [copy] {
+    case Next(rest: |input|::ParserCursor);
+    case Invalid;
+    case Incomplete;
+}
+
+machine take_argument(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    base: u32
+) -> Taken {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == APOSTROPHE -> {
+            let slot: u32 = table.lifetime_count;
+            transition {
+                table.static_count != base -> Taken::Invalid,
+                slot >= 4294967295u32 || (slot as u64) >= table.lifetimes.length -> Taken::Incomplete,
+                _ -> {
+                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
+                        |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
+                        |input|::IdentifierResult::Taken { member, rest } -> {
+                            table.lifetimes[slot as u64] = member;
+                            table.lifetime_count = slot + 1u32;
+                            Taken::Next { rest: rest }
+                        }
+                    }
+                }
+            }
+        },
+        code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
+            transition |literals|::take_integer_literal(source, stream, cursor) {
+                |literals|::IntegerResult::Taken { value, digits, rest } ->
+                    append(table, |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits }, rest),
+                _ -> Taken::Invalid
+            }
+        },
+        code == |input|::PUNCT_LEFT_BRACKET || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT -> Taken::Incomplete,
+        _ -> {
+            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table) {
+                |paths|::PathResult::Expected { .. } -> Taken::Invalid,
+                |paths|::PathResult::Full -> Taken::Incomplete,
+                |paths|::PathResult::Parsed { name, members, rest } -> {
+                    transition members.count == 1u32 && |input|::cursor_code(stream, rest) == DOT {
+                        false -> append(table, |values|::StaticMachineArgument::Name { path: members }, rest),
+                        true -> projection(stream, rest, generation, table, name)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append(
+    table: @mutable |values|::ExpressionTable,
+    item: |values|::StaticMachineArgument,
+    rest: |input|::ParserCursor
+) -> Taken {
+    let slot: u32 = table.static_count;
+    transition slot < 4294967295u32 && (slot as u64) < table.static_arguments.length {
+        false -> Taken::Incomplete,
+        true -> {
+            table.static_arguments[slot as u64] = item;
+            table.static_count = slot + 1u32;
+            Taken::Next { rest: rest }
+        }
+    }
+}
+
+machine projection(
+    stream: @|tokens|::CompactTokenStream,
+    dot: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    term: |ids|::Identifier
+) -> Taken {
+    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, dot), generation) {
+        |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
+        |input|::IdentifierResult::Taken { member, rest } ->
+            append(table, |values|::StaticMachineArgument::EvidenceProjection { term: term, member: member }, rest)
+    }
+}

@@ -2,6 +2,7 @@
 // remaining cursor. Preserve source spans independently of the value.
 use operators.omg;
 use calls.omg;
+use static_calls.omg as generic;
 use primary.omg as lookahead;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use {source_parser_token_input}/token_input.omg as input;
@@ -20,6 +21,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 public data ExpressionError [copy] {
     case ExpectedExpression;
     case EmptyEvidence;
+    case ExplicitArguments;
     case RetiredRootBinding(span: |rel|::SyntaxSpan);
     case InvalidOmission;
     case InclusiveRangeMissingEnd;
@@ -45,6 +47,7 @@ public machine error_message(
         ExpressionError::InclusiveRangeMissingEnd -> "inclusive range `..=` requires an end expression",
         ExpressionError::ExpectedExpression -> "expected expression",
         ExpressionError::EmptyEvidence -> "the `;` call-lane separator must be followed by an evidence term",
+        ExpressionError::ExplicitArguments -> "expected explicit generic arguments followed by a call",
         ExpressionError::RetiredRootBinding { .. } -> "receiver-style root binding is retired; use Build::bind(builder, slot, entry)",
         ExpressionError::InvalidOmission -> "field omission marker must be final and has no operand",
         ExpressionError::InvalidFloat -> "invalid float literal",
@@ -92,7 +95,7 @@ data ExpressionStack {
     lists: ExpressionLists;
 }
 data Frame [copy] {
-    case Arguments(callee: |rel|::PageHandle, value_base: u64);
+    case Arguments(callee: |rel|::PageHandle, items: |generic|::StaticCallArguments, value_base: u64);
     case StructLiteral(literal_frame: StructLiteralFrame);
     case Group;
     case ArrayLiteral(byte_start: u64, value_base: u64);
@@ -181,7 +184,17 @@ machine run(
                         ExpressionResult::Parsed { handle, rest } -> {
                             let code: u8 = |input|::cursor_code(stream, rest);
                             let next: Step = match {
-                                code == |input|::PUNCT_LEFT_PAREN -> begin_arguments(stream, table, stack, depth, handle, rest),
+                                |generic|::at_expression_arguments(stream, rest) -> {
+                                    match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table) {
+                                        |generic|::Result::Call { items, opening } ->
+                                            begin_arguments(source, stream, table, stack, depth, handle, items, opening),
+                                        |generic|::Result::Uninvoked -> uninvoked(table, handle, rest),
+                                        |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
+                                        |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
+                                    }
+                                },
+                                code == |input|::PUNCT_LEFT_PAREN ->
+                                    begin_arguments(source, stream, table, stack, depth, handle, |generic|::StaticCallArguments { .. }, rest),
                                 code == |input|::PUNCT_LEFT_BRACKET -> begin_index(stream, table, stack, depth, handle, rest),
                                 code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT ->
                                     Step::Value { result: member(stream, table, handle, rest), depth: depth },
@@ -278,7 +291,7 @@ machine chain_operand(
                 true -> push_operator(stack, depth, right, rest, next),
                 false -> {
                     transition frame {
-                        Frame::Arguments { callee, value_base } -> {
+                        Frame::Arguments { callee, items, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
                                 !push_value(@mutable stack.lists, @mutable stack.pending[..], right) -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -286,7 +299,7 @@ machine chain_operand(
                                     let after: |input|::ParserCursor = after_comma(stream, rest);
                                     transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
                                         true -> Step::Operand { cursor: after, depth: depth },
-                                        false -> finish_arguments(stream, table, stack, depth - 1, callee, value_base, after)
+                                        false -> finish_arguments(source, stream, table, stack, depth - 1, callee, items, value_base, after)
                                     }
                                 }
                             }
@@ -489,29 +502,46 @@ machine list_span(
     }
 }
 
+// Only a primary name can retain an application without a call.
+machine uninvoked(
+    table: @|values|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    separator: |input|::ParserCursor
+) -> Step {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Name) {
+        true -> Step::Stop { result: ExpressionResult::Incomplete },
+        false -> refuse(ExpressionError::ExplicitArguments, separator)
+    }
+}
+
 machine begin_arguments(
+    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     depth: u64,
     callee: |rel|::PageHandle,
+    items: |generic|::StaticCallArguments,
     opening: |input|::ParserCursor
 ) -> Step {
     let base: u64 = stack.lists.pending_count;
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     let code: u8 = |input|::cursor_code(stream, first);
     transition code == |input|::PUNCT_RIGHT_PAREN || code == |input|::PUNCT_SEMICOLON {
-        true -> finish_arguments(stream, table, stack, depth, callee, base, first),
-        false -> descend(stack, depth, Frame::Arguments { callee: callee, value_base: base }, first)
+        true -> finish_arguments(source, stream, table, stack, depth, callee, items, base, first),
+        false -> descend(stack, depth, Frame::Arguments { callee: callee, items: items, value_base: base }, first)
     }
 }
 
 machine finish_arguments(
+    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     depth: u64,
     callee: |rel|::PageHandle,
+    items: |generic|::StaticCallArguments,
     base: u64,
     cursor: |input|::ParserCursor
 ) -> Step {
@@ -529,7 +559,7 @@ machine finish_arguments(
                         false -> Step::Stop { result: ExpressionResult::Incomplete },
                         true -> {
                             let location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], closing);
-                            let handle: |rel|::PageHandle = |calls|::build_call_expression_handle(table, callee, handles, evidence, location);
+                            let handle: |rel|::PageHandle = |calls|::build_call_expression_handle(source, table, callee, items, handles, evidence, location);
                             transition handle.arena_index == 0u32 {
                                 true -> Step::Stop { result: ExpressionResult::Incomplete },
                                 false ->

@@ -1,4 +1,6 @@
 // expressions/postfix.rs::finish_argument_lanes and build_call_expression_handle.
+use static_calls.omg as generic;
+use {psi_tokens}/keywords.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/expressions/values.omg;
@@ -78,8 +80,10 @@ machine evidence_terms(
 }
 
 public machine build_call_expression_handle(
+    source: @[u8],
     table: @mutable |values|::ExpressionTable,
     callee: |rel|::PageHandle,
+    items: |generic|::StaticCallArguments,
     arguments: |rel|::PageHandleSpan,
     evidence: |rel|::PageHandleSpan,
     location: |rel|::SyntaxSourceSpan
@@ -90,6 +94,8 @@ public machine build_call_expression_handle(
         true -> {
             mutable call: |values|::TableCallExpression = |values|::TableCallExpression {
                 callee: callee,
+                machine_arguments: items.arguments,
+                lifetime_arguments: items.lifetimes,
                 arguments: arguments,
                 evidence_arguments: evidence,
                 operational_acknowledgement: |semantics|::ack_default(),
@@ -109,7 +115,7 @@ public machine build_call_expression_handle(
                     call.target.kind != |ids|::IDENT_KIND_MISSING
                 }
             };
-            transition valid {
+            transition valid && spell_test_group_facet(source, table, @mutable call) {
                 false -> |rel|::PageHandle { .. },
                 true -> |values|::insert(table, callee.generation, location, |values|::ExpressionNode::Call { value: call })
             }
@@ -179,5 +185,67 @@ machine prefix_name(
             prefix
         },
         _ -> |ids|::ident_missing()
+    }
+}
+
+// expressions/postfix.rs::spell_test_group_facet. A tests facet is a
+// value receiver even when its owner was spelled as a static path.
+machine spell_test_group_facet(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    call: @mutable |values|::TableCallExpression
+) -> bool {
+    let index: u64 = call.receiver.arena_index as u64;
+    let target: |rel|::SyntaxSpan = call.target.source_span.span;
+    transition call.machine_arguments.count > 0 && index > 0 && index <= table.count && index <= table.nodes.length && target.start <= target.end
+            && target.end <= source.length && |keywords|::lexeme_equals(@source[target.start..target.end], "group") {
+        false -> true,
+        true -> {
+            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Name { name, members } -> {
+                    let end: u64 = (members.start.arena_index as u64) + (members.count as u64);
+                    transition members.count > 1 && members.start.arena_index > 0 && end >= 2 && end - 2 < table.path_members.length {
+                        false -> true,
+                        true -> {
+                            let facet: |ids|::Identifier = table.path_members[end - 2];
+                            project_facet(source, table, name, members, facet, call)
+                        }
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
+machine project_facet(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    name: |ids|::Identifier,
+    members: |rel|::PageHandleSpan,
+    facet: |ids|::Identifier,
+    call: @mutable |values|::TableCallExpression
+) -> bool {
+    let span: |rel|::SyntaxSpan = facet.source_span.span;
+    transition span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(@source[span.start..span.end], "tests") {
+        false -> true,
+        true -> {
+            mutable prefix: |values|::TableCallExpression = |values|::TableCallExpression { .. };
+            transition static_target(table, name, members, @mutable prefix) {
+                false -> false,
+                true -> {
+                    let value: |values|::TableMemberExpression = |values|::TableMemberExpression {
+                        receiver: prefix.receiver,
+                        member: facet,
+                        access_source_span: facet.source_span,
+                        ..
+                    };
+                    call.target_is_static = false;
+                    call.receiver = |values|::insert(table, members.start.generation, facet.source_span, |values|::ExpressionNode::Member { value: value });
+                    call.receiver.arena_index != 0u32
+                }
+            }
+        }
     }
 }
