@@ -1546,6 +1546,11 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         &["omega", "psi_access_capabilities"],
         "reference views may only depend on omega and access capabilities",
     ),
+    (
+        "source/subsystems/compiler/psi/semantics/resident-references",
+        &["omega", "psi_access_capabilities"],
+        "resident references may only depend on omega and access capabilities",
+    ),
     // Invocation owners belong to machines. Descriptor and access analyses
     // consume them independently and cannot depend on one another.
     (
@@ -1735,6 +1740,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi/semantics/reference-views",
         "psi_semantics_reference_views",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/resident-references",
+        "psi_semantics_resident_references",
     ),
     (
         "source/subsystems/compiler/psi/machines/calls",
@@ -3513,6 +3522,7 @@ mod tests {
         for (consumer, name) in [
             ("descriptor-regions", "descriptor_regions"),
             ("reference-views", "psi_semantics_reference_views"),
+            ("resident-references", "psi_semantics_resident_references"),
         ] {
             let owner = format!("psi/semantics/{consumer}");
             check(

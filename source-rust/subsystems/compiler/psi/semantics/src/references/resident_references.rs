@@ -19,13 +19,9 @@ pub fn resident_reference_plan(
     else {
         return Err("resident interpretation requires an ordinary reference result");
     };
-    if !matches!(
-        access,
-        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-    ) || !matches!(
-        requested,
-        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-    ) || !requested.admits(access)
+    if !matches!(access, terminal_psi::reading_borrow_pair_pattern!())
+        || !matches!(requested, terminal_psi::reading_borrow_pair_pattern!())
+        || !requested.admits(access)
     {
         return Err("resident interpretation cannot increase source borrow access");
     }
@@ -39,15 +35,10 @@ pub fn resident_reference_plan(
     {
         return Err("resident interpretation lost distinct source-owner qualification roles");
     }
-    let mut plans = module
-        .access
-        .access_view_plans
-        .iter()
-        .filter(|plan| plan.carrier == *referent);
-    let (Some(plan), None) = (plans.next(), plans.next()) else {
-        return Err("resident interpretation requires one exact retained placement");
-    };
-    Ok(plan)
+    crate::exactly_one::exactly_one(module.access.access_view_plans.iter(), |plan| {
+        plan.carrier == *referent
+    })
+    .ok_or("resident interpretation requires one exact retained placement")
 }
 
 pub(crate) fn validate_resident_owner_geometry(
@@ -73,56 +64,53 @@ pub fn validate_resident_owner_fields(
     if !declaration.owns_linear_claim || base == length {
         return Err("placement extent lost linear custody or distinct geometry fields");
     }
+    const INVALID_ROLES: &str = "placement extent geometry roles have incorrect scalar types";
     let mut found_base = false;
     let mut found_length = false;
     for field in fields {
         if field.relevance.is_erased() {
             continue;
         }
-        if field.id == base && !found_base {
-            let valid_base = field
-                .field_type
-                .scalar_type()
-                .and_then(|scalar| scalar.as_integer())
-                .is_some_and(|integer| integer.is_address());
-            if !valid_base {
-                return Err("placement extent geometry roles have incorrect scalar types");
-            }
-            found_base = true;
-            if found_length {
-                return Ok(());
-            }
-        } else if field.id == length && !found_length {
-            let valid_length = field
-                .field_type
-                .scalar_type()
-                .and_then(|scalar| scalar.as_integer())
-                .is_some_and(|integer| {
-                    !integer.is_address()
-                        && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
-                        && integer.bits() == Some(64)
-                });
-            if !valid_length {
-                return Err("placement extent geometry roles have incorrect scalar types");
-            }
-            found_length = true;
-            if found_base {
-                return Ok(());
-            }
+        let is_base = !found_base && field.id == base;
+        let is_length = !found_length && field.id == length;
+        if !is_base && !is_length {
+            continue;
+        }
+        let integer = field
+            .field_type
+            .scalar_type()
+            .and_then(|scalar| scalar.as_integer())
+            .ok_or(INVALID_ROLES)?;
+        let valid = if is_base {
+            integer.is_address()
+        } else {
+            !integer.is_address()
+                && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                && integer.bits() == Some(64)
+        };
+        if !valid {
+            return Err(INVALID_ROLES);
+        }
+        found_base |= is_base;
+        found_length |= is_length;
+        if found_base && found_length {
+            return Ok(());
         }
     }
-    Err("placement extent geometry roles have incorrect scalar types")
+    Err(INVALID_ROLES)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use semantic_vocabulary::{
-        IntegerSign, IntegerType, ScalarType, StructuralFieldId, StructuralTypeId,
+        DomainSemanticId, IntegerSign, IntegerType, ScalarType, StructuralDomainId,
+        StructuralFieldId, StructuralTypeId,
     };
     use terminal_psi::{
-        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
-        StructuralRecordStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+        BindingRelevance, StructuralDomainDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+        StructuralTypeDeclaration, TerminalIdentityIndex,
     };
 
     fn scalar_field(
@@ -165,6 +153,117 @@ mod tests {
         }
     }
 
+    fn domain(id: StructuralDomainId, carrier: StructuralTypeId) -> StructuralDomainDeclaration {
+        StructuralDomainDeclaration {
+            id,
+            carrier,
+            semantic_domain: DomainSemanticId::new(id.get()).unwrap(),
+            identity: TerminalIdentityIndex(1),
+            subject_identity: TerminalIdentityIndex(1),
+            required_memberships: None,
+            complete_predicate_theory: true,
+            predicate: None,
+            content_projection: None,
+            byte_predicate: None,
+            establishment_routes: None,
+            access_policy: None,
+        }
+    }
+
+    fn plan(carrier: StructuralTypeId) -> TerminalAccessViewPlan {
+        let layout = layout_plans::LayoutPlanReport {
+            schema_report_fingerprint: 1,
+            entries: vec![layout_plans::LayoutFieldEntryReport {
+                field: "word".into(),
+                member_identity: None,
+                placement: layout_plans::LayoutPlacementReport::At { offset: 0 },
+            }],
+            offsets: None,
+            size: Some(8),
+            align: 8,
+        };
+        let access = access_admission::AccessFields::inaccessible(&layout).unwrap();
+        TerminalAccessViewPlan {
+            carrier,
+            schema: carrier,
+            view_identity: TerminalIdentityIndex(1),
+            policy_identity: TerminalIdentityIndex(1),
+            policy_plan_machine_identity: TerminalIdentityIndex(1),
+            schema_identity: TerminalIdentityIndex(1),
+            placement: access_admission::validate_placement(
+                layout,
+                access,
+                access_vocabulary::BoundaryReach::from_services([]),
+            )
+            .unwrap(),
+            fields: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn resident_plan_preserves_full_identities_and_requires_one_placement() {
+        use StructuralAccess::{MutableBorrow, SharedBorrow, WriteOnlyBorrow};
+        let high_bit = 1_u64 << 32;
+        let source = ResidentReferenceSource {
+            base: StructuralFieldId::new(high_bit + 1).unwrap(),
+            length: StructuralFieldId::new(1).unwrap(),
+            granted: StructuralDomainId::new(high_bit + 2).unwrap(),
+            resident: StructuralDomainId::new(2).unwrap(),
+        };
+        let length = scalar_field(
+            1,
+            BindingRelevance::Relevant,
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        );
+        let mut base = scalar_field(
+            2,
+            BindingRelevance::Relevant,
+            ScalarType::Integer(IntegerType::address(64).unwrap()),
+        );
+        base.id = source.base;
+        let owner = record_declaration(true, vec![length, base]);
+        let carrier = owner.id;
+        let referent = StructuralTypeId::new(high_bit + 1).unwrap();
+        let result_type = StructuralTypeId::new(2).unwrap();
+        let mut result = record_declaration(false, Vec::new());
+        result.id = result_type;
+        result.shape = StructuralTypeShape::Reference {
+            referent,
+            access: SharedBorrow,
+        };
+        let mut module = TerminalModule::declarations();
+        module.types.structural_types = vec![owner, result];
+        module.types.structural_domains = vec![
+            domain(source.resident, carrier),
+            domain(source.granted, carrier),
+        ];
+        module.access.access_view_plans.push(plan(carrier));
+        let select = |module: &TerminalModule, access, roles| {
+            resident_reference_plan(module, carrier, result_type, access, roles)
+                .map(|plan| plan.carrier)
+        };
+        assert!(select(&module, MutableBorrow, source).is_err());
+        module.access.access_view_plans.push(plan(referent));
+        assert_eq!(select(&module, MutableBorrow, source), Ok(referent));
+        assert!(select(&module, WriteOnlyBorrow, source).is_err());
+        assert!(
+            select(
+                &module,
+                SharedBorrow,
+                ResidentReferenceSource {
+                    granted: source.resident,
+                    ..source
+                }
+            )
+            .is_err()
+        );
+        module.types.structural_domains[0].carrier = referent;
+        assert!(select(&module, SharedBorrow, source).is_err());
+        module.types.structural_domains[0].carrier = carrier;
+        module.access.access_view_plans.push(plan(referent));
+        assert!(select(&module, SharedBorrow, source).is_err());
+    }
+
     #[test]
     fn resident_owner_fields_require_linear_record_with_address_base_and_u64_length() {
         let base = StructuralFieldId::new(1).unwrap();
@@ -202,6 +301,7 @@ mod tests {
             vec![
                 scalar_field(1, BindingRelevance::Relevant, address_scalar),
                 scalar_field(2, BindingRelevance::Relevant, invalid_signed_length),
+                scalar_field(2, BindingRelevance::Relevant, length_scalar),
             ],
         );
         assert!(validate_resident_owner_fields(&wrong_length, base, length).is_err());
