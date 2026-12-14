@@ -326,7 +326,6 @@ machine build(builder: @mutable BuildPlan) {
         return;
     }
     let mut command = saved.command(&[
-        "build",
         "--trusted-artifact",
         &saved.manifest,
         "--target",

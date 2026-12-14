@@ -124,7 +124,7 @@ fn admitted_live_source_cannot_be_retargeted_by_root_or_descendant_links() {
         runtime
             .open(BUILD_SOURCE_ROOT_IDENTITY, b"../outside/asset", 0)
             .unwrap_err(),
-        "Build path is not a canonical relative path"
+        "Build path must be a normalized relative path"
     );
     runtime.finish().unwrap();
 }

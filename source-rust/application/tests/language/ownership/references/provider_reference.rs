@@ -439,7 +439,12 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     std::fs::write(root.join("build.omg"), &build).unwrap();
 
     // The custody controls construct and modify ordinary semantic records.
-    let ordinary_program = program.replace("|abi|::CLayout<ProtocolFields>", "ProtocolFields");
+    let ordinary_program = program
+        .replace(
+            "use {omega}/language/core/memory/c_layout.omg as abi;\n",
+            "",
+        )
+        .replace("|abi|::CLayout<ProtocolFields>", "ProtocolFields");
     let expected = "let left: IssuedTable = TableSource::provide(0u32);";
     let unissued = ordinary_program
         .replace(
@@ -482,7 +487,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
         )
         .replace(
             "    let first:",
-            "    left.table.apply = 0 as address;\n    let first:",
+            "    left.table = (ProtocolFields { marker: 7, apply: 0 as address }) as + ProtocolFields::Initialized;\n    let first:",
         );
     for (input, reason) in [
         (unissued, "carries no domain"),
