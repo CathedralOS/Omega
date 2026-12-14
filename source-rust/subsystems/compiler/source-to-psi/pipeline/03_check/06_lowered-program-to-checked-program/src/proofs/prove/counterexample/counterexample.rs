@@ -307,7 +307,7 @@ impl EquationRuleGraph {
             let Some(term) = self.rhs_term(prover, rule) else {
                 continue;
             };
-            if let Some(calculated) = known_scalar_literal_with(term, |id| assigned(values, id))
+            if let Some(calculated) = guided::eval_scalar_fast(term, &|id| assigned(values, id))
                 && let Some(slot) = values.get_mut(rule.subject)
             {
                 *slot = Some(calculated);
@@ -325,7 +325,7 @@ impl EquationRuleGraph {
                 let Some(term) = self.rhs_term(prover, rule) else {
                     continue;
                 };
-                if let Some(calculated) = known_scalar_literal_with(term, |id| assigned(values, id))
+                if let Some(calculated) = guided::eval_scalar_fast(term, &|id| assigned(values, id))
                     && let Some(slot) = values.get_mut(rule.subject)
                 {
                     *slot = Some(calculated);
@@ -340,6 +340,7 @@ pub(super) struct AssignmentPrep {
     pub(super) is_defined: ValueRows<bool>,
     pub(super) base_values: ValueRows<Option<ScalarTerm>>,
     pub(super) equation_graph: EquationRuleGraph,
+    pub(super) boolean_choice_disjunctions: Vec<Vec<ValueId>>,
 }
 
 impl Prover<'_> {
@@ -396,11 +397,29 @@ impl Prover<'_> {
                 }
             }
         }
+        let mut boolean_choice_disjunctions = Vec::new();
+        for &fact_index in self.bound_facts.all_disjunctions() {
+            let Proposition::Disjunction(parts) = self.facts[fact_index].proposition() else {
+                continue;
+            };
+            let Some(names) = distinct_positive_boolean_choice(parts) else {
+                continue;
+            };
+            // A defined name is computed from its definition below.
+            if names
+                .iter()
+                .any(|id| self.definitions.get(*id).is_some_and(Option::is_some))
+            {
+                continue;
+            }
+            boolean_choice_disjunctions.push(names);
+        }
         let equation_graph = EquationRuleGraph::build(self);
         AssignmentPrep {
             is_defined,
             base_values,
             equation_graph,
+            boolean_choice_disjunctions,
         }
     }
 
@@ -428,7 +447,7 @@ impl Prover<'_> {
         }
         let prep = self.prepare_assignment();
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
-            (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
+            (guided::eval_scalar_prop_fast(goal, &assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
             self.observe_scalar_assignment_with_prep(
@@ -539,7 +558,7 @@ impl Prover<'_> {
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             goals
                 .iter()
-                .any(|goal| known_predicate_with_literals(goal, assigned) == Some(false))
+                .any(|goal| guided::eval_scalar_prop_fast(goal, &assigned) == Some(false))
                 .then_some(())
         };
         if [false, true].into_iter().any(|upper| {
@@ -699,7 +718,7 @@ impl Prover<'_> {
             }
         }
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
-            (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
+            (guided::eval_scalar_prop_fast(goal, &assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
             self.observe_scalar_assignment_with_prep(
@@ -799,7 +818,7 @@ impl Prover<'_> {
         let mut seed_bounds: Option<Vec<Seed>> = None;
         let mut shared_prep: Option<AssignmentPrep> = None;
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
-            (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
+            (guided::eval_scalar_prop_fast(goal, &assigned) == Some(false)).then_some(())
         };
         for call in call_witnesses {
             if !mentioned.get(call.result).copied().unwrap_or(false) {
@@ -1105,20 +1124,7 @@ impl Prover<'_> {
         // bounded case split. Choose one case: the one a taken fact already
         // names, else the first case on the lower pass and the last on the
         // upper. The other names are false, unless a fact already set them.
-        for fact in &self.facts {
-            let Proposition::Disjunction(parts) = fact.proposition() else {
-                continue;
-            };
-            let Some(names) = distinct_positive_boolean_choice(parts) else {
-                continue;
-            };
-            // A defined name is computed from its definition below.
-            if names
-                .iter()
-                .any(|id| self.definitions.get(*id).is_some_and(Option::is_some))
-            {
-                continue;
-            }
+        for names in &prep.boolean_choice_disjunctions {
             let set = |id: &ValueId| values.get(*id).and_then(Option::as_ref);
             let chosen = names
                 .iter()
@@ -1146,8 +1152,9 @@ impl Prover<'_> {
             .propagate_values(self, &mut values, &extremal);
         // Expose the observation only if this one assignment satisfies every
         // original premise and axiom. An unknown result leaves the proof search open.
-        let holds = |p: &Proposition| known_predicate_with_literals(p, |id| assigned(&values, id));
-        let observation = observe(&|id| assigned(&values, id))?;
+        let lookup = |id: ValueId| assigned(&values, id);
+        let holds = |p: &Proposition| guided::eval_scalar_prop_fast(p, &lookup);
+        let observation = observe(&lookup)?;
         self.assumptions
             .iter()
             .chain(self.axioms)

@@ -838,6 +838,12 @@ pub(crate) struct Prover<'a> {
     /// True when an earlier conjunct in a `Conjunction` spent case combinations
     /// before a later conjunct exhausted the remaining budget.
     conjunction_spent_combinations: bool,
+    /// True when the active `prove_goal` frame verified a concrete scalar
+    /// counterexample falsifying its goal (directly or inside a split arm).
+    found_scalar_counterexample: bool,
+    /// Set by `branch` when a split arm failed because it verified a concrete
+    /// scalar counterexample for the same goal.
+    child_counterexample_for_goal: bool,
     /// Whether the current `prove` subgoal (or a branch it spawned) hit
     /// case-combination exhaustion. Unlike the sticky `case_combinations_exhausted`
     /// flag, this is scoped per `prove` frame so an earlier exhausted split does
@@ -1481,6 +1487,8 @@ impl<'a> Prover<'a> {
             case_combinations_exhausted: false,
             in_transport_at: None,
             conjunction_spent_combinations: false,
+            found_scalar_counterexample: false,
+            child_counterexample_for_goal: false,
             subgoal_case_exhausted: false,
             active_cuts: Vec::new(),
             initial_active_cuts: 0,
@@ -1849,9 +1857,15 @@ impl<'a> Prover<'a> {
         let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
         let saved_case_exhausted = std::mem::replace(&mut self.subgoal_case_exhausted, false);
         let saved_landing_truncated = std::mem::replace(&mut self.subgoal_landing_truncated, false);
+        let saved_found_ce = std::mem::replace(&mut self.found_scalar_counterexample, false);
         self.active_goals.push(goal.clone());
         let result = self.prove_goal(goal);
         let popped_goal = self.active_goals.pop();
+        if depth > 0 {
+            self.found_scalar_counterexample = saved_found_ce;
+        } else if result.is_ok() {
+            self.found_scalar_counterexample = false;
+        }
         if let Some(bucket) = self.scoped_failed_goals.get_mut(depth) {
             for (slot, key) in bucket.drain(..) {
                 self.failed_goals[usize::from(slot)].remove(&key);
@@ -1996,10 +2010,19 @@ impl<'a> Prover<'a> {
                     && self.facts.len() >= 6))
             && self.has_scalar_counterexample(goal)
         {
+            self.found_scalar_counterexample = true;
             return direct;
         }
+        let saved_child_ce = std::mem::replace(&mut self.child_counterexample_for_goal, false);
         if let Some(split) = self.split(goal) {
+            self.child_counterexample_for_goal = saved_child_ce;
             return Ok(split);
+        }
+        let child_found_ce =
+            std::mem::replace(&mut self.child_counterexample_for_goal, saved_child_ce);
+        if child_found_ce {
+            self.found_scalar_counterexample = true;
+            return direct;
         }
         let fallback = self
             .unreachable(goal)

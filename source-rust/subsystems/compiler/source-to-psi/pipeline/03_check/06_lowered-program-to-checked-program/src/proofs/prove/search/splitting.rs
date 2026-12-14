@@ -908,7 +908,11 @@ impl<'a> Prover<'a> {
         if let Some(contradiction) = self.refute_branch_assumption(part, goal) {
             return Some(contradiction);
         }
-        self.prove_under(part, goal).ok()
+        let (proof, found_ce) = self.prove_under_with_outcome(part, goal);
+        if proof.is_err() && found_ce {
+            self.child_counterexample_for_goal = true;
+        }
+        proof.ok()
     }
 
     pub(in crate::proofs::prove) fn prove_under(
@@ -916,12 +920,20 @@ impl<'a> Prover<'a> {
         premise: &Proposition,
         goal: &Proposition,
     ) -> Result<ProofNode, Unproven> {
+        self.prove_under_with_outcome(premise, goal).0
+    }
+
+    fn prove_under_with_outcome(
+        &mut self,
+        premise: &Proposition,
+        goal: &Proposition,
+    ) -> (Result<ProofNode, Unproven>, bool) {
         // A branch re-prepares every known fact, so it costs a step for
         // each of them as well as one for its goal.
         let Some(remaining) = self.remaining_steps.checked_sub(self.facts.len()) else {
             self.remaining_steps = 0;
             self.steps_exhausted = true;
-            return Err(STEPS_EXHAUSTED);
+            return (Err(STEPS_EXHAUSTED), false);
         };
         self.remaining_steps = remaining;
         static TRUTH: Proposition = Proposition::Truth;
@@ -969,7 +981,16 @@ impl<'a> Prover<'a> {
         self.subgoal_landing_truncated |= branch.subgoal_landing_truncated;
         self.remaining_steps = branch.remaining_steps;
         self.steps_exhausted = branch.steps_exhausted;
-        proof
+        if proof.is_err()
+            && self.contradiction_result.is_none()
+            && matches!(branch.contradiction_result, Some(None))
+            && !branch.steps_exhausted
+            && !branch.subgoal_landing_truncated
+            && branch.equations.len() == self.equations.len()
+        {
+            self.contradiction_result = Some(None);
+        }
+        (proof, branch.found_scalar_counterexample)
     }
 
     /// `goal` from an alternative that contradicts what is known: chained
