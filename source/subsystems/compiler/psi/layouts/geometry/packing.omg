@@ -55,34 +55,37 @@ public machine align_up(
     }
 }
 
-public machine pack_fields_at(
+machine validate_pack_fields(
     fields: @[|geom|::StorageGeometry],
-    base: u64,
-    out_offsets: @mutable [u64],
-    out_start: u64
+    base: u64
 ) -> PackResult {
-    transition out_start <= out_offsets.length && fields.length <= out_offsets.length - out_start {
-        true -> pack_field_at(fields, base, 1u64, out_offsets, out_start, 0u64),
-        _ -> PackResult {
-                error: |geom|::AGG_ERR_OUTPUT_TOO_SMALL,
-                count: 0u64,
-                geometry: |geom|::storage_geometry(0u64, 1u64)
-            }
-    }
+    validate_step(fields, base, 1u64, 0u64)
 
-    machine pack_field_at(
+    machine validate_step(
         fields: @[|geom|::StorageGeometry],
         current_end_offset: u64,
         alignment: u64,
-        out_offsets: @mutable [u64],
-        out_start: u64,
         field_index: u64
     ) -> PackResult
-        requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, field_index <= fields.length
+        requires field_index <= fields.length
         terminates by fields.length - field_index
     {
         transition field_index < fields.length {
-            false -> finish(fields.length, current_end_offset, alignment),
+            false -> {
+                let final_size: AlignResult = align_up(current_end_offset, alignment);
+                match final_size.error == |geom|::AGG_ERR_NONE {
+                    true -> PackResult {
+                            error: |geom|::AGG_ERR_NONE,
+                            count: fields.length,
+                            geometry: |geom|::storage_geometry(final_size.value, alignment)
+                        },
+                    _ -> PackResult {
+                            error: final_size.error,
+                            count: 0u64,
+                            geometry: |geom|::storage_geometry(0u64, 1u64)
+                        }
+                }
+            },
             true -> {
                 let field: |geom|::StorageGeometry = fields[field_index];
                 let aligned: AlignResult = align_up(current_end_offset, field.byte_alignment);
@@ -93,19 +96,9 @@ public machine pack_fields_at(
                             geometry: |geom|::storage_geometry(0u64, 1u64)
                         },
                     _ -> {
-                        let offset: u64 = aligned.value;
-                        out_offsets[out_start + field_index] = offset;
-                        let next_end: |geom|::CheckedU64 = |geom|::checked_add_u64(offset, field.byte_size);
+                        let next_end: |geom|::CheckedU64 = |geom|::checked_add_u64(aligned.value, field.byte_size);
                         transition next_end.ok {
-                            true ->
-                                pack_field_at(
-                                    fields,
-                                    next_end.value,
-                                    |geom|::max_u64(alignment, field.byte_alignment),
-                                    out_offsets,
-                                    out_start,
-                                    field_index + 1u64
-                                ),
+                            true -> validate_step(fields, next_end.value, |geom|::max_u64(alignment, field.byte_alignment), field_index + 1u64),
                             _ -> PackResult {
                                     error: |geom|::AGG_ERR_SIZE_OVERFLOW,
                                     count: 0u64,
@@ -117,24 +110,52 @@ public machine pack_fields_at(
             }
         }
     }
+}
 
-    machine finish(
-        count: u64,
-        current_end_offset: u64,
-        alignment: u64
-    ) -> PackResult {
-        let final_size: AlignResult = align_up(current_end_offset, alignment);
-        match final_size.error == |geom|::AGG_ERR_NONE {
-            true -> PackResult {
-                    error: |geom|::AGG_ERR_NONE,
-                    count: count,
-                    geometry: |geom|::storage_geometry(final_size.value, alignment)
-                },
-            _ -> PackResult {
-                    error: final_size.error,
-                    count: 0u64,
-                    geometry: |geom|::storage_geometry(0u64, 1u64)
+public machine pack_fields_at(
+    fields: @[|geom|::StorageGeometry],
+    base: u64,
+    out_offsets: @mutable [u64],
+    out_start: u64
+) -> PackResult {
+    transition out_start <= out_offsets.length && fields.length <= out_offsets.length - out_start {
+        false -> PackResult {
+                error: |geom|::AGG_ERR_OUTPUT_TOO_SMALL,
+                count: 0u64,
+                geometry: |geom|::storage_geometry(0u64, 1u64)
+            },
+        true -> {
+            let checked: PackResult = validate_pack_fields(fields, base);
+            transition checked.error != |geom|::AGG_ERR_NONE {
+                true -> checked,
+                _ -> {
+                    write_field_at(fields, base, out_offsets, out_start, 0u64);
+                    checked
                 }
+            }
+        }
+    }
+
+    machine write_field_at(
+        fields: @[|geom|::StorageGeometry],
+        current_end_offset: u64,
+        out_offsets: @mutable [u64],
+        out_start: u64,
+        field_index: u64
+    )
+        requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, field_index <= fields.length
+        terminates by fields.length - field_index
+    {
+        transition field_index < fields.length {
+            false -> {},
+            true -> {
+                let field: |geom|::StorageGeometry = fields[field_index];
+                let aligned: AlignResult = align_up(current_end_offset, field.byte_alignment);
+                let offset: u64 = aligned.value;
+                out_offsets[out_start + field_index] = offset;
+                let next_end: |geom|::CheckedU64 = |geom|::checked_add_u64(offset, field.byte_size);
+                write_field_at(fields, next_end.value, out_offsets, out_start, field_index + 1u64)
+            }
         }
     }
 }
@@ -225,16 +246,17 @@ public machine conventional_sum_geometry(
         case_field_ranges.length == 0u64 -> empty_sum_error(|geom|::AGG_ERR_EMPTY_CASE_SET),
         tag.byte_alignment == 0u64 -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
         case_field_ranges.length > out_case_offset_ranges.length -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
+        common_fields.length > out_common_offsets.length -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
         _ -> {
-            let common: PackResult = pack_fields_at(common_fields, tag.byte_size, out_common_offsets, 0u64);
+            let common: PackResult = validate_pack_fields(common_fields, tag.byte_size);
             let payload_alignment_result: PayloadAlignmentResult = find_payload_alignment(case_field_ranges, all_case_fields, 0u64, 1u64);
             let aligned_payload: AlignResult = align_up(common.geometry.byte_size, payload_alignment_result.alignment);
             transition {
                 common.error != |geom|::AGG_ERR_NONE -> empty_sum_error(common.error),
                 payload_alignment_result.error != |geom|::AGG_ERR_NONE -> empty_sum_error(payload_alignment_result.error),
                 aligned_payload.error != |geom|::AGG_ERR_NONE -> empty_sum_error(aligned_payload.error),
-                _ ->
-                    pack_cases_at(
+                _ -> {
+                    let validated: ConventionalSumResult = validate_cases_at(
                         tag,
                         common.count,
                         common.geometry,
@@ -243,16 +265,24 @@ public machine conventional_sum_geometry(
                         common.geometry.byte_size,
                         case_field_ranges,
                         all_case_fields,
-                        out_case_offset_ranges,
-                        out_case_offsets,
+                        out_case_offsets.length,
                         0u64,
                         0u64
-                    )
+                    );
+                    transition validated.error != |geom|::AGG_ERR_NONE {
+                        true -> validated,
+                        _ -> {
+                            _ = pack_fields_at(common_fields, tag.byte_size, out_common_offsets, 0u64);
+                            write_cases_at(aligned_payload.value, case_field_ranges, all_case_fields, out_case_offset_ranges, out_case_offsets, 0u64, 0u64);
+                            validated
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine pack_cases_at(
+    machine validate_cases_at(
         tag: |geom|::StorageGeometry,
         common_count: u64,
         common_geometry: |geom|::StorageGeometry,
@@ -261,12 +291,11 @@ public machine conventional_sum_geometry(
         max_end_offset: u64,
         case_field_ranges: @[|geom|::U64SliceRange],
         all_case_fields: @[|geom|::StorageGeometry],
-        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
-        out_case_offsets: @mutable [u64],
+        out_case_offsets_capacity: u64,
         case_index: u64,
         output_cursor: u64
     ) -> ConventionalSumResult
-        requires case_field_ranges.length <= out_case_offset_ranges.length, case_index <= case_field_ranges.length
+        requires case_index <= case_field_ranges.length, output_cursor <= out_case_offsets_capacity
         terminates by case_field_ranges.length - case_index
     {
         transition case_index < case_field_ranges.length {
@@ -276,32 +305,71 @@ public machine conventional_sum_geometry(
                 transition range.start <= all_case_fields.length && range.len <= all_case_fields.length - range.start {
                     false -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
                     true -> {
+                        transition range.len <= out_case_offsets_capacity - output_cursor {
+                            false -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
+                            true -> {
+                                let packed: PackResult = validate_pack_fields(all_case_fields[range.start..range.start + range.len], payload_offset);
+                                transition packed.error == |geom|::AGG_ERR_NONE {
+                                    true ->
+                                        validate_cases_at(
+                                            tag,
+                                            common_count,
+                                            common_geometry,
+                                            payload_alignment,
+                                            payload_offset,
+                                            |geom|::max_u64(max_end_offset, packed.geometry.byte_size),
+                                            case_field_ranges,
+                                            all_case_fields,
+                                            out_case_offsets_capacity,
+                                            case_index + 1u64,
+                                            output_cursor + range.len
+                                        ),
+                                    _ -> empty_sum_error(packed.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_cases_at(
+        payload_offset: u64,
+        case_field_ranges: @[|geom|::U64SliceRange],
+        all_case_fields: @[|geom|::StorageGeometry],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        case_index: u64,
+        output_cursor: u64
+    )
+        requires case_field_ranges.length <= out_case_offset_ranges.length, case_index <= case_field_ranges.length
+        terminates by case_field_ranges.length - case_index
+    {
+        transition case_index < case_field_ranges.length {
+            false -> {},
+            true -> {
+                let range: |geom|::U64SliceRange = case_field_ranges[case_index];
+                transition range.start <= all_case_fields.length && range.len <= all_case_fields.length - range.start && output_cursor <= out_case_offsets.length
+                        && range.len <= out_case_offsets.length - output_cursor {
+                    false -> {},
+                    true -> {
                         let packed: PackResult = pack_fields_at(
                             all_case_fields[range.start..range.start + range.len],
                             payload_offset,
                             out_case_offsets,
                             output_cursor
                         );
-                        transition packed.error == |geom|::AGG_ERR_NONE && output_cursor <= out_case_offsets.length && packed.count <= out_case_offsets.length - output_cursor {
-                            true -> {
-                                out_case_offset_ranges[case_index] = |geom|::slice_range(output_cursor, packed.count);
-                                pack_cases_at(
-                                    tag,
-                                    common_count,
-                                    common_geometry,
-                                    payload_alignment,
-                                    payload_offset,
-                                    |geom|::max_u64(max_end_offset, packed.geometry.byte_size),
-                                    case_field_ranges,
-                                    all_case_fields,
-                                    out_case_offset_ranges,
-                                    out_case_offsets,
-                                    case_index + 1u64,
-                                    output_cursor + packed.count
-                                )
-                            },
-                            _ -> empty_sum_error(packed.error)
-                        }
+                        out_case_offset_ranges[case_index] = |geom|::slice_range(output_cursor, packed.count);
+                        write_cases_at(
+                            payload_offset,
+                            case_field_ranges,
+                            all_case_fields,
+                            out_case_offset_ranges,
+                            out_case_offsets,
+                            case_index + 1u64,
+                            output_cursor + range.len
+                        )
                     }
                 }
             }

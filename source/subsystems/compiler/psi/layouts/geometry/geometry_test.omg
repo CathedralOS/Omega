@@ -813,3 +813,47 @@ machine test_tagged_large_ascending_and_unsorted()
         @mutable full_tag_scratch[..]
     ) == |tag|::TAGGED_ERR_DUPLICATE_TAG);
 }
+
+machine test_packing_leaves_outputs_untouched_on_error()
+    satisfies LayoutGeometryTests::run
+    crashes? Trap
+{
+    // Record packing: second field overflows size -> out_offsets must stay untouched.
+    let bad_record_fields: [|geom|::StorageGeometry; 2] = [
+        |geom|::storage_geometry(8u64, 8u64),
+        |geom|::storage_geometry(18446744073709551615u64, 1u64)
+    ];
+    mutable rec_out: [u64; 2] = [777u64, 888u64];
+    let rec_res: |pack|::PackResult = |pack|::conventional_record_geometry(@bad_record_fields[..], @mutable rec_out[..]);
+    require_true(rec_res.error == |geom|::AGG_ERR_SIZE_OVERFLOW && rec_out[0u64] == 777u64 && rec_out[1u64] == 888u64);
+
+    // Sum packing: second case overflows out_case_offsets capacity -> common, range, and case offset buffers stay untouched.
+    let tag_geom: |geom|::StorageGeometry = |geom|::storage_geometry(1u64, 1u64);
+    let common_fields: [|geom|::StorageGeometry; 1] = [|geom|::storage_geometry(4u64, 4u64)];
+    let case_ranges: [|geom|::U64SliceRange; 2] = [
+        |geom|::slice_range(0u64, 1u64),
+        |geom|::slice_range(1u64, 2u64)
+    ];
+    let case_fields: [|geom|::StorageGeometry; 3] = [
+        |geom|::storage_geometry(4u64, 4u64),
+        |geom|::storage_geometry(8u64, 8u64),
+        |geom|::storage_geometry(4u64, 4u64)
+    ];
+    mutable out_common: [u64; 1] = [555u64];
+    mutable out_ranges: [|geom|::U64SliceRange; 2] = [
+        |geom|::slice_range(99u64, 99u64),
+        |geom|::slice_range(88u64, 88u64)
+    ];
+    mutable out_case_offsets: [u64; 2] = [333u64, 444u64];
+    let sum_res: |pack|::ConventionalSumResult = |pack|::conventional_sum_geometry(
+        tag_geom,
+        @common_fields[..],
+        @case_ranges[..],
+        @case_fields[..],
+        @mutable out_common[..],
+        @mutable out_ranges[..],
+        @mutable out_case_offsets[..]
+    );
+    require_true(sum_res.error == |geom|::AGG_ERR_OUTPUT_TOO_SMALL && out_common[0u64] == 555u64 && out_ranges[0u64].start == 99u64 && out_ranges[0u64].len == 99u64
+        && out_case_offsets[0u64] == 333u64 && out_case_offsets[1u64] == 444u64);
+}

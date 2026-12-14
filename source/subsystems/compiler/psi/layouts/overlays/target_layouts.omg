@@ -66,8 +66,7 @@ machine shift_right_step(
     terminates by cursor - insert_pos
 {
     transition cursor == insert_pos {
-        true -> {
-        },
+        true -> {},
         false -> {
             pairs[cursor] = pairs[cursor - 1u64];
             shift_right_step(pairs, insert_pos, cursor - 1u64)
@@ -75,24 +74,29 @@ machine shift_right_step(
     }
 }
 
+public data OverlapSweepResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine insert_pair_sorted(
     pairs: @mutable [OverlapPair],
     len: u64,
     item: OverlapPair
-) -> u64
+) -> OverlapSweepResult
     requires len <= pairs.length
-    ensures result <= pairs.length
+    ensures result.count <= pairs.length
 {
     let pos: u64 = find_insert_pos_step(pairs, 0u64, len, item);
     transition pos < len && pair_eq(pairs[pos], item) {
-        true -> len,
+        true -> OverlapSweepResult { ok: true, count: len },
         false -> {
             transition len < pairs.length {
-                false -> len,
+                false -> OverlapSweepResult { ok: false, count: 0u64 },
                 true -> {
                     shift_right_step(pairs, pos, len);
                     pairs[pos] = item;
-                    len + 1u64
+                    OverlapSweepResult { ok: true, count: len + 1u64 }
                 }
             }
         }
@@ -108,25 +112,55 @@ machine sweep_inner_step(
     right_index: u64,
     out: @mutable [OverlapPair],
     out_len: u64
-) -> u64
+) -> OverlapSweepResult
     requires len <= intervals.length
     requires right_index <= len
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.count <= out.length
     terminates by len - right_index
 {
     transition right_index == len {
-        true -> out_len,
+        true -> OverlapSweepResult { ok: true, count: out_len },
         false -> {
             let b: BitInterval = intervals[right_index];
             transition b.start >= a_end {
-                true -> out_len,
+                true -> OverlapSweepResult { ok: true, count: out_len },
                 false -> {
                     transition b.field_id != a_field {
                         true -> {
-                            let l1: u64 = insert_pair_sorted(out, out_len, OverlapPair { a: a_field, b: b.field_id });
-                            let l2: u64 = insert_pair_sorted(out, l1, OverlapPair { a: b.field_id, b: a_field });
-                            sweep_inner_step(intervals, len, a_end, a_field, right_index + 1u64, out, l2)
+                            let ab: OverlapPair = OverlapPair { a: a_field, b: b.field_id };
+                            let ba: OverlapPair = OverlapPair { a: b.field_id, b: a_field };
+                            let ab_pos: u64 = find_insert_pos_step(out, 0u64, out_len, ab);
+                            let ab_exists: bool = ab_pos < out_len && pair_eq(out[ab_pos], ab);
+                            let ba_pos: u64 = find_insert_pos_step(out, 0u64, out_len, ba);
+                            let ba_exists: bool = ba_pos < out_len && pair_eq(out[ba_pos], ba);
+                            let needed: u64 = (
+                                match ab_exists {
+                                    true -> 0u64,
+                                    false -> 1u64
+                                }
+                            ) + (
+                                match ba_exists {
+                                    true -> 0u64,
+                                    false -> 1u64
+                                }
+                            );
+                            transition needed > out.length - out_len {
+                                true -> OverlapSweepResult { ok: false, count: 0u64 },
+                                false -> {
+                                    let r1: OverlapSweepResult = insert_pair_sorted(out, out_len, ab);
+                                    transition r1.ok {
+                                        false -> OverlapSweepResult { ok: false, count: 0u64 },
+                                        true -> {
+                                            let r2: OverlapSweepResult = insert_pair_sorted(out, r1.count, ba);
+                                            transition r2.ok {
+                                                false -> OverlapSweepResult { ok: false, count: 0u64 },
+                                                true -> sweep_inner_step(intervals, len, a_end, a_field, right_index + 1u64, out, r2.count)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         },
                         false -> sweep_inner_step(intervals, len, a_end, a_field, right_index + 1u64, out, out_len)
                     }
@@ -142,19 +176,22 @@ machine sweep_outer_step(
     len: u64,
     out: @mutable [OverlapPair],
     out_len: u64
-) -> u64
+) -> OverlapSweepResult
     requires left_index <= len
     requires len <= intervals.length
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.count <= out.length
     terminates by len - left_index
 {
     transition left_index == len {
-        true -> out_len,
+        true -> OverlapSweepResult { ok: true, count: out_len },
         false -> {
             let a: BitInterval = intervals[left_index];
-            let next_out: u64 = sweep_inner_step(intervals, len, a.end, a.field_id, left_index + 1u64, out, out_len);
-            sweep_outer_step(intervals, left_index + 1u64, len, out, next_out)
+            let next_res: OverlapSweepResult = sweep_inner_step(intervals, len, a.end, a.field_id, left_index + 1u64, out, out_len);
+            transition next_res.ok {
+                false -> OverlapSweepResult { ok: false, count: 0u64 },
+                true -> sweep_outer_step(intervals, left_index + 1u64, len, out, next_res.count)
+            }
         }
     }
 }
@@ -163,9 +200,9 @@ public machine overlapping_fields_from_sorted_intervals(
     intervals: @[BitInterval],
     len: u64,
     out: @mutable [OverlapPair]
-) -> u64
+) -> OverlapSweepResult
     requires len <= intervals.length
-    ensures result <= out.length
+    ensures result.count <= out.length
 {
     sweep_outer_step(intervals, 0u64, len, out, 0u64)
 }
