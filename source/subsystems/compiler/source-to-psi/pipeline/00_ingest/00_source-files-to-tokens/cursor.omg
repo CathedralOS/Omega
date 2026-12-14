@@ -154,7 +154,7 @@ machine scan_one_raw(
                             },
                             _ -> ok_step(|lex|::TOK_SLASH, i, i + 1u64)
                         },
-                    cls == 3u8 -> scan_str(src, i, i + 1u64, end),
+                    cls == 3u8 -> scan_quoted(src, i, end),
                     cls == 4u8 -> scan_tick(src, i, i + 1u64, end),
                     _ -> fail_step(i)
                 }
@@ -193,17 +193,14 @@ machine scan_one_raw(
         ok_step(k, start, end_p)
     }
 
-    machine scan_str(
-        src: @[u8],
+    machine scan_quoted(
+        source: @[u8],
         start: u64,
-        i: u64,
         end: u64
     ) -> RawStep
-        requires start < end, i > start, i <= end, end <= src.length
+        requires start < end, end <= source.length
     {
-        // This cursor only validates spelling. It does not retain literal bytes.
-        mutable scratch: [u8; 1];
-        let scanned: |quoted_literals|::ScannedQuotedLiteral = |quoted_literals|::scan_quoted_bytes(@src[0u64..end], start, @mutable scratch[0u64..0u64]);
+        let scanned: |quoted_literals|::ScannedQuotedLiteral = |quoted_literals|::scan_quoted_validate(@source[..end], start);
         match scanned.status == |quoted_literals|::QUOTED_OK && scanned.span_end > start && scanned.span_end <= end {
             true -> ok_step(|lex|::TOK_STRING, start, scanned.span_end),
             _ -> fail_step(start)

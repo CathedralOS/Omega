@@ -18,63 +18,34 @@ public data ScannedQuotedLiteral [copy] {
 
 // Decodes a single ASCII hex digit into 0..15, or returns 255 on invalid byte.
 machine hex_nibble(
-    b: u8
+    byte: u8
 ) -> u8 {
-    match b >= 48u8 && b <= 57u8 {
-        true -> b - 48u8,
-        _ ->
-            match b >= 97u8 && b <= 102u8 {
-                true -> (b - 97u8) + 10u8,
-                _ ->
-                    match b >= 65u8 && b <= 70u8 {
-                        true -> (b - 65u8) + 10u8,
-                        _ -> 255u8
-                    }
-            }
+    transition {
+        byte >= 48u8 && byte <= 57u8 -> byte - 48u8,
+        byte >= 97u8 && byte <= 102u8 -> byte - 97u8 + 10u8,
+        byte >= 65u8 && byte <= 70u8 -> byte - 65u8 + 10u8,
+        _ -> 255u8
     }
 }
 
-// UTF-8 leading-byte width (1..4).
-machine utf8_char_width(
-    b: u8
-) -> u64 {
-    match (b & 128u8) == 0u8 {
-        true -> 1u64,
-        _ ->
-            match (b & 224u8) == 192u8 {
-                true -> 2u64,
-                _ ->
-                    match (b & 240u8) == 224u8 {
-                        true -> 3u64,
-                        _ -> 4u64
-                    }
-            }
-    }
-}
-
-// Advances `pos` by `steps`, clamped at `limit` without u64 overflow.
-machine advance_clamped(
-    pos: u64,
-    steps: u64,
-    limit: u64
-) -> u64
-    requires pos <= limit
-    ensures result <= limit
-    terminates by steps
-{
-    transition steps > 0u64 && pos < limit {
-        true -> advance_clamped(pos + 1u64, steps - 1u64, limit),
-        _ -> pos
-    }
-}
-
+// Refusals cover the full UTF-8 character at the offending byte.
 public machine character_end(
-    src: @[u8],
-    pos: u64
+    source: @[u8],
+    offset: u64
 ) -> u64
-    requires pos < src.length
+    requires offset < source.length
 {
-    advance_clamped(pos, utf8_char_width(src[pos]), src.length)
+    let byte: u8 = source[offset];
+    let width: u64 = match {
+        (byte & 128u8) == 0u8 -> 1u64,
+        (byte & 224u8) == 192u8 -> 2u64,
+        (byte & 240u8) == 224u8 -> 3u64,
+        _ -> 4u64
+    };
+    match width <= source.length - offset {
+        true -> offset + width,
+        false -> source.length
+    }
 }
 
 data Escape [copy] {
@@ -103,7 +74,7 @@ machine read_escape(
             let escaped: u8 = source[position];
             let after: u64 = position + 1u64;
             transition {
-                escaped == 120u8 -> read_hex(source, start, after),
+                escaped == 120u8 -> read_hex(source, start, after, 2u8, 0u8),
                 escaped == 117u8 -> Escape {
                         status: QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE,
                         start: slash,
@@ -134,49 +105,55 @@ machine read_escape(
 machine read_hex(
     source: @[u8],
     start: u64,
-    position: u64
-) -> Escape {
+    position: u64,
+    remaining: u8,
+    value: u8
+) -> Escape
+    terminates by remaining
+{
     transition {
+        remaining == 0u8 -> Escape {
+                status: QUOTED_OK,
+                start: start,
+                after: position,
+                byte: value
+            },
         position >= source.length -> Escape {
                 status: QUOTED_ERR_UNTERMINATED_HEX_ESCAPE,
                 start: start,
                 after: source.length,
                 byte: 0u8
             },
-        hex_nibble(source[position]) > 15u8 ->
-            Escape {
-                status: QUOTED_ERR_INVALID_HEX_DIGIT,
-                start: position,
-                after: character_end(source, position),
-                byte: 0u8
-            },
-        position + 1u64 >= source.length -> Escape {
-                status: QUOTED_ERR_UNTERMINATED_HEX_ESCAPE,
-                start: start,
-                after: source.length,
-                byte: 0u8
-            },
-        hex_nibble(source[position + 1u64]) > 15u8 ->
-            Escape {
-                status: QUOTED_ERR_INVALID_HEX_DIGIT,
-                start: position + 1u64,
-                after: character_end(source, position + 1u64),
-                byte: 0u8
-            },
-        _ ->
-            Escape {
-                status: QUOTED_OK,
-                start: position,
-                after: position + 2u64,
-                byte: (hex_nibble(source[position]) <<% 4u8) | hex_nibble(source[position + 1u64])
+        _ -> {
+            let nibble: u8 = hex_nibble(source[position]);
+            transition nibble > 15u8 {
+                true -> Escape {
+                        status: QUOTED_ERR_INVALID_HEX_DIGIT,
+                        start: position,
+                        after: character_end(source, position),
+                        byte: 0u8
+                    },
+                false -> read_hex(source, start, position + 1u64, remaining - 1u8, (value <<% 4u8) | nibble)
             }
+        }
     }
+}
+
+// Indexing only needs the validated span. Keep the same scan and refusal sites.
+public machine scan_quoted_validate(
+    source: @[u8],
+    start: u64
+) -> ScannedQuotedLiteral
+    requires start < source.length
+{
+    mutable empty: [u8; 0] = [];
+    scan_quoted(source, start, @mutable empty[..])
 }
 
 // Decode into the unused part of the token stream. The result counts all
 // decoded bytes, even for an empty validation-only destination. A consumer
 // retaining bytes must check decoded_len against its available capacity.
-public machine scan_quoted_bytes(
+public machine scan_quoted(
     source: @[u8],
     start: u64,
     out: @mutable [u8]
@@ -184,6 +161,19 @@ public machine scan_quoted_bytes(
     requires start < source.length
 {
     scan(source, start, start + 1u64, out, 0u64)
+
+    machine emit(
+        output: @mutable [u8],
+        index: u64,
+        byte: u8
+    ) {
+        match index < output.length {
+            true -> {
+                output[index] = byte;
+            },
+            false -> {}
+        };
+    }
 
     machine scan(
         source: @[u8],
@@ -215,24 +205,15 @@ public machine scan_quoted_bytes(
                     span_end: offset + 1u64,
                     decoded_len: 0u64
                 },
+            source[offset] != 92u8 -> {
+                emit(out, count, source[offset]);
+                scan(source, start, offset + 1u64, out, count + 1u64)
+            },
             _ -> {
-                let step: Escape = match source[offset] == 92u8 {
-                    true -> read_escape(source, start, offset),
-                    false -> Escape {
-                            status: QUOTED_OK,
-                            start: offset,
-                            after: offset + 1u64,
-                            byte: source[offset]
-                        }
-                };
+                let step: Escape = read_escape(source, start, offset);
                 transition step.status == QUOTED_OK && step.after > offset && step.after <= source.length {
                     true -> {
-                        match count < out.length {
-                            true -> {
-                                out[count] = step.byte;
-                            },
-                            false -> {}
-                        };
+                        emit(out, count, step.byte);
                         scan(source, start, step.after, out, count + 1u64)
                     },
                     false -> ScannedQuotedLiteral {
