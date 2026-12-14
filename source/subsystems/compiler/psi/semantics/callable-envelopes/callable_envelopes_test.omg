@@ -311,6 +311,138 @@ public machine test_validation_and_descriptor_projection_agree_on_long_paths()
     require_true(validate_array_invocations(@types[..], @duplicate[..], @paths[..]) == |ce|::ENV_ERR_AUTHORITY_ORDER);
 }
 
+machine validate_mixed_formals(
+    order: @[u32],
+    invocations: @[|ce|::EnvelopeInvocation],
+    premises: @[|ce|::TerminationPremise]
+) -> u32 {
+    let types: [|ce|::StructuralTypeDecl; 3] = [
+        |ce|::StructuralTypeDecl {
+            id: 1u64,
+            shape: |ce|::SHAPE_FIXED_ARRAY,
+            child_type: 2u64,
+            array_length: 1u64,
+            ..
+        },
+        |ce|::StructuralTypeDecl {
+            id: 2u64,
+            shape: |ce|::SHAPE_PRIMITIVE_SCALAR,
+            scalar_kind: |ce|::SCALAR_CALLABLE,
+            callable_contract: 1u64,
+            ..
+        },
+        |ce|::StructuralTypeDecl { id: 3u64, shape: |ce|::SHAPE_REFERENCE, child_type: 1u64, .. }
+    ];
+    let fields: [|ce|::StructuralFieldDecl; 0] = [];
+    let cases: [|ce|::StructuralCaseDecl; 0] = [];
+    let domains: [|ce|::StructuralDomainDecl; 2] = [
+        |ce|::StructuralDomainDecl { id: 1u64, carrier: 1u64 },
+        |ce|::StructuralDomainDecl { id: 2u64, carrier: 2u64 }
+    ];
+    let services: [u32; 0] = [];
+    let scalars: [u32; 4] = [
+        |ce|::SCALAR_PLAIN,
+        |ce|::SCALAR_CALLABLE,
+        |ce|::SCALAR_PLAIN,
+        |ce|::SCALAR_CALLABLE
+    ];
+    let structures: [u64; 2] = [1u64, 3u64];
+    let paths: [|ce|::PathStep; 3] = [
+        |ce|::PathStep { kind: |ce|::STEP_REFERENT, .. },
+        |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, .. },
+        |ce|::PathStep { kind: |ce|::STEP_ELEMENT, .. }
+    ];
+    |ce|::validate_envelope(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @domains[..],
+        @services[..],
+        order,
+        @scalars[..],
+        @structures[..],
+        @services[..],
+        invocations,
+        |ce|::EnvelopeFlags { terminates: true, .. },
+        premises,
+        @paths[..],
+        @paths[..]
+    )
+}
+
+public machine test_mixed_formal_positions()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let order: [u32; 7] = [
+        |ce|::PARAM_SCALAR,
+        |ce|::PARAM_STRUCTURAL,
+        |ce|::PARAM_SCALAR,
+        |ce|::PARAM_STRUCTURAL,
+        |ce|::PARAM_SCALAR,
+        |ce|::PARAM_SCALAR,
+        99u32
+    ];
+    mutable invocations: [|ce|::EnvelopeInvocation; 7] = [
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, target: 1u32, .. },
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, target: 2u32, .. },
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, target: 3u32, .. },
+        |ce|::EnvelopeInvocation { kind: |ce|::INV_PARAMETER, target: 5u32, .. },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PROJECTED,
+            target: 1u32,
+            path_start: 1u64,
+            path_len: 1u64
+        },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PROJECTED,
+            target: 1u32,
+            path_start: 2u64,
+            path_len: 1u64
+        },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PROJECTED,
+            target: 3u32,
+            path_start: 0u64,
+            path_len: 2u64
+        }
+    ];
+    // Premises may refer to positions in any order, including repeated roots.
+    mutable premises: [|ce|::TerminationPremise; 3] = [
+        |ce|::TerminationPremise {
+            parameter: 3u32,
+            domain: 1u64,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        |ce|::TerminationPremise {
+            parameter: 1u32,
+            domain: 2u64,
+            path_start: 1u64,
+            path_len: 1u64
+        },
+        |ce|::TerminationPremise {
+            parameter: 1u32,
+            domain: 1u64,
+            path_start: 0u64,
+            path_len: 0u64
+        }
+    ];
+    require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |ce|::ENV_OK);
+    require_true(validate_mixed_formals(@order[..5u64], @invocations[..], @premises[..]) == |ce|::ENV_ERR_FORMAL_NAMESPACE);
+    require_true(validate_mixed_formals(@order[..], @invocations[..], @premises[..]) == |ce|::ENV_ERR_FORMAL_NAMESPACE);
+    invocations[3].target = 4u32;
+    require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |ce|::ENV_ERR_NON_CALLABLE_SCALAR);
+    invocations[3].target = 3u32;
+    require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |ce|::ENV_ERR_AUTHORITY_ORDER);
+    invocations[3].target = 5u32;
+    invocations[6].target = 2u32;
+    require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |ce|::ENV_ERR_PROJECTED_NOT_STRUCTURAL);
+    invocations[6].target = 3u32;
+    premises[2].parameter = 2u32;
+    require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |ce|::ENV_ERR_PREMISE_NOT_STRUCTURAL);
+}
+
 machine validate_premise(
     types: @[|ce|::StructuralTypeDecl],
     fields: @[|ce|::StructuralFieldDecl],

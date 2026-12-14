@@ -235,6 +235,38 @@ fn validate_envelope(
     )
 }
 
+// The two formal tables follow signature order. Keep the structural count
+// strictly before the current position so repeated projections share a lane.
+// A new invocation kind or an unordered premise can move back in the signature.
+#[derive(Default)]
+struct FormalCursor {
+    position: usize,
+    structural_count: usize,
+}
+
+impl FormalCursor {
+    fn seek(
+        &mut self,
+        order: &[BoundaryParameterKind],
+        position: usize,
+    ) -> Option<(BoundaryParameterKind, usize)> {
+        let kind = *order.get(position)?;
+        if position < self.position {
+            *self = Self::default();
+        }
+        self.structural_count += order[self.position..position]
+            .iter()
+            .filter(|kind| **kind == BoundaryParameterKind::Structural)
+            .count();
+        self.position = position;
+        let lane = match kind {
+            BoundaryParameterKind::Scalar => position - self.structural_count,
+            BoundaryParameterKind::Structural => self.structural_count,
+        };
+        Some((kind, lane))
+    }
+}
+
 fn validate_bounds(
     module: &TerminalModule,
     dense_types: bool,
@@ -265,11 +297,10 @@ fn validate_bounds(
     {
         return Err("callable envelope has a repeated, unordered or unknown authority");
     }
-    // Invocation positions are ordered, so consume each formal once. Read its
-    // actual scalar type instead of manufacturing declaration/value identities.
-    let mut next_parameter = 0;
-    let mut projected_cursor = 0usize;
-    let mut projected_structural_prefix = 0usize;
+    // Parameter invocations are strictly increasing. Skip unrequested scalar
+    // arguments without materializing the scalar types of the entire signature.
+    let mut formals = FormalCursor::default();
+    let mut next_scalar = 0;
     for invocation in envelope.invocations {
         match invocation {
             TerminalCallableInvocation::Service(service) if module.service(*service).is_none() => {
@@ -278,39 +309,28 @@ fn validate_bounds(
             TerminalCallableInvocation::Parameter(position) => {
                 let position = usize::try_from(*position)
                     .map_err(|_| "callable invocation position does not fit its namespace")?;
-                let (kind, scalar_type) = loop {
-                    let kind = order
-                        .get(next_parameter)
-                        .ok_or("callable invocation ceiling escapes its formal namespace")?;
-                    let scalar_type = if *kind == BoundaryParameterKind::Scalar {
-                        scalar_types.next()
-                    } else {
-                        None
-                    };
-                    let requested = next_parameter == position;
-                    next_parameter += 1;
-                    if requested {
-                        break (kind, scalar_type);
+                let (kind, lane) = formals
+                    .seek(order, position)
+                    .ok_or("callable invocation ceiling escapes its formal namespace")?;
+                if kind == BoundaryParameterKind::Scalar {
+                    if !matches!(
+                        scalar_types.nth(lane - next_scalar),
+                        Some(ScalarType::Callable(_))
+                    ) {
+                        return Err(
+                            "callable invocation ceiling names a non-callable scalar formal",
+                        );
                     }
-                };
-                if *kind == BoundaryParameterKind::Scalar
-                    && !matches!(scalar_type, Some(ScalarType::Callable(_)))
-                {
-                    return Err("callable invocation ceiling names a non-callable scalar formal");
+                    next_scalar = lane + 1;
                 }
             }
             TerminalCallableInvocation::ProjectedParameter { parameter, path } => {
-                let position = *parameter as usize;
-                if order.get(position) != Some(&BoundaryParameterKind::Structural) {
+                let Some((BoundaryParameterKind::Structural, lane)) =
+                    formals.seek(order, *parameter as usize)
+                else {
                     return Err("projected invocation does not name a structural parameter");
-                }
-                while projected_cursor < position {
-                    if order[projected_cursor] == BoundaryParameterKind::Structural {
-                        projected_structural_prefix += 1;
-                    }
-                    projected_cursor += 1;
-                }
-                let root = structures[projected_structural_prefix].structural_type;
+                };
+                let root = structures[lane].structural_type;
                 if projected_callable_contract(module, root, path, dense_types, |_| {}).is_none() {
                     return Err("projected invocation does not name a callable field");
                 }
@@ -330,13 +350,11 @@ fn validate_bounds(
             }
             let position = usize::try_from(premise.parameter)
                 .map_err(|_| "callable progress position does not fit its namespace")?;
-            if order.get(position) != Some(&BoundaryParameterKind::Structural) {
+            let Some((BoundaryParameterKind::Structural, structural)) =
+                formals.seek(order, position)
+            else {
                 return Err("callable progress premise names no structural formal");
-            }
-            let structural = order[..position]
-                .iter()
-                .filter(|kind| **kind == BoundaryParameterKind::Structural)
-                .count();
+            };
             let formal = structures
                 .get(structural)
                 .ok_or("callable progress premise lost its exact formal")?;
@@ -902,6 +920,73 @@ mod tests {
             check(&envelope),
             Err("projected invocation does not name a callable field")
         );
+    }
+
+    #[test]
+    fn mixed_formals_keep_their_lanes_across_invocations_and_premises() {
+        use BoundaryParameterKind::{Scalar, Structural};
+        use semantic_vocabulary::{PlaceId, StructuralTypeId};
+        use terminal_psi::{StructuralAccess, StructuralMultiplicity};
+        let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let order = [Scalar, Structural, Scalar, Structural, Scalar, Scalar];
+        let callable = ScalarType::Callable(CallableContractId::new(1).unwrap());
+        let scalars = [ScalarType::Boolean, callable, ScalarType::Boolean, callable];
+        let structure = |number, position| StructuralParameterDeclaration {
+            place: PlaceId::new(number).unwrap(),
+            position,
+            structural_type: StructuralTypeId::new(number).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let structures = [structure(1, 1), structure(2, 3)];
+        let check = |positions: &[u32], order: &[BoundaryParameterKind]| {
+            let envelope = TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: positions
+                    .iter()
+                    .copied()
+                    .map(TerminalCallableInvocation::Parameter)
+                    .collect(),
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::NotGuaranteed,
+            };
+            validate_envelope(
+                &module,
+                false,
+                &envelope,
+                order,
+                scalars.iter().copied(),
+                &structures,
+            )
+        };
+        assert_eq!(check(&[1, 2, 3, 5], &order), Ok(()));
+        assert_eq!(
+            check(&[2, 4], &order),
+            Err("callable invocation ceiling names a non-callable scalar formal")
+        );
+        assert_eq!(
+            check(&[2, 2], &order),
+            Err("callable envelope has a repeated, unordered or unknown authority")
+        );
+        assert_eq!(
+            check(&[], &order[..5]),
+            Err("callable envelope has no complete ordered formal namespace")
+        );
+
+        // A projected group can restart at an earlier formal. Premise order
+        // is unrestricted, including several paths on one formal.
+        let mut cursor = FormalCursor::default();
+        for (position, expected) in [(5, 3), (1, 0), (1, 0), (3, 1), (3, 1), (1, 0), (2, 1)] {
+            assert_eq!(
+                cursor.seek(&order, position),
+                Some((order[position], expected))
+            );
+        }
+        assert_eq!(cursor.seek(&order, order.len()), None);
     }
 
     #[test]

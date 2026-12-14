@@ -939,36 +939,65 @@ machine invocations_strictly_sorted(
     }
 }
 
-machine count_kind_before(
+// Both tables follow the signature. Reject unrecognized kinds even if the
+// counts of the recognized entries happen to match.
+machine complete_formal_namespace(
     order: @[u32],
-    limit: u64,
-    kind: u32
-) -> u64
-    requires limit <= order.length
-    ensures result <= limit
+    scalar_count: u64,
+    structural_count: u64,
+    position: u64
+) -> bool
+    requires position <= order.length
+    terminates by order.length - position
 {
-    scan(order, limit, kind, 0u64, 0u64)
+    transition {
+        position == order.length -> scalar_count == 0u64 && structural_count == 0u64,
+        order[position] == PARAM_SCALAR && scalar_count > 0u64 -> complete_formal_namespace(order, scalar_count - 1u64, structural_count, position + 1u64),
+        order[position] == PARAM_STRUCTURAL && structural_count > 0u64 ->
+            complete_formal_namespace(order, scalar_count, structural_count - 1u64, position + 1u64),
+        _ -> false
+    }
+}
 
-    machine scan(
+// Count structural formals strictly before position. Repeated projections
+// use the same lane. A new group or an earlier premise can restart the scan.
+data FormalCursor [copy] {
+    position: u64;
+    structural_count: u64;
+}
+
+machine seek_formal(
+    order: @[u32],
+    position: u64,
+    previous: FormalCursor
+) -> FormalCursor
+    requires position <= order.length
+    ensures result.structural_count <= position
+{
+    transition previous.structural_count <= previous.position && previous.position <= position {
+        true -> advance(order, position, previous.position, previous.structural_count),
+        false -> advance(order, position, 0u64, 0u64)
+    }
+
+    machine advance(
         order: @[u32],
-        limit: u64,
-        kind: u32,
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires limit <= order.length && idx <= limit && acc <= idx
-        ensures result <= limit
-        terminates by limit - idx
+        position: u64,
+        index: u64,
+        structural_count: u64
+    ) -> FormalCursor
+        requires structural_count <= index && index <= position && position <= order.length
+        ensures result.structural_count <= position
+        terminates by position - index
     {
-        transition idx < limit {
+        transition index < position {
             true -> {
-                let inc: u64 = match order[idx] == kind {
+                let increment: u64 = match order[index] == PARAM_STRUCTURAL {
                     true -> 1u64,
-                    _ -> 0u64
+                    false -> 0u64
                 };
-                scan(order, limit, kind, idx + 1u64, acc + inc)
+                advance(order, position, index + 1u64, structural_count + increment)
             },
-            _ -> acc
+            false -> FormalCursor { position: position, structural_count: structural_count }
         }
     }
 }
@@ -1058,38 +1087,35 @@ public machine validate_envelope(
     inv_pool: @[PathStep],
     prem_pool: @[PathStep]
 ) -> u32 {
-    let scalar_count: u64 = count_kind_before(order, order.length, PARAM_SCALAR);
-    let struct_count: u64 = count_kind_before(order, order.length, PARAM_STRUCTURAL);
-    match scalar_count != scalar_kinds.length || struct_count != struct_types.length {
-        true -> ENV_ERR_FORMAL_NAMESPACE,
-        _ ->
-            match !service_reach_valid(service_reach, services, 0u64) || !invocations_strictly_sorted(invocations, inv_pool) {
-                true -> ENV_ERR_AUTHORITY_ORDER,
-                _ -> {
-                    let dense: bool = types_are_dense(types);
-                    let invocation_status: u32 = check_invocations(
-                        types,
-                        dense,
-                        fields,
-                        cases,
-                        services,
-                        order,
-                        scalar_kinds,
-                        struct_types,
-                        invocations,
-                        inv_pool,
-                        0u64
-                    );
-                    match invocation_status != ENV_OK {
-                        true -> invocation_status,
-                        _ ->
-                            match flags.terminates {
-                                false -> ENV_OK,
-                                _ -> check_premises(types, dense, fields, cases, domains, order, struct_types, premises, prem_pool, 0u64)
-                            }
-                    }
-                }
+    transition {
+        !complete_formal_namespace(order, scalar_kinds.length, struct_types.length, 0u64) -> ENV_ERR_FORMAL_NAMESPACE,
+        !service_reach_valid(service_reach, services, 0u64) || !invocations_strictly_sorted(invocations, inv_pool) -> ENV_ERR_AUTHORITY_ORDER,
+        _ -> {
+            // Projected parameters sort last. Plain formals and services
+            // need no structural type lookup.
+            let has_projections: bool = invocations.length > 0u64 && invocations[invocations.length - 1u64].kind == INV_PROJECTED;
+            let has_premises: bool = flags.terminates && premises.length > 0u64;
+            let dense: bool = (has_projections || has_premises) && types_are_dense(types);
+            let invocation_status: u32 = check_invocations(
+                types,
+                dense,
+                fields,
+                cases,
+                services,
+                order,
+                scalar_kinds,
+                struct_types,
+                invocations,
+                inv_pool,
+                0u64,
+                FormalCursor { .. }
+            );
+            transition {
+                invocation_status != ENV_OK -> invocation_status,
+                !has_premises -> ENV_OK,
+                _ -> check_premises(types, dense, fields, cases, domains, order, struct_types, premises, prem_pool, 0u64, FormalCursor { .. })
             }
+        }
     }
 
     machine check_invocations(
@@ -1103,7 +1129,8 @@ public machine validate_envelope(
         structures: @[u64],
         invocations: @[EnvelopeInvocation],
         paths: @[PathStep],
-        index: u64
+        index: u64,
+        previous: FormalCursor
     ) -> u32
         requires index <= invocations.length
         terminates by invocations.length - index
@@ -1113,6 +1140,10 @@ public machine validate_envelope(
             false -> {
                 let invocation: EnvelopeInvocation = invocations[index];
                 let position: u64 = invocation.target as u64;
+                let cursor: FormalCursor = match invocation.kind != INV_SERVICE && position < order.length {
+                    true -> seek_formal(order, position, previous),
+                    false -> previous
+                };
                 let status: u32 = match {
                     invocation.kind == INV_SERVICE ->
                         match service_declared(services, invocation.target) {
@@ -1124,7 +1155,7 @@ public machine validate_envelope(
                             position >= order.length -> ENV_ERR_FORMAL_ESCAPE,
                             order[position] == PARAM_STRUCTURAL -> ENV_OK,
                             _ -> {
-                                let lane: u64 = count_kind_before(order, position, PARAM_SCALAR);
+                                let lane: u64 = position - cursor.structural_count;
                                 match {
                                     lane >= scalar_kinds.length -> ENV_ERR_FORMAL_ESCAPE,
                                     scalar_kinds[lane] != SCALAR_CALLABLE -> ENV_ERR_NON_CALLABLE_SCALAR,
@@ -1136,7 +1167,7 @@ public machine validate_envelope(
                     position >= order.length -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
                     order[position] != PARAM_STRUCTURAL -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
                     _ -> {
-                        let lane: u64 = count_kind_before(order, position, PARAM_STRUCTURAL);
+                        let lane: u64 = cursor.structural_count;
                         match lane < structures.length {
                             false -> ENV_ERR_PROJECTED_NOT_STRUCTURAL,
                             true -> {
@@ -1162,7 +1193,7 @@ public machine validate_envelope(
                 };
                 transition status == ENV_OK {
                     false -> status,
-                    true -> check_invocations(types, dense, fields, cases, services, order, scalar_kinds, structures, invocations, paths, index + 1u64)
+                    true -> check_invocations(types, dense, fields, cases, services, order, scalar_kinds, structures, invocations, paths, index + 1u64, cursor)
                 }
             }
         }
@@ -1178,7 +1209,8 @@ public machine validate_envelope(
         structures: @[u64],
         premises: @[TerminationPremise],
         paths: @[PathStep],
-        index: u64
+        index: u64,
+        previous: FormalCursor
     ) -> u32
         requires index <= premises.length
         terminates by premises.length - index
@@ -1193,14 +1225,15 @@ public machine validate_envelope(
                     position >= order.length -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
                     order[position] != PARAM_STRUCTURAL -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
                     _ -> {
-                        let lane: u64 = count_kind_before(order, position, PARAM_STRUCTURAL);
+                        let cursor: FormalCursor = seek_formal(order, position, previous);
+                        let lane: u64 = cursor.structural_count;
                         let carrier: u64 = find_domain_carrier(domains, premise.domain);
                         transition {
                             lane >= structures.length -> ENV_ERR_PREMISE_NOT_STRUCTURAL,
                             carrier == 0u64 -> ENV_ERR_UNKNOWN_DOMAIN,
                             qualification_path_carrier(types, dense, fields, cases, structures[lane], paths, premise.path_start, premise.path_len) != carrier ->
                                 ENV_ERR_PREMISE_CARRIER,
-                            _ -> check_premises(types, dense, fields, cases, domains, order, structures, premises, paths, index + 1u64)
+                            _ -> check_premises(types, dense, fields, cases, domains, order, structures, premises, paths, index + 1u64, cursor)
                         }
                     }
                 }
