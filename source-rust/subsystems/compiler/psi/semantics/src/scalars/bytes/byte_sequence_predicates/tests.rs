@@ -423,6 +423,49 @@ fn scalar_constants_keep_arithmetic_failures_cycles_and_unknown_inputs_unknown()
 }
 
 #[test]
+fn scalar_constants_preserve_visits_and_completed_values_on_exhaustion() {
+    let integer = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let id = |raw| ValueId::new(raw).unwrap();
+    let literal = || ScalarConstantOrigin::Literal(integer, IntegerValue::Unsigned(7));
+    // The root and first literal take three steps. Cached visits still
+    // cost one step each, leaving exactly one completion at the limit.
+    for count in [8189, 8190, 8192] {
+        let mut constants = ScalarConstants::for_values((1..=3).map(id));
+        let mut visited = Vec::new();
+        let result = constants.value(id(1), |value| {
+            visited.push(value);
+            Some(if value == id(1) {
+                ScalarConstantOrigin::Incoming(vec![id(2); count])
+            } else {
+                literal()
+            })
+        });
+        let expected = Some((integer, IntegerValue::Unsigned(7)));
+        assert_eq!(result, if count == 8189 { expected } else { None });
+        assert_eq!(
+            visited,
+            if count == 8192 {
+                vec![id(1)]
+            } else {
+                vec![id(1), id(2)]
+            }
+        );
+        assert_eq!(
+            constants.value(id(1), |_| panic!("root must be cached")),
+            result
+        );
+        assert_eq!(
+            constants.value(id(2), |_| {
+                assert_eq!(count, 8192);
+                Some(literal())
+            }),
+            expected
+        );
+        assert_eq!(constants.value(id(3), |_| Some(literal())), expected);
+    }
+}
+
+#[test]
 fn prepared_scalar_ids_refuse_duplicates_and_keep_sparse_ids_bounded() {
     let high = ValueId::new(u64::MAX).unwrap();
     let integer = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());

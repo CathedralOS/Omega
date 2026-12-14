@@ -1349,14 +1349,16 @@ impl ScalarConstants {
         }
         enum Step {
             Visit(ValueId),
-            Complete(ValueId, ScalarConstantOrigin),
+            Complete,
         }
+        // Keep queued visits ID-sized. Each completion owns one active
+        // definition, in the same stack order as its marker in pending.
         let mut pending = vec![Step::Visit(value)];
-        let mut active: Vec<usize> = Vec::new();
+        let mut active = Vec::<(usize, ScalarConstantOrigin)>::new();
         let mut remaining = 8192usize;
         while let Some(step) = pending.pop() {
             let Some(next) = remaining.checked_sub(1) else {
-                for index in active {
+                for (index, _) in active {
                     if matches!(self.values[index].1, ScalarConstantState::Active) {
                         self.values[index].1 = ScalarConstantState::Complete(None);
                     }
@@ -1377,38 +1379,43 @@ impl ScalarConstants {
                         }
                         ScalarConstantState::Unseen => {}
                     }
-                    self.values[index].1 = ScalarConstantState::Active;
-                    active.push(index);
                     let Some(definition) = origin(id) else {
                         self.values[index].1 = ScalarConstantState::Complete(None);
                         continue;
                     };
-                    let mut dependencies = Vec::new();
-                    match &definition {
-                        ScalarConstantOrigin::Literal(..) => {}
-                        ScalarConstantOrigin::Incoming(values) => {
-                            if values.len() > remaining {
-                                self.values[index].1 = ScalarConstantState::Complete(None);
-                                continue;
-                            }
-                            dependencies.extend(values.iter().copied());
+                    let marker = pending.len();
+                    pending.push(Step::Complete);
+                    let fits = match &definition {
+                        ScalarConstantOrigin::Literal(..) => true,
+                        ScalarConstantOrigin::Incoming(values) if values.len() <= remaining => {
+                            pending.extend(values.iter().rev().copied().map(Step::Visit));
+                            true
                         }
+                        ScalarConstantOrigin::Incoming(_) => false,
                         ScalarConstantOrigin::Computed(term) => {
-                            term.visit_value_ids(|value| {
-                                dependencies.push(value);
-                                dependencies.len() <= remaining
+                            let start = pending.len();
+                            let fits = term.visit_value_ids(|dependency| {
+                                if pending.len() - start == remaining {
+                                    return false;
+                                }
+                                pending.push(Step::Visit(dependency));
+                                true
                             });
+                            pending[start..].reverse();
+                            fits
                         }
-                    }
-                    if dependencies.len() > remaining {
+                    };
+                    if !fits {
+                        pending.truncate(marker);
                         self.values[index].1 = ScalarConstantState::Complete(None);
                         continue;
                     }
-                    pending.push(Step::Complete(id, definition));
-                    pending.extend(dependencies.into_iter().rev().map(Step::Visit));
+                    self.values[index].1 = ScalarConstantState::Active;
+                    active.push((index, definition));
                 }
-                Step::Complete(id, definition) => {
-                    let index = self.index(id)?;
+                Step::Complete => {
+                    let (index, definition) = active.pop()?;
+                    let id = self.values[index].0;
                     if matches!(self.values[index].1, ScalarConstantState::Complete(_)) {
                         continue;
                     }

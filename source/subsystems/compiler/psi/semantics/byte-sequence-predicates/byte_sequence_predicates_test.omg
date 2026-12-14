@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -101,40 +100,123 @@ machine test_byte_qualification_strict_order_and_theory()
     assert_true(r_empty.ok && r_empty.predicates == 0u64 && r_valid.ok && r_valid.predicates == (2u64 | 8u64) && !r_dup.ok && !r_impure.ok && !r_wrong_carrier.ok);
 }
 
+machine literal(
+    value: u64
+) -> |sc|::ScalarOrigin {
+    |sc|::ScalarOrigin { kind: |sc|::LITERAL, first: value, .. }
+}
+
+machine incoming(
+    first: u64,
+    second: u64
+) -> |sc|::ScalarOrigin {
+    |sc|::ScalarOrigin { kind: |sc|::INCOMING, first: first, second: second }
+}
+
 machine test_scalar_constants_contiguous_fast_path_and_cycles()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
-    // Contiguous IDs 10..=14:
-    // 10 = Lit(7), 11 = Lit(7), 12 = Incoming(10, 11) -> 7,
-    // 13 = ComputedAdd(10, 12) -> 14, 14 = Incoming(14, 10) -> cycle (None).
-    let t0: |sc|::ScalarConstantsTable = |sc|::empty_constants_table();
-    let t1: |sc|::ScalarConstantsTable = |sc|::register_value(t0, 10u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 7u64, arg_b: 0u64 });
-    let t2: |sc|::ScalarConstantsTable = |sc|::register_value(t1, 11u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 7u64, arg_b: 0u64 });
-    let t3: |sc|::ScalarConstantsTable = |sc|::register_value(t2, 12u64, |sc|::ScalarOrigin { kind: 2u64, arg_a: 10u64, arg_b: 11u64 });
-    let t4: |sc|::ScalarConstantsTable = |sc|::register_value(t3, 13u64, |sc|::ScalarOrigin { kind: 3u64, arg_a: 10u64, arg_b: 12u64 });
-    let t5: |sc|::ScalarConstantsTable = |sc|::register_value(t4, 14u64, |sc|::ScalarOrigin { kind: 2u64, arg_a: 14u64, arg_b: 10u64 });
+    mutable rows: [|sc|::ScalarConstant; 7] = zero_value::<[|sc|::ScalarConstant; 7]>();
+    mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
+    |sc|::register_value(@mutable table, @mutable rows[..], 10, literal(7));
+    |sc|::register_value(@mutable table, @mutable rows[..], 11, literal(7));
+    |sc|::register_value(@mutable table, @mutable rows[..], 12, incoming(10, 11));
+    |sc|::register_value(@mutable table, @mutable rows[..], 13, |sc|::ScalarOrigin { kind: |sc|::WRAPPING_ADD, first: 10, second: 12 });
+    |sc|::register_value(@mutable table, @mutable rows[..], 14, incoming(14, 10));
+    |sc|::register_value(@mutable table, @mutable rows[..], 15, incoming(10, 13));
+    |sc|::register_value(@mutable table, @mutable rows[..], 16, incoming(99, 10));
+    let sum: |sc|::ConstantResolution = |sc|::resolve_constant(table, @mutable rows[..], 13, 16);
+    assert_true(sum.found && sum.value == 14);
+    assert_true(!|sc|::resolve_constant(table, @mutable rows[..], 14, 16).found);
+    assert_true(!|sc|::resolve_constant(table, @mutable rows[..], 15, 16).found);
+    assert_true(!|sc|::resolve_constant(table, @mutable rows[..], 16, 16).found);
+    assert_true(|sc|::resolve_constant(table, @mutable rows[..], 13, 0).found);
+    |sc|::register_value(@mutable table, @mutable rows[..], 17, literal(0));
+    assert_true(table.invalid && !|sc|::resolve_constant(table, @mutable rows[..], 13, 16).found);
+}
 
-    let r_sum: |sc|::ConstantResolution = |sc|::resolve_constant(t5, 13u64, 16u64);
-    let r_cyc: |sc|::ConstantResolution = |sc|::resolve_constant(r_sum.table, 14u64, 16u64);
+machine scalar_constants_sparse_handles()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+{
+    mutable rows: [|sc|::ScalarConstant; 4] = zero_value::<[|sc|::ScalarConstant; 4]>();
+    mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
+    assert_true(|sc|::lookup_value_handle(@rows[..0], 100) == 0);
+    |sc|::register_value(@mutable table, @mutable rows[..], 100, literal(42));
+    |sc|::register_value(@mutable table, @mutable rows[..], 500, literal(99));
+    assert_true(|sc|::lookup_value_handle(@rows[..2], 50) == 0);
+    assert_true(|sc|::lookup_value_handle(@rows[..2], 100) == 1);
+    assert_true(|sc|::lookup_value_handle(@rows[..2], 250) == 0);
+    assert_true(|sc|::lookup_value_handle(@rows[..2], 500) == 2);
+    assert_true(|sc|::lookup_value_handle(@rows[..2], 999) == 0);
+    let high: u64 = 18446744073709551615u64;
+    |sc|::register_value(@mutable table, @mutable rows[..], high, literal(0));
+    assert_true(|sc|::lookup_value_handle(@rows[..3], 500) == 2);
+    assert_true(|sc|::lookup_value_handle(@rows[..3], 700) == 0);
+    let sparse: |sc|::ConstantResolution = |sc|::resolve_constant(table, @mutable rows[..], 500, 8);
+    assert_true(sparse.found && sparse.value == 99);
+    let zero: |sc|::ConstantResolution = |sc|::resolve_constant(table, @mutable rows[..], high, 2);
+    assert_true(zero.found && zero.value == 0);
+    |sc|::register_value(@mutable table, @mutable rows[..], high, literal(1));
+    assert_true(table.invalid);
+    table = |sc|::ScalarConstants { .. };
+    |sc|::register_value(@mutable table, @mutable rows[..], 0, literal(1));
+    assert_true(table.invalid);
+}
 
-    // Sparse IDs test binary search fallback; duplicate ID invalidates table.
-    let s0: |sc|::ScalarConstantsTable = |sc|::empty_constants_table();
-    let s1: |sc|::ScalarConstantsTable = |sc|::register_value(s0, 100u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 42u64, arg_b: 0u64 });
-    let s2: |sc|::ScalarConstantsTable = |sc|::register_value(s1, 500u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 99u64, arg_b: 0u64 });
-    let r_sparse: |sc|::ConstantResolution = |sc|::resolve_constant(s2, 500u64, 8u64);
-    let s_bad: |sc|::ScalarConstantsTable = |sc|::register_value(s2, 500u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 1u64, arg_b: 0u64 });
+machine scalar_constants_exhaustion()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+{
+    mutable rows: [|sc|::ScalarConstant; 3] = zero_value::<[|sc|::ScalarConstant; 3]>();
+    mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
+    |sc|::register_value(@mutable table, @mutable rows[..], 1, incoming(2, 3));
+    |sc|::register_value(@mutable table, @mutable rows[..], 2, literal(7));
+    |sc|::register_value(@mutable table, @mutable rows[..], 3, literal(7));
+    // Root visit + first literal visit and completion exhaust the budget.
+    assert_true(!|sc|::resolve_constant(table, @mutable rows[..], 1, 3).found);
+    assert_true(rows[0].state == |sc|::UNKNOWN && rows[1].state == |sc|::KNOWN && rows[2].state == |sc|::UNSEEN);
+    assert_true(|sc|::resolve_constant(table, @mutable rows[..], 2, 0).found);
+    assert_true(!|sc|::resolve_constant(table, @mutable rows[..], 3, 0).found);
+    assert_true(|sc|::resolve_constant(table, @mutable rows[..], 3, 2).found);
+    assert_true(!|sc|::resolve_constant(table, @mutable rows[..], 1, 8).found);
 
-    assert_true(r_sum.found && r_sum.value == 14u64 && !r_cyc.found && r_sparse.found && r_sparse.value == 99u64 && !s_bad.valid);
+    // Exhaustion while the child is still active must unwind both rows.
+    table = |sc|::ScalarConstants { .. };
+    |sc|::register_value(@mutable table, @mutable rows[..], 1, incoming(2, 3));
+    |sc|::register_value(@mutable table, @mutable rows[..], 2, incoming(3, 3));
+    |sc|::register_value(@mutable table, @mutable rows[..], 3, literal(7));
+    assert_true(!|sc|::resolve_constant(table, @mutable rows[..], 1, 4).found);
+    assert_true(rows[0].state == |sc|::UNKNOWN && rows[1].state == |sc|::UNKNOWN && rows[2].state == |sc|::KNOWN);
+    assert_true(rows[1].parent == 0 && !rows[0].second_pending);
+}
 
-    // Endpoint, out-of-range, 2-element gap, and interior sparse lookup checks.
-    assert_true(|sc|::lookup_value_index(s0, 100u64) == 8u64);
-    assert_true(|sc|::lookup_value_index(s2, 50u64) == 8u64);
-    assert_true(|sc|::lookup_value_index(s2, 100u64) == 0u64);
-    assert_true(|sc|::lookup_value_index(s2, 250u64) == 8u64);
-    assert_true(|sc|::lookup_value_index(s2, 500u64) == 1u64);
-    assert_true(|sc|::lookup_value_index(s2, 999u64) == 8u64);
-    let s3: |sc|::ScalarConstantsTable = |sc|::register_value(s2, 900u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 77u64, arg_b: 0u64 });
-    assert_true(|sc|::lookup_value_index(s3, 500u64) == 1u64);
-    assert_true(|sc|::lookup_value_index(s3, 700u64) == 8u64);
+machine scalar_constants_deep_chain()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+{
+    mutable rows: [|sc|::ScalarConstant; 33] = zero_value::<[|sc|::ScalarConstant; 33]>();
+    mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
+    fill(@mutable table, @mutable rows[..], 1);
+    |sc|::register_value(@mutable table, @mutable rows[..], 33, literal(42));
+    let result: |sc|::ConstantResolution = |sc|::resolve_constant(table, @mutable rows[..], 1, |sc|::STEP_LIMIT);
+    assert_true(result.found && result.value == 42);
+
+    machine fill(
+        table: @mutable |sc|::ScalarConstants,
+        rows: @mutable [|sc|::ScalarConstant],
+        id: u64
+    )
+        requires id <= 33
+        terminates by 33u64 - id
+    {
+        transition id < 33 {
+            true -> {
+                |sc|::register_value(table, rows, id, incoming(id + 1, id + 1));
+                fill(table, rows, id + 1)
+            },
+            false -> {}
+        }
+    }
 }
