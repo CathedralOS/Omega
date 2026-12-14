@@ -170,9 +170,9 @@ public machine validate_component_scalar_establish_cell(
     cell_info: ScalarCellLoanInfo,
     establish_check: EstablishCellCheck
 ) -> u8 {
-    match establish_check.parameter_access == establish_check.loan_access {
-        false -> ESTABLISH_MALFORMED,
-        true ->
+    match establish_check.parameter_access > SCALAR_ACCESS_MUTABLE || establish_check.loan_access > SCALAR_ACCESS_MUTABLE || establish_check.parameter_access != establish_check.loan_access {
+        true -> ESTABLISH_MALFORMED,
+        false ->
             match cell_info.scalar_type_matches && cell_info.stored_scalar_matches && cell_info.restriction_matches {
                 false -> ESTABLISH_REJECTED,
                 true -> {

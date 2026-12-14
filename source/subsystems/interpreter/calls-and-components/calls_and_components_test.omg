@@ -493,4 +493,70 @@ machine test_component_arguments_custody_overlaps_and_lent_inputs()
     mutable carrier_req: |carg|::ComponentPreparationRequest = request;
     carrier_req.arguments[2u64].has_unsupported_loan_carrier = true;
     assert_true(|carg|::prepare_component_arguments(@carrier_req).status == |carg|::ARG_PREP_UNSUPPORTED_LOAN_CARRIER);
+
+    // 6. Byte-view offset + length overflow fails closed instead of bypassing overlap rejection.
+    mutable ovf_byte_req: |carg|::ComponentPreparationRequest = request;
+    ovf_byte_req.arguments[1u64].byte_view_offset = 18446744073709551610u64;
+    ovf_byte_req.arguments[1u64].byte_view_length = 16u64;
+    assert_true(|carg|::prepare_component_arguments(@ovf_byte_req).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+
+    // 7. Oversized table counts, unknown multiplicity, and oversized qualification_count fail closed.
+    mutable oob_live_req: |carg|::ComponentPreparationRequest = request;
+    oob_live_req.live_claim_count = |carg|::MAX_LIVE_CLAIMS + 1u64;
+    assert_true(|carg|::prepare_component_arguments(@oob_live_req).status == |carg|::ARG_PREP_MALFORMED);
+
+    mutable oob_qual_req: |carg|::ComponentPreparationRequest = request;
+    oob_qual_req.arguments[2u64].qualification_count = |carg|::MAX_QUALIFICATIONS_PER_ARG + 1u64;
+    assert_true(|carg|::prepare_component_arguments(@oob_qual_req).status == |carg|::ARG_PREP_UNADMITTED_QUALIFICATION);
+
+    mutable bad_mult_req: |carg|::ComponentPreparationRequest = request;
+    bad_mult_req.receiver_parameters[3u64].multiplicity = 99u8;
+    bad_mult_req.supplied_parameters[3u64].multiplicity = 99u8;
+    bad_mult_req.entry_parameters[3u64].multiplicity = 99u8;
+    assert_true(|carg|::prepare_component_arguments(@bad_mult_req).status == |carg|::ARG_PREP_MULTIPLICITY_MISMATCH);
+
+    // 8. Duplicate remapped destination qualifications are deduplicated.
+    mutable dup_qual_req: |carg|::ComponentPreparationRequest = request;
+    dup_qual_req.membership_maps[1u64].destination_domain = 300u64;
+    let dup_qual_prep: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@dup_qual_req);
+    assert_true(dup_qual_prep.status == |carg|::ARG_PREP_OK && dup_qual_prep.prepared_arguments[2u64].qualification_count == 1u64 && dup_qual_prep.prepared_arguments[2u64].qualifications[0u64] == 300u64);
+
+    // 9. establish_lent_inputs rejects failed preparation, oversized counts, and duplicate opaque parameter places.
+    let failed_prep: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@overlap_req);
+    mutable child_fail: |carg|::ChildComponentBindings = |carg|::child_component_bindings_new();
+    assert_true(|carg|::establish_lent_inputs(@failed_prep, @request.entry_parameters[..], 4u64, @mutable child_fail) == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+
+    mutable dup_opaque_prep: |carg|::PreparedComponentArguments = prepared;
+    dup_opaque_prep.opaque_argument_indices[1u64] = 3u64;
+    dup_opaque_prep.opaque_argument_count = 2u64;
+    mutable child_dup: |carg|::ChildComponentBindings = |carg|::child_component_bindings_new();
+    assert_true(|carg|::establish_lent_inputs(@dup_opaque_prep, @request.entry_parameters[..], 4u64, @mutable child_dup) == |carg|::ARG_PREP_MALFORMED);
+
+    // 10. Unknown tags in direct_call_role_matches, classify_boundary_effect_completion, and validate_component_scalar_establish_cell fail closed.
+    assert_true(|cd|::direct_call_role_matches(99u64, 99u64) == |cd|::ROLE_MALFORMED);
+    let bad_ret: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
+        returned_kind: 99u8,
+        is_provider_reference: false,
+        has_invocation_owned_region: false,
+        has_capture_candidate: false,
+        reference_result_expected: false
+    };
+    assert_true(|bc|::classify_boundary_effect_completion(bad_ret) == |bc|::COMPLETION_ACTION_MALFORMED);
+    let cell_ok: |ccs|::ScalarCellLoanInfo = |ccs|::ScalarCellLoanInfo {
+        is_atomic_cell: false,
+        scalar_type_matches: true,
+        stored_scalar_matches: true,
+        restriction_matches: true
+    };
+    let bad_cell_access: |ccs|::EstablishCellCheck = |ccs|::EstablishCellCheck {
+        parameter_access: 99u8,
+        loan_access: 99u8,
+        has_existing_binding: false,
+        existing_binding_matches: true,
+        has_existing_address: false,
+        existing_address_matches: true,
+        parent_root_matches: true,
+        parent_depth_matches: true
+    };
+    assert_true(|ccs|::validate_component_scalar_establish_cell(cell_ok, bad_cell_access) == |ccs|::ESTABLISH_MALFORMED);
 }
