@@ -8,6 +8,46 @@ use terminal_psi::{
     TerminalMachine, Terminator, ValueDeclaration,
 };
 
+#[test]
+fn byte_predicate_requirements_preserve_exact_missing_observations() {
+    use semantic_vocabulary::{CanonicalStructuralPathSegment, Proposition, ScalarTerm};
+    let root = PlaceId::new(17).unwrap();
+    let path = [CanonicalStructuralPathSegment::FixedIndex(3)];
+    for established_bits in 0..=15 {
+        let established = ByteSequencePredicateSet::from_bits(established_bits).unwrap();
+        for required_bits in 0..=15 {
+            let required = ByteSequencePredicateSet::from_bits(required_bits).unwrap();
+            let mut expected = Vec::new();
+            let mut missing = ByteSequencePredicateSet::EMPTY;
+            for predicate in required.predicates() {
+                if !established.predicates().any(|fact| fact.implies(predicate)) {
+                    missing.insert(predicate);
+                    expected.push(Proposition::Equal(
+                        ScalarTerm::ByteSequencePredicate {
+                            predicate,
+                            root,
+                            path: path.to_vec(),
+                        },
+                        ScalarTerm::Boolean(true),
+                    ));
+                }
+            }
+            assert_eq!(established.missing(required), missing);
+            assert_eq!(established.implies(required), expected.is_empty());
+            expected.sort_unstable();
+            let requirement = match expected.len() {
+                0 => Proposition::Truth,
+                1 => expected.pop().unwrap(),
+                _ => Proposition::Conjunction(expected),
+            };
+            assert_eq!(
+                byte_predicate_requirement(required, established, root, &path),
+                requirement
+            );
+        }
+    }
+}
+
 fn value(raw: u64, scalar_type: ScalarType) -> ValueDeclaration {
     ValueDeclaration {
         id: ValueId::new(raw).unwrap(),

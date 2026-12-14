@@ -19,32 +19,30 @@ pub fn byte_predicate_requirement(
     path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
 ) -> semantic_vocabulary::Proposition {
     use semantic_vocabulary::{Proposition, ScalarTerm};
-    if established.implies(required) {
+    let missing = established.missing(required);
+    if missing.is_empty() {
         return Proposition::Truth;
     }
-    let mut clauses = Vec::new();
-    for predicate in required.predicates() {
-        let mut singleton = ByteSequencePredicateSet::EMPTY;
-        singleton.insert(predicate);
-        if !established.implies(singleton) {
-            clauses.push(Proposition::Equal(
-                ScalarTerm::ByteSequencePredicate {
-                    predicate,
-                    root,
-                    path: path.to_vec(),
-                },
-                ScalarTerm::Boolean(true),
-            ));
-        }
+    let mut requirements = missing.predicates().map(|predicate| {
+        Proposition::Equal(
+            ScalarTerm::ByteSequencePredicate {
+                predicate,
+                root,
+                path: path.to_vec(),
+            },
+            ScalarTerm::Boolean(true),
+        )
+    });
+    let count = missing.bits().count_ones() as usize;
+    if count == 1 {
+        return requirements.next().expect("one missing byte predicate");
     }
-    if clauses.len() > 1 && !clauses.is_sorted() {
-        clauses.sort();
+    let mut clauses = Vec::with_capacity(count);
+    clauses.extend(requirements);
+    if !clauses.is_sorted() {
+        clauses.sort_unstable();
     }
-    match clauses.len() {
-        0 => Proposition::Truth,
-        1 => clauses.pop().expect("one predicate clause"),
-        _ => Proposition::Conjunction(clauses),
-    }
+    Proposition::Conjunction(clauses)
 }
 
 pub(crate) fn byte_field_root(

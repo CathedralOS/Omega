@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 use byte_predicate_set.omg as bps;
 use scalar_constants.omg as sc;
 
@@ -19,85 +20,177 @@ machine assert_true(
     }
 }
 
+machine all_byte_predicate_pairs()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+{
+    check_pair(0)
+
+    machine check_pair(
+        pair: u64
+    )
+        crashes? Trap
+        requires pair <= 256
+        terminates by 256u64 - pair
+    {
+        transition pair < 256 {
+            false -> {},
+            true -> {
+                let established: u8 = (pair / 16) as u8;
+                let required: u8 = (pair % 16) as u8;
+                let implied: u8 = match (established & |predicates|::BP_ASCII_ONLY) != 0u8 {
+                    true -> established | |predicates|::BP_VALID_UTF8,
+                    false -> established
+                };
+                let missing: u8 = required & (~implied);
+                assert_true(|bps|::byte_predicate_requirement_missing(required, established) == missing);
+                assert_true(|bps|::set_implies(established, required) == (missing == 0u8));
+                check_pair(pair + 1)
+            }
+        }
+    }
+}
+
 machine test_predicate_implication_requirement_and_join()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
-    // ASCII (2) implies UTF-8 (4), so requiring UTF-8 when ASCII holds yields 0 missing.
-    let ok_imp: bool = |bps|::set_implies(2u64, 4u64) && !|bps|::set_implies(4u64, 2u64) && |bps|::byte_predicate_requirement_missing(4u64, 2u64) == 0u64
-        && |bps|::byte_predicate_requirement_missing(1u64 | 4u64 | 8u64, 2u64) == (1u64 | 8u64);
-
-    // Subslice of (NonEmpty | Ascii | Utf8 | NoNul) preserves only Ascii | NoNul.
-    let sub: u64 = |bps|::set_subslice(15u64);
-    let ok_sub: bool = sub == (2u64 | 8u64);
-
-    // Concatenation of (Ascii | NonEmpty) and (Utf8 | NoNul) gives (Utf8 | NonEmpty).
-    let cat: u64 = |bps|::set_concatenation(1u64 | 2u64, 4u64 | 8u64);
-    let ok_cat: bool = cat == (1u64 | 4u64);
-
-    // Join of (Ascii | NoNul) and (Utf8 | NonEmpty) retains Utf8 via closure.
-    let joined: u64 = |bps|::set_intersect_implied(2u64 | 8u64, 4u64 | 1u64);
-    assert_true(ok_imp && ok_sub && ok_cat && joined == 4u64);
+    let ascii: u8 = |predicates|::BP_ASCII_ONLY;
+    let utf8: u8 = |predicates|::BP_VALID_UTF8;
+    let no_nul: u8 = |predicates|::BP_NO_NUL;
+    let non_empty: u8 = |predicates|::BP_NON_EMPTY;
+    assert_true(utf8 == 1u8 && no_nul == 2u8 && ascii == 4u8 && non_empty == 8u8);
+    assert_true(|bps|::set_implies(ascii, utf8) && !|bps|::set_implies(utf8, ascii));
+    assert_true(|bps|::byte_predicate_requirement_missing(non_empty | utf8 | no_nul, ascii) == (non_empty | no_nul));
+    assert_true(|bps|::set_subslice(|predicates|::BP_ALL_MASK) == (ascii | no_nul));
+    assert_true(|bps|::set_concatenation(ascii | non_empty, utf8 | no_nul) == (utf8 | non_empty));
+    assert_true(|bps|::set_intersect_implied(ascii | no_nul, utf8 | non_empty) == utf8);
 }
 
 machine test_byte_qualification_strict_order_and_theory()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
 {
-    let d0: |bps|::DomainRow = |bps|::DomainRow {
-        id: 10u64,
-        carrier: 100u64,
-        pure_complete_theory: true,
-        has_byte_predicate: true,
-        predicate_bit: 2u64
-    };
-    let d1: |bps|::DomainRow = |bps|::DomainRow {
-        id: 20u64,
-        carrier: 100u64,
-        pure_complete_theory: true,
-        has_byte_predicate: true,
-        predicate_bit: 8u64
-    };
-    let d2: |bps|::DomainRow = |bps|::DomainRow {
-        id: 30u64,
-        carrier: 100u64,
-        pure_complete_theory: false,
-        has_byte_predicate: true,
-        predicate_bit: 1u64
-    };
-    let pad: |bps|::DomainRow = |bps|::DomainRow {
-        id: 0u64,
-        carrier: 0u64,
-        pure_complete_theory: false,
-        has_byte_predicate: false,
-        predicate_bit: 0u64
-    };
-    let table: |bps|::DomainTable = |bps|::DomainTable { len: 3u64, rows: [d0, d1, d2, pad, pad, pad, pad, pad] };
+    mutable domains: [|bps|::ByteDomainRow; 9];
+    mutable qualifications: [u64; 9];
+    fill(@mutable domains[..], @mutable qualifications[..], 0);
+    domains[8].byte_predicate_bit = |predicates|::BP_NO_NUL;
+    let empty: |bps|::ByteQualificationResult = |bps|::byte_qualification_predicates_in(@domains[..], 100, @qualifications[..0]);
+    let valid: |bps|::ByteQualificationResult = |bps|::byte_qualification_predicates_in(@domains[..], 100, @qualifications[..]);
+    assert_true(empty.ok && empty.predicates_mask == 0u8);
+    assert_true(valid.ok && valid.predicates_mask == (|predicates|::BP_ASCII_ONLY | |predicates|::BP_NO_NUL));
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..8], 100, @qualifications[..]).ok);
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 999, @qualifications[..]).ok);
+    qualifications[0] = 2;
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 100, @qualifications[..]).ok);
+    qualifications[0] = 0;
+    domains[0].domain_id = 0;
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 100, @qualifications[..]).ok);
+    qualifications[0] = 1;
+    domains[0].domain_id = 1;
+    domains[0].byte_predicate_bit = 3u8;
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 100, @qualifications[..]).ok);
+    domains[0].byte_predicate_bit = |predicates|::BP_VALID_UTF8;
+    domains[0].complete_predicate_theory = false;
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 100, @qualifications[..]).ok);
 
-    let empty_q: |bps|::QualificationList = |bps|::QualificationList {
-        len: 0u64,
-        ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let valid_q: |bps|::QualificationList = |bps|::QualificationList {
-        len: 2u64,
-        ids: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let dup_q: |bps|::QualificationList = |bps|::QualificationList {
-        len: 2u64,
-        ids: [10u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let impure_q: |bps|::QualificationList = |bps|::QualificationList {
-        len: 1u64,
-        ids: [30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
+    machine fill(
+        domains: @mutable [|bps|::ByteDomainRow],
+        qualifications: @mutable [u64],
+        position: u64
+    )
+        requires position <= domains.length && domains.length == qualifications.length
+        terminates by domains.length - position
+    {
+        transition position < domains.length {
+            false -> {},
+            true -> {
+                domains[position] = |bps|::ByteDomainRow {
+                    domain_id: position + 1,
+                    carrier_type_id: 100,
+                    complete_predicate_theory: true,
+                    has_no_required_memberships: true,
+                    has_byte_predicate: true,
+                    byte_predicate_bit: |predicates|::BP_ASCII_ONLY,
+                    ..
+                };
+                qualifications[position] = position + 1;
+                fill(domains, qualifications, position + 1)
+            }
+        }
+    }
+}
 
-    let r_empty: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, empty_q);
-    let r_valid: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, valid_q);
-    let r_dup: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, dup_q);
-    let r_impure: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, impure_q);
-    let r_wrong_carrier: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 999u64, valid_q);
+machine byte_domain_theory_and_identity_test()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+{
+    mutable direct: |bps|::ByteDomainRow = |bps|::ByteDomainRow {
+        domain_id: 1,
+        carrier_type_id: 10,
+        complete_predicate_theory: true,
+        has_byte_predicate: true,
+        byte_predicate_bit: |predicates|::BP_NO_NUL,
+        has_no_required_memberships: true,
+        theory_kind: |bps|::THEORY_DIRECT_BYTE_PRED,
+        theory_subject: 4,
+        theory_pred_bit: |predicates|::BP_NO_NUL,
+        theory_root: 4,
+        theory_path_empty: true,
+        ..
+    };
+    assert_true(|bps|::primitive_byte_domain_theory_matches(@direct));
+    direct.theory_path_empty = false;
+    assert_true(!|bps|::primitive_byte_domain_theory_matches(@direct));
+    direct.theory_path_empty = true;
+    direct.theory_root = 4294967300u64;
+    assert_true(!|bps|::primitive_byte_domain_theory_matches(@direct));
 
-    assert_true(r_empty.ok && r_empty.predicates == 0u64 && r_valid.ok && r_valid.predicates == (2u64 | 8u64) && !r_dup.ok && !r_impure.ok && !r_wrong_carrier.ok);
+    mutable domains: [|bps|::ByteDomainRow; 2];
+    domains[0] = |bps|::ByteDomainRow {
+        domain_id: 10,
+        carrier_type_id: 1,
+        complete_predicate_theory: true,
+        has_byte_predicate: true,
+        byte_predicate_bit: |predicates|::BP_VALID_UTF8,
+        has_no_required_memberships: true,
+        theory_kind: |bps|::THEORY_TRUTH,
+        ..
+    };
+    domains[1] = domains[0];
+    domains[1].domain_id = 20;
+    domains[1].byte_predicate_bit = |predicates|::BP_ASCII_ONLY;
+    domains[1].theory_kind = |bps|::THEORY_NONE;
+    mutable qualifications: [u64; 2];
+    qualifications[0u64] = 10u64;
+    qualifications[1u64] = 20u64;
+
+    let ok: |bps|::ByteQualificationResult = |bps|::byte_qualification_predicates_in(@domains[..], 1u64, @qualifications[..]);
+    assert_true(ok.ok && ok.predicates_mask == (|predicates|::BP_VALID_UTF8 | |predicates|::BP_ASCII_ONLY));
+
+    domains[0].byte_predicate_bit = 3u8;
+    assert_true(!|bps|::primitive_byte_domain_theory_matches(@domains[0]));
+    domains[0].byte_predicate_bit = |predicates|::BP_VALID_UTF8;
+
+    domains[0].has_establishment_routes = true;
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 1, @qualifications[..]).ok);
+    domains[0].has_establishment_routes = false;
+    qualifications[0] = 0;
+    domains[0].domain_id = 0;
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 1, @qualifications[..]).ok);
+    domains[0].domain_id = 10;
+    qualifications[0] = 10;
+    let high: u64 = 4294967306u64;
+    domains[1].domain_id = high;
+    qualifications[1] = high;
+    assert_true(|bps|::byte_qualification_predicates_in(@domains[..], 1, @qualifications[..]).ok);
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 4294967297u64, @qualifications[..]).ok);
+    domains[1].domain_id = 20;
+
+    // Unsorted qualifications rejected.
+    qualifications[0u64] = 20u64;
+    qualifications[1u64] = 10u64;
+    assert_true(!|bps|::byte_qualification_predicates_in(@domains[..], 1u64, @qualifications[..]).ok);
 }
 
 machine literal(
