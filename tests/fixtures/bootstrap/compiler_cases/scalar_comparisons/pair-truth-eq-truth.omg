@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    transition first() == second() { true -> 42, _ -> 0 }
+}
+
+machine first() -> bool { true }
+machine second() -> bool { true }

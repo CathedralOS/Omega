@@ -274,7 +274,7 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals",
                   "byte_arguments", "scalar_constants", "cast_operands", "boolean_values", "boolean_arguments",
                   "boolean_operands", "scalar_dispatch", "scalar_fields", "integer_signs", "integer_negation", "integer_casts",
-                  "call_statements", "match_results", "array_elements"):
+                  "call_statements", "match_results", "array_elements", "scalar_comparisons"):
         cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
@@ -321,6 +321,26 @@ machine fetch() -> u8 { 42 }
                 assert not result.stdout, (compiler, fields)
             else:
                 assert run_alpha_native(result.stdout) == (42, b""), (compiler, fields)
+
+    # The bootstrap reference still refuses i32 against u64. Omega
+    # compares their mathematical values, including equal bit patterns.
+    for left, right in (("signed", "wide"), ("wide", "signed"),
+                        ("(signed + 0)", "(wide + 0)"), ("(wide + 0)", "(signed + 0)")):
+        for op, sign in (("==", False), ("!=", True), ("<", "signed" in left),
+                         ("<=", "signed" in left), (">", "wide" in left), (">=", "wide" in left)):
+            yes, no = (42, 0) if sign else (0, 42)
+            source = f"""
+machine main() -> u8 {{
+    let signed: i32 = -1;
+    let wide: u64 = 18446744073709551615;
+    transition {left} {op} {right} {{ true -> {yes}, _ -> {no} }}
+}}
+""".encode()
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+            for compiler in (binary, gen2):
+                result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+                assert result.returncode == 0 and not result.stderr, (compiler, left, op)
+                assert run_alpha_native(result.stdout) == (42, b""), (compiler, left, op)
 
     # Alpha uses signed division. Exercise literal encoding on both sides
     # of bit 63, including the two words that used to alias 254 and 255.

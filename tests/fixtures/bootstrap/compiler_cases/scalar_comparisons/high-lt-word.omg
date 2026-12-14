@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    let left: u64 = 9223372036854775808;
+    let right: u64 = 1;
+    transition left < right { true -> 0, _ -> 42 }
+}
