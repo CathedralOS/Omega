@@ -1,5 +1,6 @@
 use super::*;
 use crate::boundary::structural_inputs::case_membership::active_projected_qualifications;
+use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 
 fn contains_sorted_qualification(
     projected: &[terminal_psi::StructuralPathQualification],
@@ -789,15 +790,12 @@ impl TerminalExecution<'_> {
                     .checked_add(usize::try_from(array_offset).map_err(|_| malformed())?)
                     .ok_or(malformed())?;
                 let captured = self.reference_byte_region(&projected)?;
-                let resident_scalar = byte_loan.as_ref().filter(|loan| {
-                    captured.is_none()
-                        && loan.storage.encoding.is_none()
-                        && matches!(
-                            &loan.storage.endpoint,
-                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(_)
-                        )
-                });
-                let resident_array = if let Some(loan) = resident_scalar {
+                let resident_scalar = byte_loan
+                    .as_ref()
+                    .filter(|loan| captured.is_none() && loan.storage.encoding.is_none());
+                let resident_array = if let Some(loan) = resident_scalar
+                    && matches!(loan.storage.endpoint, PrimitiveStorageEndpoint::Scalar(_))
+                {
                     self.capture_resident_array_region(
                         source,
                         loan,
@@ -817,13 +815,20 @@ impl TerminalExecution<'_> {
                 let whole_source = relative_offset == 0 && source_length == Some(byte_length);
                 // Keep the carrier of a whole scalar cell so projections into
                 // several record fields can merge writes into that same cell.
-                let whole_scalar = whole_source && resident_scalar.is_some_and(|loan| {
-                    matches!(
-                        &loan.storage.endpoint,
-                        crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(cell)
-                            if *cell == StructuralRuntimePlace::from(&projected)
-                    )
-                });
+                let whole_scalar = whole_source
+                    && resident_scalar.is_some_and(|loan| {
+                        match &loan.storage.endpoint {
+                            PrimitiveStorageEndpoint::Scalar(cell) => {
+                                *cell == StructuralRuntimePlace::from(&projected)
+                            }
+                            // Aggregate projections resolve the original scalar from the
+                            // referent. Require that path to select the captured field.
+                            PrimitiveStorageEndpoint::ScalarField(_) => self
+                                .primitive_view_access(&projected, &[], loan.scalar_type, false)
+                                .is_ok_and(|(storage, ..)| storage == loan.storage),
+                            _ => false,
+                        }
+                    });
                 if let Some((backing, loan, region)) = resident_array {
                     collection_loan = Some((backing.clone(), loan));
                     aggregate_view = Some(region);

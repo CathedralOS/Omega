@@ -176,6 +176,79 @@ machine entry() crashes? Trap {
 }
 
 #[test]
+fn a_record_view_of_a_scalar_field_needs_no_other_scalar_loan() {
+    let source = r#"
+data Back { before: u8; item: u8; after: u8; }
+data Packet [copy] requires count >= 5 { count: u8; }
+machine entry() crashes? Trap {
+    mutable bytes: Back = Back { before: 9u8, item: 0u8, after: 13u8 };
+    let view: @write Packet = @write bytes.item as @write Packet;
+    $view = Packet { count: 6u8 };
+    transition bytes.before == 9u8 && bytes.item == 6u8 && bytes.after == 13u8 {
+        true -> finish(),
+        _ -> failed()
+    }
+    machine finish() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
+"#;
+    let run = |program: &str| {
+        assert_eq!(
+            crate::tests::stored_references::run(program),
+            Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Unit
+            )),
+            "{program}"
+        );
+    };
+    run(source);
+    run(&source.replace("@write", "@mutable"));
+    run(&source.replace("u8", "u32"));
+    run(&source.replace("$view = Packet { count: 6u8 };", "view.count = 6u8;"));
+    run(&source
+        .replace(" requires count >= 5", "")
+        .replace("item: 0u8", "item: 6u8")
+        .replace("@write ", "@")
+        .replace("$view = Packet { count: 6u8 };", "")
+        .replace("bytes.item == 6u8", "view.count == 6u8"));
+    assert_eq!(
+        verdict(&source.replace("$view =", "bytes.item = 1u8; $view =")),
+        "rejected"
+    );
+    refused(
+        &source
+            .replace("count: u8", "count: u16")
+            .replace("count: 6u8", "count: 6u16"),
+        "source and target types are not representation-compatible",
+    );
+}
+
+#[test]
+fn a_record_store_merges_both_bytes_of_one_projected_field() {
+    let source = r#"
+data Back { before: u16; item: u16; after: u16; }
+data Packet [copy] { low: u8; high: u8; }
+machine entry() crashes? Trap {
+    mutable word: Back = Back { before: 29u16, item: 65535u16, after: 73u16 };
+    let view: @write Packet = @write word.item as @write Packet;
+    $view = Packet { low: 6u8, high: 7u8 };
+    transition word.before == 29u16 && word.item == 1798u16 && word.after == 73u16 {
+        true -> finish(),
+        _ -> failed()
+    }
+    machine finish() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
+"#;
+    assert_eq!(
+        crate::tests::stored_references::run(source),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+}
+
+#[test]
 fn a_whole_record_store_merges_nested_fields_in_one_scalar_cell() {
     let source = r#"
 data Counter [copy] { count: u8; }
