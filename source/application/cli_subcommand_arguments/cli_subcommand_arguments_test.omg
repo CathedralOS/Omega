@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -29,130 +28,112 @@ public machine test_package_policies()
     let bad_tok: [u8; 2] = [110u8, 111u8];
 
     match |args|::classify_package_guide_topic(false, false, @empty[..]) {
-        |args|::PackageGuideTopic::Overview -> {
-        },
+        |args|::PackageGuideTopic::Overview -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_package_guide_topic(true, false, @add_tok[..]) {
-        |args|::PackageGuideTopic::Add -> {
-        },
+        |args|::PackageGuideTopic::Add -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_package_guide_topic(true, false, @upd_tok[..]) {
-        |args|::PackageGuideTopic::Update -> {
-        },
+        |args|::PackageGuideTopic::Update -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_package_guide_topic(true, true, @add_tok[..]) {
-        |args|::PackageGuideTopic::Invalid -> {
-        },
+        |args|::PackageGuideTopic::Invalid -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_package_guide_topic(true, false, @bad_tok[..]) {
-        |args|::PackageGuideTopic::Invalid -> {
-        },
+        |args|::PackageGuideTopic::Invalid -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Install, |args|::PackageOptionKind::Rev) {
-        |args|::PackageArgumentStatus::Valid -> {
-        },
+        |args|::PackageArgumentStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Install, |args|::PackageOptionKind::To) {
-        |args|::PackageArgumentStatus::OptionNotValidForKind -> {
-        },
+        |args|::PackageArgumentStatus::OptionNotValidForKind -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Update, |args|::PackageOptionKind::Package) {
-        |args|::PackageArgumentStatus::PackageOnlyInstall -> {
-        },
+        |args|::PackageArgumentStatus::PackageOnlyInstall -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Update, |args|::PackageOptionKind::As) {
-        |args|::PackageArgumentStatus::AsOnlyInstall -> {
-        },
+        |args|::PackageArgumentStatus::AsOnlyInstall -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |args|::validate_package_positional(|args|::PackageCommandKind::Install, 1u64, false, false) {
-        |args|::PackageArgumentStatus::InstallMultipleSources -> {
-        },
+        |args|::PackageArgumentStatus::InstallMultipleSources -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_positional(|args|::PackageCommandKind::Update, 1u64, false, true) {
-        |args|::PackageArgumentStatus::DuplicatePositional -> {
-        },
+        |args|::PackageArgumentStatus::DuplicatePositional -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_positional(|args|::PackageCommandKind::Update, 0u64, true, false) {
-        |args|::PackageArgumentStatus::EmptyPositional -> {
-        },
+        |args|::PackageArgumentStatus::EmptyPositional -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, true, false, true, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::DiscardReviewWithGrants -> {
-        },
+        |args|::PackageArgumentStatus::DiscardReviewWithGrants -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, true, true, false, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::ResumeAndDiscardReview -> {
-        },
+        |args|::PackageArgumentStatus::ResumeAndDiscardReview -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, true, true, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::DiscardReviewAndAcceptAll -> {
-        },
+        |args|::PackageArgumentStatus::DiscardReviewAndAcceptAll -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Update, true, false, false, false, 0u64, true, false, false, false, false) {
-        |args|::PackageArgumentStatus::ResumeOrDiscardWithSelection -> {
-        },
+        |args|::PackageArgumentStatus::ResumeOrDiscardWithSelection -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, false, false, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::InstallMissingSource -> {
-        },
+        |args|::PackageArgumentStatus::InstallMissingSource -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, false, false, false, 1u64, true, true, true, false, true) {
-        |args|::PackageArgumentStatus::Valid -> {
-        },
+        |args|::PackageArgumentStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
@@ -169,15 +150,13 @@ public machine test_source_and_token_policies()
     let non_empty: [u8; 3] = [32u8, 97u8, 32u8];
 
     match |args|::classify_audit_source_kind(@local_tok[..]) {
-        |args|::AuditSourceKind::Local -> {
-        },
+        |args|::AuditSourceKind::Local -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_audit_source_kind(@git_tok[..]) {
-        |args|::AuditSourceKind::Git -> {
-        },
+        |args|::AuditSourceKind::Git -> {},
         _ -> {
             crash Trap;
         }
@@ -199,36 +178,55 @@ public machine test_source_and_token_policies()
     let empty: [u8; 0] = [];
 
     match |args|::classify_source_subcommand(false, @empty[..]) {
-        |args|::SourceSubcommand::Missing -> {
-        },
+        |args|::SourceSubcommand::Missing -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_source_subcommand(true, @parse_tok[..]) {
-        |args|::SourceSubcommand::Parse -> {
-        },
+        |args|::SourceSubcommand::Parse -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_source_subcommand(true, @fmt_tok[..]) {
-        |args|::SourceSubcommand::Format -> {
-        },
+        |args|::SourceSubcommand::Format -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::classify_source_subcommand(true, "analyze") {
+        |args|::SourceSubcommand::Analyze -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::classify_source_subcommand(true, "complexity") {
+        |args|::SourceSubcommand::Complexity -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::classify_source_subcommand(true, "analyze!") {
+        |args|::SourceSubcommand::Unknown -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::classify_source_subcommand(true, "") {
+        |args|::SourceSubcommand::Unknown -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_source_subcommand(true, @rew_tok[..]) {
-        |args|::SourceSubcommand::Rewrite -> {
-        },
+        |args|::SourceSubcommand::Rewrite -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_source_subcommand(true, @help_tok[..]) {
-        |args|::SourceSubcommand::Help -> {
-        },
+        |args|::SourceSubcommand::Help -> {},
         _ -> {
             crash Trap;
         }
@@ -254,8 +252,7 @@ public machine test_source_and_token_policies()
         115u8
     ];
     match |args|::parse_rewrite_rule_name(@r_invokes[..]) {
-        |args|::RewriteRuleName::RedundantInvokes -> {
-        },
+        |args|::RewriteRuleName::RedundantInvokes -> {},
         _ -> {
             crash Trap;
         }
@@ -269,22 +266,19 @@ public machine test_source_and_token_policies()
         |args|::RewriteRuleName::RedundantTerminates
     ];
     match |args|::validate_rewrite_rule_list(@ok_rules[..]) {
-        |args|::SourceRewriteStatus::Valid -> {
-        },
+        |args|::SourceRewriteStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_rewrite_rule_list(@dup_rules[..]) {
-        |args|::SourceRewriteStatus::DuplicateRule -> {
-        },
+        |args|::SourceRewriteStatus::DuplicateRule -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_rewrite_positionals(1u64) {
-        |args|::SourceRewriteStatus::Usage -> {
-        },
+        |args|::SourceRewriteStatus::Usage -> {},
         _ -> {
             crash Trap;
         }
@@ -339,22 +333,19 @@ public machine test_source_and_token_policies()
         53u8
     ];
     match |args|::validate_run_target_name(@offline_tok[..]) {
-        |args|::RunTargetStatus::OfflineUnsupported -> {
-        },
+        |args|::RunTargetStatus::OfflineUnsupported -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_run_target_name(@help_tok[..]) {
-        |args|::RunTargetStatus::EmptyOrFlag -> {
-        },
+        |args|::RunTargetStatus::EmptyOrFlag -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_run_target_name(@parse_tok[..]) {
-        |args|::RunTargetStatus::Valid -> {
-        },
+        |args|::RunTargetStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
@@ -380,57 +371,49 @@ public machine test_source_and_token_policies()
     ];
     let network_svc: [u8; 7] = [78u8, 101u8, 116u8, 119u8, 111u8, 114u8, 107u8];
     match |args|::classify_grant_service(|args|::GrantScope::RuntimeProduct, @prog_launch[..]) {
-        |args|::GrantService::ProgramLaunch -> {
-        },
+        |args|::GrantService::ProgramLaunch -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_grant_service(|args|::GrantScope::RuntimeProduct, @network_svc[..]) {
-        |args|::GrantService::Unsupported -> {
-        },
+        |args|::GrantService::Unsupported -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::classify_grant_service(|args|::GrantScope::RootBuild, @network_svc[..]) {
-        |args|::GrantService::Network -> {
-        },
+        |args|::GrantService::Network -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_program_modifier(false, true, false, false, false, true) {
-        |args|::ProgramModifierStatus::MissingPrecedingBinding -> {
-        },
+        |args|::ProgramModifierStatus::MissingPrecedingBinding -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_program_modifier(true, true, true, false, false, true) {
-        |args|::ProgramModifierStatus::DuplicateArtifactStore -> {
-        },
+        |args|::ProgramModifierStatus::DuplicateArtifactStore -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_program_modifier(true, false, false, true, false, false) {
-        |args|::ProgramModifierStatus::InvalidTimeoutMs -> {
-        },
+        |args|::ProgramModifierStatus::InvalidTimeoutMs -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_program_modifier(true, false, false, true, true, true) {
-        |args|::ProgramModifierStatus::DuplicateTimeout -> {
-        },
+        |args|::ProgramModifierStatus::DuplicateTimeout -> {},
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_program_modifier(true, false, false, true, false, true) {
-        |args|::ProgramModifierStatus::Valid -> {
-        },
+        |args|::ProgramModifierStatus::Valid -> {},
         _ -> {
             crash Trap;
         }

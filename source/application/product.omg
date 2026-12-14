@@ -43,6 +43,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution_policy" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cli_subcommand_arguments" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 13] = [
         Build::service::<|process_authority|::StandardInput>(builder),
