@@ -4314,6 +4314,29 @@ machine check_dag_rel_intersect(
     require_true(test_dag_rel_intersect(prog, ir, cs));
 }
 
+machine check_terminal_single_arm(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let literal: @[u8] = "machine test(n:u64)->bool { transition n>0 { true -> { transition { _ -> false } }, _ -> true } }";
+    let scalar: @[u8] = "machine walk(n:u64)->bool terminates by n { transition n>0 { true -> { transition { _ -> walk(n-1) } }, _ -> true } }";
+    let store: @[u8] = "machine walk(x:@mutable [u8],n:u64)->bool requires x.length>0 terminates by n { transition n>0 { true -> { x[0]=1u8; transition { _ -> walk(x,n-1) } }, _ -> true } }";
+    let named: @[u8] = "machine walk(n:u64)->bool terminates by n { transition n>0 { true -> { transition { _ -> { let b:bool=walk(n-1); b } } }, _ -> true } }";
+    let computed: @[u8] = "machine walk(n:u64)->bool terminates by n { transition n>0 { true -> { transition { _ -> !walk(n-1) } }, _ -> true } }";
+    require_true(compile_and_check_mono(literal, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(scalar, ts, prog, mono, ir, cs));
+    require_true(compile_and_check_mono(store, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(named, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NON_TAIL);
+    require_true(!compile_and_check_mono(computed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NON_TAIL);
+}
+
 machine check_terminal_result_moves(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
