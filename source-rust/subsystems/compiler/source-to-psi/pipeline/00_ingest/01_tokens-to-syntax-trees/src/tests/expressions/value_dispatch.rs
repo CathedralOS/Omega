@@ -119,9 +119,70 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
 }
 
 #[test]
+fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
+    let source = "match (a, match b { _ -> b }) {
+        (0, _) -> 1, _ -> match { true -> 2, _ -> 3 }
+    };";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
+    assert!(rest.at_punctuation(tokens::PunctuationKind::Semicolon));
+    let table = &trees.expressions;
+    let ExpressionNode::Match(outer) = table.expression(expression) else {
+        panic!("expected a tuple match")
+    };
+    let [_, second] = table.match_captures(*outer) else {
+        panic!("expected both tuple subjects")
+    };
+    let ExpressionNode::Match(inner) = table.expression(table.match_subject(*second).subject)
+    else {
+        panic!("expected a match in the second subject")
+    };
+    assert_eq!(table.match_captures(*inner).len(), 1);
+    assert_eq!(table.match_arms(inner.arms).len(), 1);
+    let [first, fallback] = table.match_arms(outer.arms) else {
+        panic!("expected both outer arms")
+    };
+    assert_eq!(table.match_patterns(first.patterns).len(), 2);
+    let ExpressionNode::Match(guarded) = table.expression(fallback.value) else {
+        panic!("expected a subjectless fallback")
+    };
+    assert!(table.match_captures(*guarded).is_empty());
+    assert_eq!(table.match_arms(guarded.arms).len(), 2);
+}
+
+#[test]
+fn a_match_subject_does_not_consume_the_enclosing_arm_delimiter() {
+    for (source, delimiter) in [
+        (
+            "match match a { _ -> a } { _ -> 1 },",
+            tokens::PunctuationKind::Comma,
+        ),
+        (
+            "match items[match a { _ -> 0 }] { _ -> 1 } }",
+            tokens::PunctuationKind::RightBrace,
+        ),
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let source_id = SourceId::default();
+        let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut trees);
+        let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
+        assert!(matches!(
+            trees.expressions.expression(expression),
+            ExpressionNode::Match(_)
+        ));
+        assert!(rest.at_punctuation(delimiter));
+    }
+}
+
+#[test]
 fn value_match_rejects_empty_dispatch_and_duplicate_bindings() {
     for source in [
         "match value {}",
+        "match value { 0 -> 1, _ -> match other {} }",
         "match value { Record { first as same, second as same } -> same, _ -> 0 }",
     ] {
         let tokens = Lexer::new(source).tokenize().expect("tokens");

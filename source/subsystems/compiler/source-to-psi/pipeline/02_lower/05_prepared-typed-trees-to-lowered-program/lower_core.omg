@@ -1001,14 +1001,12 @@ public machine ctok_len(
 }
 
 public machine stok_kind(
-    toks: @[|lex|::Token],
-    tcnt: u64,
-    i: u64
-) -> u16
-    terminates?
-{
-    match i <= tcnt && i < toks.length {
-        true -> toks[i].kind,
+    tokens: @[|lex|::Token],
+    count: u64,
+    index: u64
+) -> u16 {
+    match index <= count && index < tokens.length {
+        true -> tokens[index].kind,
         _ -> |lex|::TOK_EOF
     }
 }
