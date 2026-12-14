@@ -11,7 +11,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_lexer_literals}/numbers.omg;
 use {omega_source}/lexer.omg as lex;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
-use representations/ingest.omg as ing;
+use {source_to_psi_representations}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 use pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg as par00;
 

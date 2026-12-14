@@ -15,7 +15,7 @@ use {omega}/language/core/numeric/integer.omg as int_ops;
 use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/numbers.omg;
 use {omega_source}/lexer.omg as lex;
-use representations/ingest.omg as ing;
+use {source_to_psi_representations}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as sscan;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
