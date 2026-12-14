@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -134,4 +133,27 @@ public machine test_calling_telescopes_and_native_parameter_validation()
         dispatch_only_formal: 0u64
     };
     assert_true(|recas|::validate_calling_telescopes_and_native_parameters(missing_dispatch, @formals[..], @shape_roots[..], @native_params[..], @shapes[..]) == |recas|::STATUS_SEMANTIC_PLACEMENT_MISSING);
+
+    // Unknown native parameter origin kind fails closed instead of validating as a private callback
+    let bad_origin_params: [|recas|::CallingNativeParameterRow; 2] = [
+        native_params[0],
+        |recas|::CallingNativeParameterRow {
+            name_id: 300u64,
+            name_is_empty: false,
+            origin_kind: 2u32,
+            formal_ordinal: 0u64,
+            shape_root: 0u64,
+            callback_binder_index: 0u64,
+            callback_byte_size: 8u32,
+            callback_alignment: 8u32,
+            placement_byte_size: 8u32,
+            placement_alignment: 8u32
+        }
+    ];
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(header, @formals[..], @shape_roots[..], @bad_origin_params[..], @shapes[..]) == |recas|::STATUS_UNKNOWN_ORIGIN_KIND);
+
+    // Parameter catalogs exceeding normalized 256-parameter capacity fail closed
+    mutable too_many_formals: [|recas|::CallingSemanticFormalRow; 257];
+    mutable too_many_roots: [u64; 257];
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(header, @too_many_formals[..], @too_many_roots[..], @native_params[..], @shapes[..]) == |recas|::STATUS_PARAMETER_CAPACITY_EXCEEDED);
 }

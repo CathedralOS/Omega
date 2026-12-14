@@ -133,6 +133,21 @@ machine test_binary_reader_and_identity(
     require_true(|framing|::reader_init(109, lim, @mutable r2) == |framing|::ERR_OK);
     r2.cursor = 100;
     require_true(|framing|::read_target_context(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_IDENTITY);
+
+    // Invalid UTF-8 in target member name rejected with ERR_INVALID_UTF8
+    bufs.input[100] = 1;
+    _ = |framing|::emit_le_u64_slice(@mutable bufs.input[101..109], 2);
+    bufs.input[109] = 255;
+    bufs.input[110] = 254;
+    require_true(|framing|::reader_init(111, lim, @mutable r2) == |framing|::ERR_OK);
+    r2.cursor = 100;
+    require_true(|framing|::read_target_context(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_UTF8);
+
+    // Invalid UTF-8 in service header path rejected with ERR_INVALID_UTF8
+    bufs.input[57] = 255;
+    require_true(|framing|::reader_init(total_len, lim, @mutable r2) == |framing|::ERR_OK);
+    r2.cursor = 15;
+    require_true(|framing|::read_service_header(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_UTF8);
 }
 
 machine test_text_to_binary_framing(
@@ -160,6 +175,14 @@ machine test_text_to_binary_framing(
     require_true(bufs.bin_out[29] == 1 && bufs.bin_out[37] == 7);
     require_true(bufs.bin_out[38] == 1 && bufs.bin_out[69] == 32);
 
+    // u128 / i128 scalar decoding (max u128, -1, and i128::MIN)
+    let text128: @[u8] = "omega_package_policy_text 1\nu128 340282366920938463463374607431768211455\ni128 -1\ni128 -170141183460469231731687303715884105728\n";
+    let res128: |framing|::TextBinaryResult = |framing|::text_to_binary(text128, lim, @mutable bufs.bin_out[..]);
+    require_true(res128.status == |framing|::ERR_OK && res128.out_len == 48);
+    require_true(bufs.bin_out[0] == 255 && bufs.bin_out[15] == 255);
+    require_true(bufs.bin_out[16] == 255 && bufs.bin_out[31] == 255);
+    require_true(bufs.bin_out[32] == 0 && bufs.bin_out[46] == 0 && bufs.bin_out[47] == 128);
+
     // Error cases
     require_true(|framing|::text_to_binary("wrong 1\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_UNSUPPORTED_VERSION);
     require_true(|framing|::text_to_binary("omega_package_policy_text 1\nrecord pkg {\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_UNEXPECTED_END);
@@ -167,4 +190,6 @@ machine test_text_to_binary_framing(
     require_true(|framing|::text_to_binary("omega_package_policy_text 1\ndigest 0102\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_INVALID_IDENTITY);
     require_true(|framing|::text_to_binary("omega_package_policy_text 1\nsequence 99 {\n}\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_ELEMENT_LIMIT_EXCEEDED);
     require_true(|framing|::text_to_binary("omega_package_policy_text 1\nstring \"\\q\"\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_INVALID_VALUE);
+    require_true(|framing|::text_to_binary("omega_package_policy_text 1\nu128 340282366920938463463374607431768211456\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_INVALID_VALUE);
+    require_true(|framing|::text_to_binary("omega_package_policy_text 1\ni128 170141183460469231731687303715884105728\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_INVALID_VALUE);
 }

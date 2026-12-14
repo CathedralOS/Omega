@@ -699,6 +699,109 @@ machine err_service_header(
     }
 }
 
+machine is_utf8_cont(
+    b: u8
+) -> bool {
+    b >= 128 && b <= 191
+}
+
+machine is_valid_utf8_slice_at(
+    s: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx < s.length {
+        false -> true,
+        true -> {
+            let rem: @[u8] = @s[idx..s.length];
+            let b0: u8 = rem[0];
+            transition b0 <= 127 {
+                true -> is_valid_utf8_slice_at(s, idx + 1),
+                false -> {
+                    transition b0 >= 194 && b0 <= 223 {
+                        true -> {
+                            transition rem.length >= 2 && is_utf8_cont(rem[1]) {
+                                true -> is_valid_utf8_slice_at(s, idx + 2),
+                                false -> false
+                            }
+                        },
+                        false -> {
+                            transition b0 >= 224 && b0 <= 239 {
+                                true -> {
+                                    transition rem.length >= 3 {
+                                        false -> false,
+                                        true -> {
+                                            let b1: u8 = rem[1];
+                                            let b2: u8 = rem[2];
+                                            let b1_ok: bool = match b0 == 224 {
+                                                true -> b1 >= 160 && b1 <= 191,
+                                                false ->
+                                                    match b0 == 237 {
+                                                        true -> b1 >= 128 && b1 <= 159,
+                                                        false -> is_utf8_cont(b1)
+                                                    }
+                                            };
+                                            transition b1_ok && is_utf8_cont(b2) {
+                                                true -> is_valid_utf8_slice_at(s, idx + 3),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition b0 >= 240 && b0 <= 244 {
+                                        true -> {
+                                            transition rem.length >= 4 {
+                                                false -> false,
+                                                true -> {
+                                                    let b1: u8 = rem[1];
+                                                    let b2: u8 = rem[2];
+                                                    let b3: u8 = rem[3];
+                                                    let b1_ok: bool = match b0 == 240 {
+                                                        true -> b1 >= 144 && b1 <= 191,
+                                                        false ->
+                                                            match b0 == 244 {
+                                                                true -> b1 >= 128 && b1 <= 143,
+                                                                false -> is_utf8_cont(b1)
+                                                            }
+                                                    };
+                                                    transition b1_ok && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                        true -> is_valid_utf8_slice_at(s, idx + 4),
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_utf8_field_span(
+    buf: @[u8],
+    start: u64,
+    end: u64
+) -> u64 {
+    transition start <= end && end <= buf.length {
+        false -> ERR_UNEXPECTED_END,
+        true -> {
+            match is_valid_utf8_slice_at(@buf[start..end], 0) {
+                true -> ERR_OK,
+                false -> ERR_INVALID_UTF8
+            }
+        }
+    }
+}
+
 machine read_applied_or_nominal_header(
     r: @mutable RecoveryReader,
     buf: @[u8]
@@ -721,20 +824,32 @@ machine read_applied_or_nominal_header(
                                     transition path.status != ERR_OK {
                                         true -> err_service_header(path.status),
                                         false -> {
-                                            let app: SliceResult = reader_take_field(r, buf);
-                                            transition app.status != ERR_OK {
-                                                true -> err_service_header(app.status),
-                                                false ->
-                                                    ServiceHeaderResult {
-                                                        status: ERR_OK,
-                                                        has_application: true,
-                                                        owner_kind: owner.kind,
-                                                        digest: owner.digest,
-                                                        path_start: path.start,
-                                                        path_len: sub_sat_u64(path.end, path.start),
-                                                        app_start: app.start,
-                                                        app_len: sub_sat_u64(app.end, app.start)
+                                            let path_utf8: u64 = validate_utf8_field_span(buf, path.start, path.end);
+                                            transition path_utf8 != ERR_OK {
+                                                true -> err_service_header(path_utf8),
+                                                false -> {
+                                                    let app: SliceResult = reader_take_field(r, buf);
+                                                    transition app.status != ERR_OK {
+                                                        true -> err_service_header(app.status),
+                                                        false -> {
+                                                            let app_utf8: u64 = validate_utf8_field_span(buf, app.start, app.end);
+                                                            transition app_utf8 != ERR_OK {
+                                                                true -> err_service_header(app_utf8),
+                                                                false ->
+                                                                    ServiceHeaderResult {
+                                                                        status: ERR_OK,
+                                                                        has_application: true,
+                                                                        owner_kind: owner.kind,
+                                                                        digest: owner.digest,
+                                                                        path_start: path.start,
+                                                                        path_len: sub_sat_u64(path.end, path.start),
+                                                                        app_start: app.start,
+                                                                        app_len: sub_sat_u64(app.end, app.start)
+                                                                    }
+                                                            }
+                                                        }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -751,17 +866,23 @@ machine read_applied_or_nominal_header(
                             let path: SliceResult = reader_take_field(r, buf);
                             transition path.status != ERR_OK {
                                 true -> err_service_header(path.status),
-                                false ->
-                                    ServiceHeaderResult {
-                                        status: ERR_OK,
-                                        has_application: false,
-                                        owner_kind: owner.kind,
-                                        digest: owner.digest,
-                                        path_start: path.start,
-                                        path_len: sub_sat_u64(path.end, path.start),
-                                        app_start: 0,
-                                        app_len: 0
+                                false -> {
+                                    let path_utf8: u64 = validate_utf8_field_span(buf, path.start, path.end);
+                                    transition path_utf8 != ERR_OK {
+                                        true -> err_service_header(path_utf8),
+                                        false ->
+                                            ServiceHeaderResult {
+                                                status: ERR_OK,
+                                                has_application: false,
+                                                owner_kind: owner.kind,
+                                                digest: owner.digest,
+                                                path_start: path.start,
+                                                path_len: sub_sat_u64(path.end, path.start),
+                                                app_start: 0,
+                                                app_len: 0
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -817,20 +938,27 @@ public machine read_target_context(
                                         target_len: 0
                                     },
                                 false -> {
-                                    let tlen: u64 = sub_sat_u64(target.end, target.start);
-                                    transition tlen == 0 {
-                                        true -> TargetContextResult {
-                                                status: ERR_INVALID_IDENTITY,
-                                                kind: 0,
-                                                target_start: 0,
-                                                target_len: 0
-                                            },
-                                        false -> TargetContextResult {
-                                                status: ERR_OK,
-                                                kind: TARGET_MEMBER,
-                                                target_start: target.start,
-                                                target_len: tlen
+                                    let target_utf8: u64 = validate_utf8_field_span(buf, target.start, target.end);
+                                    transition target_utf8 != ERR_OK {
+                                        true -> TargetContextResult { status: target_utf8, kind: 0, target_start: 0, target_len: 0 },
+                                        false -> {
+                                            let tlen: u64 = sub_sat_u64(target.end, target.start);
+                                            transition tlen == 0 {
+                                                true -> TargetContextResult {
+                                                        status: ERR_INVALID_IDENTITY,
+                                                        kind: 0,
+                                                        target_start: 0,
+                                                        target_len: 0
+                                                    },
+                                                false ->
+                                                    TargetContextResult {
+                                                        status: ERR_OK,
+                                                        kind: TARGET_MEMBER,
+                                                        target_start: target.start,
+                                                        target_len: tlen
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -1282,6 +1410,118 @@ machine parse_i64_slice_bits(
     }
 }
 
+data U128Result [copy] {
+    status: u64;
+    lo: u64;
+    hi: u64;
+}
+
+machine parse_u128_slice_digits(
+    tok: @[u8],
+    idx: u64,
+    acc_hi: u64,
+    acc_lo: u64,
+    max_hi: u64,
+    max_lo: u64
+) -> U128Result
+    requires idx <= tok.length
+    terminates by tok.length - idx
+{
+    transition idx < tok.length {
+        true -> {
+            let b: u8 = tok[idx];
+            transition b >= 48 && b <= 57 {
+                true -> {
+                    let d: u64 = (b - 48) as u64;
+                    let lo_lo: u64 = acc_lo % 4294967296;
+                    let lo_hi: u64 = acc_lo / 4294967296;
+                    let t0: u64 = lo_lo * 10 + d;
+                    let new_lo_lo: u64 = t0 % 4294967296;
+                    let carry0: u64 = t0 / 4294967296;
+                    let t1: u64 = lo_hi * 10 + carry0;
+                    let new_lo_hi: u64 = t1 % 4294967296;
+                    let carry1: u64 = t1 / 4294967296;
+                    let new_lo: u64 = new_lo_lo + new_lo_hi * 4294967296;
+                    transition acc_hi < 1844674407370955161 {
+                        true -> {
+                            let new_hi: u64 = acc_hi * 10 + carry1;
+                            transition new_hi < max_hi || (new_hi == max_hi && new_lo <= max_lo) {
+                                true -> parse_u128_slice_digits(tok, idx + 1, new_hi, new_lo, max_hi, max_lo),
+                                false -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 }
+                            }
+                        },
+                        false -> {
+                            transition acc_hi == 1844674407370955161 && carry1 <= 5 {
+                                true -> {
+                                    let new_hi: u64 = 18446744073709551610 + carry1;
+                                    transition new_hi < max_hi || (new_hi == max_hi && new_lo <= max_lo) {
+                                        true -> parse_u128_slice_digits(tok, idx + 1, new_hi, new_lo, max_hi, max_lo),
+                                        false -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 }
+                                    }
+                                },
+                                false -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 }
+                            }
+                        }
+                    }
+                },
+                false -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 }
+            }
+        },
+        false -> U128Result { status: ERR_OK, lo: acc_lo, hi: acc_hi }
+    }
+}
+
+machine parse_u128_slice(
+    tok: @[u8]
+) -> U128Result {
+    transition tok.length == 0 {
+        true -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 },
+        false -> parse_u128_slice_digits(tok, 0, 0, 0, U64_MAX_VAL, U64_MAX_VAL)
+    }
+}
+
+machine parse_i128_slice_bits(
+    tok: @[u8]
+) -> U128Result {
+    transition tok.length == 0 {
+        true -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 },
+        false -> {
+            transition tok[0] == 45 {
+                true -> {
+                    transition tok.length == 1 {
+                        true -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 },
+                        false -> {
+                            let mag: U128Result = parse_u128_slice_digits(@tok[1..tok.length], 0, 0, 0, I64_MIN_MAG, 0);
+                            transition mag.status != ERR_OK {
+                                true -> mag,
+                                false -> {
+                                    transition mag.hi == 0 && mag.lo == 0 {
+                                        true -> U128Result { status: ERR_OK, lo: 0, hi: 0 },
+                                        false -> {
+                                            transition mag.lo == 0 {
+                                                true -> {
+                                                    let neg_hi: u64 = (U64_MAX_VAL - mag.hi) + 1;
+                                                    U128Result { status: ERR_OK, lo: 0, hi: neg_hi }
+                                                },
+                                                false -> {
+                                                    let neg_lo: u64 = (U64_MAX_VAL - mag.lo) + 1;
+                                                    let neg_hi: u64 = U64_MAX_VAL - mag.hi;
+                                                    U128Result { status: ERR_OK, lo: neg_lo, hi: neg_hi }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> parse_u128_slice_digits(tok, 0, 0, 0, I64_MAX_MAG, U64_MAX_VAL)
+            }
+        }
+    }
+}
+
 machine sat_double_u64(
     v: u64
 ) -> u64 {
@@ -1444,6 +1684,32 @@ machine emit_le_u64(
                 true -> {
                     _ = emit_le_u64_slice(@mutable out[start..cap], v);
                     st.out_len = start + 8;
+                    ERR_OK
+                },
+                false -> ERR_ALLOCATION_FAILED
+            }
+        }
+    }
+}
+
+machine emit_le_u128(
+    st: @mutable TextDecoderState,
+    out: @mutable [u8],
+    lo: u64,
+    hi: u64
+) -> u64 {
+    let cap: u64 = out.length;
+    let res: u64 = text_reserve(st, 16, cap);
+    transition res != ERR_OK {
+        true -> res,
+        false -> {
+            let start: u64 = st.out_len;
+            transition start <= cap && 16 <= cap - start {
+                true -> {
+                    let dst: @mutable [u8] = @mutable out[start..cap];
+                    _ = emit_le_u64_slice(@mutable dst[0..8], lo);
+                    _ = emit_le_u64_slice(@mutable dst[8..16], hi);
+                    st.out_len = start + 16;
                     ERR_OK
                 },
                 false -> ERR_ALLOCATION_FAILED
@@ -1697,56 +1963,97 @@ machine decode_text_scalar_value(
                                                     }
                                                 },
                                                 false -> {
-                                                    match token_slice_eq(tok, "string") || token_slice_eq(tok, "bytes") {
-                                                        true -> decode_quoted_field(text, st, out, false),
-                                                        false -> {
-                                                            match token_slice_eq(tok, "fixed") {
-                                                                true -> decode_quoted_field(text, st, out, true),
+                                                    match token_slice_eq(tok, "u128") {
+                                                        true -> {
+                                                            let num: SliceResult = next_atom(text, st.pos);
+                                                            transition num.status != ERR_OK {
+                                                                true -> num.status,
                                                                 false -> {
-                                                                    match token_slice_eq(tok, "digest") {
-                                                                        true -> {
-                                                                            let hex: SliceResult = next_atom(text, st.pos);
-                                                                            transition hex.status != ERR_OK {
-                                                                                true -> hex.status,
+                                                                    st.pos = num.end;
+                                                                    let v: U128Result = parse_u128_slice(@text[num.start..num.end]);
+                                                                    transition v.status != ERR_OK {
+                                                                        true -> v.status,
+                                                                        false -> emit_le_u128(st, out, v.lo, v.hi)
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            match token_slice_eq(tok, "i128") {
+                                                                true -> {
+                                                                    let num: SliceResult = next_atom(text, st.pos);
+                                                                    transition num.status != ERR_OK {
+                                                                        true -> num.status,
+                                                                        false -> {
+                                                                            st.pos = num.end;
+                                                                            let v: U128Result = parse_i128_slice_bits(@text[num.start..num.end]);
+                                                                            transition v.status != ERR_OK {
+                                                                                true -> v.status,
+                                                                                false -> emit_le_u128(st, out, v.lo, v.hi)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    match token_slice_eq(tok, "string") || token_slice_eq(tok, "bytes") {
+                                                                        true -> decode_quoted_field(text, st, out, false),
+                                                                        false -> {
+                                                                            match token_slice_eq(tok, "fixed") {
+                                                                                true -> decode_quoted_field(text, st, out, true),
                                                                                 false -> {
-                                                                                    st.pos = hex.end;
-                                                                                    let hs: @[u8] = @text[hex.start..hex.end];
-                                                                                    transition hs.length != 64 {
-                                                                                        true -> ERR_INVALID_IDENTITY,
-                                                                                        false -> {
-                                                                                            mutable d: [u8; 32] = empty_digest();
-                                                                                            let ds: u64 = decode_hex_digest_slice(hs, @mutable d, 0);
-                                                                                            transition ds != ERR_OK {
-                                                                                                true -> ds,
+                                                                                    match token_slice_eq(tok, "digest") {
+                                                                                        true -> {
+                                                                                            let hex: SliceResult = next_atom(text, st.pos);
+                                                                                            transition hex.status != ERR_OK {
+                                                                                                true -> hex.status,
                                                                                                 false -> {
-                                                                                                    let cap: u64 = out.length;
-                                                                                                    let rs: u64 = text_reserve(st, 32, cap);
-                                                                                                    transition rs != ERR_OK {
-                                                                                                        true -> rs,
+                                                                                                    st.pos = hex.end;
+                                                                                                    let hs: @[u8] = @text[hex.start..hex.end];
+                                                                                                    transition hs.length != 64 {
+                                                                                                        true -> ERR_INVALID_IDENTITY,
                                                                                                         false -> {
-                                                                                                            let start: u64 = st.out_len;
-                                                                                                            transition start <= cap && 32 <= cap - start {
-                                                                                                                true -> {
-                                                                                                                    let wrote: u64 = copy_slice_into(
-                                                                                                                        @d[..],
-                                                                                                                        @mutable out[start..cap],
-                                                                                                                        0
-                                                                                                                    );
-                                                                                                                    st.out_len = start + wrote;
-                                                                                                                    ERR_OK
-                                                                                                                },
-                                                                                                                false -> ERR_ALLOCATION_FAILED
+                                                                                                            mutable d: [u8; 32] = empty_digest();
+                                                                                                            let ds: u64 = decode_hex_digest_slice(
+                                                                                                                hs,
+                                                                                                                @mutable d,
+                                                                                                                0
+                                                                                                            );
+                                                                                                            transition ds != ERR_OK {
+                                                                                                                true -> ds,
+                                                                                                                false -> {
+                                                                                                                    let cap: u64 = out.length;
+                                                                                                                    let rs: u64 = text_reserve(st, 32, cap);
+                                                                                                                    transition rs != ERR_OK {
+                                                                                                                        true -> rs,
+                                                                                                                        false -> {
+                                                                                                                            let start: u64 = st.out_len;
+                                                                                                                            transition start <= cap
+                                                                                                                                    && 32 <= cap - start {
+                                                                                                                                true -> {
+                                                                                                                                    let wrote: u64 = copy_slice_into(
+                                                                                                                                        @d[..],
+                                                                                                                                        @mutable out[start..cap],
+                                                                                                                                        0
+                                                                                                                                    );
+                                                                                                                                    st.out_len = start + wrote;
+                                                                                                                                    ERR_OK
+                                                                                                                                },
+                                                                                                                                false -> ERR_ALLOCATION_FAILED
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
                                                                                                             }
                                                                                                         }
                                                                                                     }
                                                                                                 }
                                                                                             }
-                                                                                        }
+                                                                                        },
+                                                                                        false -> ERR_INVALID_VALUE
                                                                                     }
                                                                                 }
                                                                             }
-                                                                        },
-                                                                        false -> ERR_INVALID_VALUE
+                                                                        }
                                                                     }
                                                                 }
                                                             }

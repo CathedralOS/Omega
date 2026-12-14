@@ -142,7 +142,7 @@ public machine row_kind_change_audit(
 public machine is_valid_intrinsic_tag_code(
     code: u8
 ) -> bool {
-    code <= 17
+    code <= 17 && code != 6
 }
 
 machine min_u64(
@@ -169,13 +169,32 @@ public machine clamp_row_limits(
     }
 }
 
+// Rust `PackagePolicyRowKind` derives `Ord` in variant declaration order, where
+// `PublicMathematicalDefinition` (wire tag 28) precedes `DomainIssuance` (wire tag 27).
+machine row_kind_order_rank(
+    tag: u8
+) -> u8 {
+    match tag {
+        27 -> 28,
+        28 -> 27,
+        _ -> tag
+    }
+}
+
 machine row_coord_less(
     a: RowCoord,
     b: RowCoord
 ) -> bool {
-    match a.kind_tag < b.kind_tag {
-        true -> true,
-        false -> a.kind_tag == b.kind_tag && a.key_hash < b.key_hash
+    match is_valid_row_kind_tag(a.kind_tag) && is_valid_row_kind_tag(b.kind_tag) {
+        false -> false,
+        true -> {
+            let ra: u8 = row_kind_order_rank(a.kind_tag);
+            let rb: u8 = row_kind_order_rank(b.kind_tag);
+            match ra < rb {
+                true -> true,
+                false -> ra == rb && a.key_hash < b.key_hash
+            }
+        }
     }
 }
 
@@ -200,9 +219,14 @@ machine rows_strictly_ordered_loop(
 public machine rows_already_strictly_ordered(
     rows: @[RowCoord]
 ) -> bool {
-    transition rows.length <= 1 {
+    transition rows.length == 0 {
         true -> true,
-        false -> rows_strictly_ordered_loop(rows, 0)
+        false -> {
+            transition rows.length == 1 {
+                true -> is_valid_row_kind_tag(rows[0].kind_tag),
+                false -> rows_strictly_ordered_loop(rows, 0)
+            }
+        }
     }
 }
 
