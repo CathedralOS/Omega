@@ -5,6 +5,9 @@ concurrent-edit detection, and rollback state transitions from
 `source-rust/subsystems/source/rewrite/transaction.rs`.
 */
 
+use {omega_source_text}/source_text.omg as st;
+use {wire}/codec_bytes.omg as cb;
+
 public const RECOVERY_DIR_NAME_LENGTH: u64 = 23u64;
 public const MANIFEST_NAME_LENGTH: u64 = 12u64;
 public const BACKUP_NAME_LENGTH: u64 = 18u64;
@@ -145,50 +148,12 @@ public machine verify_no_concurrent_edit(
 ) -> bool
     reaches none
 {
-    transition current_bytes.length != original_bytes.length {
-        true -> false,
-        _ -> compare_byte(current_bytes, original_bytes, 0u64)
-    }
-
-    machine compare_byte(
-        current_bytes: @[u8],
-        original_bytes: @[u8],
-        byte_index: u64
-    ) -> bool
-        requires current_bytes.length == original_bytes.length && byte_index <= current_bytes.length
-        reaches none
-        terminates by current_bytes.length - byte_index
-    {
-        transition byte_index < current_bytes.length {
-            true -> {
-                transition current_bytes[byte_index] == original_bytes[byte_index] {
-                    false -> false,
-                    true -> compare_byte(current_bytes, original_bytes, byte_index + 1u64)
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-machine copy_bytes_into(
-    source: @[u8],
-    output: @mutable [u8],
-    dest_index: u64,
-    byte_index: u64
-) -> u64
-    requires byte_index <= source.length && dest_index <= output.length
-    ensures result <= output.length
-    reaches none
-    terminates by source.length - byte_index
-{
-    transition byte_index < source.length && dest_index < output.length {
-        true -> {
-            output[dest_index] = source[byte_index];
-            copy_bytes_into(source, output, dest_index + 1u64, byte_index + 1u64)
-        },
-        _ -> dest_index
-    }
+    |st|::source_bytes_eq(
+        current_bytes,
+        |st|::SourceByteRange { start: 0u64, end: current_bytes.length },
+        original_bytes,
+        |st|::SourceByteRange { start: 0u64, end: original_bytes.length }
+    )
 }
 
 machine ascii_decimal_digit(
@@ -276,8 +241,9 @@ public machine append_manifest_entry(
                                         true -> name_result,
                                         _ -> {
                                             output[tab_offset] = 9u8;
-                                            let newline_offset: u64 = copy_bytes_into(target_path, output, target_offset, 0u64);
-                                            transition newline_offset < output.length {
+                                            let written: |cb|::WriteResult = |cb|::write_bytes(output, target_offset, target_path);
+                                            let newline_offset: u64 = written.next_pos;
+                                            transition written.ok && newline_offset < output.length {
                                                 false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
                                                 true -> {
                                                     output[newline_offset] = 10u8;

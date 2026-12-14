@@ -2,6 +2,8 @@
 // Mirrors `source-rust/foundation/wire/src/error_display.rs` (`invalid_error_display!`
 // and `fixed_error_display!`) with atomic capacity checks.
 
+use codec_bytes.omg as cb;
+
 public const ERROR_DISPLAY_FIXED: u8 = 0u8;
 public const ERROR_DISPLAY_INVALID: u8 = 1u8;
 
@@ -9,37 +11,6 @@ public data DisplayResult [copy] {
     ok: bool;
     next_offset: u64;
     written_length: u64;
-}
-
-machine copy_bytes_into(
-    source_bytes: @[u8],
-    output: @mutable [u8],
-    write_offset: u64
-)
-    requires write_offset <= output.length && source_bytes.length <= output.length - write_offset
-{
-    copy_loop(source_bytes, output, write_offset, 0u64)
-
-    machine copy_loop(
-        input_slice: @[u8],
-        target_slice: @mutable [u8],
-        base_offset: u64,
-        byte_index: u64
-    )
-        requires byte_index <= input_slice.length
-        requires base_offset <= target_slice.length && input_slice.length <= target_slice.length - base_offset
-        terminates by input_slice.length - byte_index
-    {
-        transition byte_index < input_slice.length {
-            true -> {
-                target_slice[base_offset + byte_index] = input_slice[byte_index];
-                copy_loop(input_slice, target_slice, base_offset, byte_index + 1u64)
-            },
-            _ -> done()
-        }
-        machine done() {
-        }
-    }
 }
 
 machine hex_nibble_ascii(
@@ -142,17 +113,7 @@ public machine format_fixed_error(
     output: @mutable [u8],
     start_offset: u64
 ) -> DisplayResult {
-    match start_offset <= output.length && message.length <= output.length - start_offset {
-        true -> {
-            copy_bytes_into(message, output, start_offset);
-            DisplayResult {
-                ok: true,
-                next_offset: start_offset + message.length,
-                written_length: message.length
-            }
-        },
-        _ -> DisplayResult { ok: false, next_offset: start_offset, written_length: 0u64 }
-    }
+    write_chunk(message, output, start_offset)
 }
 
 data BoundedOffset [copy] {
@@ -176,15 +137,13 @@ machine write_chunk(
     output: @mutable [u8],
     write_offset: u64
 ) -> DisplayResult {
-    match write_offset <= output.length && source_bytes.length <= output.length - write_offset {
-        true -> {
-            copy_bytes_into(source_bytes, output, write_offset);
-            DisplayResult {
+    let written: |cb|::WriteResult = |cb|::write_bytes(output, write_offset, source_bytes);
+    match written.ok {
+        true -> DisplayResult {
                 ok: true,
-                next_offset: write_offset + source_bytes.length,
+                next_offset: written.next_pos,
                 written_length: source_bytes.length
-            }
-        },
+            },
         _ -> DisplayResult { ok: false, next_offset: write_offset, written_length: 0u64 }
     }
 }

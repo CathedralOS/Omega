@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use analysis_test.omg as test_suite;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_analysis" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = builder.tests.group::<|test_suite|::SourceAnalysisTests::run>();
 }

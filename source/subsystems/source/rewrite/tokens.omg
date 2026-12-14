@@ -5,6 +5,8 @@ comments skipped; identifiers, keywords, string literals, and punctuation
 retained with exact byte spans) with proved termination (zero `terminates?`).
 */
 
+use {omega_source_text}/source_text.omg as st;
+
 public const MAX_CODE_TOKENS: u64 = 256u64;
 
 public const TOK_OTHER: u16 = 0u16;
@@ -84,30 +86,7 @@ machine word_equals(
 ) -> bool
     reaches none
 {
-    transition left.length != right.length {
-        true -> false,
-        _ -> check_at(left, right, 0u64)
-    }
-
-    machine check_at(
-        left: @[u8],
-        right: @[u8],
-        byte_index: u64
-    ) -> bool
-        requires left.length == right.length && byte_index <= left.length
-        reaches none
-        terminates by left.length - byte_index
-    {
-        transition byte_index < left.length {
-            true -> {
-                transition left[byte_index] == right[byte_index] {
-                    false -> false,
-                    true -> check_at(left, right, byte_index + 1u64)
-                }
-            },
-            _ -> true
-        }
-    }
+    |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
 }
 
 machine classify_word(
@@ -342,8 +321,7 @@ public machine scan_code_tokens(
                                 let after_comment: u64 = skip_line_comment(source, next_byte_index + 1u64);
                                 transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
                                     true -> scan_loop(source, table, after_comment),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 }
                             },
                             _ -> {
@@ -352,8 +330,7 @@ public machine scan_code_tokens(
                                         let after_comment: u64 = skip_block_comment(source, next_byte_index + 1u64, 1u64);
                                         transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
                                             true -> scan_loop(source, table, after_comment),
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                     },
                                     _ -> {
@@ -364,8 +341,7 @@ public machine scan_code_tokens(
                                                 push_code_token(table, CodeToken { kind: kind, start: byte_index, len: word_end - byte_index });
                                                 transition word_end <= source.length && source.length - word_end < source.length - byte_index {
                                                     true -> scan_loop(source, table, word_end),
-                                                    _ -> {
-                                                    }
+                                                    _ -> {}
                                                 }
                                             },
                                             _ -> {
@@ -375,8 +351,7 @@ public machine scan_code_tokens(
                                                         push_code_token(table, CodeToken { kind: TOK_OTHER, start: byte_index, len: string_end - byte_index });
                                                         transition string_end <= source.length && source.length - string_end < source.length - byte_index {
                                                             true -> scan_loop(source, table, string_end),
-                                                            _ -> {
-                                                            }
+                                                            _ -> {}
                                                         }
                                                     },
                                                     _ -> {
@@ -394,8 +369,7 @@ public machine scan_code_tokens(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

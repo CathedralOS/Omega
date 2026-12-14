@@ -4,6 +4,9 @@ Source/rewrite/rules.omg:
 `source-rust/subsystems/source/rewrite/rules.rs`.
 */
 
+use {omega_source_text}/source_text.omg as st;
+use {wire}/codec_bytes.omg as cb;
+
 public const RULE_REDUNDANT_CALL_MARKERS: u8 = 0u8;
 public const RULE_REDUNDANT_TERMINATES: u8 = 1u8;
 public const RULE_REDUNDANT_EFFECT_CLAUSES: u8 = 2u8;
@@ -40,29 +43,10 @@ machine copy_rule_bytes(
     ensures result.written_length <= output.length
     reaches none
 {
-    transition source.length <= output.length - offset {
-        false -> RuleWriteResult { ok: false, written_length: offset },
-        true -> copy_at(source, output, offset, 0u64)
-    }
-
-    machine copy_at(
-        source: @[u8],
-        output: @mutable [u8],
-        offset: u64,
-        byte_index: u64
-    ) -> RuleWriteResult
-        requires offset <= output.length && byte_index <= source.length
-        ensures result.written_length <= output.length
-        reaches none
-        terminates by source.length - byte_index
-    {
-        transition byte_index < source.length && offset < output.length {
-            true -> {
-                output[offset] = source[byte_index];
-                copy_at(source, output, offset + 1u64, byte_index + 1u64)
-            },
-            _ -> RuleWriteResult { ok: byte_index == source.length, written_length: offset }
-        }
+    let written: |cb|::WriteResult = |cb|::write_bytes(output, offset, source);
+    match written.ok && written.next_pos <= output.length {
+        true -> RuleWriteResult { ok: true, written_length: written.next_pos },
+        _ -> RuleWriteResult { ok: false, written_length: offset }
     }
 }
 
@@ -161,30 +145,7 @@ machine rule_bytes_equal(
 ) -> bool
     reaches none
 {
-    transition left.length != right.length {
-        true -> false,
-        _ -> check_at(left, right, 0u64)
-    }
-
-    machine check_at(
-        left: @[u8],
-        right: @[u8],
-        byte_index: u64
-    ) -> bool
-        requires left.length == right.length && byte_index <= left.length
-        reaches none
-        terminates by left.length - byte_index
-    {
-        transition byte_index < left.length {
-            true -> {
-                transition left[byte_index] == right[byte_index] {
-                    false -> false,
-                    true -> check_at(left, right, byte_index + 1u64)
-                }
-            },
-            _ -> true
-        }
-    }
+    |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
 }
 
 public machine rewrite_rule_is_valid(

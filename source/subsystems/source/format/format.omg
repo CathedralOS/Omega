@@ -70,36 +70,6 @@ machine map_stream_err(
     }
 }
 
-machine bytes_equal_prefix(
-    a: @[u8],
-    b: @[u8],
-    n: u64
-) -> bool {
-    transition a.length == n && n <= b.length {
-        true -> cmp(a, b, n, 0),
-        _ -> false
-    }
-    machine cmp(
-        a: @[u8],
-        b: @[u8],
-        n: u64,
-        i: u64
-    ) -> bool
-        requires i <= n, n <= a.length, n <= b.length
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                transition a[i] == b[i] {
-                    true -> cmp(a, b, n, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
 // Slice-based entry point for arbitrary file sizes (used by both `FormatWorkspace`
 // and the hosted CLI's growable slabs).
 public machine format_text_slices(
@@ -148,8 +118,7 @@ public machine format_text_slices(
                 |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
                 |sc|::compute_generic_brackets(src, tokens, @delim_match[..], meta.token_count, generic_close);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let pres: |pr|::PrintResult = |pr|::print(src, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
         transition !pres.ok || pres.out_len > out.length {
@@ -170,7 +139,7 @@ public machine format_text_slices(
     ) -> FormatResult
         requires out_len <= out.length
     {
-        transition bytes_equal_prefix(src, out, out_len) {
+        transition |st|::spans_eq(src, 0u64, src.length, out, 0u64, out_len) {
             true -> FormatResult {
                     out_len: out_len,
                     err_pos: 0,

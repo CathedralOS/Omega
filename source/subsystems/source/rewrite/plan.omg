@@ -7,6 +7,8 @@ precomputed `LineStartTable` with O(log L) line/column lookup, and proved
 termination throughout (zero `terminates?`).
 */
 
+use {omega_source_text}/source_text.omg as st;
+use {wire}/codec_bytes.omg as cb;
 use tokens.omg as lex;
 
 public const MAX_PLANNED_EDITS: u64 = 64u64;
@@ -89,30 +91,7 @@ machine bytes_equal(
 ) -> bool
     reaches none
 {
-    transition left.length != right.length {
-        true -> false,
-        _ -> check_at(left, right, 0u64)
-    }
-
-    machine check_at(
-        left: @[u8],
-        right: @[u8],
-        byte_index: u64
-    ) -> bool
-        requires left.length == right.length && byte_index <= left.length
-        reaches none
-        terminates by left.length - byte_index
-    {
-        transition byte_index < left.length {
-            true -> {
-                transition left[byte_index] == right[byte_index] {
-                    false -> false,
-                    true -> check_at(left, right, byte_index + 1u64)
-                }
-            },
-            _ -> true
-        }
-    }
+    |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
 }
 
 machine token_end(
@@ -1418,38 +1397,13 @@ public machine apply_deletion_edits(
         requires source_index <= source_end && source_end <= source.length && output_index <= output_buffer.length
         reaches none
     {
-        let byte_count: u64 = source_end - source_index;
-        transition byte_count <= output_buffer.length - output_index {
-            false -> ApplyEditsResult {
+        let written: |cb|::WriteResult = |cb|::write_bytes(output_buffer, output_index, @source[source_index..source_end]);
+        match written.ok {
+            true -> ApplyEditsResult { status: PLAN_OK, written_length: written.next_pos },
+            _ -> ApplyEditsResult {
                     status: PLAN_ERR_CAPACITY_EXCEEDED,
                     written_length: output_index
-                },
-            true -> {
-                copy_checked(source, output_buffer, source_index, output_index, byte_count, 0u64);
-                ApplyEditsResult { status: PLAN_OK, written_length: output_index + byte_count }
-            }
-        }
-
-        machine copy_checked(
-            source: @[u8],
-            output_buffer: @mutable [u8],
-            src_base: u64,
-            dst_base: u64,
-            count: u64,
-            offset: u64
-        )
-            requires offset <= count && src_base <= source.length && count <= source.length - src_base
-            requires dst_base <= output_buffer.length && count <= output_buffer.length - dst_base
-            reaches none
-            terminates by count - offset
-        {
-            transition offset < count {
-                true -> {
-                    output_buffer[dst_base + offset] = source[src_base + offset];
-                    copy_checked(source, output_buffer, src_base, dst_base, count, offset + 1u64)
-                },
-                _ -> {}
-            }
+                }
         }
     }
 

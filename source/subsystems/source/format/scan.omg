@@ -202,61 +202,6 @@ machine starts_ascii_upper(
 
 // --- Precomputation passes (all O(N), flat u32 tables, 0 = NONE) ------------
 
-public machine compute_pipe_aliases(
-    tokens: @mutable [|st|::CodeToken],
-    tok_cnt: u64
-) {
-    transition tok_cnt >= 4 && tokens.length >= 4 {
-        true -> walk(tokens, tok_cnt, 0),
-        _ -> {
-        }
-    }
-    machine walk(
-        tokens: @mutable [|st|::CodeToken],
-        tok_cnt: u64,
-        i: u64
-    )
-        requires tok_cnt >= 4, tokens.length >= 4, i <= tok_cnt
-        terminates by tok_cnt - i
-    {
-        transition i <= tok_cnt - 4 && i <= tokens.length - 4 {
-            true -> {
-                let m: bool = tokens[i].kind == |st|::FK_PIPE && tokens[i + 1].kind == |st|::FK_IDENT && tokens[i + 2].kind == |st|::FK_PIPE && tokens[i + 3].kind == |st|::FK_COLON2;
-                transition m {
-                    true -> {
-                        mark(tokens, i);
-                        mark(tokens, i + 1);
-                        mark(tokens, i + 2);
-                        walk(tokens, tok_cnt, i + 3)
-                    },
-                    _ -> walk(tokens, tok_cnt, i + 1)
-                }
-            },
-            _ -> {
-            }
-        }
-    }
-    machine mark(
-        tokens: @mutable [|st|::CodeToken],
-        idx: u64
-    )
-        requires idx < tokens.length
-    {
-        let t: |st|::CodeToken = tokens[idx];
-        tokens[idx] = |st|::CodeToken {
-            kind: t.kind,
-            flags: t.flags | |st|::FLAG_PIPE_ALIAS,
-            leading_len: t.leading_len,
-            inline_len: t.inline_len,
-            start: t.start,
-            len: t.len,
-            leading_start: t.leading_start,
-            inline_start: t.inline_start,
-            trailing_idx: t.trailing_idx
-        };
-    }
-}
-
 public machine compute_delim_match(
     tokens: @[|st|::CodeToken],
     tok_cnt: u64,
@@ -279,8 +224,7 @@ public machine compute_delim_match(
                 arr[i] = 0;
                 zero_u32(arr, n, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine matching_open(
@@ -339,8 +283,7 @@ public machine compute_delim_match(
                     _ -> walk(tokens, tok_cnt, delim_match, stack, i + 1, sp)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -368,8 +311,7 @@ public machine compute_generic_brackets(
                 arr[i] = 0;
                 zero_arr(arr, n, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk(
@@ -401,8 +343,7 @@ public machine compute_generic_brackets(
                     _ -> walk(src, tokens, delim_match, tok_cnt, generic_close, i + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine can_open_generics(

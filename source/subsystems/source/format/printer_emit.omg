@@ -1,5 +1,6 @@
 // Output buffer, comment/gap emitters, and leaf formatters for `printer.omg`.
 
+use {wire}/codec_bytes.omg as cb;
 use format/rules.omg as rl;
 use format/stream.omg as st;
 use format/scan.omg as sc;
@@ -70,33 +71,20 @@ public machine push_span(
     out: @mutable [u8],
     ob: @mutable OutBuf
 ) {
-    let cur_len: u64 = ob.len;
-    transition !ob.overflow && start <= src.length && len <= src.length - start && cur_len <= out.length && len <= out.length - cur_len {
-        true -> copy_loop(src, start, len, out, ob, cur_len, 0),
+    transition !ob.overflow && start <= src.length && len <= src.length - start {
+        true -> {
+            let written: |cb|::WriteResult = |cb|::write_bytes(out, ob.len, @src[start..start + len]);
+            match written.ok {
+                true -> {
+                    ob.len = written.next_pos;
+                },
+                _ -> {
+                    ob.overflow = true;
+                }
+            }
+        },
         _ -> {
             ob.overflow = true;
-        }
-    }
-    machine copy_loop(
-        src: @[u8],
-        base_s: u64,
-        len: u64,
-        out: @mutable [u8],
-        ob: @mutable OutBuf,
-        base_d: u64,
-        i: u64
-    )
-        requires i <= len, base_s <= src.length, len <= src.length - base_s, base_d <= out.length, len <= out.length - base_d
-        terminates by len - i
-    {
-        transition i < len {
-            true -> {
-                out[base_d + i] = src[base_s + i];
-                copy_loop(src, base_s, len, out, ob, base_d, i + 1)
-            },
-            _ -> {
-                ob.len = base_d + len;
-            }
         }
     }
 }
@@ -158,8 +146,7 @@ public machine push_indent(
                 out[base + i] = 32;
                 fill_spaces(out, base, count, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -171,8 +158,7 @@ public machine start_line(
 ) {
     match ob.len > 0 && last_byte(out, ob) != 10 {
         true -> push_newline(out, ob),
-        _ -> {
-        }
+        _ -> {}
     };
     push_indent(out, ob, indent);
 }
@@ -183,21 +169,18 @@ public machine ensure_blank_line(
     ob: @mutable OutBuf
 ) {
     transition ob.len == 0 || rules.max_blank_lines == 0 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             match last_byte(out, ob) != 10 {
                 true -> push_newline(out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
             match !ends_with_double_nl(out, ob) {
                 true -> {
                     push_byte(out, ob, 10);
                     ob.line_start = ob.len;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -242,21 +225,18 @@ public machine emit_leading_comments_and_blank(
                     emit_loop(src, comments, rules, tok.leading_start as u64, tok.leading_len as u64, 0, indent, allow_leading_blank, out, ob);
                     match tok_blank {
                         true -> ensure_blank_line(rules, out, ob),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
                 _ -> {
                     match allow_leading_blank && tok_blank {
                         true -> ensure_blank_line(rules, out, ob),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
     machine emit_loop(
         src: @[u8],
@@ -278,16 +258,14 @@ public machine emit_leading_comments_and_blank(
                 let c: |st|::Comment = comments[base + ci];
                 match (ci > 0 || allow_leading_blank) && c.blank_line_before != 0 {
                     true -> ensure_blank_line(rules, out, ob),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 start_line(out, ob, indent);
                 push_span(src, c.start as u64, c.len as u64, out, ob);
                 push_newline(out, ob);
                 emit_loop(src, comments, rules, base, cnt, ci + 1, indent, allow_leading_blank, out, ob)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -305,8 +283,7 @@ public machine emit_inline_comments_before(
             let tok: |st|::CodeToken = tokens[idx];
             walk(src, comments, tok.inline_start as u64, tok.inline_len as u64, 0, out, ob)
         },
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         src: @[u8],
@@ -326,16 +303,14 @@ public machine emit_inline_comments_before(
                 let need_sp: bool = ob.len > 0 && lb != 32 && lb != 10 && lb != 40 && lb != 91;
                 match need_sp {
                     true -> push_byte(out, ob, 32),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let c: |st|::Comment = comments[base + ci];
                 push_span(src, c.start as u64, c.len as u64, out, ob);
                 push_byte(out, ob, 32);
                 walk(src, comments, base, cnt, ci + 1, out, ob)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -357,12 +332,10 @@ public machine emit_trailing_comment(
                     push_byte(out, ob, 32);
                     push_span(src, c.start as u64, c.len as u64, out, ob);
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -396,15 +369,13 @@ public machine emit_eof_comments(
                 match {
                     c.blank_line_before != 0 -> ensure_blank_line(rules, out, ob),
                     ob.len > 0 && last_byte(out, ob) != 10 -> push_newline(out, ob),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_span(src, c.start as u64, c.len as u64, out, ob);
                 push_newline(out, ob);
                 emit_slice(src, comments, rules, base, cnt, ci + 1, out, ob)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -423,8 +394,7 @@ public machine emit_token_text(
             let tok: |st|::CodeToken = tokens[idx];
             push_span(src, tok.start as u64, tok.len as u64, out, ob);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -495,8 +465,7 @@ public machine emit_gap(
     match {
         broke -> start_line(out, ob, indent),
         prev1 > 0 && |sc|::needs_space(src, tokens, tok_cnt, generic_close, prev1 - 1, cur_idx) -> push_byte(out, ob, 32),
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -533,8 +502,7 @@ public machine format_inline_tokens(
 ) {
     transition start < end {
         true -> walk(src, tokens, tok_cnt, comments, generic_close, rules, start, start, end, 0, indent, out, ob),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         src: @[u8],
@@ -559,8 +527,7 @@ public machine format_inline_tokens(
                 emit_token_in_expr(src, tokens, tok_cnt, comments, generic_close, rules, i, prev1, indent, i == start, out, ob);
                 walk(src, tokens, tok_cnt, comments, generic_close, rules, start, i + 1, end, i + 1, indent, out, ob)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -633,20 +600,17 @@ public machine emit_list_item_comma_and_trailing(
             let comma_has_ld: bool = has_leading(tokens, c_idx);
             match item_has_tr {
                 true -> emit_trailing_comment(src, tokens, comments, item_end - 1, out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
             match comma_has_ld {
                 true -> emit_leading_comments_and_blank(src, tokens, comments, rules, c_idx, indent, false, out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
             match keep_comma {
                 true -> {
                     match item_has_tr || comma_has_ld {
                         true -> start_line(out, ob, indent),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     emit_token_text(src, tokens, comments, c_idx, out, ob);
                     emit_trailing_comment(src, tokens, comments, c_idx, out, ob);
@@ -656,8 +620,7 @@ public machine emit_list_item_comma_and_trailing(
                     let has_tr: bool = has_trailing(tokens, c_idx);
                     match (item_has_tr || comma_has_ld) && (has_inl || has_tr) {
                         true -> start_line(out, ob, indent),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     emit_inline_comments_before(src, tokens, comments, c_idx, out, ob);
                     emit_trailing_comment(src, tokens, comments, c_idx, out, ob);
@@ -667,8 +630,7 @@ public machine emit_list_item_comma_and_trailing(
         _ -> {
             match item_end > item_start {
                 true -> emit_trailing_comment(src, tokens, comments, item_end - 1, out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -712,19 +674,16 @@ public machine emit_inline_list_items(
                 let it: |sc|::ListItem = scratch[base + idx];
                 match idx > 0 {
                     true -> push_byte(out, ob, 32),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, it.start as u64, it.end as u64, indent, out, ob);
                 match it.comma > 0 && (idx + 1 < cnt || rules.trailing_comma != |rl|::TRAILING_COMMA_NEVER) {
                     true -> emit_token_text(src, tokens, comments, (it.comma - 1) as u64, out, ob),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, idx + 1, indent, out, ob)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -796,8 +755,7 @@ public machine format_use_item(
     let cont_ind: u64 = add_indent(indent, rules.indent_width);
     match start < item_end {
         true -> walk(src, tokens, comments, rules, start, item_end, skip_as1, cont_ind, start, 0, false, out, ob),
-        _ -> {
-        }
+        _ -> {}
     };
     push_newline(out, ob);
     item_end
@@ -843,8 +801,7 @@ public machine format_use_item(
                             true -> {
                                 match b2 {
                                     true -> start_line(out, ob, cont_ind),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 emit_inline_comments_before(src, tokens, comments, i, out, ob);
                                 false
@@ -873,8 +830,7 @@ public machine format_use_item(
                                         };
                                         match prev_emitted1 > 0 && (k == |st|::FK_KW_AS || pk == |st|::FK_KW_USE || pk == |st|::FK_KW_AS) {
                                             true -> push_byte(out, ob, 32),
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         };
                                         false
                                     }
@@ -885,15 +841,13 @@ public machine format_use_item(
                         };
                         match i + 1 == item_end {
                             true -> emit_trailing_comment(src, tokens, comments, i, out, ob),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         walk(src, tokens, comments, rules, start, item_end, skip_as1, cont_ind, i + 1, i + 1, b3, out, ob)
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -936,8 +890,7 @@ public machine format_clause(
                         out,
                         ob
                     ),
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -971,8 +924,7 @@ public machine format_clause(
                     true -> {
                         match prev1 > 0 {
                             true -> emit_trailing_comment(src, tokens, comments, prev1 - 1, out, ob),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         emit_leading_comments_and_blank(src, tokens, comments, rules, i, cont_ind, false, out, ob);
                         start_line(out, ob, cont_ind);
@@ -1000,8 +952,7 @@ public machine format_clause(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1034,13 +985,11 @@ public machine emit_clauses_loop(
             format_clause(src, tokens, tok_cnt, comments, generic_close, rules, cs, ce, cl_ind, out, ob);
             match ce > cs {
                 true -> emit_trailing_comment(src, tokens, comments, ce - 1, out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
             emit_clauses_loop(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, ci + 1, cl_ind, out, ob)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1067,8 +1016,7 @@ public machine format_machine_params(
         true -> {
             ob.overflow = true;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let has_int: bool = has_trailing(tokens, lparen) || has_leading(tokens, rparen) || has_inline(tokens, rparen);
     transition items.len == 0 && !has_int {
@@ -1131,8 +1079,7 @@ public machine format_machine_params(
                 push_newline(out, ob);
                 emit_params_loop(src, tokens, tok_cnt, comments, generic_close, rules, scratch, base, cnt, idx + 1, item_ind, out, ob)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1153,8 +1100,7 @@ public machine format_asm_body(
 ) {
     transition start < end {
         true -> walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, start, end, indent, true, out, ob),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         src: @[u8],
@@ -1186,8 +1132,7 @@ public machine format_asm_body(
                 format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, pos, seg_end, indent, out, ob);
                 match seg_end > pos {
                     true -> emit_trailing_comment(src, tokens, comments, seg_end - 1, out, ob),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_newline(out, ob);
                 let next_p: u64 = match seg_end > pos {
@@ -1196,12 +1141,10 @@ public machine format_asm_body(
                 };
                 transition next_p <= end && end - next_p < end - pos {
                     true -> walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, next_p, end, indent, false, out, ob),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

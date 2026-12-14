@@ -3,6 +3,7 @@
 // Mirrors `source-rust/foundation/diagnostics/text.rs` & `message.rs` 1:1.
 
 use {omega_source_text}/source_text.omg as st;
+use {wire}/codec_bytes.omg as cb;
 use diagnostic.omg as diag;
 
 public const MAXIMUM_MESSAGE_BYTES: u64 = 4096u64;
@@ -17,13 +18,8 @@ machine write_byte(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    match write_offset < output.length {
-        true -> {
-            output[write_offset] = byte_value;
-            FormatOut { ok: true, next_pos: write_offset + 1u64 }
-        },
-        _ -> FormatOut { ok: false, next_pos: write_offset }
-    }
+    let written: |cb|::WriteResult = |cb|::write_byte(output, write_offset, byte_value);
+    FormatOut { ok: written.ok, next_pos: written.next_pos }
 }
 
 machine write_two_bytes(
@@ -32,14 +28,8 @@ machine write_two_bytes(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    match output.length >= 2u64 && write_offset <= output.length - 2u64 {
-        true -> {
-            output[write_offset] = first_byte;
-            output[write_offset + 1u64] = second_byte;
-            FormatOut { ok: true, next_pos: write_offset + 2u64 }
-        },
-        _ -> FormatOut { ok: false, next_pos: write_offset }
-    }
+    let pair: [u8; 2] = [first_byte, second_byte];
+    write_slice(@pair[..], output, write_offset)
 }
 
 machine write_raw(
@@ -49,40 +39,9 @@ machine write_raw(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    match start <= end && end <= source_bytes.length && write_offset <= output.length && (end - start) <= output.length - write_offset {
-        true -> {
-            let count: u64 = end - start;
-            match count == 0u64 {
-                true -> FormatOut { ok: true, next_pos: write_offset },
-                _ -> {
-                    loop_write(source_bytes, start, count, output, write_offset, 0u64);
-                    FormatOut { ok: true, next_pos: write_offset + count }
-                }
-            }
-        },
+    match start <= end && end <= source_bytes.length {
+        true -> write_slice(@source_bytes[start..end], output, write_offset),
         _ -> FormatOut { ok: false, next_pos: write_offset }
-    }
-
-    machine loop_write(
-        source_bytes: @[u8],
-        src_base: u64,
-        count: u64,
-        output: @mutable [u8],
-        dst_base: u64,
-        byte_index: u64
-    )
-        requires byte_index <= count
-        requires src_base <= source_bytes.length && count <= source_bytes.length - src_base
-        requires dst_base <= output.length && count <= output.length - dst_base
-        terminates by count - byte_index
-    {
-        transition byte_index < count {
-            true -> {
-                output[dst_base + byte_index] = source_bytes[src_base + byte_index];
-                loop_write(source_bytes, src_base, count, output, dst_base, byte_index + 1u64)
-            },
-            _ -> {}
-        }
     }
 }
 
@@ -91,7 +50,8 @@ machine write_slice(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    write_raw(source_bytes, 0u64, source_bytes.length, output, write_offset)
+    let written: |cb|::WriteResult = |cb|::write_bytes(output, write_offset, source_bytes);
+    FormatOut { ok: written.ok, next_pos: written.next_pos }
 }
 
 machine write_u64_dec(
@@ -273,51 +233,6 @@ machine write_severity_prefix(
     }
 }
 
-machine hex_lower_digit(
-    nibble: u8
-) -> u8
-    requires nibble < 16u8
-{
-    match nibble < 10u8 {
-        true -> 48u8 + nibble,
-        _ -> 87u8 + nibble
-    }
-}
-
-machine write_escaped_byte(
-    byte: u8,
-    output: @mutable [u8],
-    write_offset: u64
-) -> FormatOut {
-    match byte {
-        92u8 -> write_two_bytes(92u8, 92u8, output, write_offset),
-        34u8 -> write_two_bytes(92u8, 34u8, output, write_offset),
-        10u8 -> write_two_bytes(92u8, 110u8, output, write_offset),
-        13u8 -> write_two_bytes(92u8, 114u8, output, write_offset),
-        9u8 -> write_two_bytes(92u8, 116u8, output, write_offset),
-        _ -> write_hex_escape(byte, output, write_offset)
-    }
-
-    machine write_hex_escape(
-        byte: u8,
-        output: @mutable [u8],
-        write_offset: u64
-    ) -> FormatOut {
-        transition output.length >= 4u64 && write_offset <= output.length - 4u64 {
-            true -> {
-                let high_nibble: u8 = (byte >> 4) & 15u8;
-                let low_nibble: u8 = byte & 15u8;
-                output[write_offset] = 92u8;
-                output[write_offset + 1u64] = 120u8;
-                output[write_offset + 2u64] = hex_lower_digit(high_nibble);
-                output[write_offset + 3u64] = hex_lower_digit(low_nibble);
-                FormatOut { ok: true, next_pos: write_offset + 4u64 }
-            },
-            _ -> FormatOut { ok: false, next_pos: write_offset }
-        }
-    }
-}
-
 // Writes escaped diagnostic message bytes without outer quotes (`text.rs::write_escaped_literal_bytes`).
 public machine write_escaped_literal_bytes(
     source_bytes: @[u8],
@@ -328,41 +243,9 @@ public machine write_escaped_literal_bytes(
 ) -> FormatOut {
     transition start <= end && end <= source_bytes.length {
         false -> FormatOut { ok: false, next_pos: write_offset },
-        true -> loop_escape(source_bytes, start, end, output, write_offset)
-    }
-
-    machine loop_escape(
-        source_bytes: @[u8],
-        byte_index: u64,
-        end: u64,
-        output: @mutable [u8],
-        write_offset: u64
-    ) -> FormatOut
-        requires byte_index <= end && end <= source_bytes.length
-        terminates by end - byte_index
-    {
-        transition byte_index < end {
-            true -> {
-                let byte_value: u8 = source_bytes[byte_index];
-                match byte_value >= 32u8 && byte_value <= 126u8 && byte_value != 92u8 && byte_value != 34u8 {
-                    true ->
-                        match write_offset < output.length {
-                            true -> {
-                                output[write_offset] = byte_value;
-                                loop_escape(source_bytes, byte_index + 1u64, end, output, write_offset + 1u64)
-                            },
-                            _ -> FormatOut { ok: false, next_pos: write_offset }
-                        },
-                    _ -> {
-                        let step: FormatOut = write_escaped_byte(byte_value, output, write_offset);
-                        transition step.ok {
-                            true -> loop_escape(source_bytes, byte_index + 1u64, end, output, step.next_pos),
-                            _ -> step
-                        }
-                    }
-                }
-            },
-            _ -> FormatOut { ok: true, next_pos: write_offset }
+        true -> {
+            let escaped: |st|::DisplayLiteralResult = |st|::write_escaped_bytes(@source_bytes[start..end], output, write_offset);
+            FormatOut { ok: escaped.ok, next_pos: escaped.out_len }
         }
     }
 }

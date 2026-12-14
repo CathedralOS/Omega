@@ -2,6 +2,8 @@
 // remounting with read-only attenuation.
 // Mirrors `source-rust/foundation/filesystem/directory_mappings.rs` 1:1.
 
+use {omega_source_text}/source_text.omg as st;
+
 public const ACCESS_READ_ONLY: u8 = 0u8;
 public const ACCESS_READ_WRITE: u8 = 1u8;
 
@@ -61,105 +63,7 @@ machine is_valid_utf8(
 ) -> bool
     reaches none
 {
-    scan(bytes, 0u64)
-
-    machine scan(
-        s: @[u8],
-        i: u64
-    ) -> bool
-        requires i <= s.length
-        terminates by s.length - i
-    {
-        transition i < s.length {
-            false -> true,
-            true -> {
-                let b0: u8 = s[i];
-                match b0 < 0x80u8 {
-                    true -> scan(s, i + 1u64),
-                    false ->
-                        match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
-                            true -> {
-                                let i1: u64 = i + 1u64;
-                                match i1 < s.length && (s[i1] & 0xc0u8) == 0x80u8 {
-                                    true -> scan(s, i1 + 1u64),
-                                    false -> false
-                                }
-                            },
-                            false ->
-                                match b0 >= 0xe0u8 && b0 <= 0xefu8 {
-                                    true -> {
-                                        let i1: u64 = i + 1u64;
-                                        match i1 < s.length {
-                                            false -> false,
-                                            true -> {
-                                                let i2: u64 = i1 + 1u64;
-                                                match i2 < s.length {
-                                                    false -> false,
-                                                    true -> {
-                                                        let b1: u8 = s[i1];
-                                                        let b2: u8 = s[i2];
-                                                        let ok1: bool = match b0 == 0xe0u8 {
-                                                            true -> b1 >= 0xa0u8 && b1 <= 0xbfu8,
-                                                            false ->
-                                                                match b0 == 0xedu8 {
-                                                                    true -> b1 >= 0x80u8 && b1 <= 0x9fu8,
-                                                                    false -> (b1 & 0xc0u8) == 0x80u8
-                                                                }
-                                                        };
-                                                        match ok1 && (b2 & 0xc0u8) == 0x80u8 {
-                                                            true -> scan(s, i2 + 1u64),
-                                                            false -> false
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    false ->
-                                        match b0 >= 0xf0u8 && b0 <= 0xf4u8 {
-                                            true -> {
-                                                let i1: u64 = i + 1u64;
-                                                match i1 < s.length {
-                                                    false -> false,
-                                                    true -> {
-                                                        let i2: u64 = i1 + 1u64;
-                                                        match i2 < s.length {
-                                                            false -> false,
-                                                            true -> {
-                                                                let i3: u64 = i2 + 1u64;
-                                                                match i3 < s.length {
-                                                                    false -> false,
-                                                                    true -> {
-                                                                        let b1: u8 = s[i1];
-                                                                        let b2: u8 = s[i2];
-                                                                        let b3: u8 = s[i3];
-                                                                        let ok1: bool = match b0 == 0xf0u8 {
-                                                                            true -> b1 >= 0x90u8 && b1 <= 0xbfu8,
-                                                                            false ->
-                                                                                match b0 == 0xf4u8 {
-                                                                                    true -> b1 >= 0x80u8 && b1 <= 0x8fu8,
-                                                                                    false -> (b1 & 0xc0u8) == 0x80u8
-                                                                                }
-                                                                        };
-                                                                        match ok1 && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8 {
-                                                                            true -> scan(s, i3 + 1u64),
-                                                                            false -> false
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            false -> false
-                                        }
-                                }
-                        }
-                }
-            }
-        }
-    }
+    |st|::validate_utf8_span(bytes).ok
 }
 
 // Mirrors `directory_mappings.rs::valid_components`: no NUL, no `\`, no empty/`.`/`..`
@@ -445,8 +349,7 @@ public machine mappings_insert(
         terminates by src.length - i
     {
         transition i < src.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 pool[base + i] = src[i];
                 copy_into_pool(pool, base, src, i + 1u64)
@@ -463,8 +366,7 @@ public machine mappings_insert(
         terminates by k - insert_at
     {
         transition k > insert_at {
-            false -> {
-            },
+            false -> {},
             true -> {
                 entries[k] = entries[k - 1u64];
                 shift_right(entries, insert_at, k - 1u64)
@@ -717,8 +619,7 @@ public machine mappings_remount(
         terminates by s.length - i
     {
         transition i < s.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 out[base + i] = s[i];
                 copy_slice(out, base, s, i + 1u64)
