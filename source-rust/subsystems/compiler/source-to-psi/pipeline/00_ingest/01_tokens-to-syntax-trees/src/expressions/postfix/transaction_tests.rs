@@ -89,6 +89,58 @@ fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
 }
 
 #[test]
+fn standalone_static_integers_need_no_expression_or_type_rows() {
+    let source_id = source_text::SourceId(7);
+    let tokens = crate::frontend_fixture::Lexer::new("::<42 /* gap */,0xffu32>()")
+        .tokenize()
+        .unwrap();
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let types = syntax.type_references.type_reference_count();
+    let (call, rest) = try_parse_static_machine_arguments(&mut syntax, input)
+        .unwrap()
+        .unwrap();
+    assert!(rest.at_punctuation(PunctuationKind::LeftParen));
+    assert_eq!(call.arguments.len(), 2);
+    for (argument, expected, landed) in [
+        (&call.arguments[0], 42, false),
+        (&call.arguments[1], 255, true),
+    ] {
+        let literal = argument.const_literal.as_ref().unwrap();
+        assert_eq!(literal.value_i64(), Some(expected));
+        assert_eq!(literal.landing().is_some(), landed);
+        assert!(!argument.type_reference.is_valid());
+        assert!(argument.path.is_empty());
+    }
+    assert_eq!(syntax.expressions.iter_expressions().count(), 0);
+    assert_eq!(syntax.type_references.type_reference_count(), types);
+}
+
+#[test]
+fn integer_led_static_expressions_keep_the_operator_and_right_operand() {
+    let source = "machine f() { g::<42 + 1>() }";
+    let parsed = crate::tests::parse_source(source);
+    let call = parsed
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .unwrap();
+    let argument = &call.machine_arguments[0];
+    assert!(argument.const_literal.is_none());
+    let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) = parsed
+        .type_references
+        .type_reference(argument.type_reference)
+    else {
+        panic!("expected a constant expression");
+    };
+    let span = parsed.expressions.source_span(*expression).span;
+    assert_eq!(&source[span.start..span.end], "42 + 1");
+}
+
+#[test]
 fn uninvoked_names_keep_their_arguments_and_source_spans() {
     let source = "machine f() { use_it(A::g::<'a, T, 2>, h::<'b>) }";
     let parsed = crate::tests::parse_source(source);
@@ -292,6 +344,7 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<T, 'late>()",
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
+        "::<42, 0xffu33>()",
     ] {
         let tokens = crate::frontend_fixture::Lexer::new(spelling)
             .tokenize()

@@ -412,14 +412,11 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
         let (member, rest) = input.take_identifier()?;
         return Ok(Some((
             StaticMachineArgument {
-                type_reference: syntax_trees::types::TypeReferenceHandle::invalid(),
-                path: Box::default(),
-                application: None,
-                const_literal: None,
                 evidence_projection: Some(syntax_trees::expression::EvidenceProjection {
                     term: first,
                     member,
                 }),
+                ..Default::default()
             },
             rest,
         )));
@@ -471,11 +468,9 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
     };
     Ok(Some((
         StaticMachineArgument {
-            type_reference: syntax_trees::types::TypeReferenceHandle::invalid(),
             path,
             application,
-            const_literal: None,
-            evidence_projection: None,
+            ..Default::default()
         },
         input,
     )))
@@ -485,11 +480,31 @@ fn try_parse_static_argument<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
 ) -> Result<Option<(StaticMachineArgument, Input<'tokens, 'source>)>, ParseError> {
-    let authored = input;
-    let argument_checkpoint = syntax_trees.append_checkpoint();
+    if input.at_integer() {
+        // A standalone literal lives in the argument itself. Only a larger
+        // expression needs syntax rows and a rollback checkpoint.
+        if !matches!(
+            input.restarted_after_first().first_punctuation(),
+            Some(PunctuationKind::Comma | PunctuationKind::Greater)
+        ) {
+            return try_parse_static_value_argument(syntax_trees, input);
+        }
+        let Ok((literal, rest)) = input.take_integer_literal() else {
+            return Ok(None);
+        };
+        return Ok(Some((
+            StaticMachineArgument {
+                const_literal: Some(literal),
+                ..Default::default()
+            },
+            rest,
+        )));
+    }
     if input.at_punctuation(PunctuationKind::At) {
         return parse_static_type_argument(syntax_trees, input).map(Some);
     }
+    let authored = input;
+    let argument_checkpoint = syntax_trees.append_checkpoint();
     if input.at_punctuation(PunctuationKind::LeftBracket) {
         if let Ok((argument, rest)) = parse_static_type_argument(syntax_trees, input)
             && (rest.at_punctuation(PunctuationKind::Comma)
@@ -543,16 +558,8 @@ fn parse_static_value_alternatives<'tokens, 'source>(
     else {
         return Ok(None);
     };
-    if !(rest.at_punctuation(PunctuationKind::Comma)
-        || rest.at_punctuation(PunctuationKind::Greater))
-        || matches!(
-            scratch.expressions.expression(expression),
-            ExpressionNode::Name { .. }
-        )
-    {
-        return Ok(None);
-    }
     let (type_reference, const_literal) = match scratch.expressions.expression(expression) {
+        ExpressionNode::Name { .. } => return Ok(None),
         ExpressionNode::Integer(literal) => (Default::default(), Some(literal.clone())),
         _ => (
             scratch.type_references.insert(
@@ -564,10 +571,8 @@ fn parse_static_value_alternatives<'tokens, 'source>(
     Ok(Some((
         StaticMachineArgument {
             type_reference,
-            path: Box::default(),
-            application: None,
             const_literal,
-            evidence_projection: None,
+            ..Default::default()
         },
         rest,
     )))
@@ -654,10 +659,7 @@ fn parse_static_type_argument<'tokens, 'source>(
     Ok((
         StaticMachineArgument {
             type_reference,
-            path: Box::default(),
-            application: None,
-            const_literal: None,
-            evidence_projection: None,
+            ..Default::default()
         },
         rest,
     ))

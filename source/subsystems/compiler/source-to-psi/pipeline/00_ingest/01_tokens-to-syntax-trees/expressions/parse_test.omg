@@ -81,6 +81,55 @@ machine test_nested_calls_and_arrays_publish_only_their_own_values()
     check(page[5].arena_index == 1u32 && page[6].arena_index == 7u32 && page[7].arena_index == 8u32);
 }
 
+machine test_static_integers_fit_a_full_expression_page()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "::<42,0xffu32>()";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 16u32);
+    let decimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false);
+    let hexadecimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
+    check(|tokens|::stream_push_raw(@mutable stream, decimal, 3u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 5u32));
+    check(|tokens|::stream_push_raw(@mutable stream, hexadecimal, 6u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 13u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 14u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 15u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable table: |values|::ExpressionTable;
+    table.count = table.nodes.length;
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    let result: |static_calls|::Result = |static_calls|::try_parse_static_machine_arguments(
+        source,
+        @stream,
+        start,
+        7u32,
+        @mutable table,
+        |rel|::PageHandle { .. }
+    );
+    check(result in |static_calls|::Result::Call);
+    check(table.count == table.nodes.length && table.static_count == 2);
+    match table.static_arguments[0] {
+        |values|::StaticMachineArgument::ConstLiteral { value, digits } -> {
+            check(value.magnitude == 42 && !value.has_landing && digits.start == 3 && digits.end == 5);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match table.static_arguments[1] {
+        |values|::StaticMachineArgument::ConstLiteral { value, digits } -> {
+            check(value.magnitude == 255 && value.has_landing && digits.start == 8 && digits.end == 10);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
 machine test_evidence_projection_fits_a_full_path_page()
     satisfies ExpressionListTests::run
     crashes? Trap
