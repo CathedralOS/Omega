@@ -141,7 +141,7 @@ public machine execute_trapping_integer(
             trapping_outcome_from_exact(result_type, |types|::int_type_exact_shift_left(result_type, left, right_type, right), site),
         trapping_operation == TRAPPING_OP_SHIFT_RIGHT ->
             trapping_outcome_from_exact(result_type, |types|::int_type_exact_shift_right(result_type, left, right_type, right), site),
-        !|types|::int_type_eq(right_type, result_type) -> rejected_operation(TRAP_FLOW_MALFORMED),
+        !|types|::int_type_eq(right_type, result_type) || !|types|::int_type_is_computational(result_type) -> rejected_operation(TRAP_FLOW_MALFORMED),
         trapping_operation == TRAPPING_OP_ADD -> trapping_outcome_from_exact(result_type, |types|::int_type_exact_add(result_type, left, right), site),
         trapping_operation == TRAPPING_OP_SUBTRACT -> trapping_outcome_from_exact(result_type, |types|::int_type_exact_sub(result_type, left, right), site),
         trapping_operation == TRAPPING_OP_MULTIPLY -> trapping_outcome_from_exact(result_type, |types|::int_type_exact_mul(result_type, left, right), site),

@@ -3538,4 +3538,38 @@ machine ieee754_fma_f32_cvt_and_slice_bounds_regression(
     require_true(|psi_wire|::prepare_execution(prog, m));
     let faulted: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 1000, st);
     require_true(faulted.outcome == |pw_cod|::PSI_OUTCOME_FAULTED);
+
+    // 5. resume_until must reject m.ok == false in Host/Application modes.
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
+    let c0: u64 = add_c(ir, |psi|::TY_U64, 7);
+    let r0: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: c0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: r0, term_inst: r0 }, 0);
+    m.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    prog.ok = true;
+    require_true(|psi_wire|::prepare_execution(prog, m));
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.ok = false;
+    let bad_ok_step: |pw_cod|::PsiHostStep = |execution|::resume_until(m, st, |execution|::Mode::Host, 0);
+    require_true(bad_ok_step.status == |pw_cod|::PSI_OUTCOME_FAULTED);
+    m.ok = true;
+
+    // 6. EntryRam startup must reject OOB position, value > 255, slot == 0, or 0-parameter entry.
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, true, 1, 0, 42, st));
+    m.machine_param_count[1] = 1;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, true, 0, 0, 42, st));
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, true, 1, |pw_cod|::PSI_MAX_MEM, 42, st));
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, true, 1, 0, 256, st));
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, true, 1, 0, 42, st) && st.mem[0] == 42u8);
+
+    // 7. OP_OWNED_ACT prepare must fault when psi_act_prepare returns 0 (e.g. invalid plan tag).
+    m.machine_param_count[1] = 0;
+    m.op_tag[1] = |pw_cod|::P_OP_OWNED_ACT;
+    m.op_dst[1] = 1;
+    m.op_arg0[1] = 1;
+    m.op_imm[1] = (|psi|::ACT_OP_PREPARE << 8) | 99u64;
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    let prep_fault: |pw_cod|::PsiHostStep = |execution|::resume_until(m, st, |execution|::Mode::Host, 0);
+    require_true(prep_fault.status == |pw_cod|::PSI_OUTCOME_FAULTED);
 }

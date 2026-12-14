@@ -436,7 +436,10 @@ machine compute_saturating_mul(
     left_value: |types|::IntegerVal,
     right_value: |types|::IntegerVal
 ) -> |types|::OptIntegerVal {
-    match !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(scalar_type, right_value) {
+    match !|types|::int_type_has_closed_bits(scalar_type) || !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(
+            scalar_type,
+            right_value
+        ) {
         true -> |types|::OptIntegerVal { some: false, value: |types|::int_val_u(0u64) },
         false -> {
             let exact: |types|::OptIntegerVal = |types|::int_type_exact_mul(scalar_type, left_value, right_value);
@@ -464,15 +467,24 @@ machine compute_division_or_remainder(
         true -> right_value.signed_val == 0i64,
         false -> right_value.unsigned_val == 0u64
     };
-    match divisor_is_zero || !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(scalar_type, right_value) {
+    let is_exact: bool = operation_kind == INT_OP_EXACT_DIVIDE || operation_kind == INT_OP_EXACT_REMAINDER;
+    let unbounded_signed_non_exact: bool = !is_exact && scalar_type.sign == |carrier|::SIGN_SIGNED && !|types|::int_type_has_closed_bits(scalar_type);
+    match divisor_is_zero || unbounded_signed_non_exact || !|types|::int_type_admits_val(scalar_type, left_value) || !|types|::int_type_admits_val(
+            scalar_type,
+            right_value
+        ) {
         true -> |types|::OptIntegerVal { some: false, value: |types|::int_val_u(0u64) },
         false -> {
             let is_remainder: bool = operation_kind == INT_OP_EXACT_REMAINDER || operation_kind == INT_OP_WRAPPING_REMAINDER || operation_kind == INT_OP_SATURATING_REMAINDER;
             let exact: |types|::OptIntegerVal = |types|::int_type_exact_div_rem(scalar_type, left_value, right_value, is_remainder);
+            let min_val: |types|::OptIntegerVal = |types|::int_type_minimum_value(scalar_type);
+            let is_signed_min_overflow: bool = |types|::int_type_has_closed_bits(scalar_type) && scalar_type.sign == |carrier|::SIGN_SIGNED && left_value.is_signed
+                && right_value.is_signed && right_value.signed_val == -1i64 && min_val.some && left_value.signed_val == min_val.value.signed_val;
             match {
                 exact.some -> exact,
+                !is_signed_min_overflow -> exact,
                 operation_kind == INT_OP_WRAPPING_REMAINDER || operation_kind == INT_OP_SATURATING_REMAINDER -> |types|::int_type_from_bits(scalar_type, 0u64),
-                operation_kind == INT_OP_WRAPPING_DIVIDE -> |types|::int_type_minimum_value(scalar_type),
+                operation_kind == INT_OP_WRAPPING_DIVIDE -> min_val,
                 operation_kind == INT_OP_SATURATING_DIVIDE -> |types|::int_type_maximum_value(scalar_type),
                 _ -> exact
             }
@@ -513,9 +525,14 @@ public machine execute_integer_arithmetic(
         operation_kind == INT_OP_EXACT_SUBTRACT -> |types|::int_type_admits_exact_subtract_operands(scalar_type, left.integer_type, right.integer_type),
         _ -> |types|::int_type_eq(left.integer_type, scalar_type) && |types|::int_type_eq(right.integer_type, scalar_type)
     };
+    let operands_admitted: bool = |types|::int_type_admits_val(left.integer_type, left.integer_value) && |types|::int_type_admits_val(
+        right.integer_type,
+        right.integer_value
+    );
     match {
         left.cell_kind == SCALAR_CELL_HOST_ADDRESS || right.cell_kind == SCALAR_CELL_HOST_ADDRESS -> scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-        left.cell_kind != SCALAR_CELL_INTEGER || right.cell_kind != SCALAR_CELL_INTEGER || !operands_match -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
+        left.cell_kind != SCALAR_CELL_INTEGER || right.cell_kind != SCALAR_CELL_INTEGER || !operands_match || !operands_admitted ->
+            scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
         arithmetic_requires_obligation(operation_kind) != (obligation_id != 0u64) -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
         _ -> {
             let computed: |types|::OptIntegerVal = compute_arithmetic(operation_kind, scalar_type, left.integer_value, right.integer_value);

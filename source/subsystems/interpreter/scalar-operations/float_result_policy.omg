@@ -86,7 +86,9 @@ public machine apply_float_result_policy(
         true -> FLOAT_NAN,
         _ -> float_class(binary32, raw.bits)
     };
+    let valid_policy: bool = policy == |psi|::ARITH_EXACT || policy == |psi|::ARITH_WRAP || policy == |psi|::ARITH_SAT || policy == |psi|::ARITH_TRAP;
     transition {
+        !valid_policy -> FloatPolicyOutcome { trapped: true, value: raw },
         policy == |psi|::ARITH_SAT && eligible && kind == FLOAT_INF -> {
             let clamped: u64 = (raw.bits & sign_mask(binary32)) | max_finite(binary32);
             FloatPolicyOutcome {

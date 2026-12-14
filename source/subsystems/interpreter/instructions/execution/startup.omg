@@ -57,18 +57,29 @@ public machine start_with_program(
         requires slot < |wire|::PSI_MAX_MACHINES
     {
         let first: u64 = program.machine_first_blk[slot];
+        let parameters: u64 = program.machine_param_count[slot];
         transition {
             program.machine_blk_count[slot] == 0 || first >= |wire|::PSI_MAX_BLKS -> Start::InvalidEntry,
+            !entry_valid(entry, parameters) -> Start::InvalidEntry,
             !|frames|::reserve_frame(program, state, slot, 0) -> Start::InvalidEntry,
             _ -> {
                 state.frame_mid[0] = slot;
                 state.frame_blk[0] = first;
                 state.frame_pc[0] = 0;
                 state.frame_ret_dst[0] = 0;
-                supply_entry(entry, program.machine_param_count[slot], state);
+                supply_entry(entry, parameters, state);
                 state.frame_depth = 1;
                 Start::Ready
             }
+        }
+    }
+    machine entry_valid(
+        entry: Entry,
+        parameters: u64
+    ) -> bool {
+        transition entry {
+            Entry::EntryRam { slot, position, value } -> position < |wire|::PSI_MAX_MEM && value <= 255 && slot > 0 && parameters > 0,
+            _ -> true
         }
     }
     machine supply_entry(
@@ -83,17 +94,14 @@ public machine start_with_program(
                     true -> {
                         state.mem[position] = (value & 255) as u8;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition slot > 0 && parameters > 0 {
                     true -> bind_first(state, slot),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine bind_first(

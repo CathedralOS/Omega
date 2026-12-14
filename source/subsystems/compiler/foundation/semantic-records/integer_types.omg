@@ -567,16 +567,41 @@ public machine int_type_exact_mul(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    let negative: bool = (left.signed_val < 0i64) != (right.signed_val < 0i64);
-    let bound: OptIntegerVal = match negative {
-        true -> int_type_minimum_value(integer_type),
-        _ -> int_type_maximum_value(integer_type)
-    };
+    let negative: bool = (left.is_signed && left.signed_val < 0i64) != (right.is_signed && right.signed_val < 0i64);
     let factor: u64 = absolute_value(left);
     transition {
-        !bound.some || !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
-        factor != 0 && absolute_value(right) > absolute_value(bound.value) / factor -> none_val(),
-        _ -> int_type_from_bits(integer_type, int_val_bits(left) *% int_val_bits(right))
+        !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
+        int_type_is_unbounded(integer_type) -> {
+            let limit: u64 = match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                true -> 18446744073709551615u64,
+                false ->
+                    match negative {
+                        true -> 9223372036854775808u64,
+                        false -> 9223372036854775807u64
+                    }
+            };
+            transition factor != 0 && absolute_value(right) > limit / factor {
+                true -> none_val(),
+                false -> {
+                    let bits: u64 = int_val_bits(left) *% int_val_bits(right);
+                    match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                        true -> some_val(int_val_u(bits)),
+                        false -> some_val(int_val_s(sign_extend_u64(bits, 64u64)))
+                    }
+                }
+            }
+        },
+        _ -> {
+            let bound: OptIntegerVal = match negative {
+                true -> int_type_minimum_value(integer_type),
+                _ -> int_type_maximum_value(integer_type)
+            };
+            transition {
+                !bound.some -> none_val(),
+                factor != 0 && absolute_value(right) > absolute_value(bound.value) / factor -> none_val(),
+                _ -> int_type_from_bits(integer_type, int_val_bits(left) *% int_val_bits(right))
+            }
+        }
     }
 }
 
@@ -588,23 +613,49 @@ public machine int_type_exact_div_rem(
     right: IntegerVal,
     remainder: bool
 ) -> OptIntegerVal {
-    let minimum: OptIntegerVal = int_type_minimum_value(integer_type);
     let divisor: u64 = absolute_value(right);
     transition {
-        divisor == 0 || !minimum.some || !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
-        left.is_signed && left.signed_val == minimum.value.signed_val && right.signed_val == -1i64 -> none_val(),
+        divisor == 0 || !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
+        int_type_is_unbounded(integer_type) -> {
+            transition left.is_signed && left.signed_val == -9223372036854775808i64 && right.signed_val == -1i64 {
+                true -> none_val(),
+                false -> {
+                    let dividend: u64 = absolute_value(left);
+                    let absolute: u64 = match remainder {
+                        true -> dividend % divisor,
+                        _ -> dividend / divisor
+                    };
+                    let negative: bool = (left.is_signed && left.signed_val < 0i64) != (!remainder && right.is_signed && right.signed_val < 0i64);
+                    let bits: u64 = match negative {
+                        true -> 0u64 -% absolute,
+                        _ -> absolute
+                    };
+                    match integer_type.sign == |ic|::SIGN_SIGNED {
+                        true -> some_val(int_val_s(sign_extend_u64(bits, 64u64))),
+                        false -> some_val(int_val_u(bits))
+                    }
+                }
+            }
+        },
         _ -> {
-            let dividend: u64 = absolute_value(left);
-            let absolute: u64 = match remainder {
-                true -> dividend % divisor,
-                _ -> dividend / divisor
-            };
-            let negative: bool = (left.signed_val < 0i64) != (!remainder && right.signed_val < 0i64);
-            let bits: u64 = match negative {
-                true -> 0u64 -% absolute,
-                _ -> absolute
-            };
-            int_type_from_bits(integer_type, bits)
+            let minimum: OptIntegerVal = int_type_minimum_value(integer_type);
+            transition {
+                !minimum.some -> none_val(),
+                left.is_signed && left.signed_val == minimum.value.signed_val && right.signed_val == -1i64 -> none_val(),
+                _ -> {
+                    let dividend: u64 = absolute_value(left);
+                    let absolute: u64 = match remainder {
+                        true -> dividend % divisor,
+                        _ -> dividend / divisor
+                    };
+                    let negative: bool = (left.is_signed && left.signed_val < 0i64) != (!remainder && right.is_signed && right.signed_val < 0i64);
+                    let bits: u64 = match negative {
+                        true -> 0u64 -% absolute,
+                        _ -> absolute
+                    };
+                    int_type_from_bits(integer_type, bits)
+                }
+            }
         }
     }
 }

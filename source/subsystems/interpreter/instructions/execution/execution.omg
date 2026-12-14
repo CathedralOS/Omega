@@ -33,7 +33,7 @@ public machine resume_until(
 ) -> |pw_cod|::PsiHostStep {
     let accepted: bool = match mode {
         Mode::BuildRequests -> m.build_invocation && m.ok,
-        _ -> !m.build_invocation
+        _ -> !m.build_invocation && m.ok
     };
     let budget: u64 = match {
         mode in Mode::Host && additional < 18446744073709551615u64 -> additional + 1,
@@ -309,8 +309,13 @@ public machine resume_until(
         requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
     {
         let act_id: u64 = |pw_cod|::psi_act_prepare(@mutable st.act_pool, m.op_arg0[oidx], plan, 0);
-        |pw_cod|::set_val(st, f, m.op_dst[oidx], act_id);
-        |pw_cod|::StepRes { status: 0, exit_code: 0 }
+        transition act_id == 0 {
+            true -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
+            _ -> {
+                |pw_cod|::set_val(st, f, m.op_dst[oidx], act_id);
+                |pw_cod|::StepRes { status: 0, exit_code: 0 }
+            }
+        }
     }
     machine do_act_step(
         m: @|pw_cod|::PsiModule,
