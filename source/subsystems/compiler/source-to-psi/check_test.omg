@@ -5623,6 +5623,35 @@ machine check_projected_slice_ranges(
     require_true(!compile_and_check_mono(needs_mutable, tokens, program, mono, ir, state));
 }
 
+machine check_shared_slice_reads(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let guard_case: @[u8] = "machine f(a:@[u64],b:@[u64],i:u64,p:u64)->u64 { transition i < a.length && i < b.length && a[i] <= p && p - a[i] < b[i] { true -> p - a[i], _ -> 0 } } machine main() {}";
+    require_true(compile_and_check_mono(guard_case, ts, prog, mono, ir, cs));
+    let strict_case: @[u8] = "machine f(a:@[u64],i:u64,p:u64)->u64 requires i < a.length { transition p > a[i] { true -> p - a[i], _ -> 0 } } machine main() {}";
+    require_true(compile_and_check_mono(strict_case, ts, prog, mono, ir, cs));
+    let byte_case: @[u8] = "machine f(a:@[u8],i:u64,p:u8)->u8 requires i < a.length { transition a[i] <= p { true -> p - a[i], _ -> 0 } } machine main() {}";
+    require_true(compile_and_check_mono(byte_case, ts, prog, mono, ir, cs));
+    let owner_case: @[u8] = "machine f(a:@[u64],b:@[u64],i:u64,p:u64)->u64 requires i < a.length, i < b.length { transition a[i] <= p { true -> p - b[i], _ -> 0 } } machine main() {}";
+    require_true(!compile_and_check_mono(owner_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let index_case: @[u8] = "machine f(a:@[u64],i:u64,j:u64,p:u64)->u64 requires i < a.length, j < a.length { transition a[i] <= p { true -> p - a[j], _ -> 0 } } machine main() {}";
+    require_true(!compile_and_check_mono(index_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let change_case: @[u8] = "machine f(a:@[u64],i:u64,j:u64,p:u64)->u64 requires i < a.length, j < a.length { mutable k:u64=i; transition a[k] <= p { true -> { k=j; p - a[k] }, _ -> 0 } } machine main() {}";
+    require_true(!compile_and_check_mono(change_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let write_case: @[u8] = "machine f(a:@mutable [u64],i:u64,p:u64)->u64 requires i < a.length { transition a[i] <= p { true -> { a[i]=99; p - a[i] }, _ -> 0 } } machine main() {}";
+    require_true(!compile_and_check_mono(write_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let backward_case: @[u8] = "machine f(a:@[u64],i:u64,p:u64)->u64 requires i < a.length { transition a[i] > p { true -> p - a[i], _ -> 0 } } machine main() {}";
+    require_true(!compile_and_check_mono(backward_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+}
+
 machine check_shared_slice_precondition(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
