@@ -100,6 +100,19 @@ public machine test_admit_and_cohort_roots()
     let src_with_ec: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, true, true, 5);
     extra[0] = 20;
     require_true(|nes|::with_cohort_extra_roots(@src_with_ec, 777, @extra, 1, @machines, 2).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
+
+    // 5. Shared library root admitted; unknown root kind rejected; oversized cohort counts and failed source rejected
+    mutable shlib: |nes|::NativeRoot;
+    shlib.kind = |nes|::ROOT_SHARED_LIBRARY;
+    shlib.target_profile = 1;
+    require_true(|nes|::admit_scope_source(777, 888, @shlib, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_OK);
+
+    mutable bad_root: |nes|::NativeRoot;
+    bad_root.kind = 99;
+    let bad_src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @bad_root, 500, 500, 600, 700, true, false, 0);
+    require_true(bad_src.status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
+    require_true(|nes|::with_cohort_extra_roots(@bad_src, 777, @extra, 0, @machines, 2).status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra, |nes|::MAX_ROOTS + 1, @machines, 2).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
 }
 
 public machine test_bind_target_reach_and_queries()
@@ -187,7 +200,25 @@ public machine test_bind_target_reach_and_queries()
     dup_w.workers[1].preparation_boundary = 200;
     require_true(|nes|::bind_target_reach(@src, @dup_w).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
 
-    // 4. require_source_input & require_source checks
+    // 4. Invalid source, oversized counts, unsorted binary-search tables, and duplicate assembly plans fail closed
+    mutable failed_src: |nes|::NativeScopeSource = src;
+    failed_src.status = |nes|::NES_ERR_ARTIFACT_MISMATCH;
+    require_true(|nes|::bind_target_reach(@failed_src, @inp).status == |nes|::NES_ERR_INVALID_SOURCE);
+
+    mutable over_inp: |nes|::BindTargetReachInput = inp;
+    over_inp.direct_only_count = |nes|::MAX_PLANS + 1;
+    require_true(|nes|::bind_target_reach(@src, @over_inp).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
+
+    mutable unsorted_inp: |nes|::BindTargetReachInput = inp;
+    unsorted_inp.emitted_machines[0] = 30;
+    unsorted_inp.emitted_machines[2] = 10;
+    require_true(|nes|::bind_target_reach(@src, @unsorted_inp).status == |nes|::NES_ERR_UNSORTED_INPUT);
+
+    mutable dup_ret_inp: |nes|::BindTargetReachInput = inp;
+    dup_ret_inp.asm_returns[1].machine_id = 30;
+    require_true(|nes|::bind_target_reach(@src, @dup_ret_inp).status == |nes|::NES_ERR_DUPLICATE_PLAN);
+
+    // 5. require_source_input & require_source checks
     require_true(|nes|::require_source_input(@scope, 777, 10, 1, 500, 600) == |nes|::NES_OK);
     require_true(|nes|::require_source_input(@scope, 777, 10, 1, 501, 600) == |nes|::NES_ERR_SOURCE_INPUT_DRIFT);
     require_true(|nes|::require_source(@scope, @src) == |nes|::NES_OK);

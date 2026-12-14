@@ -71,11 +71,7 @@ public machine fn_block_index(
     block_id: u32
 ) -> OptionalIndex {
     let idx: u64 = block_id as u64;
-    let limit: u64 = match f.block_len <= SF_MAX_BLOCKS {
-        true -> f.block_len,
-        _ -> SF_MAX_BLOCKS
-    };
-    match idx < limit {
+    match f.block_len <= SF_MAX_BLOCKS && idx < f.block_len {
         true ->
             match f.block_ids[idx] == block_id {
                 true -> OptionalIndex { present: true, index: idx },
@@ -88,19 +84,10 @@ public machine fn_block_index(
 public machine fn_ids_are_positions(
     f: @SelectedFunctionSummary
 ) -> bool {
-    let blen: u64 = match f.block_len <= SF_MAX_BLOCKS {
-        true -> f.block_len,
-        _ -> SF_MAX_BLOCKS
-    };
-    let vlen: u64 = match f.vreg_len <= SF_MAX_VREGS {
-        true -> f.vreg_len,
-        _ -> SF_MAX_VREGS
-    };
-    let plen: u64 = match f.param_block_len <= SF_MAX_BLOCK_PARAMS {
-        true -> f.param_block_len,
-        _ -> SF_MAX_BLOCK_PARAMS
-    };
-    check_blocks(f, 0u64, blen) && check_vregs(f, 0u64, vlen) && check_params(f, 0u64, plen)
+    match f.block_len <= SF_MAX_BLOCKS && f.vreg_len <= SF_MAX_VREGS && f.param_block_len <= SF_MAX_BLOCK_PARAMS {
+        false -> false,
+        true -> check_blocks(f, 0u64, f.block_len) && check_vregs(f, 0u64, f.vreg_len) && check_params(f, 0u64, f.param_block_len)
+    }
 
     machine check_blocks(
         f: @SelectedFunctionSummary,

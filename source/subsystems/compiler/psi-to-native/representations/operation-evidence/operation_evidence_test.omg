@@ -471,4 +471,24 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
     sealed[0].index_value_id = 4u64;
     let bad_s1: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
     require_true(bad_s1.status == |vr|::TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER && bad_s1.operation_id == 4u64);
+
+    // Oversized counts and unsorted machine/param IDs fail closed.
+    sealed[0].index_value_id = 3u64;
+    let over_sealed: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 4u64);
+    require_true(over_sealed.status == |vr|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
+    bufs.proved.count = |vr|::VR_MAX_MACHINES + 1u64;
+    let over_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(over_m.status == |vr|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
+    bufs.proved.count = 1u64;
+    let saved_pc: u64 = bufs.proved.rows[0].ranges.param_count;
+    bufs.proved.rows[0].ranges.param_count = |vr|::VR_MAX_PARAMS + 1u64;
+    let over_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(over_p.status == |vr|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
+    bufs.proved.rows[0].ranges.param_count = saved_pc;
+
+    bufs.proved.count = 2u64;
+    bufs.proved.rows[0].machine_id = 5u64;
+    bufs.proved.rows[1] = |vr|::MachineRangesRow { machine_id: 2u64, ranges: bufs.m_ranges_a };
+    let unsort_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    require_true(unsort_m.status == |vr|::TRANSPORT_INTEGRITY_UNSORTED_ORDER);
 }

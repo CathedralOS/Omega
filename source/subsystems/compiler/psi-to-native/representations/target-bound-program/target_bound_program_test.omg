@@ -240,7 +240,30 @@ public machine test_entry_settlement_and_physical_admission(
         @bufs.entry_occs[0u64..1u64]
     );
     require_true(bound_call.status == |es|::SETTLE_OK && bound_call.has_call);
-    require_true(bound_call.call.boundary_id == 15u32 && bound_call.call.callee_machine_id == 7u32)
+    require_true(bound_call.call.boundary_id == 15u32 && bound_call.call.callee_machine_id == 7u32);
+
+    // Conflicting duplicate boundary_id with distinct plan_digest fails closed.
+    bufs.entry_rows[1u64] = |es|::EntryIntrinsicRow {
+        plan_digest: 555u64,
+        requirement_id: 301u32,
+        is_compiler_intrinsic: true,
+        is_program_storage_entry: true
+    };
+    bufs.entry_occs[1u64] = |es|::ModuleBoundaryOccurrence {
+        boundary_id: 15u32,
+        requirement_id: 301u32,
+        abi_matches: true,
+        scalar_params_len: 0u64,
+        structural_params_len: 2u64,
+        is_unit_result: true
+    };
+    let conflict_call: |es|::BindEntryCallOutcome = |es|::bind_selected_program_entry_call(
+        val.validated,
+        99u32,
+        @bufs.entry_rows[0u64..2u64],
+        @bufs.entry_occs[0u64..2u64]
+    );
+    require_true(conflict_call.status == |es|::SETTLE_ERR_COMPETING_ENTRY_BINDINGS)
 }
 
 // Test 3: execution_preparation owner homes + bound_reach + PreparedNativeExecution.
@@ -297,6 +320,17 @@ public machine test_execution_preparation_and_bound_reach(
     );
     require_true(w_st == |br|::TBP_OK);
 
+    // Duplicate preparation_boundary_id fails closed.
+    bufs.workers[1u64] = bufs.workers[0u64];
+    let w_dup: u32 = |br|::validate_prepared_workers_in_scope(
+        8000u64,
+        @bufs.emitted_machines[0u64..1u64],
+        @bufs.emitted_boundaries[0u64..1u64],
+        @bufs.workers[0u64..2u64],
+        0u64
+    );
+    require_true(w_dup == |br|::TBP_ERR_PREPARED_WORKER_INVALID);
+
     let reach_out: |br|::BindReachOutcome = |br|::bind_target_bound_reach(
         8000u64,
         8000u64,
@@ -336,6 +370,35 @@ public machine test_execution_preparation_and_bound_reach(
     );
     require_true(adm_src.status == |br|::TBP_OK);
 
+    // Unknown root kind rejected; shared library root admitted.
+    mutable shlib_root: |br|::NativeRoot = root;
+    shlib_root.kind = |br|::ROOT_KIND_SHARED_LIBRARY;
+    let adm_shlib: |br|::AdmitScopeSourceOutcome = |br|::admit_native_scope_source(
+        8001u64,
+        8000u64,
+        shlib_root,
+        3333u64,
+        |pb|::SelectedProviderAdaptersHeader { selection_digest: 3333u64, rows_len: 1u64 },
+        4444u64,
+        false,
+        |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+    );
+    require_true(adm_shlib.status == |br|::TBP_OK);
+
+    mutable bad_root: |br|::NativeRoot = root;
+    bad_root.kind = 99u8;
+    let adm_bad_root: |br|::AdmitScopeSourceOutcome = |br|::admit_native_scope_source(
+        8001u64,
+        8000u64,
+        bad_root,
+        3333u64,
+        |pb|::SelectedProviderAdaptersHeader { selection_digest: 3333u64, rows_len: 1u64 },
+        4444u64,
+        false,
+        |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+    );
+    require_true(adm_bad_root.status == |br|::TBP_ERR_UNKNOWN_ROOT_KIND);
+
     let scope: |br|::NativeExecutionScope = |br|::NativeExecutionScope {
         reach: reach_out.reach,
         source: adm_src.source,
@@ -354,6 +417,20 @@ public machine test_execution_preparation_and_bound_reach(
         true
     );
     require_true(exec_ok.status == |br|::TBP_OK);
+
+    // Invalid issuer token fails closed.
+    let exec_bad_issuer: |br|::PreparedExecutionOutcome = |br|::prepared_native_execution_from_binding(
+        |br|::TargetBindingIssuer { token: 0u32 },
+        8001u64,
+        8000u64,
+        scope,
+        3333u64,
+        2222u64,
+        false,
+        0u64,
+        true
+    );
+    require_true(exec_bad_issuer.status == |br|::TBP_ERR_INVALID_ISSUER);
 
     // Mismatched coverage demands digest rejected.
     let exec_bad: |br|::PreparedExecutionOutcome = |br|::prepared_native_execution_from_binding(

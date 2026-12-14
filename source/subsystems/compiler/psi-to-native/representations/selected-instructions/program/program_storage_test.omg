@@ -130,6 +130,20 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
     bufs.func.param_blocks[1u64].block_id = 1u64;
     require_true(!|sf|::fn_ids_are_positions(@bufs.func));
 
+    // Oversized block_len / vreg_len / param_block_len fail closed instead of clamping.
+    bufs.func.param_blocks[1u64].block_id = 4u64;
+    require_true(|sf|::fn_ids_are_positions(@bufs.func));
+    bufs.func.block_len = |sf|::SF_MAX_BLOCKS + 1u64;
+    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
+    require_true(!|sf|::fn_block_index(@bufs.func, 0u32).present);
+    bufs.func.block_len = 2u64;
+    bufs.func.vreg_len = |sf|::SF_MAX_VREGS + 1u64;
+    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
+    bufs.func.vreg_len = 2u64;
+    bufs.func.param_block_len = |sf|::SF_MAX_BLOCK_PARAMS + 1u64;
+    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
+    bufs.func.param_block_len = 2u64;
+
     // Paged SelectedFunctionsTable: no-op replace preserves page storage id; real replace detaches page.
     |sf|::functions_table_init(@mutable bufs.base_tbl);
     require_true(|sf|::functions_table_push(@mutable bufs.base_tbl, 10u64));

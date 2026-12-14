@@ -678,6 +678,51 @@ public machine test_integrity_error_modes(
     );
     require_true(dup_m.kind == |oft|::INTEGRITY_ERR_DUPLICATE_MACHINE_FACTS);
 
+    // Unsorted machine IDs fail closed instead of hiding non-adjacent duplicates.
+    bufs.up_ranges.rows[0u64].machine_id = 9u64;
+    bufs.up_ranges.rows[1u64].machine_id = 5u64;
+    let unsort_m: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+        @mutable bufs.encoder,
+        @bufs.up_ranges,
+        @bufs.up_sealed_orders[0u64..0u64],
+        @bufs.up_entry_ranges[0u64..0u64],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..0u64],
+        @bufs.up_carrier_entries[0u64..0u64],
+        @bufs.up_carrier_subjects[0u64..0u64],
+        @bufs.up_carrier_proofs[0u64..0u64]
+    );
+    require_true(unsort_m.kind == |oft|::INTEGRITY_ERR_UNSORTED_ORDER);
+
+    // Oversized machine count and parameter count fail closed.
+    bufs.up_ranges.count = |vr|::VR_MAX_MACHINES + 1u64;
+    let over_m: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+        @mutable bufs.encoder,
+        @bufs.up_ranges,
+        @bufs.up_sealed_orders[0u64..0u64],
+        @bufs.up_entry_ranges[0u64..0u64],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..0u64],
+        @bufs.up_carrier_entries[0u64..0u64],
+        @bufs.up_carrier_subjects[0u64..0u64],
+        @bufs.up_carrier_proofs[0u64..0u64]
+    );
+    require_true(over_m.kind == |oft|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
+    bufs.up_ranges.count = 1u64;
+    bufs.up_ranges.rows[0u64].ranges.param_count = |vr|::VR_MAX_PARAMS + 1u64;
+    let over_p: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+        @mutable bufs.encoder,
+        @bufs.up_ranges,
+        @bufs.up_sealed_orders[0u64..0u64],
+        @bufs.up_entry_ranges[0u64..0u64],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..0u64],
+        @bufs.up_carrier_entries[0u64..0u64],
+        @bufs.up_carrier_subjects[0u64..0u64],
+        @bufs.up_carrier_proofs[0u64..0u64]
+    );
+    require_true(over_p.kind == |oft|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
+
     // Self SealedIndexOrder (index == length) fails closed.
     bufs.up_ranges.count = 0u64;
     bufs.up_sealed_orders[0u64] = |vr|::SealedIndexOrder {
