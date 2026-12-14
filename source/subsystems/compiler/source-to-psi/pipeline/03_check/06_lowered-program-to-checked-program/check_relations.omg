@@ -74,9 +74,8 @@ machine holds_immutable_scalar(
     let slot: u64 = |cint|::place_slot(body, place);
     let binding: |psi|::Place = body.places[place];
     binding.kind == |psi|::PLACE_LOCAL && binding.mutable_flag == 0 && binding.field_count == 1 && state.place_state[place] == |cst|::PSTATE_INIT
-        && slot > 0 && slot < |psi|::MAX_PLACES && state.place_live[slot] == 1 && state.place_val[slot] == source
-        && source > 0 && source < |psi|::MAX_VALS && state.val_known[source] == 1 && body.vals[source].type_id == binding.type_id
-        && |psi|::defining_inst(body, source, before) != 0
+        && slot > 0 && slot < |psi|::MAX_PLACES && state.place_live[slot] == 1 && state.place_val[slot] == source && source > 0 && source < |psi|::MAX_VALS
+        && state.val_known[source] == 1 && body.vals[source].type_id == binding.type_id && |psi|::defining_inst(body, source, before) != 0
 }
 
 // Copy propagation can replace a guard's read with the defining SSA value
@@ -323,16 +322,19 @@ machine exclude_order(
     order: u64
 ) {
     let definition: u64 = |psi|::defining_inst(body, order, |psi|::MAX_INSTS);
-    match guard > 0 && guard < |psi|::MAX_VALS && body.vals[guard].type_id == |psi|::TY_BOOL
-            && (state.val_key[guard] != 0 || forwarded_scalar_key(body, state, val_key_of(state, guard), |psi|::MAX_INSTS, 1) != 0)
-            && definition > 0 && definition < |psi|::MAX_INSTS {
+    match guard > 0 && guard < |psi|::MAX_VALS && body.vals[guard].type_id == |psi|::TY_BOOL && (state.val_key[guard] != 0 || forwarded_scalar_key(
+            body,
+            state,
+            val_key_of(state, guard),
+            |psi|::MAX_INSTS,
+            1
+        ) != 0) && definition > 0 && definition < |psi|::MAX_INSTS {
         true -> {
             let comparison: |psi|::Inst = body.insts[definition];
             let left: u64 = comparison.arg0;
             let right: u64 = comparison.arg1;
-            match (comparison.op == |psi|::OP_CMP_LT || comparison.op == |psi|::OP_CMP_LE) && left > 0 && left < |psi|::MAX_VALS
-                    && right > 0 && right < |psi|::MAX_VALS && body.vals[left].type_id == body.vals[right].type_id
-                    && has_int_carrier(body.vals[left].type_id) {
+            match (comparison.op == |psi|::OP_CMP_LT || comparison.op == |psi|::OP_CMP_LE) && left > 0 && left < |psi|::MAX_VALS && right > 0
+                    && right < |psi|::MAX_VALS && body.vals[left].type_id == body.vals[right].type_id && has_int_carrier(body.vals[left].type_id) {
                 true -> record_exclusion(state, GUARDED_ORDER | (guard << 16) | definition),
                 _ -> {}
             };
@@ -360,8 +362,11 @@ machine same_order_guard(
                 true -> {
                     let read: |psi|::Inst = body.insts[definition];
                     let place: u64 = read.arg0;
-                    read.op == |psi|::OP_READ && read.type_id == |psi|::TY_BOOL && place > 0 && place < |psi|::MAX_PLACES
-                        && |cint|::place_val_key(body, state, place) == key && holds_immutable_scalar(body, state, place, guard, definition)
+                    read.op == |psi|::OP_READ && read.type_id == |psi|::TY_BOOL && place > 0 && place < |psi|::MAX_PLACES && |cint|::place_val_key(
+                        body,
+                        state,
+                        place
+                    ) == key && holds_immutable_scalar(body, state, place, guard, definition)
                 },
                 _ -> false
             }
@@ -393,8 +398,8 @@ public machine apply_guarded_orders(
                 let pair: u64 = state.nonzero_keys[row];
                 let guard: u64 = (pair >> 16) & 65535;
                 let definition: u64 = pair & 65535;
-                match (pair & GUARDED_ORDER) != 0 && ((state.nonzero_active >> (row as u32)) & 1) != 0 && definition > 0
-                        && definition < |psi|::MAX_INSTS && same_order_guard(body, state, guard, condition) {
+                match (pair & GUARDED_ORDER) != 0 && ((state.nonzero_active >>(row as u32)) & 1) != 0 && definition > 0 && definition < |psi|::MAX_INSTS
+                        && same_order_guard(body, state, guard, condition) {
                     true -> {
                         let comparison: |psi|::Inst = body.insts[definition];
                         // !(a < b) gives b <= a. Only !(a <= b) is strict.
@@ -947,6 +952,50 @@ machine same_binary_operation(
     right: |psi|::Inst
 ) -> bool {
     left.op == right.op && left.imm == right.imm && left.type_id == right.type_id
+}
+
+// At a join the defining values can be out of scope, but their operand
+// identities are stable. Compare only the equation, never path-local bounds.
+public machine same_integer_equation(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u16,
+    right: u16
+) -> bool {
+    let l: u64 = left as u64;
+    let r: u64 = right as u64;
+    transition l > VALUE_KEY_BASE && l < VALUE_KEY_BASE + |psi|::MAX_VALS && r > VALUE_KEY_BASE && r < VALUE_KEY_BASE + |psi|::MAX_VALS {
+        true -> {
+            let a: u64 = l - VALUE_KEY_BASE;
+            let b: u64 = r - VALUE_KEY_BASE;
+            let da: u64 = |psi|::defining_inst(ir, a, |psi|::MAX_INSTS);
+            let db: u64 = |psi|::defining_inst(ir, b, |psi|::MAX_INSTS);
+            transition da > 0 && da < |psi|::MAX_INSTS && db > 0 && db < |psi|::MAX_INSTS {
+                true -> {
+                    let x: |psi|::Inst = ir.insts[da];
+                    let y: |psi|::Inst = ir.insts[db];
+                    same_binary_operation(x, y) && x.imm == |psi|::ARITH_EXACT && |psi|::int_bit_width(x.type_id) > 1 && (x.op == |psi|::OP_ADD_TRAP
+                        || x.op == |psi|::OP_SUB_TRAP || x.op == |psi|::OP_MUL_TRAP) && ((same_input(ir, cs, x.arg0, y.arg0) && same_input(
+                        ir,
+                        cs,
+                        x.arg1,
+                        y.arg1
+                    )) || (|psi|::op_is_commutative(x.op) && same_input(ir, cs, x.arg0, y.arg1) && same_input(ir, cs, x.arg1, y.arg0)))
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine same_input(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64
+    ) -> bool {
+        a > 0 && a < |psi|::MAX_VALS && b > 0 && b < |psi|::MAX_VALS && ir.vals[a].type_id == ir.vals[b].type_id && (val_key_of(cs, a) == val_key_of(cs, b)
+            || same_leaf_source(ir, cs, a, b))
+    }
 }
 
 machine same_bin_cs(
@@ -1801,8 +1850,7 @@ machine chk_offset_pair(
                 let length: u64 = cs.rel_le_lhs[k];
                 let upper: u64 = canon_read_val(ir, cs, cs.rel_le_rhs[k]);
                 let d: u64 = |psi|::defining_inst(ir, upper, |psi|::MAX_INSTS);
-                let fits: bool = length > 0 && d > 0 && d < |psi|::MAX_INSTS && is_exact_sub(ir.insts[d])
-                    && same_val_cs(ir, cs, ir.insts[d].arg0, limit)
+                let fits: bool = length > 0 && d > 0 && d < |psi|::MAX_INSTS && is_exact_sub(ir.insts[d]) && same_val_cs(ir, cs, ir.insts[d].arg0, limit)
                     && same_val_cs(ir, cs, ir.insts[d].arg1, undo_shift(ir, cs, remaining, length, advanced));
                 transition fits {
                     true -> true,
@@ -1901,7 +1949,8 @@ machine chk_offset_pair(
         let v: u64 = ib.arg1;
         transition {
             x == 0 || x >= |psi|::MAX_VALS || y == 0 || y >= |psi|::MAX_VALS || u == 0 || u >= |psi|::MAX_VALS || v == 0 || v >= |psi|::MAX_VALS -> false,
-            is_exact_sub(ia) && is_exact_sub(ib) -> (operand_le(ir, cs, x, u) && operand_le(ir, cs, v, y)) || (ia.type_id == ib.type_id && shifted_bound(ir, cs, ia.dst, u, v, 0)),
+            is_exact_sub(ia) && is_exact_sub(ib) ->
+                (operand_le(ir, cs, x, u) && operand_le(ir, cs, v, y)) || (ia.type_id == ib.type_id && shifted_bound(ir, cs, ia.dst, u, v, 0)),
             ia.type_id != ib.type_id || !is_exact_add(ia) || !is_exact_add(ib) -> false,
             _ ->
                 (same_leaf_source(ir, cs, x, u) && operand_le(ir, cs, y, v)) || (same_leaf_source(ir, cs, x, v) && operand_le(ir, cs, y, u)) || (same_leaf_source(
@@ -2874,6 +2923,8 @@ public machine same_val_source(
 ) -> bool {
     transition {
         same_val_3(ir, cs, v1, v2) -> true,
+        v1 > 0 && v1 < |psi|::MAX_VALS && v2 > 0 && v2 < |psi|::MAX_VALS && (cs.val_key[v1] != 0 || cs.val_key[v2] != 0) && ir.vals[v1].type_id == ir.vals[v2].type_id && |psi|::int_bit_width(ir.vals[v1].type_id) > 1 && same_integer_equation(ir, cs, val_key_of(cs, v1), val_key_of(cs, v2)) ->
+            true,
         v1 > 0 && v1 < |psi|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, cs, v1, v2),
         _ -> false
     }

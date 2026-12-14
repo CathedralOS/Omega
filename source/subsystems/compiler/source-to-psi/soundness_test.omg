@@ -919,6 +919,71 @@ machine require_zero(
     }
 }
 
+machine soundness_integer_join_equations(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let difference_ok: bool = |drv|::check_source(
+        "machine f(a:u64,b:u64,t:bool)->u64 requires b<=a ensures result==a-b { match t { true -> a-b, false -> a-b } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let field_ok: bool = |drv|::check_source(
+        "data R { n:u64; } machine f(a:u64,b:u64,t:bool,u:bool)->R requires b<=a ensures result.n==a-b { match t { true -> R { n:a-b }, false -> match u { true -> R { n:a-b }, false -> R { n:a-b } } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let sum_ok: bool = |drv|::check_source(
+        "machine f(a:u32,b:u32,t:bool)->u64 ensures result==(a as u64)+(b as u64) { match t { true -> (a as u64)+(b as u64), false -> (b as u64)+(a as u64) } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let changed_ok: bool = !|drv|::check_source(
+        "data R { n:u64; } machine f(a:u64,b:u64,t:bool,u:bool)->R requires b<=a ensures result.n==a-b { match t { true -> R { n:a-b }, false -> match u { true -> R { n:a-a }, false -> R { n:a-b } } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_POSTCOND;
+    let stale_ok: bool = !|drv|::check_source(
+        "machine f(a:u64,b:u64,t:bool)->u64 requires b<=a ensures result==a-b { mutable x:u64=a; match t { true -> x-b, false -> { x=b; x-b } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_POSTCOND;
+    let mode_ok: bool = !|drv|::check_source(
+        "machine f(a:u64,b:u64,t:bool)->u64 requires b<=a ensures result==a-b { match t { true -> a-b, false -> a -% b } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_POSTCOND;
+    require_zero(
+        match {
+            !difference_ok -> 1u64,
+            !field_ok -> 2u64,
+            !sum_ok -> 3u64,
+            !changed_ok -> 4u64,
+            !stale_ok -> 5u64,
+            !mode_ok -> 6u64,
+            _ -> 0u64
+        }
+    );
+}
+
 machine soundness_all_cases(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

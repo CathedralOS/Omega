@@ -2421,7 +2421,14 @@ machine merge_cfg_state(
             true -> cs.field_loan_id[i],
             _ -> 0
         };
-        let same_pk: bool = both_live && cs.cfg.place_key[idx] != 0 && cs.cfg.place_key[idx] == cs.place_key[i];
+        // Preserve a common equation without making a predecessor's SSA
+        // value or its branch-specific interval live on the other edges.
+        let same_pk: bool = both_live && cs.cfg.place_key[idx] != 0 && (cs.cfg.place_key[idx] == cs.place_key[i] || |crel|::same_integer_equation(
+            ir,
+            cs,
+            cs.cfg.place_key[idx],
+            cs.place_key[i]
+        ));
         cs.cfg.place_key[idx] = match same_pk {
             true -> cs.place_key[i],
             _ -> |cown|::fresh_val_key(cs)
