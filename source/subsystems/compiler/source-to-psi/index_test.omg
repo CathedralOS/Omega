@@ -3479,6 +3479,75 @@ machine index_stream_integer_operands(
     }
 }
 
+machine index_stream_signed_constants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let path: @[u8] = "limits.omg";
+    let origin: @[u8] = "public const STEP: i32 = -7i32 / 2; public const LOW: i32 = -2147483648; public const HIGH: i32 = 2147483647; public const SMALL: i16 = -3;";
+    require_true(|index|::scan_file(origin, ts, prog));
+    let hash: u32 = |arena|::fnv1a_span32(path, 0, path.length);
+    |arena|::stream_decl_record_batch(origin, prog, 0, hash, true, @mutable declarations);
+
+    // A bare name can refer to a previous window of this file only.
+    |arena|::stream_decl_begin_file(@mutable declarations, 0, hash);
+    require_true(check("const VALUE: i32 = STEP - 2;", true, 0u64 -% 5, ts, prog, @declarations));
+    |arena|::stream_decl_begin_file(@mutable declarations, 0, 1);
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = 1 + LOW;", false, 0, ts, prog, @declarations));
+
+    // Resume after each qualified operand, preserving negation and precedence.
+    require_true(check("use limits.omg as cfg; const STEP: i32 = 2; const VALUE: i32 = STEP + |cfg|::STEP * 2;", true, 0u64 -% 4, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = - |cfg|::STEP;", true, 3, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = - |cfg|::STEP + |cfg|::STEP;", true, 0, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = (|cfg|::SMALL as i32) - 1;", true, 0u64 -% 4, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = |cfg|::SMALL + 1;", false, 0, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = - |cfg|::LOW;", false, 0, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = |cfg|::LOW / -1;", false, 0, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = |cfg|::HIGH + 1;", false, 0, ts, prog, @declarations));
+    require_true(check("use limits.omg as cfg; const VALUE: i32 = 1 + |cfg|::MISSING;", false, 0, ts, prog, @declarations));
+
+    machine check(
+        src: @[u8],
+        expected: bool,
+        word: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex
+    ) -> bool
+        terminates?
+    {
+        let file: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 0, 0, src.length, prog);
+        let scanned: bool = file > 0 && src.length > 0 && |index|::scan_stream_item(src, 0, src.length, ts, prog);
+        let did: u64 = prog.decl_count;
+        transition scanned && did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |tables|::FLAG_CONST_DEFERRED) != 0 {
+            true -> {
+                |index|::resolve_stream_const_expr(src, ts, prog, declarations);
+                let d: |tables|::Decl = prog.decls[did];
+                let pending: bool = (d.flags & |tables|::FLAG_CONST_DEFERRED) != 0;
+                let negative: bool = (d.flags & |tables|::FLAG_CONST_NEGATIVE) != 0;
+                let registered: bool = |index|::register_stream_declarations(src, file, prog);
+                transition {
+                    !registered -> false,
+                    expected ->
+                        !pending && d.alias_type_len == 0 && d.const_val == word && negative == (word >= 0x8000000000000000u64) && |index|::resolve_batch_layouts(
+                            src,
+                            prog
+                        ),
+                    _ ->
+                        pending && d.alias_type_len > 0 && !|index|::resolve_batch_layouts(src, prog) && prog.err_kind == |tables|::CHK_CONST_NOT_MATERIALIZABLE
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine index_signed_wide_expressions(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena

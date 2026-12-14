@@ -1066,7 +1066,7 @@ public machine resolve_layouts(
 ) -> bool
     terminates?
 {
-    |ityp|::bind_unsigned_exports(src, prog, 1) && resolve_layouts_ex(src, prog, false)
+    |ityp|::bind_integer_constants(src, prog, 1) && resolve_layouts_ex(src, prog, false)
 }
 
 // The declaration fixes scalar identities and the geometry of concrete
@@ -2096,7 +2096,7 @@ public machine resolve_batch_layouts(
 ) -> bool
     terminates?
 {
-    |ityp|::bind_unsigned_exports(src, prog, 1) && resolve_layouts_ex(src, prog, true)
+    |ityp|::bind_integer_constants(src, prog, 1) && resolve_layouts_ex(src, prog, true)
 }
 
 // The graph and private measures share the same declaration identities.

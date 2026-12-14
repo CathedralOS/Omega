@@ -1093,7 +1093,7 @@ public machine scan_rank_in_bounds(
 // A qualified initializer can only be evaluated after its imports are
 // indexed. The streamed loader materializes the same typed declarations
 // before this pass. Resolve in the declaring file, never by a bare name.
-public machine bind_unsigned_exports(
+public machine bind_integer_constants(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     did: u64
@@ -1109,7 +1109,7 @@ public machine bind_unsigned_exports(
             transition {
                 d.kind == |arena|::DECL_CONST && did > 0 && d.alias_type_len > 0 && d.ret_type_len > 0 && !bind_one(src, prog, did, d) ->
                     |arena|::fail_program_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, d.alias_type_start),
-                _ -> bind_unsigned_exports(src, prog, did + 1)
+                _ -> bind_integer_constants(src, prog, did + 1)
             }
         }
     }
@@ -1143,10 +1143,11 @@ public machine bind_unsigned_exports(
                                 commit_integer(prog, did, value.val, state.negative);
                                 true
                             },
-                            // An export of a single name must be bound at
-                            // indexing. Compound constants may still need
-                            // the full evaluator, with the original span.
-                            _ -> !state.sole_import
+                            // Signed expressions can wait for a name, but
+                            // must have a checked value once imports are
+                            // present. Other compound expressions may still
+                            // need the full evaluator and their original span.
+                            _ -> !state.sole_import && !|psi|::is_signed_type(state.carrier)
                         }
                     },
                     _ -> !pending
@@ -1642,13 +1643,15 @@ public machine scan_const(
                 ;
                 push_c(semi_i + 1, declaration_flags, n_s, n_l, state.type_start, state.type_length, 0, 0, value.val, prog)
             },
-            // Signed declarations require a checked value here. Other
-            // annotated expressions can still need later binding or typing.
-            |psi|::is_signed_type(state.carrier) -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, es),
+            // A missing operand can live in a retained batch. Keep its
+            // initializer available to the stream and whole-file binders.
+            // Never defer a signed arithmetic or conversion failure.
+            |psi|::is_signed_type(state.carrier) && (state.missing == 0 || !state.exact) ->
+                |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, es),
             t_l == 0 -> |icor|::fail_zero(prog, es),
             ee >= es -> {
                 let binding_flags: u8 = match
-                state.requires_binding && state.fixed_width {
+                state.fixed_width && (state.requires_binding || |psi|::is_signed_type(state.carrier)) {
                     true -> flags | |ptab|::FLAG_CONST_DEFERRED, _ -> flags
                 }
                 ;

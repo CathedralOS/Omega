@@ -3917,6 +3917,18 @@ machine lower_signed_imported_integer_constants(
     require_true(lower_plain(source, prog, mono, 8, ts, ir) && ir.ok);
     require_true(ir.insts[1].op == |psi|::OP_CONST_INT && ir.insts[1].arg0 == 0 && ir.insts[1].imm == 258);
 
+    // Index the consumer first. The second constant depends on the first
+    // through its local name. Neither may publish a placeholder zero.
+    let delayed: @[u8] = "main.omglimits.omguse limits.omg as cfg; const STEP: i32 = 2; const VALUE: i32 = STEP + |cfg|::STEP * 2; const NEXT: i32 = VALUE + 1; machine read() -> i32 { NEXT }public const STEP: i32 = -7i32 / 2;";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg_deferred(delayed, 0, 0, 0, 8, 18, 146, ts, prog));
+    require_true((prog.decls[2].flags & |ptab|::FLAG_CONST_DEFERRED) != 0 && (prog.decls[3].flags & |ptab|::FLAG_CONST_DEFERRED) != 0);
+    require_true(|index|::scan_file_in_pkg_deferred(delayed, 0, 0, 8, 10, 164, 35, ts, prog));
+    require_true(|index|::finalize_project_refs(delayed, prog));
+    require_true(prog.decls[2].const_val == 0u64 -% 4 && prog.decls[3].const_val == 0u64 -% 3);
+    require_true(lower_plain(delayed, prog, mono, 4, ts, ir) && ir.ok);
+    require_true(ir.insts[1].op == |psi|::OP_CONST_INT && ir.insts[1].arg0 == 1 && ir.insts[1].imm == 3);
+
     require_true(!|index|::scan_file("const N: i32 = 1; const N: i32 = 2;", ts, prog));
     let computed: @[u8] = "const C: i32 = 2147483647 + 1 - 1; const STEP = -7i32 / 2; machine read() -> i32 { STEP }";
     require_true(|index|::scan_file(computed, ts, prog) && prog.decls[1].const_val == 2147483647);
