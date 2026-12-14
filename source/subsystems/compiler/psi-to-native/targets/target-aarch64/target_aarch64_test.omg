@@ -588,20 +588,28 @@ machine test_calling_and_keys(
     let cnt_mac: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_macos_arm64());
     let cnt_win: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_windows_arm64());
     let cnt_x64: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_linux_x64());
-    assert_true(cnt_lin.valid && cnt_lin.call_unit_count == 9u64 && cnt_lin.call_unit_mixed_count == 144u64);
-    assert_true(cnt_lin.call_scalar_count == 306u64 && cnt_lin.call_aggregate_count == 612u64);
+    assert_true(cnt_lin.valid && cnt_lin.call_unit_count == 16u64 && cnt_lin.call_unit_mixed_count == 144u64);
+    assert_true(cnt_lin.call_scalar_count == 313u64 && cnt_lin.call_aggregate_count == 619u64);
     assert_true(cnt_lin.call_normalized_foreign_count == 15u64 && cnt_lin.has_hosted_io);
     assert_true(cnt_mac.valid && cnt_mac.call_normalized_foreign_count == 1u64 && cnt_mac.has_hosted_io);
     assert_true(cnt_win.valid && cnt_win.call_normalized_foreign_count == 1u64 && !cnt_win.has_hosted_io);
     assert_true(cnt_lin.return_aggregate_count == 3u64 && cnt_lin.return_float_count == 1u64);
-    assert_true(cnt_lin.ordinary_call_count == 1071u64 && !cnt_x64.valid);
+    assert_true(cnt_lin.ordinary_call_count == 1092u64 && !cnt_x64.valid);
 
-    // Key ranges across AAPCS64 vs Darwin.
+    // Key ranges across AAPCS64 vs Darwin (including private 9..15-arg call keys).
     assert_true(|ck|::register_call_key_at(false, 0u64).variant == 3u32);
     assert_true(|ck|::register_call_key_at(false, 2u64).variant == 2u32);
+    assert_true(|ck|::register_call_key_at(false, 9u64).variant == 40007u32);
+    assert_true(|ck|::register_call_key_at(false, 15u64).variant == 40013u32);
     assert_true(|ck|::register_call_key_at(true, 0u64).variant == 11u32);
+    assert_true(|ck|::register_call_key_at(true, 9u64).variant == 40000u32);
+    assert_true(|ck|::register_call_key_at(true, 15u64).variant == 40006u32);
     assert_true(|ck|::register_unit_call_key_at(false, 8u64).variant == 708u32);
+    assert_true(|ck|::register_unit_call_key_at(false, 15u64).variant == 715u32);
     assert_true(|ck|::register_unit_call_key_at(true, 8u64).variant == 728u32);
+    assert_true(|ck|::register_unit_call_key_at(true, 15u64).variant == 735u32);
+    assert_true(|ck|::register_aggregate_call_key_at(false, 18u64).variant == 40014u32);
+    assert_true(|ck|::register_aggregate_call_key_at(true, 24u64).variant == 40027u32);
     assert_true(|ck|::mixed_unit_call_key_at(false, 71u64).variant == 871u32);
     assert_true(|ck|::mixed_unit_call_key_at(true, 0u64).variant == 872u32);
     assert_true(|ck|::mixed_aggregate_call_key_at(false, 143u64).variant == 1243u32);
@@ -716,6 +724,36 @@ machine test_calling_and_keys(
     assert_true(c5.ok && c5.row_len == 147u64);
     assert_true(range_len_eq(bufs.call_rows[146u64].clobbers, 6u64));
 
+    // Negative twin: overflowing unit_pool fails closed without committing a truncated clobber row.
+    mutable tiny_units: [u16; 8];
+    tiny_units[0u64] = 0u16;
+    tiny_units[1u64] = 1u16;
+    tiny_units[2u64] = 2u16;
+    tiny_units[3u64] = 33u16;
+    tiny_units[4u64] = 34u16;
+    tiny_units[5u64] = 97u16;
+    let c_tiny_in: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor {
+        ok: true,
+        row_len: c5.row_len,
+        op_len: c5.op_len,
+        unit_len: 6u64
+    };
+    let c_tiny_ov: |ck|::CallRowPoolCursor = |ck|::derive_call_row_with_extra_ops(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable tiny_units[..],
+        c_tiny_in,
+        src0,
+        |ck|::mixed_aggregate_call_key_at(false, 72u64),
+        2u8,
+        |ck|::op_def_x0(),
+        |ck|::op_def_x1(),
+        true,
+        |ck|::unit_range_x0_lo(),
+        |ck|::unit_range_x0_x1_hi()
+    );
+    assert_true(!c_tiny_ov.ok && c_tiny_ov.row_len == c5.row_len);
+
     // Append all 14 Linux AArch64 system calls (rows 147..161).
     let c6: |ck|::CallRowPoolCursor = |ck|::append_linux_system_call_rows(
         @mutable bufs.call_rows[..],
@@ -786,8 +824,8 @@ machine test_catalog_and_machine_effects(
     assert_true(|ce|::check_aarch64_effect_catalog_inputs(x86, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_ARCH_MISMATCH);
     assert_true(|ce|::check_aarch64_effect_catalog_inputs(lin, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_ARCH_MISMATCH);
 
-    // Canonical required AArch64 constraint key inventory total (419 + 72*2 + 986*2 + 2 + 2 + 14 = 2553).
-    assert_true(|ce|::canonical_required_constraint_total() == 2553u64);
+    // Canonical required AArch64 constraint key inventory total (428 + 28 + 72*2 + 992*2 + 2 + 14 = 2600).
+    assert_true(|ce|::canonical_required_constraint_total() == 2600u64);
 
     // Core constraint rows built into flat pools in strictly sorted key order.
     let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
@@ -802,6 +840,38 @@ machine test_catalog_and_machine_effects(
     assert_true(bufs.call_rows[4u64].key.variant == |ck|::INSN_MATERIALIZE_I64);
     assert_true(bufs.call_rows[7u64].key.variant == |ck|::INSN_CONDITIONAL_BRANCH);
     assert_true(bufs.call_rows[18u64].key.variant == |ck|::INSN_SYSTEM_REGISTER_READ);
+
+    // Unknown op_shape, imp, or clob template tags fail closed.
+    assert_true(!|ce|::append_core_constraint_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c1,
+        |ck|::key_insn(|ck|::INSN_JUMP),
+        99u8,
+        0u8,
+        0u8
+    ).ok);
+    assert_true(!|ce|::append_core_constraint_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c1,
+        |ck|::key_insn(|ck|::INSN_JUMP),
+        0u8,
+        99u8,
+        0u8
+    ).ok);
+    assert_true(!|ce|::append_core_constraint_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c1,
+        |ck|::key_insn(|ck|::INSN_JUMP),
+        0u8,
+        0u8,
+        99u8
+    ).ok);
 
     // Validate the emitted rows against the canonical AArch64 physical register model.
     let built: |pm|::A64PhysicalModelLayout = |pm|::build_aarch64_physical_register_model(
@@ -907,8 +977,9 @@ machine test_catalog_and_machine_effects(
     let d_pack5: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_LOAD_PACKED5, lin, 0u32, false, 0u16);
     assert_true(d_pack5.err == |ce|::EFF_ERR_NONE && d_pack5.size.minimum_bytes == 36u16 && d_pack5.memory == |ce|::MEM_READ_POINTER && d_pack5.effects.memory_bytes == 5u16);
 
+    assert_true(|ce|::VIEW_X30 == |pm|::view_x(30u8));
     let d_ret: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_RETURN_SCALAR, lin, 0u32, false, 0u16);
-    assert_true(d_ret.barrier == |fe|::BARRIER_CONTROL_FLOW && d_ret.effects.control == |ce|::CTRL_RETURN_INDIRECT_REG && d_ret.effects.memory_sp_or_ptr == |ce|::VIEW_X30);
+    assert_true(d_ret.barrier == |fe|::BARRIER_CONTROL_FLOW && d_ret.effects.control == |ce|::CTRL_RETURN_INDIRECT_REG && d_ret.effects.memory_sp_or_ptr == |pm|::view_x(30u8));
 
     let d_sub: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_SUBTRACT_I64, lin, |ck|::INSN_SUBTRACT_I64, false, 0u16);
     assert_true(d_sub.err == |ce|::EFF_ERR_NONE && d_sub.size.minimum_bytes == 4u16 && d_sub.effects.defs.len == 0u8 && d_sub.effects.clobbers.len == 0u8);
