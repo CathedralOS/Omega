@@ -30,6 +30,7 @@ public const ADMISSION_MISSING_DIAGNOSTIC_SINK: u8 = 4u8;
 public const ADMISSION_MISSING_CAPTURED_FILES: u8 = 5u8;
 public const ADMISSION_MISSING_PRIVATE_STAGING: u8 = 6u8;
 public const ADMISSION_MISSING_PROVIDER_OR_BINDING: u8 = 7u8;
+public const ADMISSION_INVALID_FILESYSTEM_ACTION: u8 = 8u8;
 
 public data BoundaryHostBinding [copy] {
     boundary_identity: u64;
@@ -95,8 +96,7 @@ machine dedup_sorted_bindings_step(
                         true -> {
                             bindings[write_index] = current;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     dedup_sorted_bindings_step(bindings, binding_count, read_index + 1u64, write_index + 1u64)
                 }
@@ -174,7 +174,11 @@ public machine validate_filesystem_demand(
                         true -> ADMISSION_OK,
                         false -> ADMISSION_MISSING_PRIVATE_STAGING
                     },
-                false -> ADMISSION_OK
+                false ->
+                    match filesystem_action == FILESYSTEM_ACTION_MEMORY {
+                        true -> ADMISSION_OK,
+                        false -> ADMISSION_INVALID_FILESYSTEM_ACTION
+                    }
             }
     }
 }

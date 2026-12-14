@@ -259,8 +259,8 @@ public machine check_declaration_selection(
     match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
         true -> ADMIT_ERR_MISSING_PROVENANCE,
         false ->
-            match owner.kind == CUSTODY_TOOLCHAIN || owner.kind == CUSTODY_TOOLCHAIN_CONTRACT {
-                true -> ADMIT_OK,
+            match requester.kind > CUSTODY_PACKAGE || owner.kind > CUSTODY_PACKAGE {
+                true -> ADMIT_ERR_SELECTION_DENIED,
                 false ->
                     match requester.kind == CUSTODY_UNOWNED_USER {
                         true ->
@@ -277,22 +277,28 @@ public machine check_declaration_selection(
                                     }
                             },
                         false ->
-                            match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
-                                true ->
-                                    match requester.package_id == owner.package_id || has_authority_request_fast(
-                                            allowed_edges,
-                                            0u64,
-                                            allowed_edges.length,
-                                            requester.package_id,
-                                            owner.package_id
-                                        ) {
-                                        true -> ADMIT_OK,
-                                        false -> ADMIT_ERR_SELECTION_DENIED
-                                    },
+                            match owner.kind == CUSTODY_UNOWNED_USER {
+                                true -> ADMIT_ERR_SELECTION_DENIED,
                                 false ->
-                                    match requester.kind == CUSTODY_TOOLCHAIN || requester.kind == CUSTODY_TOOLCHAIN_CONTRACT {
-                                        true -> ADMIT_OK,
-                                        false -> ADMIT_ERR_SELECTION_DENIED
+                                    match (requester.kind == CUSTODY_TOOLCHAIN_CONTRACT && owner.kind == CUSTODY_PACKAGE) || (requester.kind == CUSTODY_PACKAGE
+                                            && owner.kind == CUSTODY_TOOLCHAIN_CONTRACT) {
+                                        true -> ADMIT_ERR_SELECTION_DENIED,
+                                        false ->
+                                            match requester.kind == CUSTODY_TOOLCHAIN || owner.kind == CUSTODY_TOOLCHAIN || (requester.kind == CUSTODY_TOOLCHAIN_CONTRACT
+                                                    && owner.kind == CUSTODY_TOOLCHAIN_CONTRACT) {
+                                                true -> ADMIT_OK,
+                                                false ->
+                                                    match requester.package_id == owner.package_id || has_authority_request_fast(
+                                                            allowed_edges,
+                                                            0u64,
+                                                            allowed_edges.length,
+                                                            requester.package_id,
+                                                            owner.package_id
+                                                        ) {
+                                                        true -> ADMIT_OK,
+                                                        false -> ADMIT_ERR_SELECTION_DENIED
+                                                    }
+                                            }
                                     }
                             }
                     }

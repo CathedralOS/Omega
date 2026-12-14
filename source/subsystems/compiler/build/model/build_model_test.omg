@@ -78,8 +78,7 @@ machine make_fill32(
                 out[byte_index] = b;
                 fill(out, b, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -238,7 +237,8 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
     bufs.eval_a.preparations.count = 0u64;
     require_true(|rec|::native_build_evaluation_validate(@bufs.eval_a) == |c|::USAGE_OK);
 
-    let d_plain: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    let d_plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    require_true(d_plain.ok);
 
     // Add a product dependency preparation with child build source commitment.
     let prep: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
@@ -252,22 +252,27 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
         handoff: make_fill32(0u8)
     };
     require_true(|rec|::preparations_add(@mutable bufs.eval_a.preparations, prep));
-    let d_with_child: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
-    require_true(!|rec|::digest_eq(@d_plain[..], @d_with_child[..]));
+    let d_with_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    require_true(d_with_child.ok && !|rec|::digest_eq(@d_plain.digest[..], @d_with_child.digest[..]));
 
     // Changing child commitment or removing it changes the digest.
     bufs.eval_b = bufs.eval_a;
     bufs.eval_b.preparations.items[0u64].child_build_source = make_fill32(4u8);
-    let d_other_child: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
-    require_true(!|rec|::digest_eq(@d_with_child[..], @d_other_child[..]));
+    let d_other_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
+    require_true(d_other_child.ok && !|rec|::digest_eq(@d_with_child.digest[..], @d_other_child.digest[..]));
 
     bufs.eval_b.preparations.items[0u64].has_child_build_source = false;
-    let d_no_child: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
-    require_true(!|rec|::digest_eq(@d_with_child[..], @d_no_child[..]));
+    let d_no_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
+    require_true(d_no_child.ok && !|rec|::digest_eq(@d_with_child.digest[..], @d_no_child.digest[..]));
 
     // Determinism: recomputing eval_a gives identical digest.
-    let d_repeat: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
-    require_true(|rec|::digest_eq(@d_with_child[..], @d_repeat[..]));
+    let d_repeat: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    require_true(d_repeat.ok && |rec|::digest_eq(@d_with_child.digest[..], @d_repeat.digest[..]));
+
+    // Oversized preparations count fails closed instead of silently hashing zero bytes.
+    bufs.eval_b.preparations.count = |rec|::MAX_PREPARATIONS + 1u64;
+    let d_overflow: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
+    require_true(!d_overflow.ok);
 }
 
 public machine test_build_time_value_retained_cells_and_payload_bytes(
@@ -448,6 +453,28 @@ public machine test_declaration_selection_custody_and_supplier_mediation(
     require_true(|adm|::check_declaration_selection(pkg4, pkg6, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
     require_true(|adm|::check_declaration_selection(pkg9, pkg7, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
 
+    // Custody isolation (`custody.rs::closed_contract_custody_never_substitutes_for_a_package_edge`):
+    // ToolchainContract never crosses into Package custody, UnownedUser never reaches Toolchain/ToolchainContract,
+    // non-UnownedUser never selects UnownedUser, and unknown custody kinds fail closed.
+    let tc: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_TOOLCHAIN, package_id: 0u64 };
+    let tcc: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_TOOLCHAIN_CONTRACT, package_id: 0u64 };
+    let usr: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_UNOWNED_USER, package_id: 0u64 };
+    let unk: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: 99u8, package_id: 0u64 };
+    require_true(|adm|::check_declaration_selection(req_pkg1, tcc, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(tcc, req_pkg1, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(usr, tc, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(usr, tcc, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(tc, usr, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(tcc, usr, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(tc, unk, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(tcc, tcc, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(tcc, tc, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(tc, tcc, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(tc, req_pkg1, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(req_pkg1, tc, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(usr, usr, @allowed[..], true, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(usr, req_pkg1, @allowed[..], false, true) == |adm|::ADMIT_OK);
+
     // Supplier-mediated dispatch succeeds (interior supplier row) without direct (1 -> 3) edge.
     require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_OK);
     // Head supplier row succeeds.
@@ -552,10 +579,20 @@ public machine test_behavior_exclusions_author_to_published_conversion(
         published[2u64].source_span,
         span_c
     ));
-    let same_svc: |be|::PublishedBehaviorExclusion = |be|::publish_behavior_exclusion(@auth_svc);
-    require_true(|be|::published_exclusion_eq(@published[2u64], @same_svc));
+    let same_svc: |be|::PublishExclusionResult = |be|::publish_behavior_exclusion(@auth_svc);
+    require_true(same_svc.ok && |be|::published_exclusion_eq(@published[2u64], @same_svc.exclusion));
     require_true(!|be|::published_exclusion_kind_eq(@published[0u64], @published[1u64]));
     require_true(!|be|::published_exclusion_kind_eq(@published[1u64], @published[2u64]));
+
+    // Oversized service identity length and unknown authored kind fail closed in single and batch publish.
+    mutable bad_len: |be|::AuthoredBehaviorExclusion = auth_svc;
+    bad_len.service_identity_len = |be|::MAX_SERVICE_IDENTITY_LEN + 1u64;
+    require_true(!|be|::publish_behavior_exclusion(@bad_len).ok);
+    mutable bad_kind: |be|::AuthoredBehaviorExclusion = auth_crash;
+    bad_kind.kind = 99u8;
+    require_true(!|be|::publish_behavior_exclusion(@bad_kind).ok);
+    let bad_batch_in: [|be|::AuthoredBehaviorExclusion; 2] = [auth_crash, bad_kind];
+    require_true(!|be|::publish_behavior_exclusions_batch(@bad_batch_in[..], @mutable published[..]).ok);
 }
 
 public machine test_sponsored_and_unsponsored_work_meters(

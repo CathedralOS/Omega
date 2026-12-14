@@ -247,6 +247,13 @@ public machine test_csr_call_paths_unsafe_admission_and_target_scope(
     require_true(p2.step_start == 8u32 && p2.step_end == 10u32 && p3.step_start == 10u32 && p3.step_end == 12u32);
     require_true((p2.target_slot == 0u32 && p3.target_slot == 1u32) || (p2.target_slot == 1u32 && p3.target_slot == 0u32));
 
+    // Machine ID >= max_machine (which would alias boundary 0) is rejected in both csr_build and bfs roots.
+    let bad_alias_root: [u32; 1] = [3u32];
+    require_true(!|ar|::bfs_collect_boundary_paths(@bufs.graph, @bad_alias_root[..], @targets[..], @mutable bufs.bfs));
+    let bad_alias_edges: [|ar|::CallableEdge; 1] = [|ar|::CallableEdge { from: |ar|::CallableNode { is_boundary: false, id: 3u32 }, to: b0 }];
+    require_true(!|ar|::csr_build(@mutable bufs.graph, 3u64, 3u64, @bad_alias_edges[..]));
+    require_true(|ar|::csr_build(@mutable bufs.graph, 3u64, 3u64, @edges[..]));
+
     // Empty-targets and empty-roots fast paths reset discovered spans without touching visited tables.
     require_true(|ar|::bfs_collect_boundary_paths(@bufs.graph, @roots[..], @targets[0..0], @mutable bufs.bfs));
     require_true(bufs.bfs.path_count == 0u64 && bufs.bfs.step_len == 0u64);
@@ -1416,6 +1423,10 @@ public machine test_terminal_permissions_and_contract_expression_review(
     // Duplicate method target rejected via used_flags bijection check.
     let methods_dup: [|tp|::SchemaMethodRow; 2] = [methods_ok[0u64], methods_ok[0u64]];
     require_true(|tp|::validate_service_method_inventory(@sigs[..], @methods_dup[..], @mutable used_flags[..]) == |tp|::TP_ERR_MISSING_OR_DUP_METHOD_SIG);
+
+    // Unsorted signature keys are rejected before binary search.
+    let unsorted_sigs: [|tp|::ServiceSignatureRow; 2] = [sigs[1u64], sigs[0u64]];
+    require_true(|tp|::validate_service_method_inventory(@unsorted_sigs[..], @methods_ok[..], @mutable used_flags[..]) == |tp|::TP_ERR_DUPLICATE_CALLABLE_ID);
 
     // 4-element sorted inventory exercises head, interior, and tail hits plus out-of-range/gap misses.
     let wide_sigs: [|tp|::ServiceSignatureRow; 4] = [
