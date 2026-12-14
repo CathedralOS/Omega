@@ -78,10 +78,12 @@ public machine validate_move_structural_header(
     has_empty_path_claim: bool,
     has_establishments: bool
 ) -> u64 {
+    let result_mult_valid: bool = result_multiplicity == MULT_AFFINE || result_multiplicity == MULT_LINEAR;
+    let whole_mult_valid: bool = whole_multiplicity == MULT_AFFINE || whole_multiplicity == MULT_LINEAR;
     let bad_subpath_claim: bool = !path_empty && result_multiplicity != MULT_LINEAR && has_empty_path_claim;
     let bad_whole_mult: bool = path_empty && whole_multiplicity != result_multiplicity;
-    transition (source_access != ACCESS_OWNED || dest_in_use || result_multiplicity == MULT_UNRESTRICTED || whole_multiplicity == MULT_UNRESTRICTED
-            || bad_subpath_claim || has_establishments || bad_whole_mult) {
+    transition (source_access != ACCESS_OWNED || dest_in_use || !result_mult_valid || !whole_mult_valid || bad_subpath_claim || has_establishments
+            || bad_whole_mult) {
         true -> MUT_MALFORMED,
         false -> MUT_OK
     }
@@ -120,17 +122,27 @@ public machine repair_enclosing_memberships(
     new_whole_mask: u64,
     new_proj_mask: u64
 ) -> MembershipRepairResult {
-    mutable repair: MembershipRepairResult = MembershipRepairResult {
-        status: MUT_OK,
-        owners: owners,
-        repaired_count: 0u64,
-        skipped_aggregate_scan: is_aggregate_view
-    };
-    transition is_aggregate_view {
-        true -> repair,
+    transition owner_count > MAX_OWNERS {
+        true -> MembershipRepairResult {
+                status: MUT_MALFORMED,
+                owners: owners,
+                repaired_count: 0u64,
+                skipped_aggregate_scan: false
+            },
         false -> {
-            repair_owners_loop(@mutable repair, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask);
-            repair
+            mutable repair: MembershipRepairResult = MembershipRepairResult {
+                status: MUT_OK,
+                owners: owners,
+                repaired_count: 0u64,
+                skipped_aggregate_scan: is_aggregate_view
+            };
+            transition is_aggregate_view {
+                true -> repair,
+                false -> {
+                    repair_owners_loop(@mutable repair, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask);
+                    repair
+                }
+            }
         }
     }
 }

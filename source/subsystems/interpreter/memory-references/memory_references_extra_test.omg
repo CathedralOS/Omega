@@ -1376,4 +1376,133 @@ machine test_placed_transfer_geometry_overlap_and_custody()
     );
     assert_condition(window_move_plan.ok && !window_move_plan.reissued_local_claims && window_move_plan.uses_window_move_custody && !window_move_plan.restores_store_frontier
         && window_move_plan.remaining_claim_count == 2u64);
+
+    // Unknown access tags must never satisfy access_covers.
+    assert_condition(!|origin_backings|::access_covers(99u8, 99u8));
+    assert_condition(!|origin_backings|::access_covers(|origin_backings|::ACCESS_OWNED, 99u8));
+
+    // Overlong paths fail closed in transfer_path_starts_with and plan_placed_transfer_custody.
+    let path_4: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
+        length: 4u64,
+        segment_0: 3u64,
+        segment_1: 5u64,
+        segment_2: 7u64,
+        segment_3: 9u64
+    };
+    let path_5: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
+        length: 5u64,
+        segment_0: 3u64,
+        segment_1: 5u64,
+        segment_2: 7u64,
+        segment_3: 9u64
+    };
+    assert_condition(!|placed_transfer|::transfer_path_starts_with(path_4, path_5));
+    assert_condition(!|placed_transfer|::transfer_path_starts_with(path_5, path_4));
+    let bad_accessor_custody: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        99u8,
+        false,
+        true,
+        false,
+        2u64,
+        2u64,
+        12u64,
+        path_sibling,
+        completions,
+        1u64,
+        live_claims,
+        2u64
+    );
+    assert_condition(!bad_accessor_custody.ok && bad_accessor_custody.error_code == |placed|::PLACED_ERR_MALFORMED);
+    let bad_path_custody: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        |placed|::ACCESSOR_TAKE,
+        false,
+        true,
+        false,
+        2u64,
+        2u64,
+        12u64,
+        path_5,
+        completions,
+        1u64,
+        live_claims,
+        2u64
+    );
+    assert_condition(!bad_path_custody.ok && bad_path_custody.error_code == |placed|::PLACED_ERR_MALFORMED);
+
+    // Unknown accessor/observation/storage/ram-home tags fail closed in placed and placed_scalar.
+    mutable bad_ref: |placed|::AccessReference = |placed|::empty_access_reference();
+    bad_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+    bad_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
+    bad_ref.ram_home_kind = |placed|::RAM_HOME_FRAME;
+    mutable bad_slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    bad_slot.field_byte_offset = 0u64;
+    bad_slot.expected_width_bits = 64u16;
+    bad_slot.observation = |placed|::OBSERVATION_STABLE;
+    assert_condition(|placed|::authorize_ram_transfer(bad_ref, bad_slot, 99u8, 0u64, 64u16) == |placed|::PLACED_ERR_MALFORMED);
+    bad_slot.observation = 99u8;
+    assert_condition(|placed|::authorize_ram_transfer(bad_ref, bad_slot, |placed|::ACCESSOR_READ, 0u64, 64u16) == |placed|::PLACED_ERR_MALFORMED);
+
+    let empty_priv: |placed|::PrivateEntryRecord = |placed|::empty_private_entry_record();
+    let priv_table: [|placed|::PrivateEntryRecord; 4] = [empty_priv, empty_priv, empty_priv, empty_priv];
+    bad_ref.storage_kind = 99u8;
+    assert_condition(|placed|::validate_access_backing(bad_ref, true, true, 0u64, true, true, priv_table, 0u64) == |placed|::PLACED_ERR_MALFORMED);
+    bad_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
+    bad_ref.ram_home_kind = 99u8;
+    assert_condition(|placed|::validate_access_backing(bad_ref, true, true, 0u64, true, true, priv_table, 0u64) == |placed|::PLACED_ERR_MALFORMED);
+
+    let empty_ram_field: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
+    let ram_fields: [|placed|::AccessRamFieldRow; 8] = [
+        empty_ram_field,
+        empty_ram_field,
+        empty_ram_field,
+        empty_ram_field,
+        empty_ram_field,
+        empty_ram_field,
+        empty_ram_field,
+        empty_ram_field
+    ];
+    bad_ref.storage_kind = |placed|::ACCESS_STORAGE_RESIDENT;
+    let bad_scalar_accessor: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
+        true,
+        false,
+        false,
+        99u8,
+        bad_ref,
+        bad_slot,
+        ram_fields,
+        0u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        0u64,
+        0u64,
+        true
+    );
+    assert_condition(!bad_scalar_accessor.ok && bad_scalar_accessor.error_code == |placed|::PLACED_ERR_MALFORMED);
+    bad_ref.storage_kind = 99u8;
+    let bad_scalar_storage: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
+        true,
+        false,
+        false,
+        |placed|::ACCESSOR_READ,
+        bad_ref,
+        bad_slot,
+        ram_fields,
+        0u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        0u64,
+        0u64,
+        true
+    );
+    assert_condition(!bad_scalar_storage.ok && bad_scalar_storage.error_code == |placed|::PLACED_ERR_MALFORMED);
 }

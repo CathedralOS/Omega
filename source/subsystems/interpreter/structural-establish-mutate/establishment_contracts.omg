@@ -95,7 +95,7 @@ public machine validate_vacant_structural_local_contract(
 ) -> u8
     reaches none
 {
-    match projected_count > projected_rows.length {
+    match shape_kind > SHAPE_OTHER || projected_count > projected_rows.length {
         true -> VACANT_LOCAL_INVALID_QUALIFICATIONS,
         false ->
             match claim_count != 0u64 || qualification_establishment_count != 0u64 {

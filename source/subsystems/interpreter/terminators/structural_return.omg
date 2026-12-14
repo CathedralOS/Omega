@@ -15,19 +15,6 @@ public data FrontierMatchResult [copy] {
     rows_inspected: u64;
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a
-    ensures result <= b
-{
-    transition (a < b) {
-        true -> a,
-        false -> b
-    }
-}
-
 machine lower_bound_place(
     rows: @[ReturnFrontierRow],
     start: u64,
@@ -71,9 +58,13 @@ public machine destination_frontier_is_vacant(
     len: u64,
     place_id: u64
 ) -> bool {
-    let count: u64 = min_u64(len, MAX_RET_FRONTIER);
-    let start: u64 = first_candidate(@rows[..count], place_id);
-    start >= count || rows[start].place_id != place_id
+    transition (len > MAX_RET_FRONTIER) {
+        true -> false,
+        false -> {
+            let start: u64 = first_candidate(@rows[..len], place_id);
+            start >= len || rows[start].place_id != place_id
+        }
+    }
 }
 
 public machine frontier_matches_expected_for_place(
@@ -83,12 +74,15 @@ public machine frontier_matches_expected_for_place(
     expected: @[ReturnFrontierRow; 8],
     expected_len: u64
 ) -> FrontierMatchResult {
-    let count: u64 = min_u64(live_len, MAX_RET_FRONTIER);
-    let expected_count: u64 = min_u64(expected_len, MAX_RET_FRONTIER);
-    let start: u64 = first_candidate(@live[..count], source_place);
-    match start >= count {
-        true -> FrontierMatchResult { matches: expected_count == 0u64, rows_inspected: 0u64 },
-        false -> compare_place_slice(@live[start..count], source_place, @expected[..expected_count], 0u64)
+    transition (live_len > MAX_RET_FRONTIER || expected_len > MAX_RET_FRONTIER) {
+        true -> FrontierMatchResult { matches: false, rows_inspected: 0u64 },
+        false -> {
+            let start: u64 = first_candidate(@live[..live_len], source_place);
+            match start >= live_len {
+                true -> FrontierMatchResult { matches: expected_len == 0u64, rows_inspected: 0u64 },
+                false -> compare_place_slice(@live[start..live_len], source_place, @expected[..expected_len], 0u64)
+            }
+        }
     }
 }
 
@@ -118,8 +112,10 @@ public machine cleanup_touches_source(
     action_count: u64,
     source_place: u64
 ) -> bool {
-    let count: u64 = min_u64(action_count, MAX_RET_FRONTIER);
-    cleanup_scan(@action_places[..count], 0u64, source_place)
+    transition (action_count > MAX_RET_FRONTIER) {
+        true -> true,
+        false -> cleanup_scan(@action_places[..action_count], 0u64, source_place)
+    }
 }
 
 machine cleanup_scan(
@@ -199,17 +195,26 @@ public machine resolve_carried_return_multiplicity(
     match multiplicity_input.is_borrowed_descriptor {
         true -> CARRIED_RETURN_UNRESTRICTED,
         false ->
-            match multiplicity_input.signature_multiplicity == RETURN_MULTIPLICITY_UNRESTRICTED && multiplicity_input.signature_accepts_affine_carrier {
-                true ->
-                    match multiplicity_input.has_argument_origin && multiplicity_input.origin_type_matches_signature && multiplicity_input.origin_multiplicity_matches_carrier {
-                        false -> CARRIED_RETURN_MALFORMED,
+            match multiplicity_input.signature_multiplicity > RETURN_MULTIPLICITY_LINEAR {
+                true -> CARRIED_RETURN_MALFORMED,
+                false ->
+                    match multiplicity_input.signature_multiplicity == RETURN_MULTIPLICITY_UNRESTRICTED && multiplicity_input.signature_accepts_affine_carrier {
                         true ->
-                            match multiplicity_input.origin_access == RETURN_ACCESS_OWNED {
-                                true -> multiplicity_input.origin_multiplicity,
-                                false -> multiplicity_input.signature_multiplicity
-                            }
-                    },
-                false -> multiplicity_input.signature_multiplicity
+                            match multiplicity_input.has_argument_origin && multiplicity_input.origin_type_matches_signature && multiplicity_input.origin_multiplicity_matches_carrier
+                                    && multiplicity_input.origin_access <= RETURN_ACCESS_MUTABLE_BORROW {
+                                false -> CARRIED_RETURN_MALFORMED,
+                                true ->
+                                    match multiplicity_input.origin_access == RETURN_ACCESS_OWNED {
+                                        true ->
+                                            match multiplicity_input.origin_multiplicity <= RETURN_MULTIPLICITY_LINEAR {
+                                                true -> multiplicity_input.origin_multiplicity,
+                                                false -> CARRIED_RETURN_MALFORMED
+                                            },
+                                        false -> multiplicity_input.signature_multiplicity
+                                    }
+                            },
+                        false -> multiplicity_input.signature_multiplicity
+                    }
             }
     }
 }

@@ -136,11 +136,9 @@ public machine transfer_path_starts_with(
     candidate_path: TransferPath,
     prefix_path: TransferPath
 ) -> bool {
-    let clamped_candidate: u64 = transfer_path_min(candidate_path.length, TRANSFER_MAX_PATH);
-    let clamped_prefix: u64 = transfer_path_min(prefix_path.length, TRANSFER_MAX_PATH);
-    transition (clamped_candidate < clamped_prefix) {
+    transition (candidate_path.length > TRANSFER_MAX_PATH || prefix_path.length > TRANSFER_MAX_PATH || candidate_path.length < prefix_path.length) {
         true -> false,
-        false -> paths_equal_prefix_loop(candidate_path, prefix_path, 0u64, clamped_prefix)
+        false -> paths_equal_prefix_loop(candidate_path, prefix_path, 0u64, prefix_path.length)
     }
 }
 
@@ -390,8 +388,6 @@ public machine plan_placed_transfer_custody(
     requires completion_count <= TRANSFER_MAX_COMPLETIONS
     requires claim_count <= TRANSFER_MAX_CLAIMS
 {
-    let is_local_owner: bool = frame_depth == current_call_depth;
-    let reissued: bool = is_local_owner && any_completion_matches_place_path_loop(completions, completion_count, 0u64, frame_place_id, local_path);
     let empty_claim: TransferClaimRecord = empty_transfer_claim();
     let empty_table: [TransferClaimRecord; 8] = [
         empty_claim,
@@ -403,13 +399,12 @@ public machine plan_placed_transfer_custody(
         empty_claim,
         empty_claim
     ];
-    let filtered: PlacedTransferCustodyPlan = match reissued {
-        true -> retain_non_retired_claims_loop(live_claims, claim_count, 0u64, completions, completion_count, empty_table, 0u64),
-        false ->
+    transition (accessor_kind > |placed|::ACCESSOR_SWAP || local_path.length > TRANSFER_MAX_PATH) {
+        true ->
             PlacedTransferCustodyPlan {
-                ok: true,
-                error_code: |placed|::PLACED_ERR_OK,
-                is_local_owner: is_local_owner,
+                ok: false,
+                error_code: |placed|::PLACED_ERR_MALFORMED,
+                is_local_owner: false,
                 reissued_local_claims: false,
                 stages_result_subtree: false,
                 uses_window_move_custody: false,
@@ -418,19 +413,42 @@ public machine plan_placed_transfer_custody(
                 restores_store_frontier: false,
                 preserves_replaced_residents: false,
                 prunes_hole_subtree: false,
-                remaining_claim_count: claim_count,
-                remaining_claims: live_claims
-            }
-    };
-    mutable plan: PlacedTransferCustodyPlan = filtered;
-    plan.is_local_owner = is_local_owner;
-    plan.reissued_local_claims = reissued;
-    plan.stages_result_subtree = has_result;
-    plan.uses_window_move_custody = has_result && is_local_owner && accessor_kind != |placed|::ACCESSOR_READ && !reissued;
-    plan.has_incoming_operand = has_incoming;
-    plan.consumes_incoming_operand = has_incoming && !copyable;
-    plan.restores_store_frontier = has_incoming && is_local_owner;
-    plan.preserves_replaced_residents = has_incoming;
-    plan.prunes_hole_subtree = accessor_kind != |placed|::ACCESSOR_READ;
-    plan
+                remaining_claim_count: 0u64,
+                remaining_claims: empty_table
+            },
+        false -> {
+            let is_local_owner: bool = frame_depth == current_call_depth;
+            let reissued: bool = is_local_owner && any_completion_matches_place_path_loop(completions, completion_count, 0u64, frame_place_id, local_path);
+            let filtered: PlacedTransferCustodyPlan = match reissued {
+                true -> retain_non_retired_claims_loop(live_claims, claim_count, 0u64, completions, completion_count, empty_table, 0u64),
+                false ->
+                    PlacedTransferCustodyPlan {
+                        ok: true,
+                        error_code: |placed|::PLACED_ERR_OK,
+                        is_local_owner: is_local_owner,
+                        reissued_local_claims: false,
+                        stages_result_subtree: false,
+                        uses_window_move_custody: false,
+                        has_incoming_operand: false,
+                        consumes_incoming_operand: false,
+                        restores_store_frontier: false,
+                        preserves_replaced_residents: false,
+                        prunes_hole_subtree: false,
+                        remaining_claim_count: claim_count,
+                        remaining_claims: live_claims
+                    }
+            };
+            mutable plan: PlacedTransferCustodyPlan = filtered;
+            plan.is_local_owner = is_local_owner;
+            plan.reissued_local_claims = reissued;
+            plan.stages_result_subtree = has_result;
+            plan.uses_window_move_custody = has_result && is_local_owner && accessor_kind != |placed|::ACCESSOR_READ && !reissued;
+            plan.has_incoming_operand = has_incoming;
+            plan.consumes_incoming_operand = has_incoming && !copyable;
+            plan.restores_store_frontier = has_incoming && is_local_owner;
+            plan.preserves_replaced_residents = has_incoming;
+            plan.prunes_hole_subtree = accessor_kind != |placed|::ACCESSOR_READ;
+            plan
+        }
+    }
 }
