@@ -1634,6 +1634,69 @@ machine index_stream_native_callbacks(
     require_true(|arena|::restore_stream_operation(caller, prog, @declarations, 1, op, 40, 1) == 0 && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
 }
 
+machine index_stream_imported_callbacks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Collect the registrar first. A matching local trait cannot satisfy
+    // either qualified binder, even when the imported file is missing.
+    let src: @[u8] = "handler.omgmain.omguse handler.omg as h;trait Handler { machine run(); }public boundary trait Registrar { machine install<const First: |h|::Handler::run, const Second: |h|::Handler::run>(native callback entry from Second, x: u64) reaches none; }public boundary trait Handler { machine run() reaches none; machine other(x: u64) reaches none; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let main_hash: u32 = |arena|::fnv1a_span32(src, 11, 8);
+    let handler_hash: u32 = |arena|::fnv1a_span32(src, 0, 11);
+    |arena|::stream_decl_begin_file(@mutable declarations, 0, main_hash);
+    require_true(registrar(src, ts, prog, @declarations, false));
+    |arena|::stream_decl_record_batch(src, prog, 0, main_hash, true, @mutable declarations);
+    let entry: |tables|::StreamNativeCallback = declarations.callbacks[0];
+    require_true(declarations.overflow_count == 0 && declarations.callback_count == 1 && entry.requirement_file == (handler_hash as u64) && entry.requirement_owner == |arena|::fnv1a_span(
+        "Handler",
+        0,
+        7
+    ) && entry.requirement_name == |arena|::fnv1a_span("run", 0, 3) && entry.static_machine_ordinal == 1 && entry.native_ordinal == 0);
+    require_true(!registrar(src, ts, prog, @declarations, true) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+
+    |arena|::stream_decl_begin_file(@mutable declarations, 0, handler_hash);
+    let handler: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 11, 245, 97, prog);
+    require_true(handler > 0 && |index|::scan_stream_item(src, 245, 342, ts, prog) && |index|::register_stream_declarations(src, handler, prog)
+        && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, @declarations, false));
+    |arena|::stream_decl_record_batch(src, prog, 0, handler_hash, true, @mutable declarations);
+    |arena|::stream_decl_begin_file(@mutable declarations, 0, main_hash);
+    require_true(declarations.operation_count == 4 && registrar(src, ts, prog, @declarations, true));
+    require_true(prog.native_callbacks[1].requirement_decl == 0 && prog.native_callbacks[1].static_machine_ordinal == 1 && prog.native_parameter_ordinal[1] == 1);
+
+    // An absent member and an overload both fail exact selection.
+    declarations.operations[2].name_hash = declarations.operations[3].name_hash;
+    require_true(!registrar(src, ts, prog, @declarations, true) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    declarations.operations[2].name_hash = entry.requirement_name;
+    declarations.operations[3].name_hash = entry.requirement_name;
+    require_true(!registrar(src, ts, prog, @declarations, true) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+
+    machine registrar(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex,
+        complete: bool
+    ) -> bool
+        requires src.length >= 245
+        terminates?
+    {
+        let file: u64 = |index|::begin_stream_file_batch(src, 0, 0, 11, 8, 19, 226, prog);
+        file > 0 && |index|::scan_stream_item(src, 19, 40, ts, prog) && |index|::scan_stream_item(src, 40, 72, ts, prog) && |index|::scan_stream_item(
+            src,
+            72,
+            245,
+            ts,
+            prog
+        ) && |index|::register_stream_declarations(src, file, prog) && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, declarations, complete)
+    }
+}
+
 machine index_boundary_record_lifetime(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena
