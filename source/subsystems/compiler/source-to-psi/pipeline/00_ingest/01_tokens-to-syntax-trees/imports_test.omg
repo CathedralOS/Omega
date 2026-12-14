@@ -279,7 +279,7 @@ public machine test_file_roots_share_one_identifier_page()
     check(text.roots.imports[1].components.start.arena_index == 6u32);
     check(|syntax|::parse_text("use a.omg; package z; use a.omg;", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
-    check(|syntax|::parse_text("use a.omg; machine", @mutable text) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("use a.omg; machine", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
     check(|syntax|::parse_text("use a.omg;", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.count == 1 && text.roots.used == 1u32);

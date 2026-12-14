@@ -3,6 +3,9 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/keywords.omg;
+use {stage01_machines_and_math_bindings}/machines.omg;
+use {syntax_trees_text}/machine_declarations.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
@@ -12,6 +15,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 public data Root [copy] {
     case Package(declaration: |declarations|::PackageDeclaration);
+    case Machine(declaration: |machine_declarations|::Machine);
     case Use(index: u64);
 }
 
@@ -119,6 +123,29 @@ machine parse_input_items(
             let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, cursor), spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition {
+                word == |items|::ITEM_WORD_MACHINE || (word == |items|::ITEM_WORD_PUBLIC && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE) -> {
+                    let visible: bool = word == |items|::ITEM_WORD_PUBLIC;
+                    let head: |input|::ParserCursor = match visible {
+                        true -> |input|::cursor_advance(stream, after),
+                        false -> after
+                    };
+                    transition |machines|::parse_machine(stream, head, visible, generation, @mutable roots.members[..], used) {
+                        |machines|::MachineResult::Parsed { declaration, rest } -> {
+                            let n: u32 = declaration.path.count;
+                            transition used <= 128u32 && n <= 128u32 - used && rest.pos > cursor.pos {
+                                false -> ParseResult::Incomplete,
+                                true -> {
+                                    roots.items[slot] = Root::Machine { declaration: declaration };
+                                    roots.used = used + n;
+                                    roots.count = slot + 1;
+                                    parse_input_items(source, stream, rest, generation, roots)
+                                }
+                            }
+                        },
+                        |machines|::MachineResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },
+                        |machines|::MachineResult::Incomplete -> ParseResult::Incomplete
+                    }
+                },
                 word == |items|::ITEM_WORD_PACKAGE -> {
                     let package_result: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(
                         stream,

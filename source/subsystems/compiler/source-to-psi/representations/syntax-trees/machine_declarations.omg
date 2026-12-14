@@ -1,0 +1,13 @@
+// Source-backed Machine fields from syntax-trees/declarations/mod.rs.
+// The path covers the full name. All but its last member name the attached
+// data. A missing explicit entry name denotes the generated "entry" state.
+use relocation.omg as spans;
+use identifiers.omg as ids;
+
+public data Machine [copy] {
+    path: |spans|::PageHandleSpan;
+    entry_name: |ids|::Identifier;
+    is_public: bool;
+    bodyless: bool;
+    span: |spans|::SyntaxSourceSpan;
+}
