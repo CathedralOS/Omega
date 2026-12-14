@@ -45,9 +45,10 @@
     <header>
       <div><h3>Printing the greeting</h3><div class="walk-label"><span>Application entry</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -58,9 +59,7 @@
           <div class="walk-fields"><div>Output lines<b>—</b></div><div>Exit status<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Enter start</strong><p>The build selects this machine to run first. The imports above give names to the services it uses.</p></div><div class="walk-caption"><strong>Call the console</strong><p>Console selects the operation. The text in quotes is the argument passed to write_line.</p></div><div class="walk-caption"><strong>Print one line</strong><p>The console writes Hello, Omega. followed by a line ending. Control returns to start.</p></div><div class="walk-caption"><strong>Exit with status 0</strong><p>The exit service ends the process. The status goes to whoever started the program.</p></div></div>
       </div>
     </div>
@@ -93,9 +92,10 @@
     <header>
       <div><h3>Two tickets and a fee</h3><div class="walk-label"><span>Example call · cost()</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -106,9 +106,7 @@
           <div class="walk-fields"><div>Ticket price<b>—</b></div><div>pair<b>—</b></div><div>Total<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Call cost</strong><p>The caller asks for cost(). To add the fee, cost first needs the price of two tickets.</p></div><div class="walk-caption"><strong>Pass 12 to twice</strong><p>The call supplies n. The compiler can already prove that 12 fits the stated limit of 127.</p></div><div class="walk-caption"><strong>Double the price</strong><p>The final expression adds 12 to itself and returns 24 to the waiting call.</p></div><div class="walk-caption"><strong>Name the result</strong><p>The caller binds 24 to pair. The local parameter n belonged to twice.</p></div><div class="walk-caption"><strong>Add one booking fee</strong><p>The fee applies once to the pair. Adding it inside twice would give a different calculation.</p></div><div class="walk-caption"><strong>Return the total</strong><p>The value 25 goes back to the caller of cost.</p></div></div>
       </div>
     </div>
@@ -129,9 +127,10 @@
     <header>
       <div><h3>From a byte to a digit</h3><div class="walk-label"><span>Example input · ASCII 7</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -142,9 +141,7 @@
           <div class="walk-fields"><div>byte<b>—</b></div><div>Zero code<b>—</b></div><div>Digit<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Prove the input range</strong><p>Before execution the compiler checks that the example argument 55 lies between 48 and 57.</p></div><div class="walk-caption"><strong>Pass the byte</strong><p>At run time, the machine receives 55. That is the ASCII code for the character 7.</p></div><div class="walk-caption"><strong>Measure the distance from zero</strong><p>ASCII digits occupy consecutive codes. Subtracting the code for 0 leaves the digit’s value.</p></div><div class="walk-caption"><strong>Return 7</strong><p>55 − 48 gives 7. The upper bound in ensures applies to every permitted input.</p></div></div>
       </div>
     </div>
@@ -165,9 +162,10 @@
     <header>
       <div><h3>Renaming a room</h3><div class="walk-label"><span>One room · four bytes</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -178,9 +176,7 @@
           <div class="walk-fields"><div>Owner<b>—</b></div><div>Access<b>—</b></div><div>first<b>—</b></div></div>
 <div class="walk-cells" aria-label="Buffer slots"></div>
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Create the room</strong><p>The four bytes spell hall. The first byte is 104, the code for lowercase h.</p></div><div class="walk-caption"><strong>Lend the same room</strong><p>The caller keeps ownership. The mutable borrow lets rename change the caller’s label.</p></div><div class="walk-caption"><strong>Replace h with H</strong><p>The write stores 72 in slot zero. The other three bytes stay in place.</p></div><div class="walk-caption"><strong>Read the updated byte</strong><p>The borrow has ended. The caller reads the capital H from its own room.</p></div></div>
       </div>
     </div>
@@ -201,9 +197,10 @@
     <header>
       <div><h3>Copying a traffic light phase</h3><div class="walk-label"><span>Three calls from main</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -214,9 +211,7 @@
           <div class="walk-fields"><div>initial<b>—</b></div><div>Argument<b>—</b></div><div>Result<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Keep the starting phase</strong><p>Phase permits copying. Passing the phase by value leaves initial available.</p></div><div class="walk-caption"><strong>Pass a copy</strong><p>Inside next, the parameter phase holds Red. The match chooses one case.</p></div><div class="walk-caption"><strong>Red selects Green</strong><p>The selected value becomes following. Returning it gives once the value Green.</p></div><div class="walk-caption"><strong>Use the first answer</strong><p>The second call receives once, so this time the input is Green.</p></div><div class="walk-caption"><strong>Green selects Yellow</strong><p>The caller binds this answer to twice. The original Red is still available.</p></div><div class="walk-caption"><strong>Pass initial again</strong><p>Calling next with the original Red gives Green again. The earlier calls never changed initial.</p></div></div>
       </div>
     </div>
@@ -241,9 +236,10 @@
     <header>
       <div><h3>Calling previous safely</h3><div class="walk-label"><span>Example call · reduce(3)</span><span>Example call · reduce(0)</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -254,9 +250,7 @@
           <div class="walk-fields"><div>n<b>—</b></div><div>n &gt; 0<b>—</b></div><div>Result<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Enter with 3</strong><p>The caller of reduce can supply any byte. The helper previous has a stricter requirement.</p></div><div class="walk-caption"><strong>Compare 3 with zero</strong><p>This test runs now. The compiler has already proved that taking the true arm satisfies the helper’s requirement.</p></div><div class="walk-caption"><strong>Call previous</strong><p>The argument is positive, so subtracting one cannot take it below zero.</p></div><div class="walk-caption"><strong>Return 2</strong><p>The answer is smaller than the input, as promised by ensures.</p></div><div class="walk-caption"><strong>Start a separate call</strong><p>This time the argument is zero. No state carries over from the call with 3.</p></div><div class="walk-caption"><strong>Zero fails the test</strong><p>The false arm runs. The requirement on previous matters only for calls that reach it.</p></div><div class="walk-caption"><strong>Return zero directly</strong><p>This arm supplies the result without subtracting anything.</p></div></div>
       </div>
     </div>
@@ -287,9 +281,10 @@
     <header>
       <div><h3>Using a qualified digit</h3><div class="walk-label"><span>Example caller · make_digit(7) then complement</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -300,9 +295,7 @@
           <div class="walk-fields"><div>Value<b>—</b></div><div>Type<b>—</b></div><div>Result<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Establish the bound</strong><p>The caller supplies 7. The stated requirement gives the compiler the fact that n is at most 9.</p></div><div class="walk-caption"><strong>Qualify the byte</strong><p>The compiler checks the domain rule here. The same byte represents 7 without an extra tag.</p></div><div class="walk-caption"><strong>Pass the qualified result</strong><p>Our example caller gives that value to complement. The new parameter carries the Digit guarantee.</p></div><div class="walk-caption"><strong>Subtract from 9</strong><p>The expression uses the underlying byte. Its known range makes 9 − 7 safe.</p></div></div>
       </div>
     </div>
@@ -323,9 +316,10 @@
     <header>
       <div><h3>Counting down from three</h3><div class="walk-label"><span>Call from main · countdown(3)</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -336,9 +330,7 @@
           <div class="walk-fields"><div>n<b>—</b></div><div>next<b>—</b></div><div>Result<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Start with 3</strong><p>The initial argument is positive, so countdown calls tick with 3.</p></div><div class="walk-caption"><strong>Compute the next value</strong><p>The first subtraction gives 2. The transition asks whether there is more work.</p></div><div class="walk-caption"><strong>Continue with 2</strong><p>The next call takes 2 as its own n. The old call has no more arithmetic to do.</p></div><div class="walk-caption"><strong>One more call remains</strong><p>Subtracting one gives 1. The test is still true.</p></div><div class="walk-caption"><strong>Continue with 1</strong><p>The argument has decreased again. The compiler checks this progress using terminates by n.</p></div><div class="walk-caption"><strong>Reach zero</strong><p>The next value is 0, so the transition takes the remaining arm.</p></div><div class="walk-caption"><strong>Return the answer</strong><p>The last step returns 0 directly. There is no call to tick with zero.</p></div></div>
       </div>
     </div>
@@ -359,9 +351,10 @@
     <header>
       <div><h3>Recognizing a digit</h3><div class="walk-label"><span>Example input · character 0</span><span>Example input · character A</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -372,9 +365,7 @@
           <div class="walk-fields"><div>byte<b>—</b></div><div>In range<b>—</b></div><div>Payload<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Read the code for 0</strong><p>The caller passes the byte 48. Any byte is allowed here.</p></div><div class="walk-caption"><strong>Include the lower bound</strong><p>48 passes both tests, so the digit calculation is safe.</p></div><div class="walk-caption"><strong>Return a valid zero</strong><p>The Digit case carries 0. The caller can tell that parsing succeeded.</p></div><div class="walk-caption"><strong>Read a letter</strong><p>This separate call receives the ASCII code for A.</p></div><div class="walk-caption"><strong>65 exceeds 57</strong><p>The range test fails. The subtraction on the other arm never runs.</p></div><div class="walk-caption"><strong>Keep the original byte</strong><p>The Invalid case carries 65 so a caller can report the offending character.</p></div></div>
       </div>
     </div>
@@ -395,9 +386,10 @@
     <header>
       <div><h3>Reading two slices</h3><div class="walk-label"><span>One array · two views</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -408,9 +400,7 @@
           <div class="walk-fields"><div>Slice<b>—</b></div><div>Length<b>—</b></div><div>First byte<b>—</b></div></div>
 <div class="walk-cells" aria-label="Buffer slots"></div>
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Lend the entire label</strong><p>The shared view begins at index 0 of the array. It covers all four bytes.</p></div><div class="walk-caption"><strong>Read h</strong><p>The first view starts at h, so whole gets 104.</p></div><div class="walk-caption"><strong>Change the starting index</strong><p>This view starts at array index 1 and stops before 4. The label itself stays intact.</p></div><div class="walk-caption"><strong>Read a</strong><p>Index 0 is relative to the slice. The first byte of all is 97, which becomes part.</p></div></div>
       </div>
     </div>
@@ -429,9 +419,10 @@
     <header>
       <div><h3>Checking vector capacity</h3><div class="walk-label"><span>Example vector · one free slot</span><span>Example vector · full block</span><span>Example vector · after successful growth</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -442,9 +433,7 @@
           <div class="walk-fields"><div>used<b>—</b></div><div>slots<b>—</b></div><div>Has room<b>—</b></div></div>
 <div class="walk-cells" aria-label="Buffer slots"></div>
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Borrow the vector</strong><p>The caller supplies a vector with three values and one free slot. The dotted slot has no value.</p></div><div class="walk-caption"><strong>Count the live values</strong><p>The length is three. Vacant space contributes nothing to that count.</p></div><div class="walk-caption"><strong>Count all the slots</strong><p>The vector’s 16 bytes of element storage can hold four 32-bit values.</p></div><div class="walk-caption"><strong>One slot remains</strong><p>3 is less than 4. An append has space in the existing block.</p></div><div class="walk-caption"><strong>Inspect a full vector</strong><p>This call starts after the caller has filled the last slot with 40.</p></div><div class="walk-caption"><strong>Read the new length</strong><p>All four slots now contain values.</p></div><div class="walk-caption"><strong>Read the same capacity</strong><p>Using the final slot did not change the size of the block.</p></div><div class="walk-caption"><strong>The current block is full</strong><p>This comparison says nothing about available memory elsewhere. The caller decides whether to request more.</p></div><div class="walk-caption"><strong>Inspect a larger block</strong><p>The caller has already moved the four values into a new 32-byte block. This machine only inspects it.</p></div><div class="walk-caption"><strong>Keep the original length</strong><p>Moving the values did not add a fifth element.</p></div><div class="walk-caption"><strong>Read the larger capacity</strong><p>Eight 32-bit values fit here. Four slots are empty.</p></div><div class="walk-caption"><strong>Room for another push</strong><p>4 is less than 8. The caller can now try appending 50.</p></div></div>
       </div>
     </div>
@@ -479,9 +468,10 @@
     <header>
       <div><h3>Cancelling a reservation</h3><div class="walk-label"><span>One linear ticket · seat 12</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -492,9 +482,7 @@
           <div class="walk-fields"><div>Ticket owner<b>—</b></div><div>Seat<b>—</b></div><div>available<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Reserve seat 12</strong><p>The binding held owns the ticket. Every normal path has to account for this linear value.</p></div><div class="walk-caption"><strong>Move the ticket</strong><p>The parameter ticket takes ownership. The old binding can no longer supply the reservation.</p></div><div class="walk-caption"><strong>Take the ticket apart</strong><p>The pattern consumes the wrapper and binds its numeric field to seat.</p></div><div class="walk-caption"><strong>Return the seat number</strong><p>The caller receives a number. Using it to update a booking system would be a separate operation.</p></div></div>
       </div>
     </div>
@@ -515,9 +503,10 @@
     <header>
       <div><h3>Calling a clock service</h3><div class="walk-label"><span>Example call · test build with FakeClock selected</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -528,9 +517,7 @@
           <div class="walk-fields"><div>Service<b>—</b></div><div>Provider<b>—</b></div><div>Reading<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Call timestamp</strong><p>The test build has already selected FakeClock. The reaches clause tells us which service this machine may call.</p></div><div class="walk-caption"><strong>Use the trait operation</strong><p>The call names the service and its operation. The caller does not choose the clock implementation here.</p></div><div class="walk-caption"><strong>Enter the selected provider</strong><p>FakeClock supplies the now operation promised by the boundary trait.</p></div><div class="walk-caption"><strong>Return a predictable reading</strong><p>The provider returns the same number each time. The test can compare the result with 1000.</p></div></div>
       </div>
     </div>
@@ -551,9 +538,10 @@
     <header>
       <div><h3>Reading across a buffer boundary</h3><div class="walk-label"><span>Reader excerpt · 20265 followed by LF</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -564,9 +552,7 @@
           <div class="walk-fields"><div>Read<b>—</b></div><div>Count<b>—</b></div><div>seen<b>—</b></div></div>
 <div class="walk-cells" aria-label="Buffer slots"></div>
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Lend four writable bytes</strong><p>The console can write up to four bytes. Dotted cells are outside the reported input.</p></div><div class="walk-caption"><strong>Receive 2026</strong><p>The buffer fills before a line feed arrives. The remaining input is still waiting.</p></div><div class="walk-caption"><strong>Check the first four bytes</strong><p>All four are digits. The reader can discard the chunk and keep one fact about it.</p></div><div class="walk-caption"><strong>Continue with seen set</strong><p>The next call has another four-byte window. Its first read continues where the previous read stopped.</p></div><div class="walk-caption"><strong>Receive 5 and LF</strong><p>The count includes the line feed. Only the first two slots belong to this read.</p></div><div class="walk-caption"><strong>Pass one byte to finish</strong><p>Subtracting the line feed leaves the character 5 to check. The count reported by the console was 2.</p></div></div>
       </div>
     </div>
@@ -587,9 +573,10 @@
     <header>
       <div><h3>Writing to disjoint slices</h3><div class="walk-label"><span>One worker · two exclusive views</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -600,9 +587,7 @@
           <div class="walk-fields"><div>Left indexes<b>—</b></div><div>Right indexes<b>—</b></div></div>
 <div class="walk-cells" aria-label="Buffer slots"></div>
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Start with four bytes</strong><p>The local array starts at zero. The positions run from 0 on the left to 3 on the right.</p></div><div class="walk-caption"><strong>Split at index 2</strong><p>The compiler checks that the exclusive ranges do not overlap. This call runs on one worker.</p></div><div class="walk-caption"><strong>Write to left at index 0</strong><p>The first slot of the left view is array slot 0.</p></div><div class="walk-caption"><strong>Write to right at index 0</strong><p>The first slot of the right view is array slot 2. The left half keeps its value.</p></div></div>
       </div>
     </div>
@@ -623,9 +608,10 @@
     <header>
       <div><h3>Preparing the greeting</h3><div class="walk-label"><span>Build excerpt · Linux x86-64 binding</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -636,9 +622,7 @@
           <div class="walk-fields"><div>Product<b>—</b></div><div>Dependency<b>—</b></div><div>Linux entry<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Choose an application</strong><p>The build machine fills in a plan. Building the greeting does not print it.</p></div><div class="walk-caption"><strong>List two services</strong><p>The array holds references to standard output and process exit. Its declared length is two.</p></div><div class="walk-caption"><strong>Register the dependency</strong><p>The plan records the bundled system package and the services permitted through it.</p></div><div class="walk-caption"><strong>Bind the Linux entry</strong><p>This call picks start for Linux x86-64. The remaining bindings in the full file cover five more targets.</p></div></div>
       </div>
     </div>
@@ -658,9 +642,10 @@
     <header>
       <div><h3>Checking a call to previous</h3><div class="walk-label"><span>Compile-time reasoning · both arms</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -671,9 +656,7 @@
           <div class="walk-fields"><div>Input range<b>—</b></div><div>Call allowed<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Read the helper’s contract</strong><p>Every call to previous needs an argument above zero. We are inspecting the proof before running the program.</p></div><div class="walk-caption"><strong>Consider every byte</strong><p>The caller accepts zero too. The guard separates positive arguments from zero.</p></div><div class="walk-caption"><strong>Check the call site</strong><p>On this arm the comparison establishes exactly the fact that previous requires.</p></div><div class="walk-caption"><strong>Check the other arm</strong><p>This arm returns a constant. Both paths are covered by the proof. At run time only one executes.</p></div></div>
       </div>
     </div>
@@ -694,9 +677,10 @@
     <header>
       <div><h3>Reviewing the zero limit</h3><div class="walk-label"><span>Counter excerpt · test input 0 of 0</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -707,9 +691,7 @@
           <div class="walk-fields"><div>count<b>—</b></div><div>limit<b>—</b></div><div>Return<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Test the smallest full counter</strong><p>Start with both fields at zero. The rule count ≤ limit allows this input.</p></div><div class="walk-caption"><strong>Compare equal values</strong><p>0 is not less than 0. The branch that would write the count is unreachable for this input.</p></div><div class="walk-caption"><strong>Check all three observations</strong><p>Expect false, count 0 and limit 0. Checking just the fields would miss an incorrect return value.</p></div></div>
       </div>
     </div>
@@ -730,9 +712,10 @@
     <header>
       <div><h3>Counting the digits of 2026</h3><div class="walk-label"><span>Application call · count(2026, 1)</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -743,9 +726,7 @@
           <div class="walk-fields"><div>n<b>—</b></div><div>digits<b>—</b></div><div>Result<b>—</b></div></div>
 
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Count the first digit</strong><p>Even a single digit needs one position. Each division removes one more digit.</p></div><div class="walk-caption"><strong>Check both limits</strong><p>2026 is at least 10 and the count is below 20. The loop can continue.</p></div><div class="walk-caption"><strong>Remove the final 6</strong><p>Integer division drops the remainder. Pass 202 and the increased count to the next call.</p></div><div class="walk-caption"><strong>Test 202</strong><p>The remaining number still has at least two digits.</p></div><div class="walk-caption"><strong>Remove the final 2</strong><p>Dividing 202 by 10 leaves 20. The count rises to 3.</p></div><div class="walk-caption"><strong>Test 20</strong><p>Both conditions still hold, so there is one more division.</p></div><div class="walk-caption"><strong>Remove the final 0</strong><p>Now only the leading 2 remains.</p></div><div class="walk-caption"><strong>Stop at one digit</strong><p>2 is below 10. The remaining arm supplies the answer.</p></div><div class="walk-caption"><strong>Return 4</strong><p>The caller prints its message and uses the answer as the process exit status.</p></div></div>
       </div>
     </div>
@@ -767,9 +748,10 @@
     <header>
       <div><h3>Validating a second chunk</h3><div class="walk-label"><span>Reader excerpt · 20265 followed by LF</span><span>Reader excerpt · 2026x followed by LF</span></div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -780,9 +762,7 @@
           <div class="walk-fields"><div>seen<b>—</b></div><div>Result<b>—</b></div><div>Exit<b>—</b></div></div>
 <div class="walk-cells" aria-label="Buffer slots"></div>
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions"><div class="walk-caption"><strong>Keep the first success</strong><p>The reader checked 2026 and will read again. It only needs to remember that it saw digits.</p></div><div class="walk-caption"><strong>Finish the final chunk</strong><p>The second read supplies 5 and LF. Pass one byte to finish after excluding LF.</p></div><div class="walk-caption"><strong>Check the last digit</strong><p>The byte for 5 is 53. It lies inside the accepted range.</p></div><div class="walk-caption"><strong>Accept the line</strong><p>Both chunks passed. The result travels back to start.</p></div><div class="walk-caption"><strong>Print digits</strong><p>The match chooses the success message and status 0. The entry passes that status to process exit.</p></div><div class="walk-caption"><strong>Start with a valid prefix</strong><p>In this separate run the first four digits also pass. The second chunk changes the outcome.</p></div><div class="walk-caption"><strong>Pass the remaining letter</strong><p>The next read contains x and LF. The digit check will examine x alone.</p></div><div class="walk-caption"><strong>Reject the letter</strong><p>The ASCII code 120 falls outside 48 through 57.</p></div><div class="walk-caption"><strong>Return BadDigit</strong><p>One invalid byte makes the whole line invalid.</p></div><div class="walk-caption"><strong>Print invalid</strong><p>The program reports bad input with status 2. A failed read would have its own message and status.</p></div></div>
       </div>
     </div>

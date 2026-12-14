@@ -18,7 +18,7 @@
   --sans: "Hanken Grotesk", system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
-.walk header, .walk-controls, .walk-controls label, .walk-progress {
+.walk header, .walk-controls, .walk-controls label {
   display: flex;
   align-items: center;
 }
@@ -37,7 +37,7 @@
   visibility: hidden;
 }
 .walk-label .current, .walk-caption.current { visibility: visible; }
-.walk-label, .walk-controls, .walk-progress {
+.walk-label, .walk-controls {
   color: var(--ink-soft);
   font: 600 0.81rem/1.35 var(--sans);
 }
@@ -154,31 +154,14 @@
 .walk-edge text { font: 600 16px var(--sans); }
 .walk-edge.used text { fill: var(--clay-deep); }
 .walk-token { fill: #3a4d61; stroke: white; stroke-width: 2.5; filter: drop-shadow(0 0 4px #7294b4); }
-.walk-end {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: var(--paper);
-  font-size: 1.32rem;
-  font-weight: 600;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.3s, visibility 0.3s;
+.walk-step {
+  min-width: 3.5ch;
+  text-align: center;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
 }
-.walk-board.complete .walk-end { opacity: 1; visibility: visible; }
-.walk-progress { position: relative; margin: 0.65rem 0.45rem 0; }
-.walk-progress::before, .walk-progress b {
-  content: "";
-  position: absolute;
-  width: calc(100% - 6.4em);
-  height: 3px;
-  background: var(--rule);
-  border-radius: 4px;
-}
-.walk-progress b { transform-origin: left; background: var(--clay); }
-.walk-progress span { margin-left: auto; }
-.walk-captions { margin: 0.72rem auto 0.9rem; text-align: center; max-width: 44ch; }
+.walk-captions { margin: 1rem auto 0.9rem; text-align: center; max-width: 44ch; }
 .walk-caption strong { display: block; font-size: 1.19rem; line-height: 1.28; }
 .walk-caption p { font-size: 1.02rem; line-height: 1.36; color: var(--ink-soft); margin: 0.35rem 0.6rem 0; }
 @media (max-width: 1050px) {
@@ -206,5 +189,5 @@
   .walk-caption strong { font-size: 1.08rem; }
   .walk-caption p { font-size: 0.95rem; }
 }
-@media (prefers-reduced-motion: reduce) { .walk-end { transition: none; } }
+@media (max-width: 360px) { .walk-controls label span { display: none; } }
 @media print { .walk { display: none; } }

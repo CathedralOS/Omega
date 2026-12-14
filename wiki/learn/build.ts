@@ -247,9 +247,10 @@ function walkthrough(id: string) {
     <header>
       <div><h3>${esc(lesson.title)}</h3><div class="walk-label">${labels}</div></div>
       <div class="walk-controls">
-        <label>Speed <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
-        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <label><span>Speed</span> <output>1×</output><input aria-label="Playback speed" type="range" min="0" max="10" value="3"></label>
         <button type="button" data-action="play">Play</button>
+        <button type="button" data-action="prev" aria-label="Previous step">‹</button>
+        <span class="walk-step" role="progressbar" aria-label="Walkthrough step" aria-valuemin="1"></span>
         <button type="button" data-action="next" aria-label="Next step">›</button>
       </div>
     </header>
@@ -260,9 +261,7 @@ function walkthrough(id: string) {
           <div class="walk-fields">${fields.map(f => `<div>${esc(f)}<b>—</b></div>`).join("")}</div>
 ${steps.some(s => s[5]) ? '<div class="walk-cells" aria-label="Buffer slots"></div>' : ""}
           <svg viewBox="0 0 480 218" aria-hidden="true"></svg>
-          <div class="walk-end"></div>
         </div>
-        <div class="walk-progress"><b></b><span></span></div>
         <div class="walk-captions">${captions}</div>
       </div>
     </div>
