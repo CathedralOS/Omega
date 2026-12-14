@@ -4,6 +4,12 @@ use semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use machine_wire/machine_wire.omg as mw;
+use block_wire/block_wire.omg as bw;
+use terminator_wire/terminator_wire.omg as tw;
+use structural_place_wire/structural_place_wire.omg as spw;
+use structural_result_wire/structural_result_wire.omg as srw;
 
 public trait MachineBodyCatalogTests {
     machine run()
@@ -1205,4 +1211,333 @@ public machine test_cpu_supports_and_ranked_tuple_refusals()
             crash Trap;
         }
     };
+}
+
+// ============================================================================
+// Positive + negative roundtrip: canonical encoders -> machine_body_catalog
+// streaming decoder + places::decode_integer_type_wire + structural_result_wire
+// ============================================================================
+
+public machine test_encoded_ranked_scc_and_structural_body_roundtrip_and_refusals()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let empty_ids: [u64; 0] = [];
+    let empty_pquals: [|bw|::PathQualificationWire; 0] = [];
+    let empty_transfers: [|spw|::ClaimTransfer; 0] = [];
+    let zero_scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    mutable empty_path: |places|::StructuralPathList;
+    empty_path.len = 0u64;
+
+    // Field 1..3: machine id = 42, assembly_target = Any, attachment = None
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 42u64));
+    let c_tgt: |mw|::WireCursor = |mw|::encode_assembly_target(@mutable buffer[..], writer.offset, |mw|::TAG_ASSEMBLY_TARGET_ANY);
+    require_true(c_tgt.code == |mw|::OK);
+    writer.offset = c_tgt.offset;
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], false, 0u64));
+
+    // Field 4: ranked_scc (tag 3, 1 component, 2 block ranks of width 2, 1 Preserving + 1 Strict edge)
+    let u32_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    let u64_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64u16,
+        contract_id: 0u64
+    };
+    let b1_rank: [|mw|::RankValueEntry; 2] = [
+        |mw|::RankValueEntry { integer_type: u32_ty, value_id: 1u64 },
+        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 2u64 }
+    ];
+    let b2_rank: [|mw|::RankValueEntry; 2] = [
+        |mw|::RankValueEntry { integer_type: u32_ty, value_id: 3u64 },
+        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 4u64 }
+    ];
+    let e1_rank: [|mw|::RankValueEntry; 2] = [
+        |mw|::RankValueEntry { integer_type: u32_ty, value_id: 5u64 },
+        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 6u64 }
+    ];
+    let e2_rank: [|mw|::RankValueEntry; 2] = [
+        |mw|::RankValueEntry { integer_type: u32_ty, value_id: 7u64 },
+        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 8u64 }
+    ];
+    let c_rhdr: |mw|::WireCursor = |mw|::encode_ranked_scc_header(
+        @mutable buffer[..],
+        writer.offset,
+        |mw|::RankedSccHeader { is_present: true, component_count: 1u32 }
+    );
+    require_true(c_rhdr.code == |mw|::OK);
+    let c_rcomp: |mw|::WireCursor = |mw|::encode_ranked_component_header(@mutable buffer[..], c_rhdr.offset, 2u32);
+    require_true(c_rcomp.code == |mw|::OK && c_rcomp.offset <= 1000u64);
+    // Block 1 rank begins at c_rcomp.offset: 8-byte block_id + 4-byte tuple count precede first integer_type_wire.
+    let first_int_type_offset: u64 = c_rcomp.offset + 12u64;
+    let c_rb1: |mw|::WireCursor = |mw|::encode_ranked_block_rank(@mutable buffer[..], c_rcomp.offset, 1u64, @b1_rank[..]);
+    require_true(c_rb1.code == |mw|::OK);
+    let c_rb2: |mw|::WireCursor = |mw|::encode_ranked_block_rank(@mutable buffer[..], c_rb1.offset, 2u64, @b2_rank[..]);
+    require_true(c_rb2.code == |mw|::OK);
+    let c_recnt: |mw|::WireCursor = |mw|::encode_ranked_edge_count(@mutable buffer[..], c_rb2.offset, 2u32);
+    require_true(c_recnt.code == |mw|::OK);
+    let c_re1: |mw|::WireCursor = |mw|::encode_ranked_edge(
+        @mutable buffer[..],
+        c_recnt.offset,
+        |mw|::RankedEdgeHeader {
+            edge_id: 10u64,
+            source_block: 1u64,
+            target_block: 2u64,
+            comparison: |mw|::TAG_RANK_COMPARISON_PRESERVING
+        },
+        @e1_rank[..]
+    );
+    require_true(c_re1.code == |mw|::OK);
+    let c_re2: |mw|::WireCursor = |mw|::encode_ranked_edge(
+        @mutable buffer[..],
+        c_re1.offset,
+        |mw|::RankedEdgeHeader {
+            edge_id: 11u64,
+            source_block: 2u64,
+            target_block: 1u64,
+            comparison: |mw|::TAG_RANK_COMPARISON_STRICT
+        },
+        @e2_rank[..]
+    );
+    require_true(c_re2.code == |mw|::OK && c_re2.offset > 0u64);
+    let strict_cmp_offset: u64 = c_re2.offset - 1u64;
+    writer.offset = c_re2.offset;
+
+    // Fields 5..10: empty lists; Field 11: entry = block 1; Field 12: 3 blocks
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 3u64));
+
+    // --- Block 1 (entry): 1 op with StructuralOperationResult, StructuralCase (tag 16) terminator ---
+    let cb1: |bw|::WireCursor = |bw|::encode_block_header(@mutable buffer[..], writer.offset, |bw|::BlockHeader { block_id: 1u64, param_count: 0u32 });
+    require_true(cb1.code == |bw|::OK);
+    writer.offset = cb1.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // erased_scalar_formals
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // erased_proof_formals
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // structural_parameters (entry must be 0)
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64)); // 1 operation
+
+    // Op 1: id=1, no reach, no contract, StructuralOperationResult (tag 2), EstablishRecord (tag 68, 0 fields), no suspension
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    let op_result_tag_offset: u64 = writer.offset;
+    mutable field1_path: |places|::StructuralPathList;
+    field1_path.len = 1u64;
+    field1_path.segments[0u64] = |places|::StructuralPathSeg {
+        tag: |places|::SEG_FIELD,
+        field_index: 1u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zero_scalar
+    };
+    let op_quals: [u64; 1] = [88u64];
+    let op_proj: [|bw|::PathQualificationWire; 1] = [|bw|::PathQualificationWire { path: field1_path, domain: 89u64 }];
+    let op_ests: [|bw|::QualificationEstablishmentWire; 1] = [|bw|::QualificationEstablishmentWire { domain: 88u64, route: 3u32 }];
+    let op_claims: [|bw|::ClaimBindingWire; 1] = [|bw|::ClaimBindingWire { claim: 51u64, path: empty_path }];
+    let c_opres: |bw|::WireCursor = |bw|::encode_structural_operation_result(
+        @mutable buffer[..],
+        writer.offset,
+        |bw|::StructuralResultHeader {
+            place_id: 2u64,
+            structural_type: 10u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        @op_quals[..],
+        @op_proj[..],
+        @empty_pquals[..],
+        @op_ests[..],
+        @op_claims[..]
+    );
+    require_true(c_opres.code == |bw|::OK);
+    writer.offset = c_opres.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 68u8)); // EstablishRecord
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    // Block 1 terminator: StructuralCase (tag 16) with 1 case successor, 1 structural arg, 1 DiscardRoot cleanup
+    let c_sc: |tw|::WireCursor = |tw|::encode_structural_case_head(@mutable buffer[..], writer.offset, 2u64, @field1_path, 1u32);
+    require_true(c_sc.code == |tw|::OK);
+    let case_fields: [u64; 1] = [15u64];
+    let c_cs: |tw|::WireCursor = |tw|::encode_case_successor_prefix(@mutable buffer[..], c_sc.offset, 20u64, 2u64, 31u64, @case_fields[..]);
+    require_true(c_cs.code == |tw|::OK);
+    writer.offset = c_cs.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    let arg_owned: |spw|::StructuralArgument = |spw|::StructuralArgument { place: 2u64, access: |tags|::ACCESS_OWNED, path: empty_path };
+    require_ok(|spw|::encode_structural_argument(@mutable writer, @mutable buffer[..], @arg_owned));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    let discard_root: |spw|::AffineCleanupAction = |spw|::AffineCleanupAction {
+        tag: |spw|::TAG_CLEANUP_DISCARD_ROOT,
+        subject: |spw|::StructuralArgument { place: 2u64, access: 0u8, path: empty_path },
+        structural_type: 0u64,
+        cleanup_machine: 0u64,
+        claim_transfer_count: 0u64,
+        obligation_count: 0u64
+    };
+    require_ok(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable buffer[..], @discard_root, @empty_transfers[..], @empty_ids[..]));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false)); // assembly_exit = None
+
+    // --- Block 2 (non-entry): 1 structural parameter, ReturnStructural (tag 18) with claim + RetireHome cleanup ---
+    let cb2: |bw|::WireCursor = |bw|::encode_block_header(@mutable buffer[..], writer.offset, |bw|::BlockHeader { block_id: 2u64, param_count: 0u32 });
+    require_true(cb2.code == |bw|::OK);
+    writer.offset = cb2.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // erased_scalar_formals
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // erased_proof_formals
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64)); // structural_parameters
+    mutable all_elems_path: |places|::StructuralPathList;
+    all_elems_path.len = 1u64;
+    all_elems_path.segments[0u64] = |places|::StructuralPathSeg {
+        tag: |places|::SEG_ALL_ELEMENTS,
+        field_index: 0u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zero_scalar
+    };
+    let sp_proj: [|bw|::PathQualificationWire; 1] = [|bw|::PathQualificationWire { path: all_elems_path, domain: 89u64 }];
+    let c_sp: |bw|::WireCursor = |bw|::encode_block_structural_param(
+        @mutable buffer[..],
+        writer.offset,
+        |bw|::BlockStructuralParamHeader {
+            place_id: 3u64,
+            position: 0u32,
+            structural_type: 10u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            access: |tags|::ACCESS_SHARED_BORROW
+        },
+        @op_quals[..],
+        @sp_proj[..],
+        @empty_pquals[..]
+    );
+    require_true(c_sp.code == |bw|::OK);
+    writer.offset = c_sp.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64)); // operations
+
+    let return_structural_tag_offset: u64 = writer.offset;
+    let ret_claims: [|tw|::ReturnClaimBinding; 1] = [|tw|::ReturnClaimBinding { claim: 51u64, path: field1_path }];
+    let c_rs: |tw|::WireCursor = |tw|::encode_return_structural(@mutable buffer[..], writer.offset, 22u64, 3u64, @ret_claims[..], 1u32);
+    require_true(c_rs.code == |tw|::OK);
+    writer.offset = c_rs.offset;
+    let retire_home: |spw|::AffineCleanupAction = |spw|::AffineCleanupAction {
+        tag: |spw|::TAG_CLEANUP_RETIRE_HOME,
+        subject: |spw|::StructuralArgument { place: 3u64, access: 0u8, path: empty_path },
+        structural_type: 0u64,
+        cleanup_machine: 0u64,
+        claim_transfer_count: 0u64,
+        obligation_count: 0u64
+    };
+    require_ok(|spw|::encode_affine_cleanup_action(@mutable writer, @mutable buffer[..], @retire_home, @empty_transfers[..], @empty_ids[..]));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false)); // assembly_exit = None
+
+    // --- Block 3: ExternalCompletion (tag 17) with scalar arg, structural arg, obligation, frontier ---
+    let cb3: |bw|::WireCursor = |bw|::encode_block_header(@mutable buffer[..], writer.offset, |bw|::BlockHeader { block_id: 3u64, param_count: 0u32 });
+    require_true(cb3.code == |bw|::OK);
+    writer.offset = cb3.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    let ext_args: [u64; 1] = [7u64];
+    let c_ec0: |tw|::WireCursor = |tw|::encode_external_completion_prefix(
+        @mutable buffer[..],
+        writer.offset,
+        23u64,
+        40u64,
+        |tw|::COMPLETION_PROCESS_EXIT,
+        @ext_args[..]
+    );
+    require_true(c_ec0.code == |tw|::OK);
+    writer.offset = c_ec0.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    let arg_shared: |spw|::StructuralArgument = |spw|::StructuralArgument {
+        place: 3u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        path: empty_path
+    };
+    require_ok(|spw|::encode_structural_argument(@mutable writer, @mutable buffer[..], @arg_shared));
+    let ext_obls: [u64; 1] = [99u64];
+    let ext_frontier: [u64; 1] = [100u64];
+    let c_ec1: |tw|::WireCursor = |tw|::encode_external_completion_tail(@mutable buffer[..], writer.offset, @ext_obls[..], @ext_frontier[..]);
+    require_true(c_ec1.code == |tw|::OK);
+    writer.offset = c_ec1.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false)); // assembly_exit = None
+
+    let encoded_len: u64 = writer.offset;
+    require_true(encoded_len <= 1024u64 && encoded_len > 1u64 && op_result_tag_offset <= 1000u64 && return_structural_tag_offset <= 1000u64);
+    require_true(first_int_type_offset + 3u64 <= encoded_len && strict_cmp_offset < encoded_len && op_result_tag_offset + 10u64 < encoded_len
+        && return_structural_tag_offset + 10u64 < encoded_len);
+
+    // Positive 1: streaming machine_body_catalog decoder accepts the entire encoded body cleanly.
+    let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.next == encoded_len);
+    require_true(decoded.row.machine_id == 42u64 && decoded.row.assembly_target == |catalog|::ASSEMBLY_TARGET_ANY && decoded.row.entry_block == 1u64);
+    require_true(decoded.row.block_count == 3u64 && decoded.row.operation_count == 1u64);
+
+    // Positive 2: places::decode_integer_type_wire decodes the rank tuple's integer type directly.
+    mutable int_reader: |wire|::WireReader = |wire|::WireReader { offset: first_int_type_offset };
+    let dec_int: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable int_reader, @buffer[0u64..encoded_len]);
+    require_true(dec_int.status == |codec|::CODEC_OK && dec_int.value.tag == |places|::SCALAR_INTEGER && dec_int.value.sub_tag == |places|::INT_WIRE_UNSIGNED
+        && dec_int.value.width_bits == 32u16);
+
+    // Positive 3: structural_result_wire::decode_operation_result decodes the emitted payload directly.
+    let dec_res: |srw|::DecodeOperationResult = |srw|::decode_operation_result(@buffer[0u64..encoded_len], op_result_tag_offset + 1u64);
+    require_true(dec_res.code == |srw|::OK && dec_res.prefix.slot_id == 2u64 && dec_res.prefix.structural_type == 10u64 && dec_res.prefix.multiplicity == |tags|::MULTIPLICITY_AFFINE
+        && dec_res.qualifications.count == 1u64 && dec_res.projected_qualifications.count == 1u64 && dec_res.qualification_establishments.count == 1u64
+        && dec_res.claims.count == 1u64);
+
+    // Negative twin 1: truncated buffers at multiple boundaries fail closed with CODEC_ERR_UNEXPECTED_END.
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len - 1u64], 0u64), |codec|::CODEC_ERR_UNEXPECTED_END, 0u64);
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..strict_cmp_offset], 0u64), |codec|::CODEC_ERR_UNEXPECTED_END, 0u64);
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..op_result_tag_offset + 10u64], 0u64), |codec|::CODEC_ERR_UNEXPECTED_END, 0u64);
+    require_error_result(
+        |catalog|::decode_machine_body_prefix(@buffer[0u64..return_structural_tag_offset + 10u64], 0u64),
+        |codec|::CODEC_ERR_UNEXPECTED_END,
+        0u64
+    );
+
+    // Negative twin 2: invalid rank comparison tags (0 and 3) fail closed with CODEC_ERR_INVALID_TAG.
+    buffer[strict_cmp_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[strict_cmp_offset] = 3u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[strict_cmp_offset] = |mw|::TAG_RANK_COMPARISON_STRICT;
+    require_true(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64).status == |codec|::CODEC_OK);
+
+    // Negative twin 3: invalid integer widths (0 and 4097) in ranked_scc fail closed in both places and machine_body_catalog.
+    buffer[first_int_type_offset + 1u64] = 0u8;
+    buffer[first_int_type_offset + 2u64] = 0u8;
+    mutable bad_int_r0: |wire|::WireReader = |wire|::WireReader { offset: first_int_type_offset };
+    require_true(|places|::decode_integer_type_wire(@mutable bad_int_r0, @buffer[0u64..encoded_len]).status == |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64), |codec|::CODEC_ERR_MALFORMED_PROPOSITION, 0u64);
+    buffer[first_int_type_offset + 1u64] = 1u8;
+    buffer[first_int_type_offset + 2u64] = 16u8; // 4097
+    mutable bad_int_r1: |wire|::WireReader = |wire|::WireReader { offset: first_int_type_offset };
+    require_true(|places|::decode_integer_type_wire(@mutable bad_int_r1, @buffer[0u64..encoded_len]).status == |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64), |codec|::CODEC_ERR_MALFORMED_PROPOSITION, 0u64);
+    buffer[first_int_type_offset + 1u64] = 32u8;
+    buffer[first_int_type_offset + 2u64] = 0u8;
+    require_true(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64).status == |codec|::CODEC_OK);
+
+    // Negative twin 4: invalid terminator tags (0, 12, 22) fail closed with CODEC_ERR_INVALID_TAG.
+    buffer[return_structural_tag_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[return_structural_tag_offset] = 12u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[return_structural_tag_offset] = 22u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[return_structural_tag_offset] = |tw|::TAG_RETURN_STRUCTURAL;
+    require_true(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64).status == |codec|::CODEC_OK);
 }

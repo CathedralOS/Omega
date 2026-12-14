@@ -1,6 +1,9 @@
 // Psi identities occupy eight bytes. List counts and static reach bindings use four.
 use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
 
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
@@ -9,6 +12,8 @@ public const ERR_ZERO_IDENTITY: u32 = 3u32;
 public const ERR_INVALID_TAG: u32 = 4u32;
 public const ERR_COUNT_EXCEEDS_REMAINING: u32 = 5u32;
 public const ERR_INVALID_BOOL: u32 = 6u32;
+public const ERR_COLLECTION_TOO_LONG: u32 = 7u32;
+public const ERR_INVALID_PATH: u32 = 8u32;
 
 // TerminatorRow wire tags, matching terminator_wire.rs 1:1.
 public const TAG_RETURN: u8 = 2u8;
@@ -62,6 +67,11 @@ public data DecodedCaseSuccessor [copy] {
     code: u32;
     offset: u64;
     row: CaseSuccessorRow;
+}
+
+public data ReturnClaimBinding [copy] {
+    claim: u64;
+    path: |places|::StructuralPathList;
 }
 
 public data TerminatorHead [copy] {
@@ -415,8 +425,10 @@ public machine encode_terminator_head(
                 }
             }
         },
+        head.tag == TAG_STRUCTURAL_CASE -> encode_structural_case_source(buf, offset, head.primary_id),
         head.tag == TAG_ELIMINATE_EMPTY -> encode_eliminate_empty(buf, offset, head.primary_id, head.secondary_id, head.list_count_a),
         head.tag == TAG_EXTERNAL_COMPLETION -> encode_external_completion_head(buf, offset, head.primary_id, head.secondary_id, head.aux_tag),
+        head.tag == TAG_RETURN_STRUCTURAL -> encode_return_structural_prefix(buf, offset, head.primary_id, head.secondary_id, head.list_count_a),
         head.tag == TAG_PRIVILEGE_EXIT -> encode_privilege_exit_head(buf, offset, head.primary_id, head.secondary_id, head.tertiary_id, head.aux_tag),
         head.tag == TAG_INVOKE_NO_NORMAL -> encode_invoke_no_normal_head(buf, offset, head),
         _ -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
@@ -549,31 +561,29 @@ machine encode_external_completion_head(
     boundary_id: u64,
     kind: u8
 ) -> WireCursor {
-    match edge_id == 0u64 || boundary_id == 0u64 {
-        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        false ->
-            match is_valid_completion_kind(kind) {
-                false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-                true -> {
-                    let c0: WireCursor = write_u8(buf, offset, TAG_EXTERNAL_COMPLETION);
-                    match c0.code != OK {
-                        true -> c0,
+    transition {
+        edge_id == 0u64 || boundary_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        !is_valid_completion_kind(kind) -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        offset > buf.length || buf.length - offset < 18u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let c0: WireCursor = write_u8(buf, offset, TAG_EXTERNAL_COMPLETION);
+            match c0.code != OK {
+                true -> WireCursor { code: c0.code, offset: offset },
+                false -> {
+                    let c1: WireCursor = write_id(buf, c0.offset, edge_id);
+                    match c1.code != OK {
+                        true -> WireCursor { code: c1.code, offset: offset },
                         false -> {
-                            let c1: WireCursor = write_id(buf, c0.offset, edge_id);
-                            match c1.code != OK {
-                                true -> c1,
-                                false -> {
-                                    let c2: WireCursor = write_id(buf, c1.offset, boundary_id);
-                                    match c2.code != OK {
-                                        true -> c2,
-                                        false -> write_u8(buf, c2.offset, kind)
-                                    }
-                                }
+                            let c2: WireCursor = write_id(buf, c1.offset, boundary_id);
+                            match c2.code != OK {
+                                true -> WireCursor { code: c2.code, offset: offset },
+                                false -> write_u8(buf, c2.offset, kind)
                             }
                         }
                     }
                 }
             }
+        }
     }
 }
 
@@ -709,8 +719,10 @@ public machine decode_terminator_head(
                     }
             }
         },
+        tag.value == TAG_STRUCTURAL_CASE -> decode_structural_case_source(buf, tag.offset, offset),
         tag.value == TAG_ELIMINATE_EMPTY -> decode_eliminate_empty(buf, tag.offset, offset),
         tag.value == TAG_EXTERNAL_COMPLETION -> decode_external_completion_head(buf, tag.offset, offset),
+        tag.value == TAG_RETURN_STRUCTURAL -> decode_return_structural_prefix(buf, tag.offset, offset),
         tag.value == TAG_PRIVILEGE_EXIT -> decode_privilege_exit_head(buf, tag.offset, offset),
         tag.value == TAG_INVOKE_NO_NORMAL -> decode_invoke_no_normal_head(buf, tag.offset, offset),
         _ -> DecodedTerminatorHead {
@@ -1081,6 +1093,499 @@ machine decode_invoke_no_normal_head(
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+machine codec_status_to_error(
+    status: u8,
+    is_encode: bool
+) -> u32 {
+    transition {
+        status == |codec|::CODEC_OK -> OK,
+        status == |codec|::CODEC_ERR_UNEXPECTED_END ->
+            match is_encode {
+                true -> ERR_BUFFER_TOO_SMALL,
+                false -> ERR_UNEXPECTED_END
+            },
+        status == |codec|::CODEC_ERR_ZERO_IDENTITY -> ERR_ZERO_IDENTITY,
+        status == |codec|::CODEC_ERR_INVALID_TAG -> ERR_INVALID_TAG,
+        status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> ERR_COLLECTION_TOO_LONG,
+        _ -> ERR_INVALID_PATH
+    }
+}
+
+machine check_operand_path_valid(
+    path: @|places|::StructuralPathList
+) -> u32 {
+    let len: u64 = path.len;
+    transition len > |places|::PL_MAX_SEGMENTS {
+        true -> ERR_COLLECTION_TOO_LONG,
+        false -> check_loop(path, 0u64, len)
+    }
+
+    machine check_loop(
+        path: @|places|::StructuralPathList,
+        idx: u64,
+        len: u64
+    ) -> u32
+        requires idx <= len, len <= |places|::PL_MAX_SEGMENTS
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> OK,
+            true -> {
+                let tag: u8 = path.segments[idx].tag;
+                transition {
+                    tag == |places|::SEG_REPRESENTATION_VIEW || tag == |places|::SEG_ALL_ELEMENTS -> ERR_INVALID_PATH,
+                    tag == |places|::SEG_FIELD || tag == |places|::SEG_FIXED_INDEX || tag == |places|::SEG_REFERENT || tag == |places|::SEG_FIXED_RANGE || tag == |places|::SEG_RUNTIME_INDEX || tag == |places|::SEG_CASE ->
+                        check_loop(path, idx + 1u64, len),
+                    _ -> ERR_INVALID_TAG
+                }
+            }
+        }
+    }
+}
+
+machine encode_structural_case_source(
+    buf: @mutable [u8],
+    offset: u64,
+    source_id: u64
+) -> WireCursor {
+    transition {
+        source_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        offset > buf.length || buf.length - offset < 9u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let c0: WireCursor = write_u8(buf, offset, TAG_STRUCTURAL_CASE);
+            match c0.code != OK {
+                true -> WireCursor { code: c0.code, offset: offset },
+                false -> write_id(buf, c0.offset, source_id)
+            }
+        }
+    }
+}
+
+machine decode_structural_case_source(
+    buf: @[u8],
+    offset: u64,
+    start: u64
+) -> DecodedTerminatorHead {
+    let r0: ReadId = read_id(buf, offset);
+    match r0.code != OK {
+        true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
+        false -> {
+            mutable head: TerminatorHead = empty_terminator_head();
+            head.tag = TAG_STRUCTURAL_CASE;
+            head.primary_id = r0.value;
+            DecodedTerminatorHead { code: OK, offset: r0.offset, head: head }
+        }
+    }
+}
+
+machine encode_return_structural_prefix(
+    buf: @mutable [u8],
+    offset: u64,
+    edge_id: u64,
+    source_place_id: u64,
+    claim_count: u32
+) -> WireCursor {
+    transition {
+        edge_id == 0u64 || source_place_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        offset > buf.length || buf.length - offset < 21u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let c0: WireCursor = write_u8(buf, offset, TAG_RETURN_STRUCTURAL);
+            let c1: WireCursor = match c0.code == OK {
+                true -> write_id(buf, c0.offset, edge_id),
+                false -> c0
+            };
+            let c2: WireCursor = match c1.code == OK {
+                true -> write_id(buf, c1.offset, source_place_id),
+                false -> c1
+            };
+            let c3: WireCursor = match c2.code == OK {
+                true -> write_u32_le(buf, c2.offset, claim_count),
+                false -> c2
+            };
+            match c3.code == OK {
+                true -> c3,
+                false -> WireCursor { code: c3.code, offset: offset }
+            }
+        }
+    }
+}
+
+machine decode_return_structural_prefix(
+    buf: @[u8],
+    offset: u64,
+    start: u64
+) -> DecodedTerminatorHead {
+    let r0: ReadId = read_id(buf, offset);
+    match r0.code != OK {
+        true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
+        false -> {
+            let r1: ReadId = read_id(buf, r0.offset);
+            match r1.code != OK {
+                true -> DecodedTerminatorHead { code: r1.code, offset: start, head: empty_terminator_head() },
+                false -> {
+                    let r2: ReadU32 = read_bounded_count(buf, r1.offset, 12u64);
+                    match r2.code != OK {
+                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                        false -> {
+                            mutable head: TerminatorHead = empty_terminator_head();
+                            head.tag = TAG_RETURN_STRUCTURAL;
+                            head.primary_id = r0.value;
+                            head.secondary_id = r1.value;
+                            head.list_count_a = r2.value;
+                            DecodedTerminatorHead { code: OK, offset: r2.offset, head: head }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `Terminator::StructuralCase` (tag 16): tag, nonzero source place ID,
+// operand structural path, and case successor count. Followed by `case_count`
+// case successors (`encode_case_successor_prefix` + structural arguments + cleanups).
+public machine encode_structural_case_head(
+    buf: @mutable [u8],
+    offset: u64,
+    source_id: u64,
+    path: @|places|::StructuralPathList,
+    case_count: u32
+) -> WireCursor {
+    let path_code: u32 = check_operand_path_valid(path);
+    transition {
+        source_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        path_code != OK -> WireCursor { code: path_code, offset: offset },
+        offset > buf.length || buf.length - offset < 17u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let s0: u8 = |decl_wire|::write_u8(@mutable writer, buf, TAG_STRUCTURAL_CASE);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, source_id),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |places|::encode_structural_path(@mutable writer, buf, path),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u32(@mutable writer, buf, case_count),
+                false -> s2
+            };
+            match s3 == |codec|::CODEC_OK {
+                true -> WireCursor { code: OK, offset: writer.offset },
+                false -> WireCursor { code: codec_status_to_error(s3, true), offset: offset }
+            }
+        }
+    }
+}
+
+public machine decode_structural_case_head(
+    buf: @[u8],
+    offset: u64,
+    out_path: @mutable |places|::StructuralPathList
+) -> DecodedTerminatorHead {
+    out_path.len = 0u64;
+    let r_tag: ReadU8 = read_u8(buf, offset);
+    transition {
+        r_tag.code != OK -> DecodedTerminatorHead {
+                code: r_tag.code,
+                offset: offset,
+                head: empty_terminator_head()
+            },
+        r_tag.value != TAG_STRUCTURAL_CASE -> DecodedTerminatorHead {
+                code: ERR_INVALID_TAG,
+                offset: offset,
+                head: empty_terminator_head()
+            },
+        _ -> {
+            let r_src: ReadId = read_id(buf, r_tag.offset);
+            match r_src.code != OK {
+                true -> DecodedTerminatorHead {
+                        code: r_src.code,
+                        offset: offset,
+                        head: empty_terminator_head()
+                    },
+                false -> {
+                    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: r_src.offset };
+                    let p_status: u8 = |places|::decode_structural_path(@mutable reader, buf, out_path);
+                    match p_status != |codec|::CODEC_OK {
+                        true -> {
+                            out_path.len = 0u64;
+                            DecodedTerminatorHead {
+                                code: codec_status_to_error(p_status, false),
+                                offset: offset,
+                                head: empty_terminator_head()
+                            }
+                        },
+                        false -> {
+                            let r_cnt: ReadU32 = read_bounded_count(buf, reader.offset, 36u64);
+                            match r_cnt.code != OK {
+                                true -> {
+                                    out_path.len = 0u64;
+                                    DecodedTerminatorHead {
+                                        code: r_cnt.code,
+                                        offset: offset,
+                                        head: empty_terminator_head()
+                                    }
+                                },
+                                false -> {
+                                    mutable head: TerminatorHead = empty_terminator_head();
+                                    head.tag = TAG_STRUCTURAL_CASE;
+                                    head.primary_id = r_src.value;
+                                    head.list_count_a = r_cnt.value;
+                                    DecodedTerminatorHead { code: OK, offset: r_cnt.offset, head: head }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes a `CaseSuccessor` prefix in canonical wire order: nonzero edge_id,
+// target_id, case_id, and counted `payload_fields` IDs. Immediately followed
+// by counted `structural_arguments` and counted `cleanup_actions` via
+// `structural_place_wire`.
+public machine encode_case_successor_prefix(
+    buf: @mutable [u8],
+    offset: u64,
+    edge_id: u64,
+    target_id: u64,
+    case_id: u64,
+    payload_fields: @[u64]
+) -> WireCursor {
+    transition {
+        edge_id == 0u64 || target_id == 0u64 || case_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        offset > buf.length || buf.length - offset < 28u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let s0: u8 = |decl_wire|::write_id(@mutable writer, buf, edge_id);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, target_id),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, case_id),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_ids(@mutable writer, buf, payload_fields),
+                false -> s2
+            };
+            match s3 == |codec|::CODEC_OK {
+                true -> WireCursor { code: OK, offset: writer.offset },
+                false -> WireCursor { code: codec_status_to_error(s3, true), offset: offset }
+            }
+        }
+    }
+}
+
+machine validate_return_claims(
+    claims: @[ReturnClaimBinding],
+    idx: u64
+) -> u32
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    transition idx < claims.length {
+        false -> OK,
+        true -> {
+            let item: ReturnClaimBinding = claims[idx];
+            transition item.claim == 0u64 {
+                true -> ERR_ZERO_IDENTITY,
+                false -> {
+                    let p_code: u32 = check_operand_path_valid(@item.path);
+                    transition p_code != OK {
+                        true -> p_code,
+                        false -> validate_return_claims(claims, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_return_claims(
+    writer: @mutable |decl_wire|::WireWriter,
+    buf: @mutable [u8],
+    claims: @[ReturnClaimBinding]
+) -> u8 {
+    let s0: u8 = |decl_wire|::write_len(writer, buf, claims.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(writer, buf, claims, 0u64)
+    }
+
+    machine write_loop(
+        writer: @mutable |decl_wire|::WireWriter,
+        buf: @mutable [u8],
+        claims: @[ReturnClaimBinding],
+        idx: u64
+    ) -> u8
+        requires idx <= claims.length
+        terminates by claims.length - idx
+    {
+        transition idx < claims.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let item: ReturnClaimBinding = claims[idx];
+                let s_id: u8 = |decl_wire|::write_id(writer, buf, item.claim);
+                let s_path: u8 = match s_id == |codec|::CODEC_OK {
+                    true -> |places|::encode_structural_path(writer, buf, @item.path),
+                    false -> s_id
+                };
+                match s_path == |codec|::CODEC_OK {
+                    false -> s_path,
+                    true -> write_loop(writer, buf, claims, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Encodes `Terminator::ReturnStructural` (tag 18): tag, edge_id, source_place_id,
+// counted `returned_claims`, and `cleanup_count` (immediately followed by
+// `cleanup_count` `AffineCleanupAction` records via `structural_place_wire`).
+public machine encode_return_structural(
+    buf: @mutable [u8],
+    offset: u64,
+    edge_id: u64,
+    source_place_id: u64,
+    returned_claims: @[ReturnClaimBinding],
+    cleanup_count: u32
+) -> WireCursor {
+    let claims_code: u32 = validate_return_claims(returned_claims, 0u64);
+    transition {
+        edge_id == 0u64 || source_place_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        claims_code != OK -> WireCursor { code: claims_code, offset: offset },
+        offset > buf.length || buf.length - offset < 25u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let s0: u8 = |decl_wire|::write_u8(@mutable writer, buf, TAG_RETURN_STRUCTURAL);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, edge_id),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, source_place_id),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> write_return_claims(@mutable writer, buf, returned_claims),
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u32(@mutable writer, buf, cleanup_count),
+                false -> s3
+            };
+            match s4 == |codec|::CODEC_OK {
+                true -> WireCursor { code: OK, offset: writer.offset },
+                false -> WireCursor { code: codec_status_to_error(s4, true), offset: offset }
+            }
+        }
+    }
+}
+
+// Encodes `Terminator::ExternalCompletion` (tag 17) prefix: tag, edge_id,
+// boundary_id, completion kind (1 = ProcessExit), and counted scalar arguments.
+// Immediately followed by counted `structural_arguments` (via `structural_place_wire`)
+// and `encode_external_completion_tail`.
+public machine encode_external_completion_prefix(
+    buf: @mutable [u8],
+    offset: u64,
+    edge_id: u64,
+    boundary_id: u64,
+    kind: u8,
+    scalar_arguments: @[u64]
+) -> WireCursor {
+    transition {
+        edge_id == 0u64 || boundary_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        !is_valid_completion_kind(kind) -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        offset > buf.length || buf.length - offset < 22u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let s0: u8 = |decl_wire|::write_u8(@mutable writer, buf, TAG_EXTERNAL_COMPLETION);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, edge_id),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, boundary_id),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable writer, buf, kind),
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_ids(@mutable writer, buf, scalar_arguments),
+                false -> s3
+            };
+            match s4 == |codec|::CODEC_OK {
+                true -> WireCursor { code: OK, offset: writer.offset },
+                false -> WireCursor { code: codec_status_to_error(s4, true), offset: offset }
+            }
+        }
+    }
+}
+
+// Encodes the tail of `Terminator::ExternalCompletion`: counted `requirement_obligations`
+// followed by counted `frontier_lower_bound`.
+public machine encode_external_completion_tail(
+    buf: @mutable [u8],
+    offset: u64,
+    requirement_obligations: @[u64],
+    frontier_lower_bound: @[u64]
+) -> WireCursor {
+    transition offset > buf.length || buf.length - offset < 8u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let s0: u8 = |decl_wire|::write_ids(@mutable writer, buf, requirement_obligations);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_ids(@mutable writer, buf, frontier_lower_bound),
+                false -> s0
+            };
+            match s1 == |codec|::CODEC_OK {
+                true -> WireCursor { code: OK, offset: writer.offset },
+                false -> WireCursor { code: codec_status_to_error(s1, true), offset: offset }
+            }
+        }
+    }
+}
+
+// Encodes a complete `Terminator::ExternalCompletion` (tag 17) with zero structural arguments.
+public machine encode_external_completion_scalar(
+    buf: @mutable [u8],
+    offset: u64,
+    edge_id: u64,
+    boundary_id: u64,
+    kind: u8,
+    scalar_arguments: @[u64],
+    requirement_obligations: @[u64],
+    frontier_lower_bound: @[u64]
+) -> WireCursor {
+    let r0: WireCursor = encode_external_completion_prefix(buf, offset, edge_id, boundary_id, kind, scalar_arguments);
+    match r0.code != OK {
+        true -> WireCursor { code: r0.code, offset: offset },
+        false -> {
+            let r1: WireCursor = write_u32_le(buf, r0.offset, 0u32);
+            match r1.code != OK {
+                true -> WireCursor { code: r1.code, offset: offset },
+                false -> {
+                    let r2: WireCursor = encode_external_completion_tail(buf, r1.offset, requirement_obligations, frontier_lower_bound);
+                    match r2.code == OK {
+                        true -> r2,
+                        false -> WireCursor { code: r2.code, offset: offset }
+                    }
+                }
             }
         }
     }

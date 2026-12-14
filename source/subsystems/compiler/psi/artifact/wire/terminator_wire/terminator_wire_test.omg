@@ -1,4 +1,5 @@
 use terminator_wire.omg as tw;
+use {psi_declaration_encoding}/places.omg;
 
 public trait TerminatorWireTests {
     machine run()
@@ -8,11 +9,11 @@ public trait TerminatorWireTests {
 machine assert_true(
     cond: bool
 )
+    ensures cond
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -214,4 +215,97 @@ public machine test_invalid_tags_zero_ids_and_bounded_counts()
     buf[17] = 2u8;
     let dec_ext: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buf[..], 0u64);
     assert_true(dec_ext.code == |tw|::ERR_INVALID_TAG);
+}
+
+public machine test_structural_case_return_structural_and_external_completion_encoders()
+    satisfies TerminatorWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 256];
+    let zero_scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+
+    // 1. StructuralCase (tag 16) with Field(3) operand path + 1 CaseSuccessor prefix.
+    mutable case_path: |places|::StructuralPathList;
+    case_path.len = 1u64;
+    case_path.segments[0u64] = |places|::StructuralPathSeg {
+        tag: |places|::SEG_FIELD,
+        field_index: 3u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zero_scalar
+    };
+    let c0: |tw|::WireCursor = |tw|::encode_structural_case_head(@mutable buf[..], 0u64, 5u64, @case_path, 1u32);
+    // 1 tag + 8 source + 4 len + 1 seg + 4 field_idx + 4 case_count = 22 bytes.
+    assert_true(c0.code == |tw|::OK && c0.offset == 22u64);
+    let payload_fields: [u64; 1] = [15u64];
+    let c1: |tw|::WireCursor = |tw|::encode_case_successor_prefix(@mutable buf[..], c0.offset, 20u64, 2u64, 31u64, @payload_fields[..]);
+    // 24 (3 ids) + 4 (count) + 8 (1 field) = 36 bytes -> total 58.
+    assert_true(c1.code == |tw|::OK && c1.offset == 58u64);
+
+    mutable dec_path: |places|::StructuralPathList;
+    let d_sc: |tw|::DecodedTerminatorHead = |tw|::decode_structural_case_head(@buf[0u64..58u64], 0u64, @mutable dec_path);
+    assert_true(d_sc.code == |tw|::OK && d_sc.offset == 22u64 && d_sc.head.tag == |tw|::TAG_STRUCTURAL_CASE && d_sc.head.primary_id == 5u64 && d_sc.head.list_count_a == 1u32
+        && dec_path.len == 1u64 && dec_path.segments[0u64].field_index == 3u32);
+
+    // 2. ReturnStructural (tag 18) with 1 claim binding and 0 cleanups.
+    mutable empty_path: |places|::StructuralPathList;
+    empty_path.len = 0u64;
+    let claims: [|tw|::ReturnClaimBinding; 1] = [|tw|::ReturnClaimBinding { claim: 51u64, path: empty_path }];
+    let c2: |tw|::WireCursor = |tw|::encode_return_structural(@mutable buf[..], c1.offset, 22u64, 2u64, @claims[..], 0u32);
+    // 1 tag + 8 edge + 8 place + 4 claims_cnt + (8 claim + 4 empty path) + 4 cleanup_cnt = 37 bytes -> total 95.
+    assert_true(c2.code == |tw|::OK && c2.offset == 95u64);
+    let d_rs: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buf[0u64..95u64], c1.offset);
+    assert_true(d_rs.code == |tw|::OK && d_rs.head.tag == |tw|::TAG_RETURN_STRUCTURAL && d_rs.head.primary_id == 22u64 && d_rs.head.secondary_id == 2u64
+        && d_rs.head.list_count_a == 1u32);
+
+    // 3. ExternalCompletion (tag 17) scalar helper with 1 arg, 1 obligation, 0 frontier.
+    let args: [u64; 1] = [7u64];
+    let obls: [u64; 1] = [99u64];
+    let empty_ids: [u64; 0] = [];
+    let c3: |tw|::WireCursor = |tw|::encode_external_completion_scalar(
+        @mutable buf[..],
+        c2.offset,
+        23u64,
+        40u64,
+        |tw|::COMPLETION_PROCESS_EXIT,
+        @args[..],
+        @obls[..],
+        @empty_ids[..]
+    );
+    // 18 head + (4+8 args) + 4 empty sargs + (4+8 obls) + 4 empty frontier = 50 bytes -> total 145.
+    assert_true(c3.code == |tw|::OK && c3.offset == 145u64);
+    let d_ec: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buf[0u64..145u64], c2.offset);
+    assert_true(d_ec.code == |tw|::OK && d_ec.head.tag == |tw|::TAG_EXTERNAL_COMPLETION && d_ec.head.primary_id == 23u64 && d_ec.head.secondary_id == 40u64
+        && d_ec.head.aux_tag == |tw|::COMPLETION_PROCESS_EXIT);
+
+    // 4. Negative twins: forbidden AllElements in StructuralCase/ReturnStructural path, invalid completion kind, short buffer.
+    mutable bad_path: |places|::StructuralPathList;
+    bad_path.len = 1u64;
+    bad_path.segments[0u64] = |places|::StructuralPathSeg {
+        tag: |places|::SEG_ALL_ELEMENTS,
+        field_index: 0u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zero_scalar
+    };
+    mutable scratch: [u8; 32];
+    scratch[0u64] = 0xCCu8;
+    assert_true(|tw|::encode_structural_case_head(@mutable scratch[..], 0u64, 5u64, @bad_path, 1u32).code == |tw|::ERR_INVALID_PATH);
+    assert_true(scratch[0u64] == 0xCCu8);
+    let bad_claims: [|tw|::ReturnClaimBinding; 1] = [|tw|::ReturnClaimBinding { claim: 51u64, path: bad_path }];
+    assert_true(|tw|::encode_return_structural(@mutable scratch[..], 0u64, 22u64, 2u64, @bad_claims[..], 0u32).code == |tw|::ERR_INVALID_PATH);
+    assert_true(scratch[0u64] == 0xCCu8);
+    assert_true(|tw|::encode_external_completion_scalar(@mutable scratch[..], 0u64, 23u64, 40u64, 2u8, @args[..], @obls[..], @empty_ids[..]).code == |tw|::ERR_INVALID_TAG);
+    assert_true(|tw|::encode_external_completion_scalar(
+        @mutable scratch[..],
+        0u64,
+        23u64,
+        40u64,
+        |tw|::COMPLETION_PROCESS_EXIT,
+        @args[..],
+        @obls[..],
+        @empty_ids[..]
+    ).code == |tw|::ERR_BUFFER_TOO_SMALL);
 }
