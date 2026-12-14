@@ -779,23 +779,28 @@ public machine loader_stack_supply_bytes(
     transition target.object_format == FMT_ELF || target.object_format == FMT_MACHO {
         true -> OptU64 { some: true, value: POSIX_LOADER_STACK_LIMIT_BYTES },
         _ -> {
-            let min_reserve: u64 = match target.object_format == FMT_COFF {
-                true -> WINDOWS_LOADER_STACK_RESERVE_BYTES,
-                _ -> WASM_SHADOW_STACK_RESERVE_BYTES
-            };
-            let max_u64: u64 = 18446744073709551615u64;
-            transition frame_bytes <= max_u64 - LOADER_STACK_HEADROOM_BYTES {
+            transition target.object_format == FMT_COFF || target.object_format == FMT_WASM_MODULE || target.object_format == FMT_WASM_COMPONENT {
                 true -> {
-                    let with_headroom: u64 = frame_bytes + LOADER_STACK_HEADROOM_BYTES;
-                    let mask: u64 = LOADER_STACK_HEADROOM_BYTES - 1u64;
-                    transition with_headroom <= max_u64 - mask {
+                    let min_reserve: u64 = match target.object_format == FMT_COFF {
+                        true -> WINDOWS_LOADER_STACK_RESERVE_BYTES,
+                        _ -> WASM_SHADOW_STACK_RESERVE_BYTES
+                    };
+                    let max_u64: u64 = 18446744073709551615u64;
+                    transition frame_bytes <= max_u64 - LOADER_STACK_HEADROOM_BYTES {
                         true -> {
-                            let rounded: u64 = (with_headroom + mask) & (~mask);
-                            let final_val: u64 = match rounded >= min_reserve {
-                                true -> rounded,
-                                _ -> min_reserve
-                            };
-                            OptU64 { some: true, value: final_val }
+                            let with_headroom: u64 = frame_bytes + LOADER_STACK_HEADROOM_BYTES;
+                            let mask: u64 = LOADER_STACK_HEADROOM_BYTES - 1u64;
+                            transition with_headroom <= max_u64 - mask {
+                                true -> {
+                                    let rounded: u64 = (with_headroom + mask) & (~mask);
+                                    let final_val: u64 = match rounded >= min_reserve {
+                                        true -> rounded,
+                                        _ -> min_reserve
+                                    };
+                                    OptU64 { some: true, value: final_val }
+                                },
+                                _ -> OptU64 { some: false, value: 0u64 }
+                            }
                         },
                         _ -> OptU64 { some: false, value: 0u64 }
                     }
@@ -804,6 +809,11 @@ public machine loader_stack_supply_bytes(
             }
         }
     }
+}
+
+public data WireIdentityBytesResult [copy] {
+    ok: bool;
+    bytes: [u8; 18];
 }
 
 public machine native_target_identity_bytes(
@@ -835,42 +845,61 @@ public machine native_target_identity_bytes(
 
 public machine native_target_wire_identity_bytes(
     target: NativeTarget
-) -> [u8; 18] {
-    let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
-    let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
-    let arch_tag: u8 = match target.architecture {
-        0u8 -> 1u8,
-        1u8 -> 2u8,
-        2u8 -> 3u8,
-        _ -> 4u8
-    };
-    let fmt_tag: u8 = match target.object_format {
-        0u8 -> 1u8,
-        1u8 -> 2u8,
-        2u8 -> 3u8,
-        3u8 -> 4u8,
-        _ -> 5u8
-    };
-    [
-        arch_tag,
-        fmt_tag,
-        ps[0u64],
-        ps[1u64],
-        ps[2u64],
-        ps[3u64],
-        ps[4u64],
-        ps[5u64],
-        ps[6u64],
-        ps[7u64],
-        pa[0u64],
-        pa[1u64],
-        pa[2u64],
-        pa[3u64],
-        pa[4u64],
-        pa[5u64],
-        pa[6u64],
-        pa[7u64]
-    ]
+) -> WireIdentityBytesResult {
+    transition target.architecture > ARCH_WASM64 || target.object_format > FMT_WASM_COMPONENT {
+        true -> WireIdentityBytesResult {
+                ok: false,
+                bytes: [
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8
+                ]
+            },
+        _ -> {
+            let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
+            let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
+            let arch_tag: u8 = target.architecture + 1u8;
+            let fmt_tag: u8 = target.object_format + 1u8;
+            WireIdentityBytesResult {
+                ok: true,
+                bytes: [
+                    arch_tag,
+                    fmt_tag,
+                    ps[0u64],
+                    ps[1u64],
+                    ps[2u64],
+                    ps[3u64],
+                    ps[4u64],
+                    ps[5u64],
+                    ps[6u64],
+                    ps[7u64],
+                    pa[0u64],
+                    pa[1u64],
+                    pa[2u64],
+                    pa[3u64],
+                    pa[4u64],
+                    pa[5u64],
+                    pa[6u64],
+                    pa[7u64]
+                ]
+            }
+        }
+    }
 }
 
 public machine native_target_from_wire_identity_bytes(

@@ -93,12 +93,17 @@ public machine component_locator_for_image(
 public machine component_locator_image_suffix(
     target: u8
 ) -> @[u8] {
-    let nt: |tp|::NativeTarget = |tp|::profile_native_target(target, |tp|::target_linux_x64());
-    match nt.object_format {
-        0u8 -> "so",
-        1u8 -> "dylib",
-        2u8 -> "dll",
-        _ -> "wasm"
+    transition !target_supports_component_linkage(target) {
+        true -> "",
+        _ -> {
+            let nt: |tp|::NativeTarget = |tp|::profile_native_target(target, |tp|::target_linux_x64());
+            match nt.object_format {
+                0u8 -> "so",
+                1u8 -> "dylib",
+                2u8 -> "dll",
+                _ -> "wasm"
+            }
+        }
     }
 }
 
@@ -107,20 +112,25 @@ public machine component_locator_format_image_filename(
     loc: @NormalizedComponentLocator,
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    let out_len: u64 = out.length;
-    let w1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "libomega-component-");
-    transition !w1.ok || w1.next_pos > out_len {
+    transition loc.error != COMP_LOC_OK || !target_supports_component_linkage(loc.target) {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
-            let hex: |dde|::HexEncodeResult = |dde|::hex_encode(@loc.image_digest[..], @mutable out[w1.next_pos..out_len]);
-            transition !hex.ok || hex.out_len > out_len - w1.next_pos {
+            let out_len: u64 = out.length;
+            let w1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "libomega-component-");
+            transition !w1.ok || w1.next_pos > out_len {
                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
                 _ -> {
-                    let pos2: u64 = w1.next_pos + hex.out_len;
-                    let w2: |cb|::WriteResult = |cb|::write_byte(out, pos2, 46u8);
-                    transition !w2.ok {
+                    let hex: |dde|::HexEncodeResult = |dde|::hex_encode(@loc.image_digest[..], @mutable out[w1.next_pos..out_len]);
+                    transition !hex.ok || hex.out_len > out_len - w1.next_pos {
                         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                        _ -> |cb|::write_bytes(out, w2.next_pos, component_locator_image_suffix(loc.target))
+                        _ -> {
+                            let pos2: u64 = w1.next_pos + hex.out_len;
+                            let w2: |cb|::WriteResult = |cb|::write_byte(out, pos2, 46u8);
+                            transition !w2.ok {
+                                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                                _ -> |cb|::write_bytes(out, w2.next_pos, component_locator_image_suffix(loc.target))
+                            }
+                        }
                     }
                 }
             }
@@ -133,15 +143,20 @@ public machine component_locator_format_export_symbol(
     loc: @NormalizedComponentLocator,
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    let out_len: u64 = out.length;
-    let w1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "__omega_slot_");
-    transition !w1.ok || w1.next_pos > out_len {
+    transition loc.error != COMP_LOC_OK || !target_supports_component_linkage(loc.target) {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
-            let hex: |dde|::HexEncodeResult = |dde|::hex_encode(@loc.slot_commitment[..], @mutable out[w1.next_pos..out_len]);
-            transition !hex.ok || hex.out_len > out_len - w1.next_pos {
+            let out_len: u64 = out.length;
+            let w1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "__omega_slot_");
+            transition !w1.ok || w1.next_pos > out_len {
                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                _ -> |cb|::WriteResult { ok: true, next_pos: w1.next_pos + hex.out_len }
+                _ -> {
+                    let hex: |dde|::HexEncodeResult = |dde|::hex_encode(@loc.slot_commitment[..], @mutable out[w1.next_pos..out_len]);
+                    transition !hex.ok || hex.out_len > out_len - w1.next_pos {
+                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                        _ -> |cb|::WriteResult { ok: true, next_pos: w1.next_pos + hex.out_len }
+                    }
+                }
             }
         }
     }

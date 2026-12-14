@@ -471,7 +471,8 @@ machine path_steps_eq(
             true -> {
                 let a: NativeStoragePathStep = paths[start_a + step_index];
                 let b: NativeStoragePathStep = paths[start_b + step_index];
-                transition a.tag == b.tag && a.value == b.value {
+                let eq: bool = a.tag == b.tag && (a.tag == PATH_SEG_REFERENT || a.value == b.value);
+                transition eq {
                     true -> step(paths, start_a, start_b, len, step_index + 1u64),
                     _ -> false
                 }
@@ -522,12 +523,16 @@ machine path_steps_cmp(
                         match left_step.tag > right_step.tag {
                             true -> 2u8,
                             false ->
-                                match left_step.value < right_step.value {
-                                    true -> 1u8,
+                                match left_step.tag == PATH_SEG_REFERENT {
+                                    true -> step(paths, start_a, len_a, start_b, len_b, step_index + 1u64),
                                     false ->
-                                        match left_step.value > right_step.value {
-                                            true -> 2u8,
-                                            false -> step(paths, start_a, len_a, start_b, len_b, step_index + 1u64)
+                                        match left_step.value < right_step.value {
+                                            true -> 1u8,
+                                            false ->
+                                                match left_step.value > right_step.value {
+                                                    true -> 2u8,
+                                                    false -> step(paths, start_a, len_a, start_b, len_b, step_index + 1u64)
+                                                }
                                         }
                                 }
                         }
@@ -550,20 +555,37 @@ machine encode_path_step(
     step: NativeStoragePathStep,
     out: @mutable [u8],
     pos: u64
-) -> |cb|::WriteResult
+) -> StepStatus
     requires pos <= out.length
 {
-    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, step.tag);
-    match !w1.ok || w1.next_pos > out.length {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+    match step.tag == PATH_SEG_REFERENT {
+        true -> {
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, step.tag);
+            match w1.ok && w1.next_pos <= out.length {
+                true -> StepStatus { error: BS_ERR_OK, next_pos: w1.next_pos },
+                _ -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos }
+            }
+        },
         _ ->
-            match step.tag == PATH_SEG_REFERENT {
-                true -> w1,
-                _ ->
-                    match step.tag == PATH_SEG_FIELD || step.tag == PATH_SEG_FIXED_INDEX || step.tag == PATH_SEG_CASE {
-                        true -> |cb|::write_u64(out, w1.next_pos, step.value),
-                        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-                    }
+            match step.tag == PATH_SEG_FIELD || step.tag == PATH_SEG_FIXED_INDEX || step.tag == PATH_SEG_CASE {
+                true ->
+                    match (step.tag == PATH_SEG_FIELD || step.tag == PATH_SEG_CASE) && step.value == 0u64 {
+                        true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
+                        _ -> {
+                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, step.tag);
+                            match !w1.ok || w1.next_pos > out.length {
+                                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                _ -> {
+                                    let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, step.value);
+                                    match w2.ok && w2.next_pos <= out.length {
+                                        true -> StepStatus { error: BS_ERR_OK, next_pos: w2.next_pos },
+                                        _ -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ -> StepStatus { error: BS_ERR_INVALID_PATH_SEGMENT, next_pos: pos }
             }
     }
 }
@@ -657,10 +679,10 @@ machine encode_path_and_reps(
     {
         transition step_index < len {
             true -> {
-                let w: |cb|::WriteResult = encode_path_step(paths[start + step_index], out, pos);
-                transition w.ok && w.next_pos <= out.length {
-                    true -> write_steps(paths, start, len, step_index + 1u64, out, w.next_pos),
-                    _ -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos }
+                let s: StepStatus = encode_path_step(paths[start + step_index], out, pos);
+                transition s.error == BS_ERR_OK && s.next_pos <= out.length {
+                    true -> write_steps(paths, start, len, step_index + 1u64, out, s.next_pos),
+                    _ -> s
                 }
             },
             _ -> StepStatus { error: BS_ERR_OK, next_pos: pos }
@@ -1655,33 +1677,38 @@ machine encode_single_layout(
 ) -> StepStatus
     requires pos <= out.length
 {
-    transition !is_power_of_two_u16(layout.alignment) {
-        true -> StepStatus { error: BS_ERR_INVALID_ALIGNMENT, next_pos: pos },
+    transition layout.structural_type == 0u64 {
+        true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, layout.structural_type);
-            transition !w1.ok || w1.next_pos > out.length {
-                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+            transition !is_power_of_two_u16(layout.alignment) {
+                true -> StepStatus { error: BS_ERR_INVALID_ALIGNMENT, next_pos: pos },
                 _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, layout.byte_size);
-                    transition !w2.ok || w2.next_pos > out.length {
+                    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, layout.structural_type);
+                    transition !w1.ok || w1.next_pos > out.length {
                         true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
                         _ -> {
-                            let w3: |cb|::WriteResult = |cb|::write_u16(out, w2.next_pos, layout.alignment);
-                            transition !w3.ok || w3.next_pos > out.length {
+                            let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, layout.byte_size);
+                            transition !w2.ok || w2.next_pos > out.length {
                                 true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                                _ ->
-                                    encode_fields_part(
-                                        layout,
-                                        fields,
-                                        discriminators,
-                                        cases,
-                                        opaque_regions,
-                                        paths,
-                                        repetitions,
-                                        explicit_widths,
-                                        out,
-                                        w3.next_pos
-                                    )
+                                _ -> {
+                                    let w3: |cb|::WriteResult = |cb|::write_u16(out, w2.next_pos, layout.alignment);
+                                    transition !w3.ok || w3.next_pos > out.length {
+                                        true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                        _ ->
+                                            encode_fields_part(
+                                                layout,
+                                                fields,
+                                                discriminators,
+                                                cases,
+                                                opaque_regions,
+                                                paths,
+                                                repetitions,
+                                                explicit_widths,
+                                                out,
+                                                w3.next_pos
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1909,59 +1936,64 @@ machine encode_single_layout(
                                 transition sp.error != BS_ERR_OK || sp.next_pos > out.length {
                                     true -> sp,
                                     _ -> {
-                                        let wt: |cb|::WriteResult = |cb|::write_u64(out, sp.next_pos, d.structural_type);
-                                        transition !wt.ok || wt.next_pos > out.length {
-                                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                        transition d.structural_type == 0u64 {
+                                            true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
                                             _ -> {
-                                                let wo: |cb|::WriteResult = |cb|::write_u32(out, wt.next_pos, d.byte_offset);
-                                                transition !wo.ok || wo.next_pos > out.length {
+                                                let wt: |cb|::WriteResult = |cb|::write_u64(out, sp.next_pos, d.structural_type);
+                                                transition !wt.ok || wt.next_pos > out.length {
                                                     true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
                                                     _ -> {
-                                                        let ww: |cb|::WriteResult = match explicit_widths {
-                                                            true -> |cb|::write_byte(out, wo.next_pos, width_u8),
-                                                            _ -> |cb|::WriteResult { ok: true, next_pos: wo.next_pos }
-                                                        };
-                                                        transition !ww.ok || ww.next_pos > out.length {
+                                                        let wo: |cb|::WriteResult = |cb|::write_u32(out, wt.next_pos, d.byte_offset);
+                                                        transition !wo.ok || wo.next_pos > out.length {
                                                             true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
                                                             _ -> {
-                                                                let cs: u64 = d.cases_start;
-                                                                let cl: u64 = d.cases_len;
-                                                                transition cs > cases.length || cl > cases.length - cs {
-                                                                    true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: pos },
+                                                                let ww: |cb|::WriteResult = match explicit_widths {
+                                                                    true -> |cb|::write_byte(out, wo.next_pos, width_u8),
+                                                                    _ -> |cb|::WriteResult { ok: true, next_pos: wo.next_pos }
+                                                                };
+                                                                transition !ww.ok || ww.next_pos > out.length {
+                                                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
                                                                     _ -> {
-                                                                        let cerr: u8 = check_discriminator_cases(cases, cs, cl);
-                                                                        transition cerr != BS_ERR_OK {
-                                                                            true -> StepStatus { error: cerr, next_pos: pos },
+                                                                        let cs: u64 = d.cases_start;
+                                                                        let cl: u64 = d.cases_len;
+                                                                        transition cs > cases.length || cl > cases.length - cs {
+                                                                            true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: pos },
                                                                             _ -> {
-                                                                                let wcl: |cb|::WriteResult = |cb|::write_u64(out, ww.next_pos, cl);
-                                                                                transition !wcl.ok || wcl.next_pos > out.length {
-                                                                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                                                                let cerr: u8 = check_discriminator_cases(cases, cs, cl);
+                                                                                transition cerr != BS_ERR_OK {
+                                                                                    true -> StepStatus { error: cerr, next_pos: pos },
                                                                                     _ -> {
-                                                                                        let scs: StepStatus = write_cases(
-                                                                                            cases,
-                                                                                            cs,
-                                                                                            cl,
-                                                                                            width,
-                                                                                            0u64,
-                                                                                            out,
-                                                                                            wcl.next_pos
-                                                                                        );
-                                                                                        transition scs.error != BS_ERR_OK || scs.next_pos > out.length {
-                                                                                            true -> scs,
-                                                                                            _ ->
-                                                                                                write_discs(
-                                                                                                    discriminators,
+                                                                                        let wcl: |cb|::WriteResult = |cb|::write_u64(out, ww.next_pos, cl);
+                                                                                        transition !wcl.ok || wcl.next_pos > out.length {
+                                                                                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                                                                            _ -> {
+                                                                                                let scs: StepStatus = write_cases(
                                                                                                     cases,
-                                                                                                    paths,
-                                                                                                    repetitions,
-                                                                                                    layout_byte_size,
-                                                                                                    explicit_widths,
-                                                                                                    start,
-                                                                                                    len,
-                                                                                                    disc_index + 1u64,
+                                                                                                    cs,
+                                                                                                    cl,
+                                                                                                    width,
+                                                                                                    0u64,
                                                                                                     out,
-                                                                                                    scs.next_pos
-                                                                                                )
+                                                                                                    wcl.next_pos
+                                                                                                );
+                                                                                                transition scs.error != BS_ERR_OK || scs.next_pos > out.length {
+                                                                                                    true -> scs,
+                                                                                                    _ ->
+                                                                                                        write_discs(
+                                                                                                            discriminators,
+                                                                                                            cases,
+                                                                                                            paths,
+                                                                                                            repetitions,
+                                                                                                            layout_byte_size,
+                                                                                                            explicit_widths,
+                                                                                                            start,
+                                                                                                            len,
+                                                                                                            disc_index + 1u64,
+                                                                                                            out,
+                                                                                                            scs.next_pos
+                                                                                                        )
+                                                                                                }
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                                 }
@@ -2006,21 +2038,26 @@ machine encode_single_layout(
         transition case_index < len {
             true -> {
                 let c: NativeStorageCaseTag = cases[start + case_index];
-                let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, c.case_id);
-                transition !w1.ok || w1.next_pos > out.length {
-                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                transition c.case_id == 0u64 {
+                    true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
                     _ -> {
-                        let tag_fits: bool = match width == 8u64 {
-                            true -> true,
-                            _ -> (c.native_tag >>(width * 8u64)) == 0u64
-                        };
-                        transition !tag_fits {
-                            true -> StepStatus { error: BS_ERR_TAG_EXCEEDS_WIDTH, next_pos: pos },
+                        let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, c.case_id);
+                        transition !w1.ok || w1.next_pos > out.length {
+                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
                             _ -> {
-                                let w2: |cb|::WriteResult = write_tag_bytes(c.native_tag, width, out, w1.next_pos);
-                                transition !w2.ok || w2.next_pos > out.length {
-                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                                    _ -> write_cases(cases, start, len, width, case_index + 1u64, out, w2.next_pos)
+                                let tag_fits: bool = match width == 8u64 {
+                                    true -> true,
+                                    _ -> (c.native_tag >>(width * 8u64)) == 0u64
+                                };
+                                transition !tag_fits {
+                                    true -> StepStatus { error: BS_ERR_TAG_EXCEEDS_WIDTH, next_pos: pos },
+                                    _ -> {
+                                        let w2: |cb|::WriteResult = write_tag_bytes(c.native_tag, width, out, w1.next_pos);
+                                        transition !w2.ok || w2.next_pos > out.length {
+                                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                            _ -> write_cases(cases, start, len, width, case_index + 1u64, out, w2.next_pos)
+                                        }
+                                    }
                                 }
                             }
                         }
