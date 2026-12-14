@@ -89,7 +89,6 @@ CLI_PACKAGES = (
     ('pm_project_services_and_command_state', 'source/subsystems/package-manager/project-services-and-command-state', 0),
     ('pm_publication_transaction', 'source/subsystems/package-manager/publication-transaction', 0),
     ('pm_reviewed_host_packages', 'source/subsystems/package-manager/reviewed-host-packages', 0),
-    ('posix_loader', 'source/library/system/targets/linux_x86_64/posix_loader', 0),
     ('proof_admission_integer_bounds_and_open_terms', 'source/subsystems/compiler/psi/semantics/proofs/bounded/integer_bounds_and_open_terms', 0),
     ('psi_application_identity', 'source/subsystems/compiler/psi/identities/applications', 0),
     ('psi_artifact_codec', 'source/subsystems/compiler/psi/artifact/codec', 0),

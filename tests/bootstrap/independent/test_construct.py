@@ -74,6 +74,15 @@ class ConstructionInputTests(unittest.TestCase):
             message = f'no admitted logical file `{target}` SourceImportInvalid'
             self.assertFalse(missing_import(message, relative))
 
+    def test_withheld_import_checks_the_qualifying_package(self):
+        path = 'semantics/default_integer_layouts.omg'
+        for suffix in ('', ' as dil'):
+            message = f'no admitted logical file `{{compiler_psi}}/{path}{suffix}` SourceImportInvalid'
+            self.assertTrue(missing_import(message, path, 'compiler_psi'))
+            self.assertFalse(missing_import(message, path))
+            self.assertFalse(missing_import(message, path, 'psi'))
+            self.assertFalse(missing_import(message, 'default_integer_layouts.omg', 'compiler_psi'))
+
     def test_guest_refusal_locations_include_builds_and_shared_product_boundaries(self):
         wire, manifest = construct.compiler_input(with_build_sources=True)
 
@@ -192,6 +201,20 @@ class ConstructionInputTests(unittest.TestCase):
             self.assertEqual([str(path) for path, _ in pinned], ['child/selected.omg', 'main.omg'])
             self.assertEqual([str(path) for path, _ in construct.committed_sources(repo, revision, package)],
                              ['main.omg'])
+
+    def test_hosted_packages_are_reachable_from_the_application(self):
+        packages, edges = construct.package_graph(True)
+        application = next(index for index, (name, _, _) in enumerate(packages) if name == 'omega')
+        reached = set()
+        pending = [application]
+        while pending:
+            owner = pending.pop()
+            if owner not in reached:
+                reached.add(owner)
+                pending.extend(target for requester, target, _ in edges if requester == owner)
+        # Core is supplied implicitly. The bundled system library still needs an edge.
+        self.assertEqual([name for index, (name, _, role) in enumerate(packages)
+                          if role != 1 and index not in reached], [])
 
     def test_pinned_hosted_package_graph_uses_declarations_from_that_revision(self):
         with tempfile.TemporaryDirectory() as directory:
