@@ -1638,13 +1638,14 @@ public machine scan_const(
         };
         // A checked signed expression has the same representation as a
         // signed literal, including the explicit sign used by streamed Psi.
-        let declaration_flags: u8 = match checked.val >= 0xFFFFFFFF80000000u64 {
+        let signed: bool = mode == |lex|::INT_SUF_I32 || mode == |lex|::INT_SUF_I64;
+        let declaration_flags: u8 = match checked.val >= 0x8000000000000000u64 {
             true -> flags | |ptab|::FLAG_CONST_NEGATIVE,
             _ -> flags
         };
         transition {
-            mode == |lex|::INT_SUF_I32 && !checked.ok -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, es),
-            mode == |lex|::INT_SUF_I32 -> push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, checked.val, prog),
+            signed && !checked.ok -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, es),
+            signed -> push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, checked.val, prog),
             _ -> {
                 mutable state: |integers|::Evaluation = |integers|::begin(src, t_s, t_l);
                 state.owner = prog.file_count;
@@ -1686,13 +1687,14 @@ public machine scan_const(
     ) -> u8 {
         transition {
             |icor|::span_eq_lit(src, start, len, "i32") -> |lex|::INT_SUF_I32,
+            |icor|::span_eq_lit(src, start, len, "i64") -> |lex|::INT_SUF_I64,
             |icor|::span_eq_lit(src, start, len, "u16") -> |lex|::INT_SUF_U16,
             |icor|::span_eq_lit(src, start, len, "u32") -> |lex|::INT_SUF_U32,
             |icor|::span_eq_lit(src, start, len, "i") -> |lex|::INT_SUF_I,
             _ -> 0
         }
     }
-    // Checked arithmetic for i32 initializers and their explicit, exact
+    // Checked arithmetic for signed initializers and their explicit, exact
     // conversion inputs. Other integer carriers retain the ordinary evaluator.
     machine eval_const_tokens(
         src: @[u8],
@@ -1707,25 +1709,6 @@ public machine scan_const(
         mutable vs: [u64; 32];
         mutable os: [u8; 32];
         walk(src, ts, prog, start_i, end_i, true, @mutable vs, 0, @mutable os, 0, mode)
-        machine op_code(
-            k: u16
-        ) -> u8 {
-            match k {
-                |lex|::TOK_PLUS -> 7,
-                |lex|::TOK_MINUS -> 8,
-                |lex|::TOK_STAR -> 9,
-                |lex|::TOK_SLASH -> 10,
-                _ -> 0
-            }
-        }
-        machine op_prec(
-            op: u8
-        ) -> u8 {
-            match op >= 9 {
-                true -> 2,
-                _ -> 1
-            }
-        }
         // A checked initializer never inherits an unevaluated declaration's zero.
         // Narrow operands are admitted only through an explicit, exact cast.
         machine checked_atom(
@@ -1751,8 +1734,10 @@ public machine scan_const(
                         true -> 0u64 -% pi.val,
                         _ -> pi.val
                     };
-                    let literal_ok: bool = match neg {
-                        true -> pi.val <= 2147483648,
+                    let literal_ok: bool = match {
+                        mode == |lex|::INT_SUF_I64 && neg -> pi.val <= 9223372036854775808u64,
+                        mode == |lex|::INT_SUF_I64 -> pi.val <= 9223372036854775807u64,
+                        neg -> pi.val <= 2147483648,
                         _ -> pi.val <= 4294967295
                     };
                     let ok: bool = pi.ok && literal_ok && (pi.suf_kind == |lex|::INT_SUF_NONE || pi.suf_kind == mode) && fits(mode, value);
@@ -1786,8 +1771,10 @@ public machine scan_const(
                     let source_ty: u8 = integer_mode(src, d.ret_type_start, d.ret_type_len);
                     // Check the original sign before narrowing. A large negative
                     // magnitude can leave a small positive residue in the word.
-                    let literal_fits: bool = match (d.flags & |ptab|::FLAG_CONST_NEGATIVE) != 0 {
-                        true -> d.const_val >= 0xFFFFFFFF80000000u64,
+                    let negative: bool = (d.flags & |ptab|::FLAG_CONST_NEGATIVE) != 0;
+                    let literal_fits: bool = match {
+                        source_ty == |lex|::INT_SUF_I64 -> (negative == (d.const_val >= 0x8000000000000000u64)),
+                        negative -> d.const_val >= 0xFFFFFFFF80000000u64,
                         _ -> d.const_val <= 4294967295
                     };
                     let evaluated: bool = (d.alias_type_len == 0 && literal_fits && (d.flags & |ptab|::FLAG_CONST_DEFERRED) == 0) || (prog.const_eval.eval_flags[cid] & |arena|::CONSTF_EVALUATED) != 0;
@@ -1803,7 +1790,7 @@ public machine scan_const(
                         true -> next + 2,
                         _ -> next
                     };
-                    let sign_ok: bool = !neg || (source_ty == mode && !cast);
+                    let sign_ok: bool = !neg || (source_ty == mode && !cast && d.const_val != 0x8000000000000000u64);
                     let valid: bool = evaluated && sign_ok && (source_ty == mode || cast) && fits(source_ty, d.const_val) && fits(mode, value);
                     |icor|::ConstTokRes { ok: valid, val: value, next_i: after }
                 },
@@ -1813,21 +1800,82 @@ public machine scan_const(
         machine signed_mode(
             mode: u8
         ) -> bool {
-            mode == |lex|::INT_SUF_I32 || mode == |lex|::INT_SUF_I
+            mode == |lex|::INT_SUF_I32 || mode == |lex|::INT_SUF_I64 || mode == |lex|::INT_SUF_I
         }
         machine fits(
             mode: u8,
             value: u64
         ) -> bool {
             transition {
+                mode == |lex|::INT_SUF_I64 -> true,
                 signed_mode(mode) -> (value <= 2147483647 || value >= 0xFFFFFFFF80000000u64),
                 mode == |lex|::INT_SUF_U16 -> (value <= 65535),
                 mode == |lex|::INT_SUF_U32 -> (value <= 4294967295),
                 _ -> false
             }
         }
-        // Each operand is at most 32 bits. The exact product fits the
-        // corresponding 64-bit carrier. Check each result before continuing.
+        // Check each intermediate result. For full-width signed arithmetic
+        // the encoded word alone cannot distinguish overflow from a valid result.
+        machine checked_wide(
+            op: u8,
+            a: u64,
+            b: u64
+        ) -> |icor|::ConstTokRes {
+            let sign: u64 = 0x8000000000000000u64;
+            let left: bool = a >= sign;
+            let right: bool = b >= sign;
+            let x: u64 = match left {
+                true -> 0u64 -% a,
+                _ -> a
+            };
+            let y: u64 = match right {
+                true -> 0u64 -% b,
+                _ -> b
+            };
+            let limit: u64 = match left != right {
+                true -> sign,
+                _ -> 9223372036854775807u64
+            };
+            match {
+                op == 2 -> |icor|::ConstTokRes { ok: true, val: a | b, next_i: 0 },
+                op == 3 -> |icor|::ConstTokRes { ok: true, val: a ^ b, next_i: 0 },
+                op == 4 -> |icor|::ConstTokRes { ok: true, val: a & b, next_i: 0 },
+                op == 5 && b < 64 && x <= (limit >> b) -> |icor|::ConstTokRes { ok: true, val: a <<% b, next_i: 0 },
+                op == 6 && b < 64 -> {
+                    let mask: u64 = match left {
+                        true -> 18446744073709551615u64,
+                        _ -> 0
+                    };
+                    |icor|::ConstTokRes { ok: true, val: ((a ^ mask) >> b) ^ mask, next_i: 0 }
+                },
+                op == 7 || op == 8 -> {
+                    let value: u64 = match op == 7 {
+                        true -> a +% b,
+                        _ -> a -% b
+                    };
+                    let overflow: bool = ((left == right) == (op == 7)) && (left != (value >= sign));
+                    |icor|::ConstTokRes { ok: !overflow, val: value, next_i: 0 }
+                },
+                op == 9 && (y == 0 || (y > 0 && x <= limit / y)) -> |icor|::ConstTokRes { ok: true, val: a *% b, next_i: 0 },
+                (op == 10 || op == 11) && y > 0 -> {
+                    let quotient: u64 = x / y;
+                    let magnitude: u64 = match op == 11 {
+                        true -> x % y,
+                        _ -> quotient
+                    };
+                    let negative: bool = match op == 11 {
+                        true -> left,
+                        _ -> left != right
+                    };
+                    let value: u64 = match negative {
+                        true -> 0u64 -% magnitude,
+                        _ -> magnitude
+                    };
+                    |icor|::ConstTokRes { ok: quotient <= limit, val: value, next_i: 0 }
+                },
+                _ -> |icor|::ConstTokRes { .. }
+            }
+        }
         machine checked_binary(
             mode: u8,
             op: u8,
@@ -1855,7 +1903,10 @@ public machine scan_const(
         {
             let a: u64 = vs[vn - 2];
             let b: u64 = vs[vn - 1];
-            let result: |icor|::ConstTokRes = checked_binary(mode, op, a, b);
+            let result: |icor|::ConstTokRes = match mode == |lex|::INT_SUF_I64 {
+                true -> checked_wide(op, a, b),
+                _ -> checked_binary(mode, op, a, b)
+            };
             vs[vn - 2] = result.val;
             result.ok
         }
@@ -1892,7 +1943,7 @@ public machine scan_const(
             requires vn <= 32, on <= 32
             terminates by on
         {
-            let can_pop: bool = on > 0 && os[on - 1] != 1 && op_prec(os[on - 1]) >= op_prec(oc);
+            let can_pop: bool = on > 0 && os[on - 1] != 1 && |integers|::op_prec(os[on - 1]) >= |integers|::op_prec(oc);
             transition {
                 can_pop && vn >= 2 && on > 0 && apply_top(vs, vn, os[on - 1], mode) -> push_op_loop(oc, vs, vn - 1, os, on - 1, mode),
                 !can_pop && on < 32 -> {
@@ -1921,7 +1972,10 @@ public machine scan_const(
             transition i < end_i && i < |lex|::TOK_LAST {
                 true -> {
                     let k: u16 = |icor|::tok_kind(ts, i);
-                    let oc: u8 = op_code(k);
+                    let oc: u8 = match k == |lex|::TOK_PERCENT && mode == |lex|::INT_SUF_I64 {
+                        true -> 11,
+                        _ -> |integers|::op_code(k)
+                    };
                     transition {
                         want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
                             os[on] = 1;
@@ -1945,6 +1999,8 @@ public machine scan_const(
                                 _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: i }
                             }
                         },
+                        !want_val && k == |lex|::TOK_AS && mode == |lex|::INT_SUF_I64 && i + 1 < end_i && i + 1 < |lex|::TOK_LAST && integer_mode(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len) == mode ->
+                            walk(src, ts, prog, i + 2, end_i, false, vs, vn, os, on, mode),
                         !want_val && oc > 0 -> {
                             let r: ConstStackStep = push_op_loop(oc, vs, vn, os, on, mode);
                             transition r.ok && r.vn <= 32 && r.on <= 32 {
