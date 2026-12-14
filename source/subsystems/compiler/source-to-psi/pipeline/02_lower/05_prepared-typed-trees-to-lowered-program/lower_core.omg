@@ -1,6 +1,6 @@
 // Pass 2 token/span/type helpers, ExprResult, Pratt stack frames, and primitive emitters.
 use {omega_source}/lexer.omg as lex;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/infix.omg;
+use representations/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -4692,7 +4692,7 @@ public machine shares_integer_carrier(
 ) -> bool
     terminates?
 {
-    |infix|::binding_power(token) >= 3 && shift_operation(token) == 0
+    |infix|::binding_power(token) >= |infix|::COMPARISON && shift_operation(token) == 0
 }
 
 public machine emit_val_inst(

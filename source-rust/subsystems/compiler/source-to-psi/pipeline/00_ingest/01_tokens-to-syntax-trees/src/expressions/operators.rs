@@ -11,6 +11,16 @@ use tokens::PunctuationKind;
 
 use language_core::ReferenceAccess;
 
+// Logical and arithmetic chains each compare their own precedence values.
+// Equality is the first logical tier that cannot be chained.
+pub(crate) const EQUALITY_PRECEDENCE: u8 = 2;
+const ORDERING_PRECEDENCE: u8 = 3;
+
+// Both shift directions and all policy suffixes use the same tier.
+pub(crate) const SHIFT_PRECEDENCE: u8 = 3;
+const ADDITIVE_PRECEDENCE: u8 = 4;
+const MULTIPLICATIVE_PRECEDENCE: u8 = 5;
+
 /// O(1) lookup for logical chain operators over membership operands, returning
 /// `(operator, precedence)` (higher binds tighter).
 #[inline]
@@ -20,12 +30,12 @@ pub(crate) const fn lookup_logical_operator(
     Some(match punctuation {
         PunctuationKind::PipePipe => (BinaryOperator::Or, 0),
         PunctuationKind::AndAnd => (BinaryOperator::And, 1),
-        PunctuationKind::EqualEqual => (BinaryOperator::Equal, 2),
-        PunctuationKind::ExclamationEqual => (BinaryOperator::NotEqual, 2),
-        PunctuationKind::LessEqual => (BinaryOperator::LessOrEqual, 3),
-        PunctuationKind::GreaterEqual => (BinaryOperator::GreaterOrEqual, 3),
-        PunctuationKind::Less => (BinaryOperator::Less, 3),
-        PunctuationKind::Greater => (BinaryOperator::Greater, 3),
+        PunctuationKind::EqualEqual => (BinaryOperator::Equal, EQUALITY_PRECEDENCE),
+        PunctuationKind::ExclamationEqual => (BinaryOperator::NotEqual, EQUALITY_PRECEDENCE),
+        PunctuationKind::LessEqual => (BinaryOperator::LessOrEqual, ORDERING_PRECEDENCE),
+        PunctuationKind::GreaterEqual => (BinaryOperator::GreaterOrEqual, ORDERING_PRECEDENCE),
+        PunctuationKind::Less => (BinaryOperator::Less, ORDERING_PRECEDENCE),
+        PunctuationKind::Greater => (BinaryOperator::Greater, ORDERING_PRECEDENCE),
         _ => return None,
     })
 }
@@ -36,59 +46,42 @@ pub(crate) const fn lookup_logical_operator(
 pub(crate) const fn lookup_arithmetic_operator(
     punctuation: PunctuationKind,
 ) -> Option<(BinaryOperator, u8, ArithmeticDomain)> {
+    use ArithmeticDomain::{Exact, Saturating, Trapping, Wrapping};
+    use BinaryOperator::{
+        Add, BitwiseAnd, BitwiseOr, BitwiseXor, Divide, Modulo, Multiply, ShiftLeft, Subtract,
+    };
+
     Some(match punctuation {
-        PunctuationKind::Pipe => (BinaryOperator::BitwiseOr, 0, ArithmeticDomain::Exact),
-        PunctuationKind::Caret => (BinaryOperator::BitwiseXor, 1, ArithmeticDomain::Exact),
-        PunctuationKind::Ampersand => (BinaryOperator::BitwiseAnd, 2, ArithmeticDomain::Exact),
-        PunctuationKind::LessLess => (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Exact),
-        PunctuationKind::LessLessWrapping => {
-            (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Wrapping)
-        }
-        PunctuationKind::LessLessSaturating => {
-            (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Saturating)
-        }
-        PunctuationKind::LessLessTrapping => {
-            (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Trapping)
-        }
-        PunctuationKind::Plus => (BinaryOperator::Add, 4, ArithmeticDomain::Exact),
-        PunctuationKind::PlusWrapping => (BinaryOperator::Add, 4, ArithmeticDomain::Wrapping),
-        PunctuationKind::PlusSaturating => (BinaryOperator::Add, 4, ArithmeticDomain::Saturating),
-        PunctuationKind::PlusTrapping => (BinaryOperator::Add, 4, ArithmeticDomain::Trapping),
-        PunctuationKind::Minus => (BinaryOperator::Subtract, 4, ArithmeticDomain::Exact),
-        PunctuationKind::MinusWrapping => (BinaryOperator::Subtract, 4, ArithmeticDomain::Wrapping),
-        PunctuationKind::MinusSaturating => {
-            (BinaryOperator::Subtract, 4, ArithmeticDomain::Saturating)
-        }
-        PunctuationKind::MinusTrapping => (BinaryOperator::Subtract, 4, ArithmeticDomain::Trapping),
-        PunctuationKind::Asterisk => (BinaryOperator::Multiply, 5, ArithmeticDomain::Exact),
-        PunctuationKind::AsteriskWrapping => {
-            (BinaryOperator::Multiply, 5, ArithmeticDomain::Wrapping)
-        }
-        PunctuationKind::AsteriskSaturating => {
-            (BinaryOperator::Multiply, 5, ArithmeticDomain::Saturating)
-        }
-        PunctuationKind::AsteriskTrapping => {
-            (BinaryOperator::Multiply, 5, ArithmeticDomain::Trapping)
-        }
-        PunctuationKind::Slash => (BinaryOperator::Divide, 5, ArithmeticDomain::Exact),
-        PunctuationKind::SlashWrapping => (BinaryOperator::Divide, 5, ArithmeticDomain::Wrapping),
-        PunctuationKind::SlashSaturating => {
-            (BinaryOperator::Divide, 5, ArithmeticDomain::Saturating)
-        }
-        PunctuationKind::SlashTrapping => (BinaryOperator::Divide, 5, ArithmeticDomain::Trapping),
-        PunctuationKind::Percent => (BinaryOperator::Modulo, 5, ArithmeticDomain::Exact),
-        PunctuationKind::PercentWrapping => (BinaryOperator::Modulo, 5, ArithmeticDomain::Wrapping),
-        PunctuationKind::PercentSaturating => {
-            (BinaryOperator::Modulo, 5, ArithmeticDomain::Saturating)
-        }
-        PunctuationKind::PercentTrapping => (BinaryOperator::Modulo, 5, ArithmeticDomain::Trapping),
+        PunctuationKind::Pipe => (BitwiseOr, 0, Exact),
+        PunctuationKind::Caret => (BitwiseXor, 1, Exact),
+        PunctuationKind::Ampersand => (BitwiseAnd, 2, Exact),
+        PunctuationKind::LessLess => (ShiftLeft, SHIFT_PRECEDENCE, Exact),
+        PunctuationKind::LessLessWrapping => (ShiftLeft, SHIFT_PRECEDENCE, Wrapping),
+        PunctuationKind::LessLessSaturating => (ShiftLeft, SHIFT_PRECEDENCE, Saturating),
+        PunctuationKind::LessLessTrapping => (ShiftLeft, SHIFT_PRECEDENCE, Trapping),
+        PunctuationKind::Plus => (Add, ADDITIVE_PRECEDENCE, Exact),
+        PunctuationKind::PlusWrapping => (Add, ADDITIVE_PRECEDENCE, Wrapping),
+        PunctuationKind::PlusSaturating => (Add, ADDITIVE_PRECEDENCE, Saturating),
+        PunctuationKind::PlusTrapping => (Add, ADDITIVE_PRECEDENCE, Trapping),
+        PunctuationKind::Minus => (Subtract, ADDITIVE_PRECEDENCE, Exact),
+        PunctuationKind::MinusWrapping => (Subtract, ADDITIVE_PRECEDENCE, Wrapping),
+        PunctuationKind::MinusSaturating => (Subtract, ADDITIVE_PRECEDENCE, Saturating),
+        PunctuationKind::MinusTrapping => (Subtract, ADDITIVE_PRECEDENCE, Trapping),
+        PunctuationKind::Asterisk => (Multiply, MULTIPLICATIVE_PRECEDENCE, Exact),
+        PunctuationKind::AsteriskWrapping => (Multiply, MULTIPLICATIVE_PRECEDENCE, Wrapping),
+        PunctuationKind::AsteriskSaturating => (Multiply, MULTIPLICATIVE_PRECEDENCE, Saturating),
+        PunctuationKind::AsteriskTrapping => (Multiply, MULTIPLICATIVE_PRECEDENCE, Trapping),
+        PunctuationKind::Slash => (Divide, MULTIPLICATIVE_PRECEDENCE, Exact),
+        PunctuationKind::SlashWrapping => (Divide, MULTIPLICATIVE_PRECEDENCE, Wrapping),
+        PunctuationKind::SlashSaturating => (Divide, MULTIPLICATIVE_PRECEDENCE, Saturating),
+        PunctuationKind::SlashTrapping => (Divide, MULTIPLICATIVE_PRECEDENCE, Trapping),
+        PunctuationKind::Percent => (Modulo, MULTIPLICATIVE_PRECEDENCE, Exact),
+        PunctuationKind::PercentWrapping => (Modulo, MULTIPLICATIVE_PRECEDENCE, Wrapping),
+        PunctuationKind::PercentSaturating => (Modulo, MULTIPLICATIVE_PRECEDENCE, Saturating),
+        PunctuationKind::PercentTrapping => (Modulo, MULTIPLICATIVE_PRECEDENCE, Trapping),
         _ => return None,
     })
 }
-
-/// Right shift binds as tightly as left shift. It has no token, so the
-/// arithmetic chain reads it from two touching `>` rather than this table.
-pub(crate) const RIGHT_SHIFT_PRECEDENCE: u8 = 3;
 
 /// Right shift has no token, so that a nested static argument list can
 /// close one `>` at a time. Its policy suffix is the `%`, `|` or `!`

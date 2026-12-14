@@ -1,7 +1,7 @@
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_quotient.omg as quotient;
 // Pass 2 standalone acyclic contract expression and domain-predicate lowering.
 use {omega_source}/lexer.omg as lex;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/infix.omg;
+use representations/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;

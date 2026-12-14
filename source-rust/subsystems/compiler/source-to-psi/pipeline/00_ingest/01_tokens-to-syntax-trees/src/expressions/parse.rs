@@ -22,9 +22,9 @@ use crate::errors::parse_error::ParseError;
 use crate::expressions::context::ExpressionContext;
 use crate::expressions::membership::extend_membership;
 use crate::expressions::operators::{
-    RIGHT_SHIFT_PRECEDENCE, UnaryPrefix, apply_unary_prefix, insert_binary_expression,
-    lookup_arithmetic_operator, lookup_logical_operator, punctuation_label,
-    take_right_shift_policy, take_unary_prefix,
+    EQUALITY_PRECEDENCE, SHIFT_PRECEDENCE, UnaryPrefix, apply_unary_prefix,
+    insert_binary_expression, lookup_arithmetic_operator, lookup_logical_operator,
+    punctuation_label, take_right_shift_policy, take_unary_prefix,
 };
 use crate::expressions::postfix::{
     StaticCallArguments, build_call_expression_handle, finish_argument_lanes, parse_cast_suffix,
@@ -659,7 +659,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             let (policy, rest) = take_right_shift_policy(right_shift_span, rest)?;
             Some((
                 BinaryOperator::ShiftRight,
-                RIGHT_SHIFT_PRECEDENCE,
+                SHIFT_PRECEDENCE,
                 right_shift_span,
                 policy,
                 rest,
@@ -703,9 +703,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         // A group starts its own chain. Within this one, a second comparison
         // needs parentheses even when equality and ordering have different precedences.
         if kind == ChainKind::Logical
-            && precedence >= 2
+            && precedence >= EQUALITY_PRECEDENCE
             && let Some(pending) = self.operators[base..].last()
-            && pending.precedence >= 2
+            && pending.precedence >= EQUALITY_PRECEDENCE
         {
             let message = if pending.operator == BinaryOperator::Less
                 && operator == BinaryOperator::Greater
