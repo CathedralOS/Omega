@@ -165,15 +165,6 @@ public data ProjectPool {
     target_entry_name_start: [u64; 8];
     target_entry_name_len: [u64; 8];
 
-    // Recorded `Build::select_provider::<Slot, Provider>(builder, target_or_mode)` entries
-    select_provider_count: u64;
-    select_slot_start: [u64; 32];
-    select_slot_len: [u64; 32];
-    select_prov_start: [u64; 32];
-    select_prov_len: [u64; 32];
-    select_target: [u8; 32];
-    select_mode: [u8; 32];
-
     // Registered test groups, tags, engine policies, and stream fixtures from `build.omg`
     is_package: bool;
     include_test_uses: bool;
@@ -285,13 +276,6 @@ public data BuildParseInfo [copy] {
     has_await_provider: bool;
     import_error: ImportFailure;
     bound_targets: u8;
-    sp_count: u64;
-    sp_slot_s: [u64; 32];
-    sp_slot_l: [u64; 32];
-    sp_prov_s: [u64; 32];
-    sp_prov_l: [u64; 32];
-    sp_tgt: [u8; 32];
-    sp_mode: [u8; 32];
     tests_global_disabled: bool;
     tests_parse_err: u8;
     tg_count: u64;
@@ -365,7 +349,6 @@ public machine project_pool_init(
     pool.bound_targets = 0;
     pool.requested_target = 0;
     clear_target_entries(pool, 0);
-    pool.select_provider_count = 0;
     pool.is_package = false;
     pool.include_test_uses = false;
     pool.tests_global_disabled = false;

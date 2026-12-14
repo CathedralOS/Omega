@@ -384,7 +384,6 @@ public machine inspect_build_tokens(
     info.has_await_provider = false;
     info.import_error = |pl_pool|::ImportFailure { code: 0, .. };
     info.bound_targets = 0;
-    info.sp_count = 0;
     clear_tgt_binds(info, 0);
     walk(buf, ts, 1, uses, info);
     retain_dependencies(buf, @mutable uses.imports, 0, 0);
@@ -520,6 +519,8 @@ public machine inspect_build_tokens(
             },
             _ -> {}
         };
+        // Discovery only needs the product restriction. The Build policy
+        // parser owns the selection, including its target and enclosing machine.
         let is_sel_prov: bool = has_op && |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i + 2].start, ts.tokens[i + 2].len, "select_provider");
         match has_op && (|pl_pool|::buf_span_eq_lit(buf, ts.tokens[i + 2].start, ts.tokens[i + 2].len, "bind_native") || is_sel_prov) {
             true -> {
@@ -531,10 +532,6 @@ public machine inspect_build_tokens(
             true -> {
                 info.has_await_provider = true;
             },
-            _ -> {}
-        };
-        match is_sel_prov {
-            true -> parse_select_provider(buf, ts, i + 3, info),
             _ -> {}
         };
         let is_bind_call: bool = has_op && i + 6 <= ts.count && |pl_pool|::buf_span_eq_lit(buf, ts.tokens[i + 2].start, ts.tokens[i + 2].len, "bind")
@@ -681,206 +678,6 @@ public machine inspect_build_tokens(
         };
         transition {
             _ -> walk(buf, ts, c1 + 6, uses, info)
-        }
-    }
-    machine parse_select_provider(
-        buf: @[u8],
-        ts: @|lex|::TokenStream,
-        k: u64,
-        info: @mutable |pl_pool|::BuildParseInfo
-    )
-        terminates?
-    {
-        let has_gen: bool = k < 4084 && k + 4 <= ts.count && ts.tokens[k].kind == |lex|::TOK_COLON2 && ts.tokens[k + 1].kind == |lex|::TOK_LT
-            && info.sp_count < 32;
-        transition has_gen {
-            true -> scan_gen_comma(buf, ts, k + 2, k + 2, 0, 0, info),
-            _ -> {}
-        }
-        machine tok_span_len(
-            ts: @|lex|::TokenStream,
-            s_tok: u64,
-            e_tok: u64
-        ) -> u64
-            requires s_tok <= e_tok, e_tok < 4096
-            terminates?
-        {
-            let st: |lex|::Token = ts.tokens[s_tok];
-            let et: |lex|::Token = ts.tokens[e_tok];
-            let end_p: u64 = match et.start <= |pl_pool|::POOL_CAP && et.len <= |pl_pool|::POOL_CAP - et.start {
-                true -> et.start + et.len,
-                _ -> st.start
-            };
-            match end_p >= st.start {
-                true -> end_p - st.start,
-                _ -> 0
-            }
-        }
-        machine scan_gen_comma(
-            buf: @[u8],
-            ts: @|lex|::TokenStream,
-            t0: u64,
-            cur: u64,
-            depth: u64,
-            comma_pos: u64,
-            info: @mutable |pl_pool|::BuildParseInfo
-        )
-            terminates?
-        {
-            transition cur <= ts.count && cur < 4088 {
-                true -> step_gc(buf, ts, t0, cur, depth, comma_pos, info),
-                _ -> {}
-            }
-        }
-        machine step_gc(
-            buf: @[u8],
-            ts: @|lex|::TokenStream,
-            t0: u64,
-            cur: u64,
-            depth: u64,
-            comma_pos: u64,
-            info: @mutable |pl_pool|::BuildParseInfo
-        )
-            requires cur < 4088
-            terminates?
-        {
-            let tk: u16 = ts.tokens[cur].kind;
-            let is_open: bool = tk == |lex|::TOK_LT || tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_LBRACKET;
-            let is_close: bool = tk == |lex|::TOK_GT || tk == |lex|::TOK_RPAREN || tk == |lex|::TOK_RBRACKET;
-            let hit_gt: bool = depth == 0 && tk == |lex|::TOK_GT;
-            let hit_comma: bool = depth == 0 && tk == |lex|::TOK_COMMA && comma_pos == 0;
-            let nd: u64 = match is_open && depth < 64 {
-                true -> depth + 1,
-                _ ->
-                    match is_close && depth > 0 {
-                        true -> depth - 1,
-                        _ -> depth
-                    }
-            };
-            let ncp: u64 = match hit_comma {
-                true -> cur,
-                _ -> comma_pos
-            };
-            transition {
-                hit_gt && t0 < comma_pos && comma_pos < 4088 && comma_pos + 1 < cur -> parse_sp_args(buf, ts, t0, comma_pos, cur, info),
-                tk == |lex|::TOK_SEMI || hit_gt -> {},
-                _ -> scan_gen_comma(buf, ts, t0, cur + 1, nd, ncp, info)
-            }
-        }
-        machine parse_sp_args(
-            buf: @[u8],
-            ts: @|lex|::TokenStream,
-            t0: u64,
-            comma_pos: u64,
-            gt_pos: u64,
-            info: @mutable |pl_pool|::BuildParseInfo
-        )
-            requires t0 < comma_pos, comma_pos < 4088, gt_pos < 4088, comma_pos + 1 < gt_pos
-            terminates?
-        {
-            let slot_s: u64 = ts.tokens[t0].start;
-            let slot_l: u64 = tok_span_len(ts, t0, comma_pos - 1);
-            let prov_s: u64 = ts.tokens[comma_pos + 1].start;
-            let prov_l: u64 = tok_span_len(ts, comma_pos + 1, gt_pos - 1);
-            let has_lp: bool = gt_pos + 2 <= ts.count && ts.tokens[gt_pos + 1].kind == |lex|::TOK_LPAREN;
-            match has_lp {
-                true -> scan_sp_arg_comma(buf, ts, gt_pos + 2, 0, slot_s, slot_l, prov_s, prov_l, info),
-                _ -> {}
-            };
-        }
-        machine scan_sp_arg_comma(
-            buf: @[u8],
-            ts: @|lex|::TokenStream,
-            cur: u64,
-            depth: u64,
-            ss: u64,
-            sl: u64,
-            ps: u64,
-            pl: u64,
-            info: @mutable |pl_pool|::BuildParseInfo
-        )
-            terminates?
-        {
-            transition cur <= ts.count && cur < 4090 {
-                true -> step_sac(buf, ts, cur, depth, ss, sl, ps, pl, info),
-                _ -> {}
-            }
-        }
-        machine step_sac(
-            buf: @[u8],
-            ts: @|lex|::TokenStream,
-            cur: u64,
-            depth: u64,
-            ss: u64,
-            sl: u64,
-            ps: u64,
-            pl: u64,
-            info: @mutable |pl_pool|::BuildParseInfo
-        )
-            requires cur < 4090
-            terminates?
-        {
-            let tk: u16 = ts.tokens[cur].kind;
-            let is_open: bool = tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_LBRACKET || tk == |lex|::TOK_LBRACE;
-            let is_close: bool = tk == |lex|::TOK_RPAREN || tk == |lex|::TOK_RBRACKET || tk == |lex|::TOK_RBRACE;
-            let nd: u64 = match is_open && depth < 64 {
-                true -> depth + 1,
-                _ ->
-                    match is_close && depth > 0 {
-                        true -> depth - 1,
-                        _ -> depth
-                    }
-            };
-            transition {
-                depth == 0 && tk == |lex|::TOK_COMMA && cur + 1 <= ts.count -> record_sp(buf, ts, cur + 1, ss, sl, ps, pl, info),
-                (depth == 0 && tk == |lex|::TOK_RPAREN) || tk == |lex|::TOK_SEMI -> {},
-                _ -> scan_sp_arg_comma(buf, ts, cur + 1, nd, ss, sl, ps, pl, info)
-            }
-        }
-        machine record_sp(
-            buf: @[u8],
-            ts: @|lex|::TokenStream,
-            arg1_i: u64,
-            ss: u64,
-            sl: u64,
-            ps: u64,
-            pl: u64,
-            info: @mutable |pl_pool|::BuildParseInfo
-        )
-            requires arg1_i < 4096
-            terminates?
-        {
-            let atok: |lex|::Token = ts.tokens[arg1_i];
-            let tgt: u8 = |cli|::parse_target_name(buf, atok.start, atok.len);
-            let mode: u8 = match tgt == 0 {
-                true ->
-                    match |pl_pool|::buf_span_eq_lit(buf, atok.start, atok.len, "alpha_bootstrap") {
-                        true -> 1,
-                        _ ->
-                            match |pl_pool|::buf_span_eq_lit(buf, atok.start, atok.len, "local_unchecked") {
-                                true -> 2,
-                                _ ->
-                                    match |pl_pool|::buf_span_eq_lit(buf, atok.start, atok.len, "cross_platform_cli") {
-                                        true -> 3,
-                                        _ -> 0
-                                    }
-                            }
-                    },
-                _ -> 0
-            };
-            let idx: u64 = info.sp_count;
-            match idx < 32 && sl > 0 && pl > 0 {
-                true -> {
-                    info.sp_slot_s[idx] = ss;
-                    info.sp_slot_l[idx] = sl;
-                    info.sp_prov_s[idx] = ps;
-                    info.sp_prov_l[idx] = pl;
-                    info.sp_tgt[idx] = tgt;
-                    info.sp_mode[idx] = mode;
-                    info.sp_count = idx + 1;
-                },
-                _ -> {}
-            };
         }
     }
     // BuildProduct::InterpretedBuild / Package / Application / SharedLibrary / Workspace
