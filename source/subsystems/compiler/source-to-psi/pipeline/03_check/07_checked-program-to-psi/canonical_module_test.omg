@@ -436,6 +436,7 @@ machine setup_full_program(
     ws.prog.trait_ops[1] = |ptab|::TraitOp {
         owner_trait: 11u64,
         sig_decl: 12u64,
+        first_callback: 0,
         is_boundary: 1u8,
         has_default: 0u8,
         has_reaches: 1u8,
@@ -444,6 +445,7 @@ machine setup_full_program(
     ws.prog.trait_ops[2] = |ptab|::TraitOp {
         owner_trait: 11u64,
         sig_decl: 13u64,
+        first_callback: 0,
         is_boundary: 1u8,
         has_default: 0u8,
         has_reaches: 1u8,
@@ -1035,6 +1037,7 @@ machine setup_root_reach_program(
     ws.prog.trait_ops[1] = |ptab|::TraitOp {
         owner_trait: 9u64,
         sig_decl: 10u64,
+        first_callback: 0,
         is_boundary: 1u8,
         has_default: 0u8,
         has_reaches: 1u8,
@@ -1043,6 +1046,7 @@ machine setup_root_reach_program(
     ws.prog.trait_ops[2] = |ptab|::TraitOp {
         owner_trait: 9u64,
         sig_decl: 11u64,
+        first_callback: 0,
         is_boundary: 1u8,
         has_default: 0u8,
         has_reaches: 1u8,
@@ -1051,6 +1055,7 @@ machine setup_root_reach_program(
     ws.prog.trait_ops[3] = |ptab|::TraitOp {
         owner_trait: 12u64,
         sig_decl: 13u64,
+        first_callback: 0,
         is_boundary: 1u8,
         has_default: 0u8,
         has_reaches: 1u8,
@@ -1059,6 +1064,7 @@ machine setup_root_reach_program(
     ws.prog.trait_ops[4] = |ptab|::TraitOp {
         owner_trait: 14u64,
         sig_decl: 15u64,
+        first_callback: 0,
         is_boundary: 1u8,
         has_default: 0u8,
         has_reaches: 1u8,

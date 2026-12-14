@@ -562,6 +562,7 @@ machine reset_program_ex(
     prog.static_aggregate_count = 0;
     prog.trait_op_count = 0;
     prog.native_callback_count = 0;
+    prog.has_native_callbacks = false;
     prog.trait_parent_count = 0;
     prog.sat_row_count = 0;
     prog.qual_type_count = 0;
@@ -992,6 +993,16 @@ public machine push_trait_op(
         prog.trait_op_count = next;
         true
     }
+}
+
+public machine mark_native_callback(
+    prog: @mutable |pops|::ProgramArena,
+    signature: u64
+)
+    requires signature < |ptab|::MAX_DECLS
+{
+    prog.decl_proof_flags[signature] = prog.decl_proof_flags[signature] | |ptab|::FLAG_NATIVE_CALLBACK;
+    prog.has_native_callbacks = true;
 }
 
 public machine push_trait_parent(
@@ -2088,6 +2099,34 @@ public machine restore_stream_machine(
     }
 }
 
+// Merge retained native positions with the restored semantic formals. The
+// importing arena has no local declaration IDs for the callback binders.
+machine restore_native_positions(
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
+    parameter: u64,
+    remaining: u64,
+    callback: u64,
+    end: u64,
+    ordinal: u64
+) -> bool
+    requires ordinal <= 256
+    terminates by 256 - ordinal
+{
+    transition {
+        callback == end && remaining == 0 -> true,
+        ordinal >= 256 -> false,
+        callback < end && callback < |ptab|::MAX_STREAM_CALLBACKS && (sidx.callbacks[callback].native_ordinal as u64) < ordinal -> false,
+        callback < end && callback < |ptab|::MAX_STREAM_CALLBACKS && sidx.callbacks[callback].native_ordinal as u64 == ordinal ->
+            restore_native_positions(prog, sidx, parameter, remaining, callback + 1, end, ordinal + 1),
+        remaining > 0 && parameter > 0 && parameter <= prog.param_count && parameter < |ptab|::MAX_PARAMS -> {
+            prog.native_parameter_ordinal[parameter] = ordinal as u8;
+            restore_native_positions(prog, sidx, parameter + 1, remaining - 1, callback, end, ordinal + 1)
+        },
+        _ -> false
+    }
+}
+
 // Reconstitute the same parent/member identity used by direct declarations.
 // Each importing file reuses a single signature across all its conformers.
 public machine restore_stream_operation(
@@ -2102,10 +2141,32 @@ public machine restore_stream_operation(
     transition owner > 0 && owner <= prog.decl_count && owner < |ptab|::MAX_DECLS && name_len > 0 {
         true -> {
             let file: u64 = prog.decls[owner].file_id;
-            restore_callable(src, prog, sidx, file, owner, op, name_start, name_len)
+            let member: u64 = restore_callable(src, prog, sidx, file, owner, op, name_start, name_len);
+            let first: u64 = op.first_callback as u64;
+            let end: u64 = first + (op.callback_count as u64);
+            transition {
+                member == 0 || op.callback_count == 0 -> member,
+                op.is_boundary && member < |ptab|::MAX_DECLS && end <= sidx.callback_count && end <= |ptab|::MAX_STREAM_CALLBACKS && prog.decls[member].param_count == op.param_count -> {
+                    let parameter: u64 = prog.decls[member].first_param;
+                    mark_native_callback(prog, member);
+                    transition restore_native_positions(prog, sidx, parameter, op.param_count, first, end, 0) {
+                        true -> member,
+                        _ -> refuse_stream_callback(prog, name_start)
+                    }
+                },
+                _ -> refuse_stream_callback(prog, name_start)
+            }
         },
         _ -> 0
     }
+}
+
+machine refuse_stream_callback(
+    prog: @mutable |pops|::ProgramArena,
+    position: u64
+) -> u64 {
+    _ = |pops|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, position);
+    0
 }
 
 machine restore_callable(
@@ -2861,6 +2922,7 @@ public machine stream_decl_record_batch(
         sidx: @mutable |pops|::StreamDeclIndex
     ) -> u16 {
         let start: u64 = sidx.operation_count;
+        let callbacks: u64 = sidx.callback_count;
         let parameters: u64 = sidx.param_ty_count;
         let contracts: u64 = sidx.contract_count;
         let requirements: u64 = sidx.requirement_count;
@@ -2874,6 +2936,7 @@ public machine stream_decl_record_batch(
             },
             _ -> {
                 sidx.param_ty_count = parameters;
+                sidx.callback_count = callbacks;
                 sidx.contract_count = contracts;
                 sidx.requirement_count = requirements;
                 sidx.trait_sig_len = templates;
@@ -2919,6 +2982,55 @@ public machine stream_decl_record_batch(
                             slot
                         ) {
                         true -> record(src, prog, first + 1, remaining - 1, pkg_id, fhash, t_gps, t_gcnt, is_gen_trait, sidx, slot + 1),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        // The binder pass already grouped each operation's rows in native
+        // order. Keep the two nominal names in their declaring file scope,
+        // never an arena-local declaration ID or a borrowed spelling.
+        machine record_callbacks(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            file: u64,
+            signature: u64,
+            row: u64,
+            sidx: @mutable |pops|::StreamDeclIndex
+        ) -> bool
+            requires row <= |ptab|::MAX_NATIVE_CALLBACKS
+            terminates by |ptab|::MAX_NATIVE_CALLBACKS - row
+        {
+            transition {
+                row > prog.native_callback_count -> true,
+                row < |ptab|::MAX_NATIVE_CALLBACKS -> {
+                    let entry: |ptab|::NativeCallbackParameter = prog.native_callbacks[row];
+                    let operation: u64 = entry.operation;
+                    let requirement: u64 = entry.requirement_decl;
+                    let slot: u64 = sidx.callback_count;
+                    transition {
+                        operation >= |ptab|::MAX_TRAIT_OPS -> false,
+                        prog.trait_ops[operation].sig_decl != signature -> true,
+                        slot < |ptab|::MAX_STREAM_CALLBACKS && requirement > 0 && requirement < |ptab|::MAX_DECLS && entry.native_ordinal < 256 && entry.static_machine_ordinal < |ptab|::MAX_GPARAMS -> {
+                            let member: |ptab|::Decl = prog.decls[requirement];
+                            let parent: u64 = member.parent_decl;
+                            transition parent > 0 && parent < |ptab|::MAX_DECLS && member.file_id == file {
+                                true -> {
+                                    let owner: |ptab|::Decl = prog.decls[parent];
+                                    sidx.callbacks[slot] = |ptab|::StreamNativeCallback {
+                                        requirement_owner: |ptab|::fnv1a_span(src, owner.name_start, owner.name_len),
+                                        requirement_name: |ptab|::fnv1a_span(src, member.name_start, member.name_len),
+                                        static_machine_ordinal: entry.static_machine_ordinal as u16,
+                                        native_ordinal: entry.native_ordinal as u8
+                                    };
+                                    sidx.callback_count = slot + 1;
+                                    record_callbacks(src, prog, file, signature, row + 1, sidx)
+                                },
+                                _ -> false
+                            }
+                        },
                         _ -> false
                     }
                 },
@@ -2973,6 +3085,17 @@ public machine stream_decl_record_batch(
                 _ -> 0
             };
             let boundary_op: bool = operation.is_boundary != 0;
+            let first_callback: u64 = sidx.callback_count;
+            let row: u64 = operation.first_callback as u64;
+            let has_callbacks: bool = (prog.decl_proof_flags[operation.sig_decl] & |ptab|::FLAG_NATIVE_CALLBACK) != 0;
+            let retained: bool = !has_callbacks || (boundary_op && row > 0 && row < |ptab|::MAX_NATIVE_CALLBACKS && record_callbacks(
+                src,
+                prog,
+                sd.file_id,
+                operation.sig_decl,
+                row,
+                sidx
+            ) && sidx.callback_count > first_callback);
             let start: u64 = sidx.param_ty_count;
             let recorded: u64 = match sd.param_count > 0 {
                 true -> record_mach_params(src, prog, sd, pkg_id, fhash, sidx) as u64,
@@ -2981,15 +3104,14 @@ public machine stream_decl_record_batch(
             let first_contract: u64 = sidx.contract_count;
             let contracts: u16 = record_contracts(prog, sd, sidx);
             let first_req: u64 = sidx.requirement_count;
-            transition ret_ok && par_ok && recorded == sd.param_count && first_contract <= |ptab|::MAX_STREAM_CONTRACTS && contracts as u64 == sd.contract_count
-                    && first_req <= |ptab|::MAX_STREAM_REQUIREMENTS && sd.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS - first_req && record_requirements(
-                    prog,
-                    sd.first_req,
-                    sd.req_count,
-                    sidx
-                ) {
+            let callback_end: u64 = sidx.callback_count;
+            transition retained && first_callback <= callback_end && callback_end <= |ptab|::MAX_STREAM_CALLBACKS && ret_ok && par_ok && recorded == sd.param_count
+                    && first_contract <= |ptab|::MAX_STREAM_CONTRACTS && contracts as u64 == sd.contract_count && first_req <= |ptab|::MAX_STREAM_REQUIREMENTS
+                    && sd.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS - first_req && record_requirements(prog, sd.first_req, sd.req_count, sidx) {
                 true -> {
                     sidx.operations[slot] = |ptab|::StreamOperation {
+                        first_callback: first_callback as u16,
+                        callback_count: (callback_end - first_callback) as u16,
                         name_hash: |ptab|::fnv1a_span(src, sd.name_start, sd.name_len),
                         return_type: |ptab|::resolve_stream_scalar_ty(src, sd.ret_type_start, sd.ret_type_len),
                         return_hash: rth,

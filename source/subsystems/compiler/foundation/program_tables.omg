@@ -1159,6 +1159,7 @@ public data NativeCallbackParameter [copy] {
 public data TraitOp [copy] {
     owner_trait: u64; // DECL_TRAIT or DECL_BOUNDARY DeclId
     sig_decl: u64; // Requirement DECL_MACHINE DeclId
+    first_callback: u16; // First resolved NativeCallbackParameter, or zero.
     is_boundary: u8; // 1 if owner is DECL_BOUNDARY
     has_default: u8; // 1 if default body present
     has_reaches: u8; // 1 if explicit `reaches` clause parsed
@@ -2289,6 +2290,7 @@ public const STREAM_DECL_BUCKETS: u64 = 8192;
 public const STREAM_DECL_BUCKETS_MASK: u64 = STREAM_DECL_BUCKETS - 1;
 public const MAX_STREAM_FIELDS: u64 = 16384;
 public const MAX_STREAM_OPERATIONS: u64 = 8192;
+public const MAX_STREAM_CALLBACKS: u64 = 8192;
 // first_sub is a zero-based u16. A single parameter can start at 65535.
 public const MAX_STREAM_PARAMS: u64 = 65536;
 
@@ -2318,7 +2320,18 @@ public data StreamProviderMember [copy] {
     operation: u64;
 }
 
+// The owning file scopes both names. The static ordinal selects the
+// binder even when several binders share one nominal requirement.
+public data StreamNativeCallback [copy] {
+    requirement_owner: u64;
+    requirement_name: u64;
+    static_machine_ordinal: u16;
+    native_ordinal: u8;
+}
+
 public data StreamOperation [copy] {
+    first_callback: u16;
+    callback_count: u16;
     name_hash: u64;
     return_hash: u64;
     parameter_hash: u64;

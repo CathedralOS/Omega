@@ -1585,7 +1585,53 @@ machine index_native_callback_binders(
     ));
     let streamed: @[u8] = "boundary trait T { machine f<const Entry: Handler::run>(native callback a from Entry) reaches none; }";
     |arena|::reset_program(prog);
-    require_true(streamed.length > 0 && !|index|::scan_stream_item(streamed, 0, streamed.length, ts, prog) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+    let file: u64 = |index|::begin_stream_file_batch(streamed, 0, 0, 0, 0, 0, streamed.length, prog);
+    require_true(file > 0 && streamed.length > 0 && |index|::scan_stream_item(streamed, 0, streamed.length, ts, prog));
+    require_true(!|index|::finish_stream_file_batch(streamed, file, ts, prog) && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
+}
+
+machine index_stream_native_callbacks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // The requirement follows the registrar in another item. Two binders
+    // select that same requirement in reverse native order.
+    let source: @[u8] = "public boundary trait T { machine f<const Entry: Handler::run, const Exit: Handler::run>(x: u8, native callback last from Exit, y: u8, native callback first from Entry, z: u8) reaches none; machine g() reaches none; }trait Handler { machine run(); }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let file: u64 = |index|::begin_stream_file_batch(source, 0, 0, 0, 0, 0, source.length, prog);
+    require_true(file > 0 && |index|::scan_stream_item(source, 0, 217, ts, prog) && |index|::scan_stream_item(source, 217, 249, ts, prog) && |index|::register_stream_declarations(
+        source,
+        file,
+        prog
+    ) && |index|::finish_indexed_stream_file_batch(source, ts, prog, false, @declarations, false));
+    require_true(prog.has_native_callbacks && prog.native_callbacks[1].requirement_decl == 5);
+    declarations.callback_count = |tables|::MAX_STREAM_CALLBACKS - 1;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.overflow_count == 1 && declarations.callback_count == |tables|::MAX_STREAM_CALLBACKS - 1 && declarations.param_ty_count == 0);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(declarations.callback_count == 0);
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.overflow_count == 0 && declarations.callback_count == 2 && declarations.operation_count == 3);
+    let op: |tables|::StreamOperation = declarations.operations[0];
+    let sibling: |tables|::StreamOperation = declarations.operations[1];
+    require_true(op.callback_count == 2 && op.first_callback == 0 && op.param_count == 3 && sibling.callback_count == 0);
+    let last: |tables|::StreamNativeCallback = declarations.callbacks[0];
+    require_true(last.native_ordinal == 1 && last.static_machine_ordinal == 1 && last.requirement_owner == |arena|::fnv1a_span("Handler", 0, 7)
+        && last.requirement_name == |arena|::fnv1a_span("run", 0, 3) && declarations.callbacks[1].native_ordinal == 3 && declarations.callbacks[1].static_machine_ordinal == 0);
+
+    let caller: @[u8] = "boundary trait T {} machine main() { T::f(); T::g(); }";
+    require_true(|index|::scan_file(caller, ts, prog) && !prog.has_native_callbacks);
+    require_true(|arena|::restore_stream_operation(caller, prog, @declarations, 1, sibling, 48, 1) == 3 && !prog.has_native_callbacks);
+    require_true(|arena|::restore_stream_operation(caller, prog, @declarations, 1, op, 40, 1) == 4 && prog.has_native_callbacks && prog.native_callback_count == 0);
+    require_true((prog.decl_proof_flags[4] & |tables|::FLAG_NATIVE_CALLBACK) != 0 && (prog.decl_proof_flags[3] & |tables|::FLAG_NATIVE_CALLBACK) == 0);
+    require_true(prog.param_count == 3 && prog.native_parameter_ordinal[1] == 0 && prog.native_parameter_ordinal[2] == 2 && prog.native_parameter_ordinal[3] == 4);
+    declarations.callback_count = 1;
+    require_true(|arena|::restore_stream_operation(caller, prog, @declarations, 1, op, 40, 1) == 0 && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID);
 }
 
 machine index_boundary_record_lifetime(

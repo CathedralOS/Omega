@@ -1178,7 +1178,7 @@ machine eval_bnd_call(
         },
         _ -> 0
     };
-    let requirement: u64 = match observing_contract || prog.native_callback_count > 0 {
+    let requirement: u64 = match observing_contract || prog.has_native_callbacks {
         true -> |lcor|::find_boundary_req_op(src, prog, bnd_did, os, ol),
         false -> 0
     };

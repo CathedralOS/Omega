@@ -4376,7 +4376,7 @@ public machine scan_trait_op(
                 |icor|::record_decl_term(prog, sig_did, eff_term);
                 match sig_did < |arena|::MAX_DECLS && has_native_callback(prog) {
                     true -> {
-                        prog.decl_proof_flags[sig_did] = prog.decl_proof_flags[sig_did] | |ptab|::FLAG_NATIVE_CALLBACK;
+                        |arena|::mark_native_callback(prog, sig_did);
                     },
                     false -> {}
                 };
@@ -4386,6 +4386,7 @@ public machine scan_trait_op(
         let op: |ptab|::TraitOp = |ptab|::TraitOp {
             owner_trait: trait_did,
             sig_decl: sig_did,
+            first_callback: 0,
             is_boundary: is_boundary,
             has_default: has_def,
             has_reaches: hr,
