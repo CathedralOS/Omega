@@ -349,39 +349,20 @@ impl Terminator {
                     crash_continuations: &[],
                 },
             )),
-            Self::InvokeNoNormal {
-                edge,
-                callee,
-                required_contract,
-                arguments,
-                erased_arguments,
-                erased_proof_arguments,
-                structural_arguments,
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
-                ..
-            } => Some((
-                InvocationSite::InvokeNoNormal(*edge),
-                ModuleInvocationInputs {
-                    callee: super::super::TargetMachineCallable::Machine(*callee),
-                    required_contract: *required_contract,
-                    arguments,
-                    erased_arguments,
-                    erased_proof_arguments,
-                    structural_arguments,
-                    claim_transfers,
-                    completion_receipts: &[],
-                    requirement_obligations,
-                    crash_continuations,
-                },
-            )),
-            _ => None,
+            _ => self
+                .module_invocation_record()
+                .map(|call| (call.site, call.inputs.declared())),
         }
     }
 
     pub fn module_invocation(&self) -> Option<ModuleInvocationInputs<'_>> {
+        self.module_invocation_record().map(|call| call.inputs)
+    }
+
+    fn module_invocation_record(&self) -> Option<ModuleInvocation<'_>> {
         let Self::InvokeNoNormal {
+            edge,
+            static_reach_binding,
             callee,
             required_contract,
             arguments,
@@ -391,22 +372,25 @@ impl Terminator {
             claim_transfers,
             requirement_obligations,
             crash_continuations,
-            ..
         } = self
         else {
             return None;
         };
-        Some(ModuleInvocationInputs {
-            callee: *callee,
-            required_contract: *required_contract,
-            arguments,
-            erased_arguments,
-            erased_proof_arguments,
-            structural_arguments,
-            claim_transfers,
-            completion_receipts: &[],
-            requirement_obligations,
-            crash_continuations,
+        Some(ModuleInvocation {
+            site: InvocationSite::InvokeNoNormal(*edge),
+            static_reach_binding: *static_reach_binding,
+            inputs: ModuleInvocationInputs {
+                callee: *callee,
+                required_contract: *required_contract,
+                arguments,
+                erased_arguments,
+                erased_proof_arguments,
+                structural_arguments,
+                claim_transfers,
+                completion_receipts: &[],
+                requirement_obligations,
+                crash_continuations,
+            },
         })
     }
 }
@@ -431,38 +415,7 @@ impl super::super::Block {
                         inputs,
                     })
             })
-            .chain(match &self.terminator {
-                Terminator::InvokeNoNormal {
-                    edge,
-                    callee,
-                    required_contract,
-                    static_reach_binding,
-                    arguments,
-                    erased_arguments,
-                    erased_proof_arguments,
-                    structural_arguments,
-                    claim_transfers,
-                    requirement_obligations,
-                    crash_continuations,
-                    ..
-                } => Some(ModuleInvocation {
-                    site: semantic_vocabulary::InvocationSite::InvokeNoNormal(*edge),
-                    static_reach_binding: *static_reach_binding,
-                    inputs: ModuleInvocationInputs {
-                        callee: *callee,
-                        required_contract: *required_contract,
-                        arguments,
-                        erased_arguments,
-                        erased_proof_arguments,
-                        structural_arguments,
-                        claim_transfers,
-                        completion_receipts: &[],
-                        requirement_obligations,
-                        crash_continuations,
-                    },
-                }),
-                _ => None,
-            })
+            .chain(self.terminator.module_invocation_record())
             .chain(
                 self.terminator
                     .cleanup_rosters()
@@ -615,12 +568,138 @@ mod boundary_tests {
     }
 
     #[test]
+    fn module_calls_keep_terminator_operands_and_binding_after_operations() {
+        let high = (1u64 << 32) + 1;
+        let operation = OperationId::new(high).unwrap();
+        let edge = EdgeId::new(u64::MAX).unwrap();
+        let callee = MachineId::new(high).unwrap();
+        let contract = semantic_vocabulary::ContractId::new(high).unwrap();
+        let argument = crate::StructuralArgument {
+            place: semantic_vocabulary::PlaceId::new(high).unwrap(),
+            path: Vec::new(),
+            access: crate::StructuralAccess::SharedBorrow,
+        };
+        let mut block = Block::plain(
+            BlockId::new(high).unwrap(),
+            Vec::new(),
+            Terminator::InvokeNoNormal {
+                edge,
+                callee,
+                static_reach_binding: Some(0),
+                required_contract: Some(contract),
+                arguments: vec![ValueId::new(high).unwrap()],
+                structural_arguments: vec![argument],
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: vec![ObligationId::new(high).unwrap()],
+                crash_continuations: Vec::new(),
+            },
+        );
+        block.operations.push(Operation::unsuspended(
+            operation,
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        ));
+        let mut calls = block.module_invocations();
+        assert_eq!(
+            calls.next().unwrap().site,
+            InvocationSite::Operation(operation)
+        );
+        let tail = calls.next().unwrap();
+        assert!(calls.next().is_none());
+        assert_eq!(tail.site, InvocationSite::InvokeNoNormal(edge));
+        assert_eq!(
+            block.terminator.external_reach(),
+            Some((tail.site, ExternalReach::Machine(callee)))
+        );
+        assert_eq!(tail.static_reach_binding, Some(0));
+        assert_eq!(tail.inputs.callee, callee);
+        assert_eq!(tail.inputs.required_contract, Some(contract));
+        assert_eq!(tail.inputs.structural_arguments.len(), 1);
+        assert_eq!(tail.inputs.arguments[0].get(), high);
+        assert_eq!(tail.inputs.requirement_obligations[0].get(), high);
+        let (site, declared) = block.terminator.declared_invocation().unwrap();
+        let direct = block.terminator.module_invocation().unwrap();
+        assert_eq!(site, tail.site);
+        assert_eq!(declared.required_contract, Some(contract));
+        assert!(std::ptr::eq(
+            declared.structural_arguments,
+            tail.inputs.structural_arguments
+        ));
+        assert!(std::ptr::eq(direct.arguments, tail.inputs.arguments));
+    }
+
+    #[test]
+    fn cleanup_ordinals_restart_on_each_successor_edge() {
+        let place = semantic_vocabulary::PlaceId::new(3).unwrap();
+        let successor = |edge, retire_first| {
+            let mut cleanup_actions = Vec::new();
+            if retire_first {
+                cleanup_actions.push(crate::TerminalAffineCleanupAction::RetireHome(place));
+            }
+            cleanup_actions.push(crate::TerminalAffineCleanupAction::InvokeOwned(
+                crate::OwnedCleanupInvocation {
+                    subject: crate::StructuralArgument {
+                        place,
+                        path: Vec::new(),
+                        access: crate::StructuralAccess::Owned,
+                    },
+                    structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+                    cleanup_machine: MachineId::new(u64::MAX).unwrap(),
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                },
+            ));
+            crate::SuccessorEdge {
+                edge,
+                target: BlockId::new(2).unwrap(),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions,
+            }
+        };
+        let first = EdgeId::new(1).unwrap();
+        let second = EdgeId::new((1u64 << 32) + 1).unwrap();
+        let block = Block::plain(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            Terminator::Conditional {
+                condition: ValueId::new(1).unwrap(),
+                when_true: successor(first, true),
+                when_false: successor(second, false),
+            },
+        );
+        assert!(block.module_invocations().map(|call| call.site).eq([
+            InvocationSite::Cleanup {
+                edge: first,
+                action_ordinal: 1
+            },
+            InvocationSite::Cleanup {
+                edge: second,
+                action_ordinal: 0
+            },
+        ]));
+    }
+
+    #[test]
     fn repeated_boundary_keeps_distinct_operands_and_completions() {
-        let boundary = BoundaryMachineId::new(1).unwrap();
+        let boundary = BoundaryMachineId::new(u64::MAX).unwrap();
         let normal_value = ValueId::new(1).unwrap();
         let external_value = ValueId::new(2).unwrap();
-        let operation = OperationId::new(1).unwrap();
-        let edge = EdgeId::new(1).unwrap();
+        let operation = OperationId::new((1u64 << 32) + 1).unwrap();
+        let edge = EdgeId::new(u64::MAX).unwrap();
         let mut block = Block::plain(
             BlockId::new(1).unwrap(),
             Vec::new(),
