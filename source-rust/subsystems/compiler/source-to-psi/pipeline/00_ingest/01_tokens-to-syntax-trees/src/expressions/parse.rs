@@ -1117,23 +1117,21 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         let literal_start = input;
                         let input = input.take_contextual("utf16")?;
                         let (literal_text, input) = input.take_string()?;
-                        let utf16_units: Vec<_> = literal_text
-                            .encode_utf16()
-                            .map(|unit| {
-                                syntax_trees.expressions.insert(ExpressionNode::Integer(
-                                    IntegerLiteral::from_value(i64::from(unit)),
-                                ))
-                            })
-                            .collect();
-                        let utf16_units = syntax_trees
-                            .expressions
-                            .insert_expression_handles(utf16_units);
-                        let expression = syntax_trees
-                            .expressions
-                            .insert(ExpressionNode::ArrayLiteral(utf16_units));
-                        syntax_trees
-                            .expressions
-                            .set_source_span(expression, literal_start.source_span_until(input));
+                        let mut elements = HandleSpan::empty();
+                        for unit in literal_text.encode_utf16() {
+                            let value = IntegerLiteral::from_value(i64::from(unit));
+                            let element = syntax_trees
+                                .expressions
+                                .insert(ExpressionNode::Integer(value));
+                            elements.push_contiguous(
+                                syntax_trees.expressions.append_expression_handle(element),
+                            );
+                        }
+                        let expression = spanned(
+                            syntax_trees,
+                            ExpressionNode::ArrayLiteral(elements),
+                            literal_start.source_span_until(input),
+                        );
                         return Ok(Step::Value(expression, input));
                     }
                     "spawn"

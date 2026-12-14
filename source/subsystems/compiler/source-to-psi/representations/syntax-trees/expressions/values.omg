@@ -15,12 +15,81 @@ public data ExpressionNode [copy] {
     case String(byte_start: u32, byte_end: u32);
     case Name(name: |identifiers|::Identifier);
     case Boolean(value: bool);
+    case ArrayLiteral(elements: |rel|::PageHandleSpan);
 }
 
 public data ExpressionTable {
     nodes: [ExpressionNode; 128];
     spans: [|rel|::SyntaxSourceSpan; 128];
     count: u64;
+    expression_handles: [|rel|::PageHandle; 128];
+    handle_count: u32;
+}
+
+public data ExpressionCheckpoint [copy] {
+    count: u64;
+    handle_count: u32;
+}
+
+public machine checkpoint(
+    table: @ExpressionTable
+) -> ExpressionCheckpoint {
+    ExpressionCheckpoint { count: table.count, handle_count: table.handle_count }
+}
+
+public machine rewind(
+    table: @mutable ExpressionTable,
+    saved: ExpressionCheckpoint
+) {
+    table.count = saved.count;
+    table.handle_count = saved.handle_count;
+}
+
+// Keep the expression and its span in the same slot. A full page returns
+// the default invalid handle without publishing either column.
+public machine insert(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    node: ExpressionNode
+) -> |rel|::PageHandle {
+    let slot: u64 = table.count;
+    transition slot < table.nodes.length && slot < table.spans.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.nodes[slot] = node;
+            table.spans[slot] = location;
+            table.count = slot + 1;
+            |rel|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+// Generated units have no individual spelling. The array owns the source span.
+public machine append_integer_element(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    unit: u16
+) -> bool {
+    let index: u32 = table.handle_count;
+    transition (index as u64) < table.expression_handles.length {
+        false -> false,
+        true -> {
+            let node: ExpressionNode = ExpressionNode::Integer {
+                value: |numbers|::int_lit_from_value(unit as i64),
+                digits: |rel|::SyntaxSpan { .. }
+            };
+            let handle: |rel|::PageHandle = insert(table, generation, |rel|::SyntaxSourceSpan { .. }, node);
+            transition handle.arena_index != 0u32 {
+                false -> false,
+                true -> {
+                    table.expression_handles[index as u64] = handle;
+                    table.handle_count = index + 1u32;
+                    true
+                }
+            }
+        }
+    }
 }
 
 // A final .. belongs to this constructor and never occupies a field slot.
@@ -94,7 +163,7 @@ public data MatchSubjectCapture [copy] {
 }
 
 // Page indices are one-based. Empty lists always have an invalid start.
-machine appended_span(
+public machine appended_span(
     used: u32,
     generation: u32,
     count: u64

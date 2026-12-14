@@ -20,7 +20,7 @@ public machine clear(
 ) {
     |owner|::owner_init(@mutable tables.text);
     tables.data_member_count = 0;
-    tables.expressions.count = 0;
+    |values|::rewind(@mutable tables.expressions, |values|::ExpressionCheckpoint { .. });
     tables.statements.count = 0;
     tables.statements.target_count = 0;
     tables.type_references.count = 0;

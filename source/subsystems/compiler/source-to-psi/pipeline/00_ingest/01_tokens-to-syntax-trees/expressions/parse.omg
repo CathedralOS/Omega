@@ -3,6 +3,7 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_token_input}/literals.omg;
 use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
@@ -17,6 +18,7 @@ public data ExpressionError [copy] {
     case UnknownFloatSuffix;
     case InvalidInteger;
     case UnknownIntegerSuffix;
+    case RawByteStringNotAllowed;
 }
 
 public machine error_message(
@@ -28,7 +30,8 @@ public machine error_message(
         ExpressionError::RetiredReal -> "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
         ExpressionError::UnknownFloatSuffix -> "unknown float literal suffix",
         ExpressionError::InvalidInteger -> "invalid integer literal",
-        ExpressionError::UnknownIntegerSuffix -> "unknown integer literal suffix"
+        ExpressionError::UnknownIntegerSuffix -> "unknown integer literal suffix",
+        ExpressionError::RawByteStringNotAllowed -> "raw byte string literal requires the terminal byte-sequence lowering path"
     }
 }
 
@@ -53,24 +56,26 @@ public machine parse_expression_handle(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> ExpressionResult {
-    let count: u64 = table.count;
+    let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
     let result: ExpressionResult = primary(source, stream, cursor, generation, table);
-    transition result {
+    let completed: ExpressionResult = match result {
         ExpressionResult::Parsed { handle, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             // An adjacent literal cannot continue an expression. Return it
             // to the caller for its closing-token diagnostic. Leave potential
             // postfix and infix continuations pending until they are parsed.
-            transition delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
+            match delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
                 true -> result,
-                false -> {
-                    table.count = count;
-                    ExpressionResult::Incomplete
-                }
+                false -> ExpressionResult::Incomplete
             }
         },
         _ -> result
-    }
+    };
+    match completed {
+        ExpressionResult::Parsed { .. } -> {},
+        _ -> |values|::rewind(table, saved)
+    };
+    completed
 }
 
 machine primary(
@@ -123,11 +128,115 @@ machine primary(
             ),
         code == |tokens|::KIND_IDENTIFIER -> {
             transition |input|::take_identifier(stream, cursor, generation) {
-                |input|::IdentifierResult::Taken { member, rest } -> insert(table, generation, location, |values|::ExpressionNode::Name { name: member }, rest),
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    transition |input|::cursor_code(stream, rest) == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(
+                            |text|::spelling(source, span),
+                            "utf16"
+                        ) {
+                        true -> utf16_literal(stream, rest, location.span.start, generation, table),
+                        false -> insert(table, generation, location, |values|::ExpressionNode::Name { name: member }, rest)
+                    }
+                },
                 _ -> ExpressionResult::Incomplete
             }
         },
         _ -> ExpressionResult::Incomplete
+    }
+}
+
+machine utf16_literal(
+    stream: @|tokens|::CompactTokenStream,
+    quoted: |input|::ParserCursor,
+    start: u64,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> ExpressionResult {
+    transition |input|::take_string(stream, quoted) {
+        |input|::StringResult::Refused { refusal } -> {
+            transition refusal.kind == |input|::REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED {
+                true -> ExpressionResult::Refused {
+                        error: ExpressionError::RawByteStringNotAllowed,
+                        site: quoted
+                    },
+                false -> ExpressionResult::Incomplete
+            }
+        },
+        |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
+            let first: u64 = byte_start as u64;
+            let end: u64 = byte_end as u64;
+            let base: u32 = table.handle_count;
+            transition {
+                first > end || end > stream.decoded_bytes.length -> ExpressionResult::Incomplete,
+                !append_utf16(table, generation, @stream.decoded_bytes[first..end], 0, 0u32, 0u8) -> ExpressionResult::Incomplete,
+                table.handle_count < base || (table.handle_count - base) as u64 > 4294967295u64 - (base as u64) -> ExpressionResult::Incomplete,
+                _ -> {
+                    let elements: |rel|::PageHandleSpan = |values|::appended_span(base, generation, (table.handle_count - base) as u64);
+                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                        source_id: quoted.source_id as u64,
+                        span: |rel|::SyntaxSpan {
+                            start: start,
+                            end: |tokens|::stream_span(stream, quoted.pos).end as u64
+                        }
+                    };
+                    insert(table, generation, location, |values|::ExpressionNode::ArrayLiteral { elements: elements }, rest)
+                }
+            }
+        }
+    }
+}
+
+// take_string has validated the UTF-8. Accumulate each scalar's six-bit
+// continuation groups and emit the UTF-16 units directly into the array.
+machine append_utf16(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    bytes: @[u8],
+    index: u64,
+    prefix: u32,
+    remaining: u8
+) -> bool
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index == bytes.length {
+        true -> remaining == 0u8,
+        false -> {
+            let byte: u32 = bytes[index] as u32;
+            transition {
+                remaining == 0u8 && byte >= 240u32 -> append_utf16(table, generation, bytes, index + 1, byte % 8u32, 3u8),
+                remaining == 0u8 && byte >= 224u32 -> append_utf16(table, generation, bytes, index + 1, byte % 16u32, 2u8),
+                remaining == 0u8 && byte >= 192u32 -> append_utf16(table, generation, bytes, index + 1, byte % 32u32, 1u8),
+                prefix > 0x10FFFFu32 -> false,
+                remaining > 1u8 -> append_utf16(table, generation, bytes, index + 1, prefix * 64u32 + byte % 64u32, remaining - 1u8),
+                _ -> {
+                    let scalar: u32 = match remaining == 0u8 {
+                        true -> byte,
+                        false -> prefix * 64u32 + byte % 64u32
+                    };
+                    transition emit_scalar(table, generation, scalar) {
+                        true -> append_utf16(table, generation, bytes, index + 1, 0u32, 0u8),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_scalar(
+        table: @mutable |values|::ExpressionTable,
+        generation: u32,
+        scalar: u32
+    ) -> bool {
+        transition {
+            scalar <= 0xFFFFu32 -> |values|::append_integer_element(table, generation, scalar as u16),
+            scalar <= 0x10FFFFu32 -> {
+                let offset: u32 = scalar - 0x10000u32;
+                let high: u32 = 0xD800u32 + offset / 1024u32;
+                let low: u32 = 0xDC00u32 + offset % 1024u32;
+                |values|::append_integer_element(table, generation, high as u16) && |values|::append_integer_element(table, generation, low as u16)
+            },
+            _ -> false
+        }
     }
 }
 
@@ -138,18 +247,10 @@ machine insert(
     node: |values|::ExpressionNode,
     rest: |input|::ParserCursor
 ) -> ExpressionResult {
-    let slot: u64 = table.count;
-    transition slot < table.nodes.length && slot < table.spans.length {
-        false -> ExpressionResult::Incomplete,
-        true -> {
-            table.nodes[slot] = node;
-            table.spans[slot] = location;
-            table.count = slot + 1;
-            ExpressionResult::Parsed {
-                handle: |rel|::PageHandle { arena_index: (slot + 1) as u32, generation: generation },
-                rest: rest
-            }
-        }
+    let handle: |rel|::PageHandle = |values|::insert(table, generation, location, node);
+    match handle.arena_index == 0u32 {
+        true -> ExpressionResult::Incomplete,
+        false -> ExpressionResult::Parsed { handle: handle, rest: rest }
     }
 }
 
