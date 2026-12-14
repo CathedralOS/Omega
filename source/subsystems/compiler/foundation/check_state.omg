@@ -563,7 +563,7 @@ public data CheckState {
     math_app_args_key: [u16; 256]; // e * 8 + k -> canonical val_key of arg k
     math_app_args_val: [u16; 256]; // e * 8 + k -> ValId of arg k (for exact singleton constant matching)
     tb_save_math_app: u32; // Saved math_app_active across commit_branch / restore_branch_undo
-    nonzero_keys: [u16; 32]; // Stable indices for signed values whose intervals straddle zero.
+    nonzero_keys: [u64; 32]; // Signed exclusions over one or two stable scalar identities.
     nonzero_count: u8;
     nonzero_active: u32;
     tb_save_nonzero: u32;

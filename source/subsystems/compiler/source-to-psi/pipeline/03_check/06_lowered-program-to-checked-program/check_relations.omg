@@ -130,7 +130,7 @@ machine nonzero_key(
 
 machine nonzero_slot(
     state: @|cst|::CheckState,
-    key: u16,
+    key: u64,
     index: u64
 ) -> u64
     requires index <= 32
@@ -151,6 +151,13 @@ public machine record_nonzero(
     state: @mutable |cst|::CheckState
 ) {
     let key: u16 = nonzero_key(body, state, value, |psi|::MAX_INSTS);
+    record_exclusion(state, key as u64);
+}
+
+machine record_exclusion(
+    state: @mutable |cst|::CheckState,
+    key: u64
+) {
     let index: u64 = nonzero_slot(state, key, 0);
     match key != 0 && index < 32 {
         true -> {
@@ -174,11 +181,145 @@ public machine known_nonzero(
 ) -> bool {
     transition state.nonzero_active != 0 {
         true -> {
-            let key: u16 = nonzero_key(body, state, value, |psi|::MAX_INSTS);
+            let key: u64 = nonzero_key(body, state, value, |psi|::MAX_INSTS) as u64;
             let index: u64 = nonzero_slot(state, key, 0);
             key != 0 && index < (state.nonzero_count as u64) && index < 32 && ((state.nonzero_active >>(index as u32)) & 1) != 0
         },
         _ -> false
+    }
+}
+
+// The low 16 bits alone describe != 0. Bit 32 tags the forbidden division
+// pair. A zero component means that side is independently excluded.
+machine division_key(
+    numerator: u16,
+    divisor: u16
+) -> u64 {
+    4294967296u64 | ((numerator as u64) << 16) | (divisor as u64)
+}
+
+public machine excludes_division_overflow(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    numerator: u64,
+    divisor: u64
+) -> bool {
+    let x: u16 = nonzero_key(body, state, numerator, |psi|::MAX_INSTS);
+    let y: u16 = nonzero_key(body, state, divisor, |psi|::MAX_INSTS);
+    (x != 0 && active(state, division_key(x, 0))) || (y != 0 && active(state, division_key(0, y))) || (x != 0 && y != 0 && active(state, division_key(x, y)))
+    machine active(
+        state: @|cst|::CheckState,
+        key: u64
+    ) -> bool {
+        let i: u64 = nonzero_slot(state, key, 0);
+        i < 32 && i < (state.nonzero_count as u64) && ((state.nonzero_active >>(i as u32)) & 1) != 0
+    }
+}
+
+data Endpoint [copy] {
+    minimum: u16;
+    minus_one: u16;
+}
+
+machine endpoint(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    a: u64,
+    b: u64
+) -> Endpoint {
+    let first: Endpoint = ordered(body, state, a, b);
+    match first.minimum != 0 || first.minus_one != 0 {
+        true -> first,
+        _ -> ordered(body, state, b, a)
+    }
+    machine ordered(
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        subject: u64,
+        constant: u64
+    ) -> Endpoint {
+        let def: u64 = |psi|::defining_inst(body, constant, |psi|::MAX_INSTS);
+        transition subject > 0 && subject < |psi|::MAX_VALS && def > 0 && def < |psi|::MAX_INSTS {
+            true -> {
+                let literal: |psi|::Inst = body.insts[def];
+                let ty: u16 = body.vals[subject].type_id;
+                let min: |cint|::SmInt = |cint|::carrier_min(ty);
+                transition literal.op == |psi|::OP_CONST_INT && literal.arg0 != 0 && literal.type_id == ty && |psi|::is_signed_type(ty) {
+                    true -> {
+                        let key: u16 = comparison_key(body, state, subject);
+                        match {
+                            literal.imm == 1 -> Endpoint { minimum: 0, minus_one: key },
+                            min.neg == 1 && literal.imm == min.mag -> Endpoint { minimum: key, minus_one: 0 },
+                            _ -> Endpoint { .. }
+                        }
+                    },
+                    _ -> Endpoint { .. }
+                }
+            },
+            _ -> Endpoint { .. }
+        }
+    }
+}
+
+// The right operand of a short circuit need not have been evaluated on
+// every incoming path. Its interval is then gone. An immutable scalar
+// parameter still has the same identity on both paths.
+machine comparison_key(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    subject: u64
+) -> u16 {
+    let key: u16 = nonzero_key(body, state, subject, |psi|::MAX_INSTS);
+    let def: u64 = |psi|::defining_inst(body, subject, |psi|::MAX_INSTS);
+    transition key == 0 && def > 0 && def < |psi|::MAX_INSTS && body.insts[def].op == |psi|::OP_READ {
+        true -> {
+            let p: u64 = body.insts[def].arg0;
+            transition p > 0 && p < |psi|::MAX_PLACES && body.places[p].kind == |psi|::PLACE_PARAM && body.places[p].mutable_flag == 0 && body.places[p].field_count == 1
+                    && body.places[p].type_id == body.insts[def].type_id && state.place_loan_id[p] == 0 {
+                true -> |cint|::place_val_key(body, state, p),
+                _ -> 0
+            }
+        },
+        _ -> key
+    }
+}
+
+public machine exclude_endpoint(
+    body: @|psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    a: u64,
+    b: u64
+) {
+    let e: Endpoint = endpoint(body, state, a, b);
+    match e.minimum != 0 || e.minus_one != 0 {
+        true -> record_exclusion(state, division_key(e.minimum, e.minus_one)),
+        _ -> {}
+    };
+}
+
+public machine exclude_pair(
+    body: @|psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    a: u64,
+    b: u64
+) {
+    let x: Endpoint = equality(body, state, a);
+    let y: Endpoint = equality(body, state, b);
+    match {
+        x.minimum != 0 && y.minus_one != 0 -> record_exclusion(state, division_key(x.minimum, y.minus_one)),
+        y.minimum != 0 && x.minus_one != 0 -> record_exclusion(state, division_key(y.minimum, x.minus_one)),
+        _ -> {}
+    };
+    machine equality(
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        value: u64
+    ) -> Endpoint {
+        let def: u64 = |psi|::defining_inst(body, value, |psi|::MAX_INSTS);
+        transition def > 0 && def < |psi|::MAX_INSTS && body.insts[def].op == |psi|::OP_CMP_EQ {
+            true -> endpoint(body, state, body.insts[def].arg0, body.insts[def].arg1),
+            _ -> Endpoint { .. }
+        }
     }
 }
 
