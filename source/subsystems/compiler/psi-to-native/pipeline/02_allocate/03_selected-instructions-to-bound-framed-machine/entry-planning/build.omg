@@ -7,5 +7,13 @@ machine build(
     builder.product = BuildProduct::Package { name: "native_entry_planning" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body-cpu" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bridges" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "entry-dispatch" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed-activation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "hosted" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-binding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native-entry-bridge" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "physical-entry" }));
     _ = builder.tests.group::<|eptest|::EntryPlanningTests::run, |eptest|::with_entry_bufs>();
 }

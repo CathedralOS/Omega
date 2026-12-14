@@ -1,0 +1,276 @@
+use {native_abstract_operations}/storage_mutations.omg as rep_00;
+use {native_optimization_unit_semantics}/cleanup_and_callable_contracts.omg as rep_01;
+use {native_optimization_unit}/identity_and_unoptimized.omg as rep_02;
+use {backend_verified_optimization_input}/emission_admission.omg as rep_03;
+use {backend_host_provider_inputs}/host_providers.omg as rep_04;
+use {backend_provider_demand}/provider_demand.omg as rep_05;
+use {bound_framed_machine}/issuer.omg as rep_06;
+use {function_identity}/function_identity.omg as rep_07;
+use {machine_code_core}/boundary.omg as rep_08;
+use {encoded_body}/issuer.omg as rep_09;
+use {encoding_admission_control_encoding}/control_encoding.omg as rep_10;
+use {encoding_admission_exit_requirements}/exit_requirements.omg as rep_11;
+use {encoding_admission_fragment_origins}/fragment_origins.omg as rep_12;
+use {encoding_admission_frame_protocol}/frame_protocol.omg as rep_13;
+use {encoding_admission_layout_relaxation}/layout_relaxation.omg as rep_14;
+use {encoding_admission_layout_validation}/layout_validation.omg as rep_15;
+use {encoding_admission_row_validation}/row_validation.omg as rep_16;
+use {placed_body}/branches.omg as rep_17;
+use {encoded_scalar_plan}/plan_scalar_encoding.omg as rep_18;
+use {native_stack_demand}/physical_stack.omg as rep_19;
+use {object_file}/object_plan.omg as rep_20;
+use {published_object}/sections.omg as rep_21;
+use {boundary_applications}/realization.omg as rep_22;
+use {operation_evidence}/fact_transport.omg as rep_23;
+use {operation_operands}/access_lifecycles.omg as rep_24;
+use {optimization_core}/budget.omg as rep_25;
+use {backend_body_facts}/body_facts.omg as rep_26;
+use {post_allocation_machine}/adapters.omg as rep_27;
+use {program_entry_contracts}/entry_signature.omg as rep_28;
+use {register_homes}/literal_fold.omg as rep_29;
+use {selected_analyses_admission}/legality_policies.omg as rep_30;
+use {selected_analyses_dataflow}/register_writes.omg as rep_31;
+use {selected_analyses_live_ranges}/constraints_and_affinities.omg as rep_32;
+use {selected_liveness_flow}/liveness_flow.omg as rep_33;
+use {selected_analyses_precolored}/fixed_precolored_segment_homes.omg as rep_34;
+use {precolored_segment_placement}/segment_placement.omg as rep_35;
+use {precolored_split_requirements}/split_requirements.omg as rep_36;
+use {selected_analyses_recovery}/rewriting.omg as rep_37;
+use {selected_instruction_compaction}/interference.omg as rep_38;
+use {native_selected_instructions}/compaction_and_catalog.omg as rep_39;
+use {selected_instruction_effects}/encoded_effects.omg as rep_40;
+use {normalized_foreign_call_plan}/admit_foreign_call.omg as rep_41;
+use {physical_recipes}/bridges_and_entry.omg as rep_42;
+use {selected_instruction_program}/program_contracts.omg as rep_43;
+use {backend_selected_body}/published.omg as rep_44;
+use {backend_selected_analysis_facts}/history.omg as rep_45;
+use {backend_selected_instruction_body}/selection.omg as rep_46;
+use {structural_storage}/structural_type_catalog.omg as rep_47;
+use {structural_storage_queries}/storage_projection.omg as rep_48;
+use {target_bound_program}/bound_reach.omg as rep_49;
+use {target_bound_program_native_execution_scope}/native_execution_scope.omg as rep_50;
+use {target_bound_proposal}/callback_settlement.omg as rep_51;
+use {backend_native_body_plan}/body_plan.omg as rep_52;
+use {target_operations}/target_operations.omg as rep_53;
+use {legalized_operations}/reference_geometry.omg as rep_54;
+use {target_vocabulary}/arithmetic.omg as rep_55;
+
+public const REPR_OK: u64 = 0u64;
+public const REPR_ERR_ALIGN: u64 = 1u64;
+
+public data PsiToNativeRepresentationsEnvelopeResult [copy] {
+    status: u64;
+    alignment_valid: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_psi_to_native_representations_envelope(
+    alignment: u16
+) -> PsiToNativeRepresentationsEnvelopeResult {
+    let align_ok: bool = |rep_28|::is_power_of_two_u16(alignment);
+    transition !align_ok {
+        true -> {
+            PsiToNativeRepresentationsEnvelopeResult {
+                status: REPR_ERR_ALIGN,
+                alignment_valid: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |rep_00|::access_is_exclusive_borrow(0u8);
+            _ = |rep_01|::classify_callable_definition_kind(false, false, false, false);
+            _ = |rep_02|::encode_integer_carrier_tag(0u8, false);
+            _ = |rep_03|::build_emission_admission(|rep_03|::EmissionOwnerInput {
+                terminal_digest: 0u64,
+                entry_machine_id: 0u64,
+                original_entry_id: 0u64,
+                identities_digest: 0u64,
+                entry_has_body: false,
+                has_entry_declaration: false,
+                entry_declaration_id: 0u64,
+                has_target_context: false,
+                target_context_terminal_digest: 0u64,
+                target_context_target_id: 0u64,
+                target_context_entry_ok: false,
+                has_native_scope: false,
+                native_scope_owner_tag: 0u64,
+                has_provider_closure: false,
+                provider_closure_digest: 0u64,
+                native_callbacks_digest: 0u64,
+                installed_interrupts_digest: 0u64
+            });
+            _ = |rep_04|::zero_artifact_identity();
+            _ = |rep_05|::zero_artifact_identity();
+            _ = |rep_06|::binder();
+            _ = |rep_07|::identity_absent();
+            _ = |rep_08|::provider_execution_record_new(0u64, 0u64, 0u64, 0u64, 0u64);
+            _ = |rep_09|::encoder();
+            _ = |rep_10|::is_supported_x86_control_kind(0u64);
+            _ = |rep_11|::is_return_instruction(0u64);
+            _ = |rep_12|::validate_successor_provenance(
+                |rep_12|::SuccessorInfo {
+                    role: 0u64,
+                    psi_edge: 0u64,
+                    block: 0u64,
+                    source_target: 0u64,
+                    bindings_hash: 0u64,
+                    work_len: 0u64,
+                    work_hash: 0u64
+                },
+                |rep_12|::SuccessorInfo {
+                    role: 0u64,
+                    psi_edge: 0u64,
+                    block: 0u64,
+                    source_target: 0u64,
+                    bindings_hash: 0u64,
+                    work_len: 0u64,
+                    work_hash: 0u64
+                }
+            );
+            _ = |rep_13|::frame_protocol_codec_for_target(0u64, 0u64);
+            _ = |rep_14|::exact_displacement_matches(0u64, 0u64, 0i64);
+            _ = |rep_15|::checked_delta(0u64, 0u64);
+            _ = |rep_16|::validate_size(|rep_16|::SizeKnowledge { kind: 0u64, exact_or_min_bytes: 0u64, has_max_bytes: false, max_bytes: 0u64 }, 0u64);
+            _ = |rep_17|::branch_error_none();
+            _ = |rep_18|::step_zero(0u8);
+            _ = |rep_19|::local_conflicting();
+            _ = |rep_20|::relocation_kind_tag(0u8);
+            _ = |rep_21|::byte_literal_pool_symbol_name();
+            let e_22_0: [u8; 0] = [];
+            _ = |rep_22|::realization_intrinsic(@e_22_0[..]);
+            _ = |rep_23|::clause_origin_declared_carrier_type();
+            _ = |rep_24|::empty_arg_ref();
+            _ = |rep_25|::usage_default();
+            _ = |rep_26|::empty_semantic_facts();
+            _ = |rep_27|::effects_empty();
+            _ = |rep_29|::literal_fold_policy_empty();
+            _ = |rep_30|::admit_optimized_allocation_legality_check(0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            _ = |rep_31|::zero_traversal_counters();
+            _ = |rep_32|::build_consecutive_tuple(0u8, 0u32, 0u32, 0u32, 0u32);
+            let e_33_0: [u64; 0] = [];
+            _ = |rep_33|::bit_test(@e_33_0[..], 0u64, 0u64, 0u32);
+            _ = |rep_34|::domains_interfere(
+                |rep_34|::HomeDomain {
+                    id: 0u32,
+                    virtual_register: 0u32,
+                    class_id: 0u16,
+                    block: 0u32,
+                    start: 0u32,
+                    end: 0u32,
+                    first_segment: 0u32,
+                    cands_start: 0u64,
+                    cands_len: 0u64
+                },
+                |rep_34|::HomeDomain {
+                    id: 0u32,
+                    virtual_register: 0u32,
+                    class_id: 0u16,
+                    block: 0u32,
+                    start: 0u32,
+                    end: 0u32,
+                    first_segment: 0u32,
+                    cands_start: 0u64,
+                    cands_len: 0u64
+                }
+            );
+            _ = |rep_35|::block_closing_table_empty();
+            _ = |rep_36|::view_bit(0u16);
+            _ = |rep_37|::policy_empty();
+            _ = |rep_38|::intf_pair_cmp(
+                |rep_38|::VirtualInterference { lower: 0u32, higher: 0u32 },
+                |rep_38|::VirtualInterference { lower: 0u32, higher: 0u32 }
+            );
+            mutable m_39_0: [|rep_39|::LocalSlotRow; 0] = [];
+            let e_39_2: [u64; 0] = [];
+            _ = |rep_39|::prune_dead_local_slots(@mutable m_39_0[..], 0u64, @e_39_2[..]);
+            mutable zm_40_0: |rep_40|::EncodedEffectBytes;
+            |rep_40|::encode_memory_effect(
+                @mutable zm_40_0,
+                |rep_40|::EncodedMemoryEffect {
+                    tag: 0u8,
+                    u16_0: 0u16,
+                    u16_1: 0u16,
+                    u16_2: 0u16,
+                    u16_3: 0u16,
+                    u16_4: 0u16,
+                    u16_5: 0u16,
+                    u32_0: 0u32,
+                    atomic_ordinal: 0u8
+                }
+            );
+            mutable fa_41_0: [u8; 32];
+            mutable fa_41_1: [u8; 32];
+            _ = |rep_41|::digest32_eq(@fa_41_0, @fa_41_1);
+            _ = |rep_42|::call_stack_bias(0u8);
+            _ = |rep_43|::is_valid_scalar_storage_codec_word(0u64);
+            _ = |rep_44|::selected_body_new(
+                |rep_44|::SelectedBodyIssuer { token: 0u32 },
+                0u64,
+                |rep_44|::SelectedFactsSummary {
+                    selected_plan_digest: 0u64,
+                    instruction_count: 0u64,
+                    custody_digest: 0u64,
+                    environment_digest: 0u64,
+                    selections_mask: 0u64,
+                    work_budget: 0u64,
+                    is_rewritten: false,
+                    has_legality: false
+                }
+            );
+            _ = |rep_45|::empty_optimization_record();
+            _ = |rep_46|::selected_instruction_body_new(
+                |rep_46|::SelectionIssuer { token: 0u32 },
+                |rep_46|::SelectedInstructionParts {
+                    body_facts_digest: 0u64,
+                    program_digest: 0u64,
+                    instruction_count: 0u64,
+                    custody_digest: 0u64,
+                    register_environment_digest: 0u64,
+                    selections_mask: 0u64,
+                    budget_per_pass: 0u64
+                }
+            );
+            let e_47_0: [|rep_47|::StructuralTypeDeclaration; 0] = [];
+            _ = |rep_47|::unique_structural_type(@e_47_0[..], 0u64);
+            _ = |rep_48|::proj_none();
+            _ = |rep_49|::empty_scope_source();
+            mutable z_50_2: |rep_50|::NativeRoot;
+            _ = |rep_50|::admit_scope_source(0u64, 0u64, @z_50_2, 0u64, 0u64, 0u64, 0u64, false, false, 0u64);
+            _ = |rep_51|::key_less(
+                |rep_51|::CallbackOpKey { machine_id: 0u64, operation_id: 0u64 },
+                |rep_51|::CallbackOpKey { machine_id: 0u64, operation_id: 0u64 }
+            );
+            _ = |rep_52|::native_body_plan_from_lowering(
+                |rep_52|::LoweringIssuer { token: 0u32 },
+                |rep_52|::PreparedInstructionSelection { execution_plan_digest: 0u64, selections_mask: 0u64 },
+                |rep_52|::SemanticEmissionFacts {
+                    program_psi: 0u64,
+                    program_entry: 0u32,
+                    retains_target_audit: false
+                },
+                0u64,
+                0u64
+            );
+            _ = |rep_53|::plan_has_profile(|rep_53|::TargetOperationPlanHeader {
+                target_arch: 0u8,
+                profile: 0u8,
+                entry_machine: 0u64,
+                function_count: 0u64,
+                callback_argument_count: 0u64
+            });
+            _ = |rep_54|::borrow_crossing_admissible(0u8, 0u8, false);
+            _ = |rep_55|::saturating_carrier_is_signed(0u8);
+            PsiToNativeRepresentationsEnvelopeResult {
+                status: REPR_OK,
+                alignment_valid: true,
+                checked_subpackages: 56u64
+            }
+        }
+    }
+}
+
+public machine psi_to_native_representations_ready(
+) -> bool {
+    let res: PsiToNativeRepresentationsEnvelopeResult = validate_psi_to_native_representations_envelope(8u16);
+    res.status == REPR_OK && res.alignment_valid && res.checked_subpackages == 56u64
+}

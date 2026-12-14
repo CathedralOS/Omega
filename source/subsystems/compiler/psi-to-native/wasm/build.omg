@@ -9,6 +9,8 @@ machine build(
     builder.product = BuildProduct::Package { name: "backend_wasm" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "emit_and_component_wrap" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lower_function_and_coroutine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "id_table_and_imports_exports" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lower_ops" }));
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
     _ = builder.tests.group::<|simd_test|::WasmSimdEmitTests::run, |simd_test|::with_simd_emit_bufs>();
     _ = builder.tests.group::<|cv_test|::WasmComponentValidatorTests::run, |cv_test|::with_component_validator_bufs>();
