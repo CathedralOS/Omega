@@ -7,7 +7,7 @@ use semantic_vocabulary::{
 use terminal_interpreter::{
     TerminalBoundaryStorageValue, TerminalInstance, TerminalObservationRoot, TerminalProgram,
     TerminalScalarValue, TerminalStorageContents, TerminalStorageObservationValue,
-    TerminalStructuralContents,
+    TerminalStructuralContents, TerminalStructuralValue,
 };
 use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTypeShape};
 
@@ -560,21 +560,101 @@ fn write_scalar(
     Ok(())
 }
 
+// Invocation arguments are minted at position + 1. Other callers may supply
+// sparse identities with several distinct structural types per identity.
+enum OpaqueInputs<'a> {
+    Invocation {
+        arguments: &'a [TerminalStructuralValue],
+        values: &'a [BuildTimeValue],
+    },
+    Ordered(&'a [(&'a TerminalStructuralValue, &'a BuildTimeValue)]),
+}
+
+fn opaque_key(input: &TerminalStructuralValue) -> (u64, StructuralTypeId) {
+    (input.opaque_identity, input.structural_type)
+}
+
+impl<'a> OpaqueInputs<'a> {
+    fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Invocation { arguments, values } if arguments.len() != values.len() => {
+                Err("source invocation has unmatched host input parameters")
+            }
+            Self::Ordered(bindings)
+                if bindings
+                    .windows(2)
+                    .any(|pair| opaque_key(pair[0].0) >= opaque_key(pair[1].0)) =>
+            {
+                Err("opaque result bindings are not in unique input identity order")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn lookup(
+        &self,
+        observed: &TerminalStructuralValue,
+    ) -> Result<&'a BuildTimeValue, &'static str> {
+        const ABSENT: &str = "opaque result has no actual supplying context";
+        let key = opaque_key(observed);
+        let (input, value) = match self {
+            Self::Invocation { arguments, values } => {
+                let index = observed
+                    .opaque_identity
+                    .checked_sub(1)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .ok_or(ABSENT)?;
+                let input = arguments.get(index).ok_or(ABSENT)?;
+                if opaque_key(input) != key {
+                    return Err(ABSENT);
+                }
+                (input, values.get(index).ok_or(ABSENT)?)
+            }
+            Self::Ordered(bindings) => {
+                let index = lookup_sorted_by_key(bindings, &key, |(input, _)| opaque_key(input))
+                    .map_err(|_| ABSENT)?;
+                bindings[index]
+            }
+        };
+        if input != observed {
+            return Err("opaque result changed its retained context custody");
+        }
+        Ok(value)
+    }
+}
+
+pub(super) fn invocation_result_value(
+    instance: &TerminalInstance<'_, '_>,
+    structural_type: StructuralTypeId,
+    arguments: &[TerminalStructuralValue],
+    values: &[BuildTimeValue],
+) -> Result<BuildTimeValue, String> {
+    project_result(
+        instance,
+        structural_type,
+        &OpaqueInputs::Invocation { arguments, values },
+    )
+}
+
 pub fn result_value(
     instance: &TerminalInstance<'_, '_>,
     structural_type: StructuralTypeId,
-    opaque_inputs: &[(
-        &terminal_interpreter::TerminalStructuralValue,
-        &BuildTimeValue,
-    )],
+    opaque_inputs: &[(&TerminalStructuralValue, &BuildTimeValue)],
+) -> Result<BuildTimeValue, String> {
+    project_result(
+        instance,
+        structural_type,
+        &OpaqueInputs::Ordered(opaque_inputs),
+    )
+}
+
+fn project_result(
+    instance: &TerminalInstance<'_, '_>,
+    structural_type: StructuralTypeId,
+    opaque_inputs: &OpaqueInputs<'_>,
 ) -> Result<BuildTimeValue, String> {
     let owner = closed_types(instance.program())?;
-    if opaque_inputs.windows(2).any(|pair| {
-        (pair[0].0.opaque_identity, pair[0].0.structural_type)
-            >= (pair[1].0.opaque_identity, pair[1].0.structural_type)
-    }) {
-        return Err("opaque result bindings are not in unique input identity order".into());
-    }
+    opaque_inputs.validate()?;
     let cursor = instance
         .observation_cursor(TerminalObservationRoot::Result)
         .map_err(|error| format!("Terminal result contents: {error:?}"))?;
@@ -612,7 +692,7 @@ pub fn field_value(
             None,
             child,
             &mut path,
-            &[],
+            &OpaqueInputs::Ordered(&[]),
         ),
         _ => read_leaf(instance.program(), owner, &cursor, &path),
     }
@@ -626,10 +706,7 @@ fn read_structural(
     mut walker: Option<&mut terminal_interpreter::TerminalStorageWalker<'_, '_>>,
     structural_type: StructuralTypeId,
     path: &mut Vec<Path>,
-    opaque_inputs: &[(
-        &terminal_interpreter::TerminalStructuralValue,
-        &BuildTimeValue,
-    )],
+    opaque_inputs: &OpaqueInputs<'_>,
 ) -> Result<BuildTimeValue, String> {
     let declaration = program
         .structural_type(structural_type)
@@ -648,17 +725,7 @@ fn read_structural(
             let TerminalStorageObservationValue::Opaque(observed) = observed else {
                 return Err("opaque result has no supplying host value".into());
             };
-            let position = lookup_sorted_by_key(
-                opaque_inputs,
-                &(observed.opaque_identity, observed.structural_type),
-                |(input, _)| (input.opaque_identity, input.structural_type),
-            )
-            .map_err(|_| "opaque result has no actual supplying context")?;
-            let (input, value) = opaque_inputs[position];
-            if input != &observed {
-                return Err("opaque result changed its retained context custody".into());
-            }
-            Ok(value.clone())
+            Ok(opaque_inputs.lookup(&observed)?.clone())
         }
         StructuralTypeShape::Record { fields, .. } => {
             let type_name = label(program, declaration.identity)?;
@@ -815,10 +882,7 @@ fn read_fields(
     mut walker: Option<&mut terminal_interpreter::TerminalStorageWalker<'_, '_>>,
     fields: &[StructuralFieldDeclaration],
     path: &mut Vec<Path>,
-    opaque_inputs: &[(
-        &terminal_interpreter::TerminalStructuralValue,
-        &BuildTimeValue,
-    )],
+    opaque_inputs: &OpaqueInputs<'_>,
     payload_case: Option<semantic_vocabulary::StructuralCaseId>,
 ) -> Result<Vec<(String, BuildTimeValue)>, String> {
     let mut values = Vec::with_capacity(fields.len());
@@ -962,6 +1026,92 @@ mod tests {
         StructuralMultiplicity, StructuralTypeDeclaration, TerminalIdentityTableBuilder,
         TerminalModule,
     };
+
+    fn opaque_input(identity: u64, structural_type: u64) -> TerminalStructuralValue {
+        TerminalStructuralValue::minted(
+            identity,
+            StructuralTypeId::new(structural_type).unwrap(),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn invocation_inputs_use_one_based_identity_and_exact_custody() {
+        let arguments = [opaque_input(1, 2), opaque_input(2, u64::MAX)];
+        let values = [BuildTimeValue::Int(10), BuildTimeValue::Int(20)];
+        let inputs = OpaqueInputs::Invocation {
+            arguments: &arguments,
+            values: &values,
+        };
+        inputs.validate().unwrap();
+        for (argument, value) in arguments.iter().zip(&values) {
+            assert!(std::ptr::eq(inputs.lookup(argument).unwrap(), value));
+        }
+        for missing in [
+            opaque_input(0, 2),
+            opaque_input(2, 2),
+            opaque_input(u64::MAX, 2),
+        ] {
+            assert_eq!(
+                inputs.lookup(&missing),
+                Err("opaque result has no actual supplying context")
+            );
+        }
+        let mut changed = arguments[1].clone();
+        changed
+            .qualifications
+            .push(semantic_vocabulary::StructuralDomainId::new(1).unwrap());
+        assert_eq!(
+            inputs.lookup(&changed),
+            Err("opaque result changed its retained context custody")
+        );
+        assert!(
+            OpaqueInputs::Invocation {
+                arguments: &arguments,
+                values: &values[..1]
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn ordered_opaque_bindings_keep_the_full_structural_type() {
+        assert!(StructuralTypeId::new(0).is_none());
+        let first = opaque_input(10, 1);
+        let low = opaque_input(20, 2);
+        let high = opaque_input(20, (1 << 32) + 2);
+        let last = opaque_input(40, u64::MAX);
+        let bindings = [
+            (&first, &BuildTimeValue::Int(0)),
+            (&low, &BuildTimeValue::Int(1)),
+            (&high, &BuildTimeValue::Int(2)),
+            (&last, &BuildTimeValue::Int(3)),
+        ];
+        let inputs = OpaqueInputs::Ordered(&bindings);
+        inputs.validate().unwrap();
+        for (argument, value) in bindings {
+            assert_eq!(inputs.lookup(argument), Ok(value));
+        }
+        for missing in [opaque_input(5, 1), opaque_input(20, 3), opaque_input(50, 2)] {
+            assert!(inputs.lookup(&missing).is_err());
+        }
+        assert!(
+            OpaqueInputs::Ordered(&[bindings[1], bindings[1]])
+                .validate()
+                .is_err()
+        );
+        assert!(
+            OpaqueInputs::Ordered(&[bindings[2], bindings[1]])
+                .validate()
+                .is_err()
+        );
+        assert!(OpaqueInputs::Ordered(&[]).lookup(&first).is_err());
+        assert_eq!(
+            OpaqueInputs::Ordered(&bindings[..1]).lookup(&first),
+            Ok(bindings[0].1)
+        );
+    }
 
     fn integer_formal(
         sign: IntegerSign,

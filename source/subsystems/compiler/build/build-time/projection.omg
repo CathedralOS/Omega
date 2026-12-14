@@ -38,10 +38,17 @@ public data FieldDeclSummary [copy] {
     is_erased: bool;
 }
 
-public data OpaqueBindingSummary [copy] {
+// The caller retains the canonical records for qualifications, projected
+// qualifications and path in a shared byte arena. Empty custody uses [0, 0).
+public data OpaqueValue [copy] {
     opaque_identity: u64;
-    structural_type: u32;
-    custody_digest: u64;
+    structural_type: u64;
+    custody_start: u64;
+    custody_end: u64;
+}
+
+public data OpaqueBinding [copy] {
+    input: OpaqueValue;
     value_slot: u64;
 }
 
@@ -587,127 +594,182 @@ public machine admit_result_integer(
     }
 }
 
-// Mirrors `projection.rs::result_value` + `StructuralTypeShape::Opaque`:
-// verifies strict `(opaque_identity, structural_type)` ordering and resolves an
-// observed opaque value in `O(log N)` while verifying retained context custody.
-public machine lookup_opaque_binding(
-    bindings: @[OpaqueBindingSummary],
-    opaque_identity: u64,
-    structural_type: u32,
-    custody_digest: u64
-) -> OpaqueLookupResult
-    reaches none
-{
-    let ordered: bool = match bindings.length <= 1u64 {
-        true -> true,
-        false -> is_strictly_ordered(bindings, 1u64)
-    };
-    match ordered {
-        false -> OpaqueLookupResult { status: PROJ_ERR_NONCANONICAL_OPAQUE, value_slot: 0u64 },
+machine key_less(
+    left: OpaqueValue,
+    right: OpaqueValue
+) -> bool {
+    left.opaque_identity < right.opaque_identity || (left.opaque_identity == right.opaque_identity && left.structural_type < right.structural_type)
+}
+
+machine same_key(
+    left: OpaqueValue,
+    right: OpaqueValue
+) -> bool {
+    left.opaque_identity == right.opaque_identity && left.structural_type == right.structural_type
+}
+
+machine same_custody(
+    input: OpaqueValue,
+    observed: OpaqueValue,
+    custody: @[u8]
+) -> bool {
+    let first: u64 = input.custody_start;
+    let second: u64 = observed.custody_start;
+    let first_end: u64 = input.custody_end;
+    let second_end: u64 = observed.custody_end;
+    transition first <= first_end && first_end <= custody.length && second <= second_end && second_end <= custody.length {
+        false -> false,
         true -> {
-            let idx: u64 = match bindings.length == 0u64 {
-                true -> bindings.length,
-                false -> {
-                    let first: OpaqueBindingSummary = bindings[0u64];
-                    match first.opaque_identity == opaque_identity && first.structural_type == structural_type {
-                        true -> 0u64,
-                        false ->
-                            match opaque_identity < first.opaque_identity || (opaque_identity == first.opaque_identity && structural_type < first.structural_type) {
-                                true -> bindings.length,
-                                false -> {
-                                    let last_index: u64 = bindings.length - 1u64;
-                                    match last_index == 0u64 {
-                                        true -> bindings.length,
-                                        false -> {
-                                            let last: OpaqueBindingSummary = bindings[last_index];
-                                            match last.opaque_identity == opaque_identity && last.structural_type == structural_type {
-                                                true -> last_index,
-                                                false ->
-                                                    match last.opaque_identity < opaque_identity || (last.opaque_identity == opaque_identity && last.structural_type < structural_type) {
-                                                        true -> bindings.length,
-                                                        false ->
-                                                            match last_index > 1u64 {
-                                                                true -> search(bindings, opaque_identity, structural_type, 1u64, last_index - 1u64),
-                                                                false -> bindings.length
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            };
-            match idx >= bindings.length {
-                true -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, value_slot: 0u64 },
-                false ->
-                    match bindings[idx].custody_digest != custody_digest {
-                        true -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_CUSTODY_MISMATCH, value_slot: 0u64 },
-                        false -> OpaqueLookupResult { status: PROJ_OK, value_slot: bindings[idx].value_slot }
-                    }
+            transition {
+                first_end - first != second_end - second -> false,
+                first == second -> true,
+                _ -> equal_records(custody[first..first_end], custody[second..second_end], 0)
             }
         }
     }
 
-    machine is_strictly_ordered(
-        bs: @[OpaqueBindingSummary],
-        i: u64
+    machine equal_records(
+        left: @[u8],
+        right: @[u8],
+        index: u64
     ) -> bool
-        requires i >= 1u64 && i <= bs.length
-        terminates by bs.length - i
+        requires index <= left.length
+        terminates by left.length - index
     {
-        transition i < bs.length {
-            false -> true,
+        transition {
+            index == left.length -> true,
+            index >= right.length -> false,
+            left[index] != right[index] -> false,
+            _ -> equal_records(left, right, index + 1)
+        }
+    }
+}
+
+// Invocation arguments are minted in order, with identity = value slot + 1.
+// The slot selects a candidate only. Both the key and custody must match.
+public machine lookup_invocation_input(
+    arguments: @[OpaqueValue],
+    observed: OpaqueValue,
+    custody: @[u8]
+) -> OpaqueLookupResult
+    reaches none
+{
+    let identity: u64 = observed.opaque_identity;
+    transition identity > 0 && identity <= arguments.length && observed.structural_type != 0 {
+        false -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, .. },
+        true -> {
+            let slot: u64 = identity - 1;
+            let input: OpaqueValue = arguments[slot];
+            transition {
+                !same_key(input, observed) -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, .. },
+                !same_custody(input, observed, custody) -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_CUSTODY_MISMATCH, .. },
+                _ -> OpaqueLookupResult { status: PROJ_OK, value_slot: slot }
+            }
+        }
+    }
+}
+
+// Validate sparse inputs once per projection. Publish the output slots only
+// on success. As in read_structural, the first failed observation stops the walk.
+public machine lookup_opaque_bindings(
+    bindings: @[OpaqueBinding],
+    observations: @[OpaqueValue],
+    custody: @[u8],
+    results: @mutable [u64]
+) -> u8
+    requires results.length >= observations.length
+{
+    transition ordered(bindings, 0) {
+        false -> PROJ_ERR_NONCANONICAL_OPAQUE,
+        true -> resolve(bindings, observations, custody, results, 0)
+    }
+
+    machine ordered(
+        bindings: @[OpaqueBinding],
+        index: u64
+    ) -> bool
+        requires index <= bindings.length
+        terminates by bindings.length - index
+    {
+        transition {
+            index == bindings.length -> true,
+            bindings[index].input.structural_type == 0 -> false,
+            index > 0 && !key_less(bindings[index - 1].input, bindings[index].input) -> false,
+            _ -> ordered(bindings, index + 1)
+        }
+    }
+
+    machine resolve(
+        bindings: @[OpaqueBinding],
+        observations: @[OpaqueValue],
+        custody: @[u8],
+        results: @mutable [u64],
+        index: u64
+    ) -> u8
+        requires index <= observations.length, observations.length <= results.length
+        terminates by observations.length - index
+    {
+        transition index < observations.length {
+            false -> PROJ_OK,
             true -> {
-                let a: OpaqueBindingSummary = bs[i - 1u64];
-                let b: OpaqueBindingSummary = bs[i];
-                let lt: bool = a.opaque_identity < b.opaque_identity || (a.opaque_identity == b.opaque_identity && a.structural_type < b.structural_type);
-                match lt {
-                    false -> false,
-                    true -> is_strictly_ordered(bs, i + 1u64)
+                let observed: OpaqueValue = observations[index];
+                let handle: u64 = binding_handle(bindings, observed);
+                transition handle > 0 && handle <= bindings.length {
+                    false -> PROJ_ERR_OPAQUE_ABSENT,
+                    true -> {
+                        let binding: OpaqueBinding = bindings[handle - 1];
+                        transition same_custody(binding.input, observed, custody) {
+                            false -> PROJ_ERR_OPAQUE_CUSTODY_MISMATCH,
+                            true -> {
+                                results[index] = binding.value_slot;
+                                resolve(bindings, observations, custody, results, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine binding_handle(
+        bindings: @[OpaqueBinding],
+        observed: OpaqueValue
+    ) -> u64 {
+        transition bindings.length > 0 {
+            false -> 0,
+            true -> {
+                let last: u64 = bindings.length - 1;
+                let first_input: OpaqueValue = bindings[0].input;
+                let last_input: OpaqueValue = bindings[last].input;
+                transition {
+                    same_key(first_input, observed) -> 1,
+                    same_key(last_input, observed) -> bindings.length,
+                    last <= 1 || key_less(observed, first_input) || key_less(last_input, observed) -> 0,
+                    _ -> search(bindings, observed, 1, last - 1)
                 }
             }
         }
     }
 
     machine search(
-        arr: @[OpaqueBindingSummary],
-        oid: u64,
-        st: u32,
-        lo: u64,
-        span: u64
+        bindings: @[OpaqueBinding],
+        observed: OpaqueValue,
+        start: u64,
+        remaining: u64
     ) -> u64
-        terminates by span
+        terminates by remaining
     {
-        transition span == 0u64 {
-            true -> arr.length,
-            false -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> arr.length,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
-                            false -> arr.length,
-                            true -> {
-                                let cur: OpaqueBindingSummary = arr[mid];
-                                match cur.opaque_identity == oid && cur.structural_type == st {
-                                    true -> mid,
-                                    false ->
-                                        match cur.opaque_identity < oid || (cur.opaque_identity == oid && cur.structural_type < st) {
-                                            true ->
-                                                match rem >= 1u64 {
-                                                    true -> search(arr, oid, st, mid + 1u64, rem - 1u64),
-                                                    false -> arr.length
-                                                },
-                                            false -> search(arr, oid, st, lo, half)
-                                        }
-                                }
-                            }
-                        }
-                    }
+        let half: u64 = remaining / 2;
+        transition half < remaining && half <= 18446744073709551615u64 - start {
+            false -> 0,
+            true -> {
+                let middle: u64 = start + half;
+                let right_span: u64 = remaining - half;
+                transition {
+                    middle >= bindings.length -> 0,
+                    same_key(bindings[middle].input, observed) -> middle + 1,
+                    key_less(bindings[middle].input, observed) && right_span > 0 -> search(bindings, observed, middle + 1, right_span - 1),
+                    _ -> search(bindings, observed, start, half)
                 }
             }
         }

@@ -235,7 +235,7 @@ public machine test_receipts_and_invocations()
     require_true(|inv|::validate_receipt_inputs(true, true, false, 0, false, 0) == |inv|::INV_OK);
 }
 
-public machine test_projection_widths_finite_family_and_opaque_bindings()
+public machine test_projection_widths_finite_family_and_fields()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
 {
@@ -342,46 +342,90 @@ public machine test_projection_widths_finite_family_and_opaque_bindings()
     require_true(|prj|::admit_result_integer(true, 128u16, true, true) == |prj|::PROJ_ERR_RESULT_WIDTH);
     require_true(|prj|::admit_result_integer(true, 64u16, true, false) == |prj|::PROJ_ERR_RESULT_SIGNED_OVERFLOW);
     require_true(|prj|::admit_result_integer(true, 64u16, false, false) == |prj|::PROJ_ERR_RESULT_UNSIGNED_OVERFLOW);
+}
 
-    // Opaque binding canonical lookup and custody verification: head, interior, tail, and gaps.
-    let bindings: [|prj|::OpaqueBindingSummary; 4] = [
-        |prj|::OpaqueBindingSummary {
-            opaque_identity: 10u64,
-            structural_type: 1u32,
-            custody_digest: 111u64,
-            value_slot: 0u64
-        },
-        |prj|::OpaqueBindingSummary {
-            opaque_identity: 20u64,
-            structural_type: 2u32,
-            custody_digest: 222u64,
-            value_slot: 1u64
-        },
-        |prj|::OpaqueBindingSummary {
-            opaque_identity: 20u64,
-            structural_type: 5u32,
-            custody_digest: 255u64,
-            value_slot: 2u64
-        },
-        |prj|::OpaqueBindingSummary {
-            opaque_identity: 40u64,
-            structural_type: 4u32,
-            custody_digest: 444u64,
-            value_slot: 3u64
-        }
+public machine test_invocation_inputs_use_one_based_identity_and_exact_custody()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+{
+    let first: |prj|::OpaqueValue = |prj|::OpaqueValue { opaque_identity: 1, structural_type: 2, .. };
+    let last: |prj|::OpaqueValue = |prj|::OpaqueValue {
+        opaque_identity: 2,
+        structural_type: 18446744073709551615u64,
+        custody_end: 2,
+        ..
+    };
+    let arguments: [|prj|::OpaqueValue; 2] = [first, last];
+    let custody: [u8; 6] = [1, 2, 1, 2, 1, 3];
+    let head: |prj|::OpaqueLookupResult = |prj|::lookup_invocation_input(arguments[..], first, custody[..]);
+    require_true(head.status == |prj|::PROJ_OK && head.value_slot == 0);
+
+    mutable observed: |prj|::OpaqueValue = last;
+    observed.custody_start = 2;
+    observed.custody_end = 4;
+    let tail: |prj|::OpaqueLookupResult = |prj|::lookup_invocation_input(arguments[..], observed, custody[..]);
+    require_true(tail.status == |prj|::PROJ_OK && tail.value_slot == 1);
+    observed.custody_start = 4;
+    observed.custody_end = 6;
+    require_true(|prj|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |prj|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
+    observed.custody_end = 7;
+    require_true(|prj|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |prj|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
+    observed = last;
+    observed.structural_type = 2;
+    require_true(|prj|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    observed.opaque_identity = 0;
+    require_true(|prj|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    observed.opaque_identity = 18446744073709551615u64;
+    require_true(|prj|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+}
+
+public machine test_ordered_opaque_bindings_keep_the_full_structural_type()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+{
+    let first: |prj|::OpaqueValue = |prj|::OpaqueValue { opaque_identity: 10, structural_type: 1, .. };
+    let low: |prj|::OpaqueValue = |prj|::OpaqueValue { opaque_identity: 20, structural_type: 2, custody_end: 1, .. };
+    let high: |prj|::OpaqueValue = |prj|::OpaqueValue {
+        opaque_identity: 20,
+        structural_type: 4294967298u64,
+        custody_end: 1,
+        ..
+    };
+    let last: |prj|::OpaqueValue = |prj|::OpaqueValue {
+        opaque_identity: 40,
+        structural_type: 18446744073709551615u64,
+        ..
+    };
+    let bindings: [|prj|::OpaqueBinding; 4] = [
+        |prj|::OpaqueBinding { input: first, value_slot: 0 },
+        |prj|::OpaqueBinding { input: low, value_slot: 1 },
+        |prj|::OpaqueBinding { input: high, value_slot: 2 },
+        |prj|::OpaqueBinding { input: last, value_slot: 3 }
     ];
-    let o_head: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 10u64, 1u32, 111u64);
-    require_true(o_head.status == |prj|::PROJ_OK && o_head.value_slot == 0u64);
-    let o_ok: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 20u64, 2u32, 222u64);
-    require_true(o_ok.status == |prj|::PROJ_OK && o_ok.value_slot == 1u64);
-    let o_mid: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 20u64, 5u32, 255u64);
-    require_true(o_mid.status == |prj|::PROJ_OK && o_mid.value_slot == 2u64);
-    let o_tail: |prj|::OpaqueLookupResult = |prj|::lookup_opaque_binding(@bindings[..], 40u64, 4u32, 444u64);
-    require_true(o_tail.status == |prj|::PROJ_OK && o_tail.value_slot == 3u64);
-    require_true(|prj|::lookup_opaque_binding(@bindings[..], 20u64, 2u32, 999u64).status == |prj|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
-    require_true(|prj|::lookup_opaque_binding(@bindings[..], 5u64, 1u32, 111u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
-    require_true(|prj|::lookup_opaque_binding(@bindings[..], 20u64, 3u32, 222u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
-    require_true(|prj|::lookup_opaque_binding(@bindings[..], 50u64, 2u32, 222u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    let custody: [u8; 2] = [7, 8];
+    let observations: [|prj|::OpaqueValue; 5] = [last, high, first, low, high];
+    mutable slots: [u64; 5];
+    require_true(|prj|::lookup_opaque_bindings(bindings[..], observations[..], custody[..], @mutable slots[..]) == |prj|::PROJ_OK);
+    require_true(slots[0] == 3 && slots[1] == 2 && slots[2] == 0 && slots[3] == 1 && slots[4] == 2);
+    require_true(|prj|::lookup_opaque_bindings(bindings[0..1], observations[2..3], custody[..], @mutable slots[..]) == |prj|::PROJ_OK && slots[0] == 0);
+    require_true(|prj|::lookup_opaque_bindings(bindings[0..0], observations[..], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+
+    let missing: [|prj|::OpaqueValue; 3] = [
+        |prj|::OpaqueValue { opaque_identity: 5, structural_type: 1, .. },
+        |prj|::OpaqueValue { opaque_identity: 20, structural_type: 3, .. },
+        |prj|::OpaqueValue { opaque_identity: 50, structural_type: 2, .. }
+    ];
+    require_true(|prj|::lookup_opaque_bindings(bindings[..], missing[0..1], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    require_true(|prj|::lookup_opaque_bindings(bindings[..], missing[1..2], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    require_true(|prj|::lookup_opaque_bindings(bindings[..], missing[2..3], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+    let changed: [|prj|::OpaqueValue; 1] = [|prj|::OpaqueValue { opaque_identity: 20, structural_type: 2, custody_start: 1, custody_end: 2 }];
+    require_true(|prj|::lookup_opaque_bindings(bindings[..], changed[..], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
+    let repeated: [|prj|::OpaqueBinding; 2] = [bindings[1], bindings[1]];
+    let reversed: [|prj|::OpaqueBinding; 2] = [bindings[2], bindings[1]];
+    let invalid: [|prj|::OpaqueBinding; 1] = [|prj|::OpaqueBinding { .. }];
+    require_true(|prj|::lookup_opaque_bindings(repeated[..], observations[..], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_NONCANONICAL_OPAQUE);
+    require_true(|prj|::lookup_opaque_bindings(reversed[..], observations[..], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_NONCANONICAL_OPAQUE);
+    require_true(|prj|::lookup_opaque_bindings(invalid[..], observations[..], custody[..], @mutable slots[..]) == |prj|::PROJ_ERR_NONCANONICAL_OPAQUE);
 }
 
 public machine test_scalar_scope_preconditions_scheduling_and_budgets()

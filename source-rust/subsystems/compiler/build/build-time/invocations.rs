@@ -309,17 +309,12 @@ impl<'input> ArtifactInvocation<'input> {
                 TerminalExecutionResult::Structural(_)
                 | TerminalExecutionResult::ScalarCase(_)
                 | TerminalExecutionResult::ScalarArray(_),
-            ) => {
-                let opaque_inputs = inputs
-                    .iter()
-                    .zip(self.input.inputs.iter())
-                    .collect::<Vec<_>>();
-                crate::projection::result_value(
-                    &instance,
-                    result_type.ok_or("source invocation lost its structured result type")?,
-                    &opaque_inputs,
-                )
-            }
+            ) => crate::projection::invocation_result_value(
+                &instance,
+                result_type.ok_or("source invocation lost its structured result type")?,
+                &inputs,
+                self.input.inputs,
+            ),
             other => Err(format!(
                 "source invocation did not complete normally: {other:?}"
             )),
