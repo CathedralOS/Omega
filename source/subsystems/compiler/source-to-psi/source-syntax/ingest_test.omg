@@ -1,7 +1,9 @@
 // Exercise Stage 01 with the same Stage 00 stream as source_syntax::parse_text.
+use {omega_source}/source.omg as src;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/machine_declarations.omg as signatures;
 use {syntax_trees_text}/types.omg;
@@ -302,6 +304,54 @@ public machine test_parse_text_refuses_retired_and_public_roots()
         }
     );
     check(text.roots.count == 0 && text.roots.import_count == 0);
+}
+
+public machine test_data_members_fill_across_declarations()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    // Eight payload-free cases per declaration isolate the member page
+    // from the type and payload pages. A field needs the same next slot.
+    mutable source: [u8; 5120];
+    let full: u64 = variants(@mutable source[..], 0, 64);
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data Extra { value: u8; }");
+    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.count == 0 && file.roots.tables.data_member_count == 0);
+    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 64 && file.roots.tables.data_member_count == 512);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.payload_field_count == 0);
+    match file.roots.items[63] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Definition { definition } -> {
+                    check(definition.members.start.arena_index == 505 && definition.members.start.generation == 1 && definition.members.count == 8);
+                },
+                _ -> check(false)
+            }
+        },
+        _ -> check(false)
+    }
+
+    machine variants(
+        output: @mutable [u8],
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let prefix: u64 = |src|::append_bytes(output, start, "data D");
+                let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
+                let next: u64 = |src|::append_bytes(output, name, " { case A; case B; case C; case D; case E; case F; case G; case H; } ");
+                variants(output, next, remaining - 1)
+            }
+        }
+    }
 }
 
 public machine test_parse_text_trait_and_capability_roots()
