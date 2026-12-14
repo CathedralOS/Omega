@@ -7835,6 +7835,28 @@ machine check_partial_conformer_contracts(
     require_true(!compile_and_check_mono(edge_wider, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_selected_requirement_contract(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Only the caller's interface restricts the input. The provider accepts any x.
+    let valid: @[u8] = "boundary trait Select { machine get<const Limit:u64>(x:u64) -> u64 reaches none requires x<=Limit; } Provider satisfies Select { machine get<const Cap:u64>(x:u64) -> u64 { x } } machine main() -> u64 { Select::get::<8u64>(5u64) }";
+    let invalid: @[u8] = "boundary trait Select { machine get<const Limit:u64>(x:u64) -> u64 reaches none requires x<=Limit; } Provider satisfies Select { machine get<const Cap:u64>(x:u64) -> u64 { x } } machine main() -> u64 { Select::get::<8u64>(9u64) }";
+    mutable providers: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable providers, 1);
+    require_true(|arena|::bind_provider(@mutable providers, 1, 0, 1, |arena|::PROV_CHECKED, 3));
+    require_true(|index|::scan_file(valid, ts, prog) && compile_and_check_indexed_prov(valid, @providers, ts, prog, mono, ir, cs));
+    require_true(|index|::scan_file(invalid, ts, prog));
+    require_true(!compile_and_check_indexed_prov(invalid, @providers, ts, prog, mono, ir, cs) && ir.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_m7_traits_satisfies_and_dispatch(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

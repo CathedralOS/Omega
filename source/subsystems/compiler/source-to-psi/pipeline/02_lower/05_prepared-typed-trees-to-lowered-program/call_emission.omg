@@ -150,11 +150,23 @@ machine emit_call_after_args_mode(
     terminates?
 {
     let first_ca: u64 = |lcor|::commit_call_args(arg_vals, p_cnt, pos, ir);
-    let use_mono_c: bool = contract_id > 0 && contract_id < |arena|::MAX_DECLS && callee_id > 0 && callee_id < |arena|::MAX_DECLS && prog.decls[contract_id].gparam_count > 0
-        && prog.decls[callee_id].mono_origin_decl > 0;
-    let eff_c: u64 = match contract_id > 0 && !use_mono_c {
+    // The implementation owns the specialization. The caller sees the
+    // requirement's clauses, including its binder names and contract slots.
+    // Conformance relates the non-lifetime arguments by position.
+    let eff_c: u64 = match contract_id > 0 {
         true -> contract_id,
         _ -> callee_id
+    };
+    mutable published: |mcor|::TypeSubst = $contract_substitution;
+    match contract_id > 0 && contract_id < |arena|::MAX_DECLS && callee_id > 0 && callee_id < |arena|::MAX_DECLS && prog.decls[contract_id].gparam_count > 0
+            && published.template_decl > 0 && published.template_decl == prog.decls[callee_id].mono_origin_decl && published.arg_count <= 16 && (published.arg_count as u64) == |mcor|::count_non_lt_gparams(
+            prog,
+            contract_id
+        ) {
+        true -> {
+            published.template_decl = contract_id;
+        },
+        _ -> {}
     };
     let req_ok: bool = first_ca > 0 && prove_selected_routes(src, prog, callee_id, contract_substitution, first_ca, pos, ir) && |lcon|::emit_decl_contracts_imm_sub(
         src,
@@ -166,7 +178,7 @@ machine emit_call_after_args_mode(
         eff_c,
         first_ca,
         0,
-        contract_substitution,
+        @published,
         pos,
         ir
     ) && |lcst|::emit_call_rank_check(src, prog, callee_id, first_ca, pos, ir);
@@ -185,7 +197,7 @@ machine emit_call_after_args_mode(
             |lcst|::emit_call_val_inst_sub(
                 src,
                 prog,
-                contract_substitution,
+                @published,
                 next_i,
                 cur_ic + 1,
                 callee_id,
