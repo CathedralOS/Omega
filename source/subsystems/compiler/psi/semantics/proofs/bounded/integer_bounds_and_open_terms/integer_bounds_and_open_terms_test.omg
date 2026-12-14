@@ -14,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -73,16 +72,26 @@ public machine test_affine_truth_bounds_steps_and_guards()
         _ -> false
     };
     require_true(ok_rem && r_rem.minimum == -4i64 && r_rem.maximum == 4i64);
+
+    // Count exceeding steps.length must fail closed instead of silently dropping trailing steps.
+    let r_oob_count: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 3u64);
+    let oob_failed: bool = match r_oob_count.status {
+        |atb|::TruthBoundsStatus::Valid -> false,
+        _ -> true
+    };
+    require_true(oob_failed);
 }
 
 public machine test_modular_normal_form_and_cast_intervals()
     satisfies IntegerBoundsAndOpenTermsTests::run
     crashes? Trap
 {
-    // In-range fast path and negative residue wrap modulo 256
+    // In-range fast path, negative residue wrap, and moduli > 2^30
     require_true(|mnf|::normalize_coeff_mod(42i64, 256i64) == 42i64);
     require_true(|mnf|::normalize_coeff_mod(-1i64, 256i64) == 255i64);
     require_true(|mnf|::normalize_coeff_mod(257i64, 256i64) == 1i64);
+    require_true(|mnf|::normalize_coeff_mod(4294967297i64, 4294967296i64) == 1i64);
+    require_true(|mnf|::normalize_coeff_mod(-1i64, 4294967296i64) == 4294967295i64);
 
     // Mod 256: (3 + 1*x) == (259 + 257*x)
     let lhs: [|mnf|::MonomialTerm; 2] = [
@@ -107,6 +116,17 @@ public machine test_modular_normal_form_and_cast_intervals()
     ];
     require_true(!|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, false, @mutable scratch[..]));
     require_true(|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, true, @mutable scratch[..]));
+
+    // Large coefficients (> 2^30), true i64 overflow, undersized scratch, and OOB lengths must NEVER prove unequal forms equal.
+    let big_a: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: 2000000000i64 }];
+    let big_b: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: 3000000000i64 }];
+    require_true(!|mnf|::forms_equal_modulo(@big_a[..], 1u64, @big_b[..], 1u64, 0i64, true, @mutable scratch[..]));
+    let ovf_a: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: 9223372036854775807i64 }];
+    let ovf_b: [|mnf|::MonomialTerm; 1] = [|mnf|::MonomialTerm { var_id: 1u32, coeff: -1i64 }];
+    require_true(!|mnf|::forms_equal_modulo(@ovf_a[..], 1u64, @ovf_b[..], 1u64, 0i64, false, @mutable scratch[..]));
+    mutable empty_scratch: [|mnf|::MonomialTerm; 0] = [];
+    require_true(!|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, false, @mutable empty_scratch[..]));
+    require_true(!|mnf|::forms_equal_modulo(@lhs[..], 3u64, @rhs[..], 2u64, 256i64, false, @mutable scratch[..]));
 
     // Cast interval intersection: i8 [-128, 127] ∩ u8 [0, 255] = [0, 127]
     let inter: |mnf|::IntervalResult = |mnf|::cast_interval_intersect(-128i64, 127i64, 0i64, 255i64);

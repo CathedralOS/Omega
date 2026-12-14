@@ -281,9 +281,12 @@ public machine evaluate_truth_bounds(
     steps: @[AffineStep],
     count: u64
 ) -> TruthBoundsResult {
-    let bound: u64 = match count <= steps.length {
-        true -> count,
-        false -> steps.length
-    };
-    eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, 0u64, carrier_min, carrier_max, false)
+    match count <= steps.length {
+        false -> TruthBoundsResult {
+                status: TruthBoundsStatus::TruthRootWithoutTotalImage,
+                minimum: 0i64,
+                maximum: 0i64
+            },
+        true -> eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, count, 0u64, carrier_min, carrier_max, false)
+    }
 }
