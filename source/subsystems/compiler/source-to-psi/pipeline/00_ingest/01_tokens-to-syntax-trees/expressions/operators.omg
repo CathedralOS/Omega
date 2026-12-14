@@ -118,17 +118,13 @@ public machine binary_node(
     |values|::ExpressionNode::Binary { expression: binary }
 }
 
-// A minus can begin a negation. A pipe can begin a qualified name.
-public machine requires_left_operand(
+// expressions/operators.rs::take_unary_prefix consumes these before
+// primary dispatch. Leave valid prefixes to the unary parser.
+public machine starts_unary_prefix(
     code: u8
 ) -> bool {
-    transition |tokens|::compact_decode(code) {
-        |tokens|::TokenKind::Punctuation { punctuation } -> {
-            let infix: Infix = lookup(punctuation);
-            punctuation != |punct|::PUNCT_MINUS && punctuation != |punct|::PUNCT_PIPE && infix.precedence > 0
-        },
-        _ -> false
-    }
+    code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_TILDE
+        || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOLLAR || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_MINUS
 }
 
 // expressions/parse.rs::ChainKind::StaticArgument. Only arithmetic

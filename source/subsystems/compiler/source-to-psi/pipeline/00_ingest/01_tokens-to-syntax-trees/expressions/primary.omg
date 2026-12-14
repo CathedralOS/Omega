@@ -154,10 +154,3 @@ public machine classify_primary_head(
         _ -> PRIMARY_DISPATCH_ERR
     }
 }
-
-// Mirrors `expressions/parse.rs::descend` skipping `Frame::Membership` when membership is disabled.
-public machine needs_membership_frame(
-    allows_membership: bool
-) -> bool {
-    allows_membership
-}
