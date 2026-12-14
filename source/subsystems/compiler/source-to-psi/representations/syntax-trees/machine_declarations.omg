@@ -4,10 +4,33 @@
 use relocation.omg as spans;
 use identifiers.omg as ids;
 
+// Operational keyword sites share one source-ordered page per parsed file.
+public data ClauseKind [copy] {
+    case ReachesNone;
+    case Suspends;
+    case Blocks;
+    case Crashes(cause: u32, modality: u8);
+}
+
+public data OperationalClause [copy] {
+    kind: ClauseKind;
+    keyword: |spans|::SyntaxSourceSpan;
+}
+
+public data ClausePage {
+    items: [OperationalClause; 128];
+    used: u32;
+}
+
 public data Machine [copy] {
     path: |spans|::PageHandleSpan;
     entry_name: |ids|::Identifier;
     is_public: bool;
     bodyless: bool;
+    terminates_guarantee: bool;
+    suspend_modality: u8;
+    block_modality: u8;
+    declares_no_crash_route: bool;
+    clauses: |spans|::PageHandleSpan;
     span: |spans|::SyntaxSourceSpan;
 }
