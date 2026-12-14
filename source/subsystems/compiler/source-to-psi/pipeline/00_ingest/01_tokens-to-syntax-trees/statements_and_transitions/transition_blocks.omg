@@ -32,6 +32,9 @@ public data Issue [copy] {
 // A suspended dispatch owns a suffix of the statement cursor's pending
 // arms. Only complete dispatches occupy the final, contiguous arm page.
 public data Pending {
+    // Outer tuple components stay pending while an inner block parses.
+    subjects: [|spans|::PageHandle; |values|::SUBJECT_CAPTURE_CAPACITY];
+    subject_count: u64;
     arms: [|flow|::DispatchArm; |flow|::DISPATCH_CAPACITY];
     count: u32;
 }
@@ -45,7 +48,15 @@ public data Dispatch [copy] {
     first: u32;
 }
 
+public data Header [copy] {
+    case Subject(frame: |subjects|::SubjectFrame);
+    case Guard(target: |input|::ParserCursor);
+    case Duplicate(head: |input|::ParserCursor, name: |tokens|::TokenSpan);
+    case Arity(head: |input|::ParserCursor, actual: u64);
+}
+
 public data Result [copy] {
+    case Operand(dispatch: Dispatch, site: |input|::ParserCursor, header: Header);
     case Target(dispatch: Dispatch, site: |input|::ParserCursor);
     case Parsed(rest: |input|::ParserCursor);
     case Invalid(issue: Issue, site: |input|::ParserCursor);
@@ -60,7 +71,6 @@ data Row {
     bindings: [|rows|::BindingSubjectEntry; 128];
     bound: u64;
     count: u64;
-    guard: |spans|::PageHandle;
 }
 
 machine span(
@@ -90,20 +100,13 @@ public machine parse_transition_block(
 {
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let start: |subjects|::SubjectStep = |construction|::begin_transition_subjects(stream, first);
-    mutable pending: [|spans|::PageHandle; 128];
-    mutable dispatch: Dispatch = Dispatch {
+    let dispatch: Dispatch = Dispatch {
         start: cursor,
         first: arms.count,
         binding_base: parser.expressions.matches.bound,
         ..
     };
-    let result: Result = read_subjects(source, stream, first, generation, tables, parser, start, @mutable pending[..], @mutable dispatch, 129);
-    transition result {
-        Result::Parsed { rest } -> {
-            next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, arms, parser, dispatch)
-        },
-        _ -> result
-    }
+    subjects_step(source, stream, generation, tables, arms, parser, dispatch, start)
 }
 
 machine publish(
@@ -127,8 +130,7 @@ machine publish(
     }
 }
 
-// Reuse the statement cursor so a nested subject or guard can read
-// bindings from the surrounding block. Only the expression goal changes.
+// Pattern components read bindings from the surrounding block.
 machine header_operand(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -148,21 +150,59 @@ machine header_operand(
     }
 }
 
-machine read_subjects(
+public machine resume_header(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    first: |input|::ParserCursor,
+    rest: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable Pending,
     parser: @mutable |refs|::Stack,
-    step: |subjects|::SubjectStep,
-    pending: @mutable [|spans|::PageHandle],
-    dispatch: @mutable Dispatch,
-    remaining: u64
+    dispatch: Dispatch,
+    header: Header,
+    handle: |spans|::PageHandle
 ) -> Result
-    terminates by remaining
     crashes? Trap
 {
+    transition header {
+        Header::Subject { frame } -> {
+            let end: u64 = pending.subject_count;
+            transition end >= frame.count && end <= pending.subjects.length && frame.count < 128 {
+                false -> Result::Incomplete,
+                true -> {
+                    let base: u64 = end - frame.count;
+                    let next: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+                        stream,
+                        frame,
+                        handle,
+                        rest.pos,
+                        @mutable pending.subjects[base..],
+                        @mutable tables.expressions.subjects[..],
+                        tables.expressions.subject_count,
+                        generation
+                    );
+                    pending.subject_count = base;
+                    subjects_step(source, stream, generation, tables, pending, parser, dispatch, next)
+                }
+            }
+        },
+        _ -> resume_guard(@mutable tables.statements.dispatches, pending, dispatch, header, handle, rest)
+    }
+}
+
+machine subjects_step(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable Pending,
+    parser: @mutable |refs|::Stack,
+    dispatch: Dispatch,
+    step: |subjects|::SubjectStep
+) -> Result
+    crashes? Trap
+{
+    let first: |input|::ParserCursor = |input|::cursor_advance(stream, dispatch.start);
     transition step {
         |subjects|::SubjectStep::Full -> Result::Incomplete,
         |subjects|::SubjectStep::ExpectedBlock -> Result::Invalid { issue: Issue::MissingBlock, site: first },
@@ -177,27 +217,17 @@ machine read_subjects(
             Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: site }
         },
         |subjects|::SubjectStep::Expression { frame,.. } -> {
-            transition header_operand(source, stream, frame.cursor, generation, tables, parser) {
-                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-                    let used: u32 = tables.expressions.subject_count;
-                    let next: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
-                        stream,
-                        frame,
-                        handle,
-                        rest.pos,
-                        pending,
-                        @mutable tables.expressions.subjects[..],
-                        used,
-                        generation
-                    );
-                    transition remaining > 0 {
-                        false -> Result::Incomplete,
-                        true -> read_subjects(source, stream, first, generation, tables, parser, next, pending, dispatch, remaining - 1)
+            let base: u64 = pending.subject_count;
+            transition base <= pending.subjects.length && frame.count <= pending.subjects.length - base {
+                false -> Result::Incomplete,
+                true -> {
+                    pending.subject_count = base + frame.count;
+                    Result::Operand {
+                        dispatch: dispatch,
+                        site: frame.cursor,
+                        header: Header::Subject { frame: frame }
                     }
-                },
-                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete
+                }
             }
         },
         |subjects|::SubjectStep::Ready { captures, block_pos } -> {
@@ -207,17 +237,18 @@ machine read_subjects(
             let offset: u32 = tables.statements.dispatches.used.subjects;
             let count: u64 = captures.count as u64;
             transition {
-                count == 0 -> Result::Parsed { rest: brace },
+                count == 0 -> next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, dispatch),
                 count > 4294967295u64 - (used as u64) || count > 4294967295u64 - (offset as u64) -> Result::Incomplete,
                 !copy_subjects(@tables.expressions.subjects[..], used as u64, @mutable tables.statements.dispatches.subjects[..], offset as u64, count) ->
                     Result::Incomplete,
                 _ -> {
                     tables.expressions.subject_count = used + captures.count;
                     tables.statements.dispatches.used.subjects = offset + captures.count;
-                    dispatch.captures = captures;
-                    dispatch.subjects_span = span(stream, first, brace);
-                    dispatch.subjects = |values|::appended_span(offset, generation, count);
-                    Result::Parsed { rest: brace }
+                    mutable ready: Dispatch = dispatch;
+                    ready.captures = captures;
+                    ready.subjects_span = span(stream, first, brace);
+                    ready.subjects = |values|::appended_span(offset, generation, count);
+                    next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, ready)
                 }
             }
         }
@@ -371,20 +402,31 @@ machine next_arm(
             row.count = 0;
             row.bound = 0;
             row.duplicate = |tokens|::TokenSpan { .. };
-            row.guard = |spans|::PageHandle { .. };
             let patterns: Result = read_row(source, stream, head, generation, tables, parser, frame.captures, @mutable row);
             transition patterns {
-                Result::Parsed { .. } -> {
+                Result::Parsed { rest } -> {
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, at);
-                    let arrow_span: |spans|::SyntaxSourceSpan = span(stream, at, after);
+                    let guarded: bool = rest.pos < rest.end;
+                    let guard: |input|::ParserCursor = match frame.subjects.count == 0 {
+                        true -> rest,
+                        false -> |input|::cursor_advance(stream, rest)
+                    };
                     transition {
+                        cursor.pos > at.pos || at.pos > stream.kinds.length -> Result::Incomplete,
+                        row.duplicate.end > row.duplicate.start && guarded && frame.subjects.count == 1 ->
+                            Result::Operand {
+                                dispatch: frame,
+                                site: guard,
+                                header: Header::Duplicate { head: head, name: row.duplicate }
+                            },
                         row.duplicate.end > row.duplicate.start ->
                             Result::Expression {
                                 error: |expressions|::ExpressionError::DuplicateArmBinding { name: row.duplicate },
                                 site: head
                             },
-                        cursor.pos > at.pos || at.pos > stream.kinds.length -> Result::Incomplete,
-                        _ ->
+                        _ -> {
+                            // Reserve the arm before entering the guard. Nested dispatches
+                            // can append their own patterns without moving this row.
                             finish_arm(
                                 source,
                                 @stream.kinds[cursor.pos..at.pos],
@@ -393,10 +435,13 @@ machine next_arm(
                                 @mutable tables.statements.dispatches,
                                 @mutable row,
                                 generation,
-                                arrow_span,
+                                span(stream, at, after),
                                 pending,
+                                guarded,
+                                guard,
                                 after
                             )
+                        }
                     }
                 },
                 // Rust checks a tuple's bindings before reading its guard.
@@ -440,10 +485,17 @@ machine read_row(
         true -> |input|::cursor_advance(stream, head),
         false -> head
     };
-    // A positional record pattern needs a capture and binding rewrite.
-    transition count == 1 && list && (tuple || |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN) {
-        true -> Result::Incomplete,
-        false -> {
+    transition {
+        // A subjectless condition owns the entire head. Reserve a guard-only
+        // arm, exactly as for a wildcard, and read the condition in sequence.
+        count == 0 && !list && head.pos < head.end && !|keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, head.pos)), "_") -> {
+            row.fields[0] = |rows|::value_pattern(|spans|::PageHandle { .. });
+            row.count = 1;
+            Result::Parsed { rest: head }
+        },
+        // A positional record pattern needs a capture and binding rewrite.
+        count == 1 && list && (tuple || |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN) -> Result::Incomplete,
+        _ -> {
             let parts: Result = components(source, stream, first, generation, tables, parser, captures, list, row, 129);
             transition parts {
                 Result::Parsed { rest } -> {
@@ -456,30 +508,71 @@ machine read_row(
                             },
                         row.bound > row.bindings.length -> Result::Incomplete,
                         !introduce(@row.bindings[..row.bound], 0, @mutable parser.expressions.matches) -> Result::Incomplete,
-                        rest.pos == rest.end -> parts,
-                        |input|::cursor_code(stream, rest) != |tokens|::KEYWORD_BASE + |keywords|::KW_IF ->
+                        rest.pos < rest.end && |input|::cursor_code(stream, rest) != |tokens|::KEYWORD_BASE + |keywords|::KW_IF ->
                             Result::Expression {
                                 error: |expressions|::ExpressionError::PatternTail,
                                 site: rest
                             },
-                        _ -> {
-                            let guard: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                            transition header_operand(source, stream, guard, generation, tables, parser) {
-                                |expressions|::ExpressionResult::Parsed { handle, rest as end } -> {
-                                    row.guard = handle;
-                                    transition end.pos == end.end {
-                                        true -> Result::Parsed { rest: end },
-                                        false -> Result::Expression { error: |expressions|::ExpressionError::GuardTail, site: end }
-                                    }
-                                },
-                                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                                |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete
+                        _ -> parts
+                    }
+                },
+                _ -> parts
+            }
+        }
+    }
+}
+
+// Rust reads a single pattern's guard before rejecting duplicate bindings
+// or the wrong number of components. Tuple bindings are checked earlier.
+machine resume_guard(
+    page: @mutable |flow|::DispatchPage,
+    pending: @mutable Pending,
+    dispatch: Dispatch,
+    header: Header,
+    handle: |spans|::PageHandle,
+    rest: |input|::ParserCursor
+) -> Result {
+    let end: u64 = pending.count as u64;
+    transition {
+        rest.pos != rest.end && dispatch.subjects.count == 0 -> Result::Invalid { issue: Issue::Pattern, site: rest },
+        rest.pos != rest.end -> Result::Expression { error: |expressions|::ExpressionError::GuardTail, site: rest },
+        _ -> {
+            transition header {
+                Header::Duplicate { head, name } -> Result::Expression {
+                        error: |expressions|::ExpressionError::DuplicateArmBinding { name: name },
+                        site: head
+                    },
+                Header::Arity { head, actual } ->
+                    Result::Invalid {
+                        issue: Issue::Arity { expected: dispatch.subjects.count as u64, actual: actual },
+                        site: head
+                    },
+                Header::Guard { target } -> {
+                    transition end >(dispatch.first as u64) && end <= pending.arms.length {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let patterns: |spans|::PageHandleSpan = pending.arms[end - 1].patterns;
+                            let first: u64 = patterns.start.arena_index as u64;
+                            let count: u64 = patterns.count as u64;
+                            let start: u64 = match first == 0 {
+                                true -> 0,
+                                false -> first - 1
+                            };
+                            transition (count == 0 || first > 0) && start <= page.patterns.length && count <= page.patterns.length - start {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    pending.arms[end - 1].guard = |construction|::place_guard(
+                                        @mutable page.patterns[start..start + count],
+                                        patterns.count,
+                                        handle
+                                    );
+                                    Result::Target { dispatch: dispatch, site: target }
+                                }
                             }
                         }
                     }
                 },
-                _ -> parts
+                _ -> Result::Incomplete
             }
         }
     }
@@ -813,6 +906,8 @@ machine finish_arm(
     generation: u32,
     arrow: |spans|::SyntaxSourceSpan,
     pending: @mutable Pending,
+    guarded: bool,
+    guard: |input|::ParserCursor,
     rest: |input|::ParserCursor
 ) -> Result {
     let index: u32 = pending.count;
@@ -829,7 +924,7 @@ machine finish_arm(
                 subjects_count,
                 @mutable row.fields[..count],
                 @row.bindings[..bound],
-                row.guard,
+                |spans|::PageHandle { .. },
                 used,
                 generation,
                 |spans|::PageHandle { .. },
@@ -839,10 +934,19 @@ machine finish_arm(
                 |construction|::TransitionArmResult::Refused { row as failure } -> {
                     transition failure {
                         |rows|::ParsedRow::DuplicateBinding { name } -> Result::Invalid { issue: Issue::Duplicate { name: name }, site: head },
-                        |rows|::ParsedRow::ArityMismatch -> Result::Invalid {
-                                issue: Issue::Arity { expected: subjects_count, actual: count },
-                                site: head
-                            },
+                        |rows|::ParsedRow::ArityMismatch -> {
+                            transition guarded {
+                                true -> Result::Operand {
+                                        dispatch: frame,
+                                        site: guard,
+                                        header: Header::Arity { head: head, actual: count }
+                                    },
+                                false -> Result::Invalid {
+                                        issue: Issue::Arity { expected: subjects_count, actual: count },
+                                        site: head
+                                    }
+                            }
+                        },
                         |rows|::ParsedRow::SubjectlessTuple -> Result::Invalid { issue: Issue::AnonymousTuple, site: head },
                         |rows|::ParsedRow::ExpectedTransitionPattern -> Result::Invalid { issue: Issue::Pattern, site: head },
                         _ -> Result::Incomplete
@@ -856,7 +960,14 @@ machine finish_arm(
                             page.used.patterns = used + n;
                             pending.arms[index as u64] = arm;
                             pending.count = index + 1u32;
-                            Result::Target { dispatch: frame, site: rest }
+                            transition guarded {
+                                true -> Result::Operand {
+                                        dispatch: frame,
+                                        site: guard,
+                                        header: Header::Guard { target: rest }
+                                    },
+                                false -> Result::Target { dispatch: frame, site: rest }
+                            }
                         }
                     }
                 }

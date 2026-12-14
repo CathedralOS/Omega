@@ -76,6 +76,7 @@ public machine parse_statements(
     stack.depth = 0;
     stack.requires_result = requires_result;
     stack.pending.count = 0;
+    stack.pending.subject_count = 0;
     stack.published = first;
     stack.site = cursor;
     |refs|::initialize(@mutable stack.parser, table.expressions.field_count);
@@ -230,6 +231,8 @@ machine dispatch_step(
     step: |blocks|::Result
 ) -> ExpressionStep {
     transition step {
+        |blocks|::Result::Operand { dispatch as frame, site, header } ->
+            need(site, |spans|::PageHandle { .. }, Assignment::Header { frame: frame, header: header }),
         |blocks|::Result::Target { dispatch as frame, site } -> need(site, |spans|::PageHandle { .. }, Assignment::Target { frame: frame }),
         |blocks|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
         |blocks|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
@@ -252,6 +255,7 @@ machine read_operand(
     let start: |input|::ParserCursor = match operand.form {
         Assignment::Statement -> operand.site,
         Assignment::Target { .. } -> operand.site,
+        Assignment::Header { .. } -> operand.site,
         _ -> |input|::cursor_advance(stream, operand.site)
     };
     transition (operand.form in Assignment::Target) && |input|::cursor_code(stream, start) == |input|::PUNCT_LEFT_BRACE {
@@ -279,10 +283,25 @@ machine read_operand(
             }
         },
         false -> {
+            let goal: |expressions|::Goal = stack.parser.expressions.goal;
+            stack.parser.expressions.goal = operand_goal(operand.form, goal);
             let request: |expressions|::Step = |expressions|::Step::Operand { cursor: start, depth: stack.parser.expressions.base };
             let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
+            stack.parser.expressions.goal = goal;
             continue_operand(source, stream, generation, table, stack, operand, progress)
         }
+    }
+}
+
+// A header excludes unparenthesized constructors. A block inside its
+// match arm still parses ordinary statements, including constructors.
+machine operand_goal(
+    form: Assignment,
+    goal: |expressions|::Goal
+) -> |expressions|::Goal {
+    match form {
+        Assignment::Header { .. } -> |expressions|::Goal::NoStructLiteral { logical: false },
+        _ -> goal
     }
 }
 
@@ -335,6 +354,19 @@ machine continue_operand(
                 |expressions|::ExpressionResult::Refused { error, site } -> refused(Issue::Expression { error: error }, site),
                 |expressions|::ExpressionResult::Parsed { handle, rest } -> {
                     transition operand.form {
+                        Assignment::Header { frame, header } ->
+                            dispatch_step(|blocks|::resume_header(
+                                source,
+                                stream,
+                                rest,
+                                generation,
+                                table,
+                                @mutable stack.pending,
+                                @mutable stack.parser,
+                                frame,
+                                header,
+                                handle
+                            )),
                         Assignment::Target { frame } -> {
                             let node: |flow|::TransitionTargetNode = |blocks|::target_node(stream, operand.site, @table.expressions, handle);
                             dispatch_step(|blocks|::resume_target(
@@ -511,6 +543,8 @@ machine close_scope(
                             ))
                         },
                         Continuation::Match { operand, root } -> {
+                            let goal: |expressions|::Goal = stack.parser.expressions.goal;
+                            stack.parser.expressions.goal = operand_goal(operand.form, goal);
                             let request: |expressions|::Step = |expressions|::resume_match(
                                 source,
                                 stream,
@@ -522,6 +556,7 @@ machine close_scope(
                                 rest
                             );
                             let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
+                            stack.parser.expressions.goal = goal;
                             continue_operand(source, stream, generation, table, stack, operand, progress)
                         }
                     }
@@ -873,6 +908,7 @@ machine expression_statement(
 }
 
 data Assignment [copy] {
+    case Header(frame: |blocks|::Dispatch, header: |blocks|::Header);
     case Statement;
     case Target(frame: |blocks|::Dispatch);
     case Initialize(binding: |flow|::TableLocalData);

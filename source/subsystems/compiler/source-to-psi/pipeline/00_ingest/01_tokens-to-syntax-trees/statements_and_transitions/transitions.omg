@@ -95,7 +95,7 @@ public machine finish_transition_arm(
 }
 
 // A single case owns its guard. Tuple guards run after all component tests.
-machine place_guard(
+public machine place_guard(
     pending: @mutable [|control_flow|::DispatchPattern],
     count: u32,
     condition: |relocation|::PageHandle
