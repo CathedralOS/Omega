@@ -125,17 +125,17 @@ The [optimization contract](../../../../wiki/spec/build/optimizations.md#exact-s
 requires each optimization to have one phase owner. It leaves the list of
 phases to this compiler. That list is `OptimizationExecutionPhase` in
 [`optimization-selections`](../foundation/optimization-selections/optimization_selections.rs). The
-table shows each phase's catalog entry count and the native stages that name the
-phase, measured on `baa76c5b222e` (after archiving Stage 03), with subsequent
-additions to `SelectedLowering` and `FunctionRelativeLayout`.
+table counts names in the vocabulary, including eight post-allocation names
+with no current executor. See the [research inventory](optimization_inventory.md)
+for availability, limits, defaults and authored Build examples.
 
 | Phase | Catalog entries | Stages naming it |
 | --- | --- | --- |
 | `Psi` | 9 | none; runs before Terminal Psi publication |
 | `TargetOperations` | 2 | 04 (rewrites applied in 05) |
-| `SelectedLowering` | 25 | 06, 07, 12, 13 |
+| `SelectedLowering` | 31 | 06, 07, 12, 13 |
 | `PreAllocation` | 10 | 06, 07 |
-| `AllocationRecovery` | 2 | 06, 07, 13 |
+| `AllocationRecovery` | 5 | 06, 07, 13 |
 | `PostAllocationMachine` | 9 | 08, 13 |
 | `FunctionRelativeLayout` | 3 | 12, 13 |
 
@@ -152,6 +152,32 @@ dependency-free samples with both turned off, and x86-64 lowers packed
 operations cleanly without promotion. Promotion uses 128-bit packed register
 forms, which both x86-64 and AArch64 supply, so either target can run
 `SelectedPackedVectorPromotion` when selected.
+
+### Scheduling reductions of call results
+
+A reduction that waits for the last call can keep every earlier return value
+live. Select either rule independently in `build.omg` or enable both.
+
+```omega
+Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedReductionReassociation);
+Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPressureAwareScheduling);
+Optimizations::emit_report(@mutable builder.optimizations);
+```
+
+Reassociation puts single-use inputs in producer order. Scheduling moves each
+ready operation to its earliest legal position. The compiler runs them in
+that order regardless of declaration order. It accepts only closed, single-block
+reductions of direct unsigned 64-bit call results using XOR, OR, AND or
+wrapping addition, multiplication or subtraction. Subtraction keeps its first
+operand. A separate checker compares the expression and call sequence before
+instruction IDs change. A rewrite also has to preserve or lower both peak
+live words and crossings of calls.
+
+The [delayed XOR fixture](pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/pressure_order/positive/delayed/build.omg)
+uses the final call second. With scheduling alone, every XOR still waits for
+that result. With both rules, the first XOR can follow the second call.
+Use `--disable-optimization SelectedReductionReassociation` to reproduce
+the first case without editing the fixture.
 
 ## Plan identities
 

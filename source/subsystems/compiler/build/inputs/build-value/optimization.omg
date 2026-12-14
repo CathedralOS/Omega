@@ -15,7 +15,7 @@ public const OPT_EXTRACT_ERR_NEGATIVE_RULE: u8 = 5u8;
 
 public data OptimizationCounters [copy] {
     human_report: i64;
-    selected: [i64; 60];
+    selected: [i64; 69];
 }
 
 public data OptimizationExtractResult [copy] {
@@ -70,7 +70,7 @@ public machine extract_optimization_counters(
                                 true -> |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT,
                                 _ -> |oreq|::OPT_REPORT_SUPPRESSED
                             };
-                            walk(counters, 0u64, 0u64, report)
+                            walk(counters, 0u64, 0u128, report)
                         }
                     }
                 }
@@ -81,7 +81,7 @@ public machine extract_optimization_counters(
     machine walk(
         counters: @[i64],
         idx: u64,
-        mask: u64,
+        mask: u128,
         report: u8
     ) -> OptimizationExtractResult
         requires counters.length == |cat|::OPT_COUNT && idx <= |cat|::OPT_COUNT

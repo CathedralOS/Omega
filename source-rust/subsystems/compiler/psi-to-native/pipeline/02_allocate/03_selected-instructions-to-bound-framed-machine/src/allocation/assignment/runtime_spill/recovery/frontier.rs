@@ -1,9 +1,10 @@
-//! Research only. Certify a shortage from the incoming ranges independently
+//! Certify a shortage from the incoming ranges independently
 //! of placement. Never reuse the certificate to admit a rewritten program.
 use super::*;
 use crate::allocation::RegisterHomeError;
 use crate::allocation::home_assignment::compute::ipra;
 use register_homes::FunctionAllocationLegality;
+use selected_instruction_analyses::RecoverySearch;
 use selected_instructions::{FunctionLiveRanges, SelectedFunction};
 use std::cmp::Reverse;
 
@@ -12,23 +13,36 @@ const MAX_PEERS: usize = 64;
 const MAX_REGISTERS: usize = 2048;
 const MAX_EDGES: usize = 32768;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
+    Compare(RecoverySearch),
+    #[cfg(feature = "allocation-research")]
     Obstruction,
+    #[cfg(feature = "allocation-research")]
     Rematerialize,
-    Retain,
+    #[cfg(any(test, feature = "allocation-research"))]
     Predict,
 }
 
 impl Mode {
-    pub(super) fn requested() -> Option<Self> {
-        match std::env::var("OMEGA_RECOVERY_FRONTIER").ok()?.as_str() {
+    pub(super) fn selected(search: RecoverySearch) -> Option<Self> {
+        if search != RecoverySearch::default() {
+            return Some(Self::Compare(search));
+        }
+        #[cfg(feature = "allocation-research")]
+        return match std::env::var("OMEGA_RECOVERY_FRONTIER").ok()?.as_str() {
             "obstruction" => Some(Self::Obstruction),
             "rematerialize" => Some(Self::Rematerialize),
-            "retain" => Some(Self::Retain),
+            "retain" => Some(Self::Compare(RecoverySearch {
+                obstruction: true,
+                rematerialize: true,
+                simultaneous: false,
+            })),
             "predict" => Some(Self::Predict),
             _ => None,
-        }
+        };
+        #[cfg(not(feature = "allocation-research"))]
+        None
     }
 }
 
@@ -39,10 +53,13 @@ type Trial = (
 );
 
 struct Certificate {
+    #[cfg(feature = "allocation-research")]
     members: Vec<Register>,
+    #[cfg(feature = "allocation-research")]
     capacity: usize,
     obstruction: Vec<Register>,
     rematerialize: Vec<Register>,
+    simultaneous: Vec<Register>,
 }
 
 fn failed(error: &RegisterHomeError) -> Option<Register> {
@@ -105,7 +122,69 @@ fn witness(adjacency: &[u64], seeds: &[usize], capacity: usize) -> Option<Vec<us
     Some(best)
 }
 
+/// Each witness is a clique over the same palette. Satisfy every deficit
+/// together, preferring a register that covers more still-short cliques.
+/// This ranks candidates only. Allocation must still establish legal homes.
+fn cover_shortages(
+    adjacency: &[u64],
+    seeds: &[usize],
+    capacity: usize,
+    eligible: u64,
+) -> Option<Vec<usize>> {
+    if seeds.len() > MAX_STEPS || adjacency.len() > MAX_PEERS {
+        return None;
+    }
+    let mut shortages = Vec::new();
+    for &seed in seeds {
+        let Some(members) = clique(adjacency, &[seed], capacity) else {
+            continue;
+        };
+        let mask = members
+            .iter()
+            .fold(0u64, |mask, &member| mask | (1 << member));
+        let deficit = members.len().checked_sub(capacity)?;
+        if ((mask & eligible).count_ones() as usize) < deficit {
+            return None;
+        }
+        if !shortages.contains(&(mask, deficit)) {
+            shortages.push((mask, deficit));
+        }
+    }
+    if shortages.len() < 2 {
+        return None;
+    }
+    let mut selected = 0u64;
+    let mut plan = Vec::new();
+    while shortages.iter().any(|&(_, deficit)| deficit > 0) {
+        if plan.len() >= MAX_STEPS {
+            return None;
+        }
+        let (coverage, Reverse(member)) = (0..adjacency.len())
+            .filter(|&index| eligible & !selected & (1 << index) != 0)
+            .map(|index| {
+                let coverage = shortages
+                    .iter()
+                    .filter(|&&(mask, deficit)| deficit > 0 && mask & (1 << index) != 0)
+                    .count();
+                (coverage, Reverse(index))
+            })
+            .max()?;
+        if coverage == 0 {
+            return None;
+        }
+        selected |= 1 << member;
+        plan.push(member);
+        for (mask, deficit) in &mut shortages {
+            if *mask & (1 << member) != 0 {
+                *deficit = deficit.saturating_sub(1);
+            }
+        }
+    }
+    Some(plan)
+}
+
 fn certify(
+    mode: Mode,
     function: &SelectedFunction,
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
@@ -205,14 +284,29 @@ fn certify(
             rematerialize.push(register);
         }
     }
+    let mut simultaneous = Vec::new();
+    if matches!(mode, Mode::Compare(search) if search.simultaneous) {
+        let eligible_mask = peers
+            .iter()
+            .enumerate()
+            .filter(|(_, peer)| eligible(peer))
+            .fold(0u64, |mask, (index, _)| mask | (1 << index));
+        if let Some(plan) = cover_shortages(&adjacency, &seeds, palette.len(), eligible_mask) {
+            simultaneous.extend(plan.into_iter().map(|index| peers[index]));
+        }
+    }
     Some(Certificate {
+        simultaneous,
+        #[cfg(feature = "allocation-research")]
         members,
+        #[cfg(feature = "allocation-research")]
         capacity: palette.len(),
         obstruction,
         rematerialize,
     })
 }
 
+#[cfg(feature = "allocation-research")]
 fn ids(registers: &[Register]) -> String {
     registers
         .iter()
@@ -223,7 +317,7 @@ fn ids(registers: &[Register]) -> String {
 
 fn score(recovered: &SingleFunctionRecovered) -> Option<(usize, usize)> {
     Some((
-        crate::traffic::candidate_bytes(&recovered.function)?,
+        crate::spill_cost::candidate_bytes(&recovered.function)?,
         recovered.function.instructions_and_terminators().count(),
     ))
 }
@@ -239,6 +333,7 @@ pub(super) fn compare(
     callees: Callees<'_>,
     mut recover: impl FnMut(&[Register]) -> Trial,
 ) -> Trial {
+    #[cfg(feature = "allocation-research")]
     let start = std::time::Instant::now();
     let proof = (|| {
         let function = program.plan.functions.iter().next()?;
@@ -265,6 +360,7 @@ pub(super) fn compare(
             )
         });
         certify(
+            mode,
             function,
             refined.as_deref().unwrap_or(legality),
             ranges,
@@ -272,11 +368,14 @@ pub(super) fn compare(
             environment.target().architecture,
         )
     })();
+    #[cfg(feature = "allocation-research")]
     let certify_ns = start.elapsed().as_nanos();
     let Some(proof) = proof else {
         return recover(&[]);
     };
+    #[cfg(feature = "allocation-research")]
     let machine = program.plan.functions[0].machine.get();
+    #[cfg(feature = "allocation-research")]
     if crate::measurements::enabled() {
         crate::record(
             "obstructions.csv",
@@ -290,10 +389,12 @@ pub(super) fn compare(
             ),
         );
     }
-    let run = |name: &str, plan: &[Register]| {
+    let run = |_name: &str, plan: &[Register]| {
+        #[cfg(feature = "allocation-research")]
         let start = std::time::Instant::now();
         let trial = recover(plan);
         let cost = trial.0.as_ref().ok().and_then(score);
+        #[cfg(feature = "allocation-research")]
         if crate::measurements::enabled() {
             let fields = cost.map_or_else(
                 || String::from(","),
@@ -303,7 +404,7 @@ pub(super) fn compare(
                 "alternatives.csv",
                 "machine,route,completed,bytes,instructions,elapsed_ns",
                 &format!(
-                    "{machine},{name},{},{fields},{}",
+                    "{machine},{_name},{},{fields},{}",
                     trial.0.is_ok(),
                     start.elapsed().as_nanos()
                 ),
@@ -319,8 +420,10 @@ fn choose<Outcome>(
     proof: &Certificate,
     mut run: impl FnMut(&str, &[Register]) -> (Outcome, Option<(usize, usize)>),
 ) -> Outcome {
-    if mode != Mode::Retain {
+    #[cfg(any(test, feature = "allocation-research"))]
+    if !matches!(mode, Mode::Compare(_)) {
         let (name, plan) = match mode {
+            #[cfg(feature = "allocation-research")]
             Mode::Obstruction => ("obstruction", &proof.obstruction),
             Mode::Predict if proof.rematerialize == proof.obstruction => {
                 ("obstruction", &proof.obstruction)
@@ -333,15 +436,28 @@ fn choose<Outcome>(
         }
         return run("ordinary", &[]).0;
     }
+    #[cfg(any(test, feature = "allocation-research"))]
+    let Mode::Compare(search) = mode else {
+        unreachable!()
+    };
+    #[cfg(not(any(test, feature = "allocation-research")))]
+    let Mode::Compare(search) = mode;
     let (mut winner, baseline) = run("ordinary", &[]);
     let Some(mut best) = baseline else {
         return winner;
     };
-    for (name, plan) in [
-        ("obstruction", &proof.obstruction),
-        ("rematerialize", &proof.rematerialize),
-    ] {
-        if name == "rematerialize" && proof.obstruction == proof.rematerialize {
+    let routes = [
+        (search.obstruction, "obstruction", &proof.obstruction),
+        (search.rematerialize, "rematerialize", &proof.rematerialize),
+        (search.simultaneous, "simultaneous", &proof.simultaneous),
+    ];
+    for (index, (enabled, name, plan)) in routes.iter().copied().enumerate() {
+        if !enabled
+            || plan.is_empty()
+            || routes[..index]
+                .iter()
+                .any(|&(prior, _, other)| prior && other == plan)
+        {
             continue;
         }
         let (candidate, cost) = run(name, plan);
@@ -378,9 +494,55 @@ mod tests {
         assert_eq!(witness(&graph, &[3], 2), None);
     }
 
+    #[test]
+    fn overlapping_shortages_share_a_victim_only_if_it_is_eligible() {
+        // Triangles 012 and 234 each need one more home than the palette.
+        let graph = [0b00110, 0b00101, 0b11011, 0b10100, 0b01100];
+        assert_eq!(cover_shortages(&graph, &[0, 4], 2, 0b11111), Some(vec![2]));
+        assert_eq!(
+            cover_shortages(&graph, &[0, 4], 2, 0b11011),
+            Some(vec![0, 3])
+        );
+        assert_eq!(cover_shortages(&graph, &[0, 4], 2, 0b00011), None);
+        assert_eq!(cover_shortages(&graph, &[0, 1], 2, 0b11111), None);
+        assert_eq!(cover_shortages(&graph, &[0, 4], 3, 0b11111), None);
+    }
+
+    #[test]
+    fn simultaneous_route_must_improve_the_completed_ordinary_result() {
+        let mut proof = example();
+        proof.simultaneous = vec![VirtualRegisterId(2)];
+        for (cost, expected) in [
+            (None, "ordinary"),
+            (Some((8, 2)), "ordinary"),
+            (Some((4, 3)), "simultaneous"),
+        ] {
+            let winner = choose(
+                Mode::Compare(RecoverySearch {
+                    obstruction: false,
+                    rematerialize: false,
+                    simultaneous: true,
+                }),
+                &proof,
+                |route, plan| match route {
+                    "ordinary" => ("ordinary", Some((8, 2))),
+                    "simultaneous" => {
+                        assert_eq!(plan, &[VirtualRegisterId(2)]);
+                        ("simultaneous", cost)
+                    }
+                    _ => panic!("disabled route"),
+                },
+            );
+            assert_eq!(winner, expected);
+        }
+    }
+
     fn example() -> Certificate {
         Certificate {
+            simultaneous: Vec::new(),
+            #[cfg(feature = "allocation-research")]
             members: vec![VirtualRegisterId(0), VirtualRegisterId(1)],
+            #[cfg(feature = "allocation-research")]
             capacity: 1,
             obstruction: vec![VirtualRegisterId(0)],
             rematerialize: vec![VirtualRegisterId(1)],
@@ -396,11 +558,19 @@ mod tests {
             ([None, Some((0, 1)), None], 0),
         ] {
             let mut attempts = 0;
-            let winner = choose(Mode::Retain, &example(), |_, _| {
-                let index = attempts;
-                attempts += 1;
-                (index, scores[index])
-            });
+            let winner = choose(
+                Mode::Compare(RecoverySearch {
+                    obstruction: true,
+                    rematerialize: true,
+                    simultaneous: false,
+                }),
+                &example(),
+                |_, _| {
+                    let index = attempts;
+                    attempts += 1;
+                    (index, scores[index])
+                },
+            );
             assert_eq!(winner, expected);
             assert_eq!(attempts, if scores[0].is_some() { 3 } else { 1 });
         }
@@ -411,10 +581,18 @@ mod tests {
         let mut proof = example();
         proof.rematerialize.clone_from(&proof.obstruction);
         let mut attempts = Vec::new();
-        choose(Mode::Retain, &proof, |route, _| {
-            attempts.push(route.to_owned());
-            ((), Some((1, 1)))
-        });
+        choose(
+            Mode::Compare(RecoverySearch {
+                obstruction: true,
+                rematerialize: true,
+                simultaneous: false,
+            }),
+            &proof,
+            |route, _| {
+                attempts.push(route.to_owned());
+                ((), Some((1, 1)))
+            },
+        );
         assert_eq!(attempts, ["ordinary", "obstruction"]);
         attempts.clear();
         let winner = choose(Mode::Predict, &proof, |route, _| {

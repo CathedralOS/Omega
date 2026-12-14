@@ -97,6 +97,42 @@ fn selected_inlining_removes_the_call_and_passes_its_validator() {
 }
 
 #[test]
+fn reduction_rules_compose_in_catalog_order_and_obey_the_pass_budget() {
+    use Optimization::{
+        SelectedPressureAwareScheduling as Schedule, SelectedReductionReassociation as Regroup,
+    };
+    for target in [NativeTarget::windows_x64(), NativeTarget::macos_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let delayed = crate::pressure_order::tests::example(target, [0, 3, 1, 2]);
+        let input = program(target, vec![delayed]);
+        let mut evidence = custody(&environment, &input);
+        let combined = selections(&[Schedule, Regroup]);
+        let limited = run_structural_rewrites(&input, evidence, &environment, &combined)
+            .unwrap()
+            .unwrap();
+        assert_eq!(limited.output(), &input.plan);
+        evidence.budget_per_pass =
+            optimization_core::OptimizationWorkBudget::new(1000, 10, 1000, 10, 1).unwrap();
+        let run = |selected: &OptimizationSelections| {
+            let result = run_structural_rewrites(&input, evidence, &environment, selected)
+                .unwrap()
+                .unwrap();
+            validate_structural_rewrites(&result).unwrap();
+            result
+        };
+        let ready = run(&selections(&[Schedule]));
+        assert_eq!(ready.output(), &input.plan);
+        let algebra = run(&selections(&[Regroup]));
+        assert_ne!(algebra.output(), &input.plan);
+        let both = run(&combined);
+        assert_eq!(both.steps.len(), 2);
+        assert_eq!(&both.steps[0].output, algebra.output());
+        assert_ne!(both.output(), algebra.output());
+        assert_eq!(calls(both.output(), 0), 4);
+    }
+}
+
+#[test]
 fn both_rewrites_run_in_catalog_order_and_validate() {
     let (environment, program) = caller_and_callee_program();
     let selected = selections(&[

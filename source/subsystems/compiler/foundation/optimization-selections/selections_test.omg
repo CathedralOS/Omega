@@ -9,7 +9,7 @@ use optimization-selections/selections.omg as sel;
 
 public data OptSelTestBufs {
     dde: |dde|::DomainDigestEncoder;
-    tags60: [u8; 60];
+    tags: [u8; 69];
     tags9: [u8; 9];
     enc_buf: [u8; 32];
     name_buf: [u8; 128];
@@ -186,7 +186,7 @@ public machine test_psi_selections_codec_and_errors(
     require_true(wrong.status == |psi|::PSI_DEC_WRONG_MAGIC);
 }
 
-// 2. Authoritative 60-rule vocabulary has unique nonempty names and round-trips by name.
+// 2. Authoritative 69-rule vocabulary has unique nonempty names and round-trips by name.
 public machine test_authoritative_vocabulary(
     bufs: @mutable OptSelTestBufs
 )
@@ -201,11 +201,11 @@ public machine test_authoritative_vocabulary(
         bufs: @mutable OptSelTestBufs,
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 61u8
+        requires tag >= 1u8 && tag <= 70u8
         crashes? Trap
-        terminates by 61u8 - tag
+        terminates by 70u8 - tag
     {
-        transition tag <= 60u8 {
+        transition tag <= 69u8 {
             true -> {
                 let nlen: u64 = |cat|::opt_name_len(tag);
                 require_true(nlen > 0u64 && nlen <= 128u64);
@@ -266,9 +266,9 @@ public machine test_catalog_order_duplicates_and_identity(
     ];
     let built: |sel|::OptimizationSelectionsBuildResult = |sel|::opt_selections_from_tags(@unsorted[..]);
     require_true(built.status == |sel|::OPT_SEL_OK);
-    let n: u64 = |sel|::opt_selections_to_tags(built.selections, @mutable bufs.tags60[..]);
+    let n: u64 = |sel|::opt_selections_to_tags(built.selections, @mutable bufs.tags[..]);
     require_true(n == 11u64);
-    require_true(tags_eq(@bufs.tags60[..11u64], @expected[..]));
+    require_true(tags_eq(@bufs.tags[..11u64], @expected[..]));
 
     // Duplicate rejects before identity.
     let dup_in: [u8; 2] = [
@@ -327,20 +327,20 @@ public machine test_phase_psi_and_post_terminal_projections(
 
     // Check each phase slice.
     let alloc_rec: |sel|::OptimizationSelections = |sel|::opt_selections_for_phase(built.selections, |cat|::OPT_PHASE_ALLOCATION_RECOVERY);
-    let n_ar: u64 = |sel|::opt_selections_to_tags(alloc_rec, @mutable bufs.tags60[..]);
+    let n_ar: u64 = |sel|::opt_selections_to_tags(alloc_rec, @mutable bufs.tags[..]);
     let exp_ar: [u8; 2] = [
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
         |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION
     ];
-    require_true(n_ar == 2u64 && tags_eq(@bufs.tags60[..2u64], @exp_ar[..]));
+    require_true(n_ar == 2u64 && tags_eq(@bufs.tags[..2u64], @exp_ar[..]));
 
     let psi_only_sub: |sel|::OptimizationSelections = |sel|::opt_selections_for_phase(built.selections, |cat|::OPT_PHASE_PSI);
-    let n_psi: u64 = |sel|::opt_selections_to_tags(psi_only_sub, @mutable bufs.tags60[..]);
+    let n_psi: u64 = |sel|::opt_selections_to_tags(psi_only_sub, @mutable bufs.tags[..]);
     let exp_psi: [u8; 2] = [
         |cat|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION,
         |cat|::OPT_COPY_PROPAGATION
     ];
-    require_true(n_psi == 2u64 && tags_eq(@bufs.tags60[..2u64], @exp_psi[..]));
+    require_true(n_psi == 2u64 && tags_eq(@bufs.tags[..2u64], @exp_psi[..]));
     let psi_sub_id: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, psi_only_sub);
     require_true(!digest_eq(full_id, psi_sub_id));
 
@@ -374,8 +374,8 @@ public machine test_phase_psi_and_post_terminal_projections(
     let mix_id: [u8; 32] = |sel|::opt_selections_identity(@mutable bufs.dde, mix.selections);
     let pt_proj: |sel|::PostTerminalOptimizationSelectionProjection = |sel|::opt_selections_project_post_terminal(@mutable bufs.dde, mix.selections);
     require_true(digest_eq(pt_proj.complete_selection, mix_id));
-    let ptn: u64 = |sel|::opt_selections_to_tags(pt_proj.selected.selected, @mutable bufs.tags60[..]);
-    require_true(ptn == 1u64 && bufs.tags60[0u64] == |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE);
+    let ptn: u64 = |sel|::opt_selections_to_tags(pt_proj.selected.selected, @mutable bufs.tags[..]);
+    require_true(ptn == 1u64 && bufs.tags[0u64] == |cat|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE);
 
     // O(1) Psi bit-packing covers high-tag Psi rules (42, 43, 52) as well as low-tag rules (1..6).
     let high_psi_tags: [u8; 4] = [
@@ -411,11 +411,11 @@ public machine test_phase_psi_and_post_terminal_projections(
     machine check_post_terminal_all(
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 61u8
+        requires tag >= 1u8 && tag <= 70u8
         crashes? Trap
-        terminates by 61u8 - tag
+        terminates by 70u8 - tag
     {
-        transition tag <= 60u8 {
+        transition tag <= 69u8 {
             true -> {
                 let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: |cat|::opt_bit(tag) };
                 let res: |sel|::PostTerminalBuildResult = |sel|::post_terminal_selections_new(single);

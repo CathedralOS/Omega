@@ -21,10 +21,15 @@ use selected_instruction_analyses::{
 pub(crate) fn recover_without_candidate_views(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     Ok(StagedAllocation::RuntimeSpill(
-        crate::allocation::assignment::runtime_spill::recover_before_legality(ranges, availability)
-            .map_err(RegisterAllocationError::RuntimeSpill)?,
+        crate::allocation::assignment::runtime_spill::recover_before_legality(
+            ranges,
+            availability,
+            search,
+        )
+        .map_err(RegisterAllocationError::RuntimeSpill)?,
     ))
 }
 
@@ -32,6 +37,7 @@ pub(crate) fn recover_without_candidate_views(
 /// leaves values without a register.
 pub(crate) fn assign_with_runtime_recovery(
     legality: StagedOptimizedAllocationLegality,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     let mut home_reuse =
         crate::allocation::assignment::home_assignment::compute::FunctionHomeReuse::default();
@@ -46,8 +52,10 @@ pub(crate) fn assign_with_runtime_recovery(
             .map_err(RegisterAllocationError::Homes)?,
         )),
         Err(error) if error.admits_runtime_recovery() => Ok(StagedAllocation::RuntimeSpill(
-            crate::allocation::assignment::runtime_spill::recover_with_reuse(legality, home_reuse)
-                .map_err(RegisterAllocationError::RuntimeSpill)?,
+            crate::allocation::assignment::runtime_spill::recover_with_reuse(
+                legality, home_reuse, search,
+            )
+            .map_err(RegisterAllocationError::RuntimeSpill)?,
         )),
         Err(error) => Err(RegisterAllocationError::Homes(
             crate::allocation::OptimizedRegisterHomeCustodyError::Assignment(error),
@@ -141,12 +149,12 @@ pub(crate) fn pressure_rematerialization_allocation(
                 .map_err(RegisterAllocationError::Legality)?
             {
                 selected_instruction_analyses::PreparedAllocationLegality::Ready(legality) => {
-                    assign_with_runtime_recovery(legality)
+                    assign_with_runtime_recovery(legality, Default::default())
                 }
                 selected_instruction_analyses::PreparedAllocationLegality::NoCandidateViews {
                     ranges,
                     availability,
-                } => recover_without_candidate_views(ranges, availability),
+                } => recover_without_candidate_views(ranges, availability, Default::default()),
             };
         }
     };

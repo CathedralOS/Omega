@@ -54,6 +54,8 @@ extern crate selected_instruction_analyses;
 mod measurements;
 #[cfg(feature = "allocation-research")]
 use measurements::record;
+#[path = "src/spill_cost.rs"]
+mod spill_cost;
 #[cfg(feature = "allocation-research")]
 #[path = "src/traffic.rs"]
 mod traffic;
@@ -121,7 +123,7 @@ use post_allocation_machine::PostAllocationMachineProgram;
 use selected_instruction_analyses::{
     AllocationRecoveryRule, AllocationRecoveryRuleCatalogError,
     OptimizedAllocationLegalityCustodyError, PreparedAllocationLegality,
-    prepare_allocation_legality_for_recovery, selected_allocation_recovery_entry,
+    prepare_allocation_legality_for_recovery, selected_allocation_recovery,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,45 +299,46 @@ fn allocate(
     #[cfg(feature = "allocation-research")]
     let initial =
         measurements::enabled().then(|| traffic::initial_copies(&facts.parts().selected.plan));
-    let recovery = selected_allocation_recovery_entry(
-        &facts
-            .parts()
-            .selections
-            .project_phase(OptimizationExecutionPhase::AllocationRecovery),
-    )
-    .map_err(RegisterAllocationError::RecoveryCatalog)?;
-    let prepared = prepare_allocation_legality_for_recovery(
-        facts,
-        recovery.map(|entry| entry.payload().availability()),
-    )
-    .map_err(RegisterAllocationError::Legality)?;
+    let phase = facts
+        .parts()
+        .selections
+        .project_phase(OptimizationExecutionPhase::AllocationRecovery);
+    let recovery =
+        selected_allocation_recovery(&phase).map_err(RegisterAllocationError::RecoveryCatalog)?;
+    let prepared =
+        prepare_allocation_legality_for_recovery(facts, recovery.map(|entry| entry.availability()))
+            .map_err(RegisterAllocationError::Legality)?;
+    let rule = recovery.map(|entry| entry.rule());
+    let search = match rule {
+        Some(AllocationRecoveryRule::RuntimeSearch(search)) => search,
+        _ => Default::default(),
+    };
     let staged = match prepared {
-        PreparedAllocationLegality::Ready(legality) => {
-            match recovery.map(|entry| entry.payload().rule()) {
-                None => assign_with_runtime_recovery(legality)?,
-                Some(AllocationRecoveryRule::FixedViewCopies(policy)) => {
-                    fixed_view_allocation(legality, policy)?
-                }
-                Some(AllocationRecoveryRule::PressureRematerialization {
-                    choice,
-                    classification,
-                    rematerialization,
-                }) => pressure_rematerialization_allocation(
-                    legality,
-                    choice,
-                    classification,
-                    rematerialization,
-                )?,
+        PreparedAllocationLegality::Ready(legality) => match rule {
+            None | Some(AllocationRecoveryRule::RuntimeSearch(_)) => {
+                assign_with_runtime_recovery(legality, search)?
             }
-        }
+            Some(AllocationRecoveryRule::FixedViewCopies(policy)) => {
+                fixed_view_allocation(legality, policy)?
+            }
+            Some(AllocationRecoveryRule::PressureRematerialization {
+                choice,
+                classification,
+                rematerialization,
+            }) => pressure_rematerialization_allocation(
+                legality,
+                choice,
+                classification,
+                rematerialization,
+            )?,
+        },
         PreparedAllocationLegality::NoCandidateViews {
             ranges,
             availability,
-        } => recover_without_candidate_views(ranges, availability)?,
+        } => recover_without_candidate_views(ranges, availability, search)?,
     };
-    let retained =
-        RetainedAllocation::admit(staged, recovery.map(|entry| entry.optimization()), body)
-            .map_err(RegisterAllocationError::Admission)?;
+    let retained = RetainedAllocation::admit(staged, phase.selections().as_slice().into(), body)
+        .map_err(RegisterAllocationError::Admission)?;
     #[cfg(feature = "allocation-research")]
     if let Some(initial) = initial {
         traffic::capture(&retained, &initial);

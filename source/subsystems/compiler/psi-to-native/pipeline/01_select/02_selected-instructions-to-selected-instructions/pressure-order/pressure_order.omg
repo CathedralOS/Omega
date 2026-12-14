@@ -3,7 +3,10 @@
 // - source-rust/.../02_selected-instructions-to-selected-instructions/src/pressure_order/certificate.rs
 //
 // Pre-allocation pressure-aware reduction scheduler, live-pressure cost model,
-// bounded experiment budget gate, and independent equivalence certificate checker.
+// bounded work budget, and independent equivalence certificate checker.
+
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 
 public const MAX_ROWS: u64 = 64u64;
 public const MAX_REGISTERS: u64 = 64u64;
@@ -58,16 +61,16 @@ public data SchedulePlanResult [copy] {
     output_count: u64;
 }
 
-public data ExperimentBudget [copy] {
+public data ReductionBudget [copy] {
     remaining_commits: u64;
     remaining_visits: u64;
     remaining_candidates: u64;
     remaining_checks: u64;
 }
 
-public data ExperimentDecision [copy] {
+public data ReductionDecision [copy] {
     accepted: bool;
-    next_budget: ExperimentBudget;
+    next_budget: ReductionBudget;
 }
 
 public machine mode_ready(
@@ -2245,31 +2248,63 @@ public machine verify_reduction_certificate(
     }
 }
 
-// 1:1 port of `pressure_order::experiment` single-function step:
+// The selected-lowering coordinator visits reassociation before scheduling.
+// Only consume the candidate buffer when accepted. The next rule reads the
+// committed rows and has its own budget.
+public machine apply_selected_reduction(
+    selected: |selections|::OptimizationSelections,
+    rule: u8,
+    before: @[SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    budget: ReductionBudget,
+    out_rows: @mutable [SelectedRow]
+) -> ReductionDecision
+    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS
+{
+    let schedule: bool = rule == |catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING;
+    let reassociate: bool = rule == |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION;
+    match (schedule || reassociate) && |selections|::opt_selections_contains(selected, rule) {
+        true ->
+            evaluate_reduction_candidate(
+                before,
+                row_count,
+                terminator_use,
+                register_count,
+                ScheduleMode { schedule: schedule, reassociate: reassociate },
+                budget,
+                out_rows
+            ),
+        false -> ReductionDecision { accepted: false, next_budget: budget }
+    }
+}
+
+// 1:1 port of the single-function step in pressure_order::apply.
 // applies resource-budget checks, plans a candidate schedule, validates it
 // through `verify_reduction_certificate`, and accepts only when peak live
 // registers and call crossings do not increase.
-public machine evaluate_experiment_candidate(
+public machine evaluate_reduction_candidate(
     before: @[SelectedRow],
     row_count: u64,
     terminator_use: u32,
     register_count: u64,
     mode: ScheduleMode,
-    budget: ExperimentBudget,
+    budget: ReductionBudget,
     out_rows: @mutable [SelectedRow]
-) -> ExperimentDecision
+) -> ReductionDecision
     requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS
 {
     match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
-        true -> ExperimentDecision { accepted: false, next_budget: budget },
+        true -> ReductionDecision { accepted: false, next_budget: budget },
         false -> {
             let visits_after_step: u64 = budget.remaining_visits - 1u64;
             let extent: u64 = row_count + register_count;
             match extent > visits_after_step || extent > budget.remaining_checks {
                 true ->
-                    ExperimentDecision {
+                    ReductionDecision {
                         accepted: false,
-                        next_budget: ExperimentBudget {
+                        next_budget: ReductionBudget {
                             remaining_commits: budget.remaining_commits,
                             remaining_visits: visits_after_step,
                             remaining_candidates: budget.remaining_candidates,
@@ -2282,9 +2317,9 @@ public machine evaluate_experiment_candidate(
                     let planned: SchedulePlanResult = plan_reduction_schedule(before, row_count, terminator_use, register_count, mode, out_rows);
                     match planned.admitted {
                         false ->
-                            ExperimentDecision {
+                            ReductionDecision {
                                 accepted: false,
-                                next_budget: ExperimentBudget {
+                                next_budget: ReductionBudget {
                                     remaining_commits: budget.remaining_commits,
                                     remaining_visits: visits_after_plan,
                                     remaining_candidates: candidates_after_plan,
@@ -2307,9 +2342,9 @@ public machine evaluate_experiment_candidate(
                             let cost_ok: bool = new_cost.peak_live <= old_cost.peak_live && new_cost.call_crossings <= old_cost.call_crossings;
                             match cert_ok && cost_ok {
                                 false ->
-                                    ExperimentDecision {
+                                    ReductionDecision {
                                         accepted: false,
-                                        next_budget: ExperimentBudget {
+                                        next_budget: ReductionBudget {
                                             remaining_commits: budget.remaining_commits,
                                             remaining_visits: visits_after_plan,
                                             remaining_candidates: candidates_after_plan,
@@ -2317,9 +2352,9 @@ public machine evaluate_experiment_candidate(
                                         }
                                     },
                                 true ->
-                                    ExperimentDecision {
+                                    ReductionDecision {
                                         accepted: true,
-                                        next_budget: ExperimentBudget {
+                                        next_budget: ReductionBudget {
                                             remaining_commits: budget.remaining_commits - 1u64,
                                             remaining_visits: visits_after_plan,
                                             remaining_candidates: candidates_after_plan,

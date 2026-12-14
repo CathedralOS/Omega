@@ -1,5 +1,5 @@
-//! Research only. Price scheduling and regrouping independently on the same
-//! selected input. Normal compilation has neither this code nor its controls.
+//! Reorder a closed reduction of direct call results. The independent certificate
+//! checks the original instruction IDs before compaction updates their positions.
 use optimization_core::OptimizationWorkBudget;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -10,19 +10,23 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 #[path = "pressure_order/certificate.rs"]
 mod certificate;
+#[cfg(test)]
 #[path = "pressure_order/interactions.rs"]
 mod interactions;
+#[cfg(test)]
 #[path = "pressure_order/predicates.rs"]
 mod predicates;
+#[cfg(test)]
 #[path = "pressure_order/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Mode {
-    schedule: bool,
-    reassociate: bool,
+pub(crate) struct Mode {
+    pub(crate) schedule: bool,
+    pub(crate) reassociate: bool,
 }
 
+#[cfg(test)]
 impl Mode {
     fn parse(name: &str) -> Option<Self> {
         let (schedule, reassociate) = match name {
@@ -38,9 +42,8 @@ impl Mode {
     }
 }
 
-// Apply at most one schedule to each function of a detached test input.
-// Production Build never reads a treatment or invokes this experiment.
-fn experiment(
+// Apply at most one certified rewrite to each eligible function.
+pub(crate) fn apply(
     functions: &mut [SelectedFunction],
     mode: Mode,
     budget: OptimizationWorkBudget,

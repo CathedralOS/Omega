@@ -2093,12 +2093,13 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
 
     // Positive: Stage 07 pre-legality recovery spills the 128-bit vector across the call and passes audit.
     let (pos_ranges, pos_availability) = build_ranges(unsigned(128));
-    let staged = recover_without_candidate_views(pos_ranges, pos_availability).unwrap();
+    let staged =
+        recover_without_candidate_views(pos_ranges, pos_availability, Default::default()).unwrap();
     let StagedAllocation::RuntimeSpill(alloc) = staged else {
         panic!("expected RuntimeSpill allocation");
     };
     assert_eq!(
-        publication_validation::validate(&alloc.project_allocation(), None),
+        publication_validation::validate(&alloc.project_allocation(), &[]),
         Ok(())
     );
     let recovered_fn = &alloc.last.rewrite.transformed().functions[0];
@@ -2118,7 +2119,8 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
     // Negative twin: unspillable non-integer, non-128-bit InstructionScratch fails closed without looping.
     let (neg_ranges, neg_availability) =
         build_ranges(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64));
-    let err = recover_without_candidate_views(neg_ranges, neg_availability).unwrap_err();
+    let err = recover_without_candidate_views(neg_ranges, neg_availability, Default::default())
+        .unwrap_err();
     assert!(matches!(
         err,
         RegisterAllocationError::RuntimeSpill(RuntimeSpillAllocationError::Legality(

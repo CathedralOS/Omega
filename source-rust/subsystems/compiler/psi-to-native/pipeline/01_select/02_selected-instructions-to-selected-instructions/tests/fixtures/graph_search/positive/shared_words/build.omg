@@ -1,0 +1,19 @@
+use {omega}/build/dependency.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "shared_words" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "words" }));
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedBoundedExactExtraction);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPlacementRevisiting);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedExtendedSearchBudget);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedRegionLookback);
+    Optimizations::emit_report(@mutable builder.optimizations);
+    _ = builder.tests.group::<|app|::GraphTests::run>();
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}

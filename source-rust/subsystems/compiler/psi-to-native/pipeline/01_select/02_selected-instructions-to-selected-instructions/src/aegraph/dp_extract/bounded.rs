@@ -29,7 +29,7 @@ impl Budget {
         self.rows = self.rows.checked_sub(rows).ok_or("row_limit")?;
         // Charge every state and every possible incoming lookup, even if
         // infeasibility lets the inner loop skip one. Each factor is bounded
-        // by MAX_ROWS, MAX_TILES + 1 and LIMIT + 1 respectively.
+        // by 8 * MAX_ROWS, MAX_TILES + 1 and LIMIT + 1 respectively.
         self.charge(rows * states * (messages + 1))
     }
 }
@@ -65,6 +65,7 @@ fn members(mut mask: u128) -> impl Iterator<Item = usize> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn extract(
     graph: &AeGraph,
     roots: &[EClassId],
@@ -73,13 +74,15 @@ pub(super) fn extract(
     reachable: &[bool],
     can_emit: &impl Fn(ENode) -> bool,
     prices: &[u32],
+    extended: bool,
 ) -> Result<Plan, &'static str> {
     if graph.class_count() > LIMIT {
         return Err("class_limit");
     }
+    let multiplier = if extended { 8 } else { 1 };
     let mut budget = Budget {
-        rows: MAX_ROWS,
-        work: MAX_WORK,
+        rows: MAX_ROWS * multiplier,
+        work: MAX_WORK * multiplier,
     };
     let mut tiles_left = MAX_TILES;
     let mut closure = [0u128; LIMIT];

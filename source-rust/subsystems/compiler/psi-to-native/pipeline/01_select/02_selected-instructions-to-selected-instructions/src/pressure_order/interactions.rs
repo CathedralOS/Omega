@@ -81,7 +81,7 @@ fn find_an_enabling_pair_on_the_same_selected_input() {
                 reassociate: mask & 2 != 0,
             };
             let budget = OptimizationWorkBudget::new(4096, 1, 4096, 1, 1).unwrap();
-            experiment(&mut functions, mode, budget);
+            apply(&mut functions, mode, budget);
         }
         let peak = cost(&functions[0]).peak as u64;
         peaks[mask] = peak;

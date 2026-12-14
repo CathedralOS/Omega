@@ -46,8 +46,8 @@ pub use allocation_legality::{
 };
 pub use allocation_recovery_catalog::{
     ALLOCATION_RECOVERY_RULE_CATALOG, AllocationRecoveryRule, AllocationRecoveryRuleCatalogEntry,
-    AllocationRecoveryRuleCatalogError, AllocationRecoveryRuleCatalogPayload,
-    selected_allocation_recovery_entry,
+    AllocationRecoveryRuleCatalogError, AllocationRecoveryRuleCatalogPayload, RecoverySearch,
+    selected_allocation_recovery,
 };
 pub use allocator_availability::{
     AllocatorAvailabilityError, ValidatedAllocatorAvailability, materialize_allocator_availability,

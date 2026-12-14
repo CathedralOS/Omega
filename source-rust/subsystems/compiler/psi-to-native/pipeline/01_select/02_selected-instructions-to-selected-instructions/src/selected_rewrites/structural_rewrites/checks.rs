@@ -21,7 +21,10 @@ impl StructuralRewrite {
         }
         let graph = match self {
             Self::AcyclicCallInlining => Some(InputCallGraph::new(input)),
-            Self::PackedVectorPromotion => None,
+            Self::PackedVectorPromotion
+            | Self::GraphSearch(_)
+            | Self::ReductionReassociation
+            | Self::PressureAwareScheduling => None,
         };
         let mut defined_buffer: Vec<bool> = Vec::new();
         let mut reachability_scratch = ReachabilityScratch::default();
@@ -122,7 +125,12 @@ pub(crate) fn run_structural_rewrites(
     let mut steps = Vec::with_capacity(rewrites.len());
     let mut current = Arc::clone(&program.plan);
     for rewrite in rewrites {
-        let output = Arc::new(execute(rewrite, &current, environment)?);
+        let output = Arc::new(execute(
+            rewrite,
+            &current,
+            environment,
+            custody.budget_per_pass,
+        )?);
         steps.push(StructuralRewriteStep {
             rewrite,
             input: std::mem::replace(&mut current, Arc::clone(&output)),
@@ -163,8 +171,13 @@ pub(crate) fn validate_structural_rewrites(
         }
     }
     for step in &run.steps {
-        let replayed = execute(step.rewrite, &step.input, environment)
-            .map_err(StructuralRewriteValidationError::Execution)?;
+        let replayed = execute(
+            step.rewrite,
+            &step.input,
+            environment,
+            run.custody.budget_per_pass,
+        )
+        .map_err(StructuralRewriteValidationError::Execution)?;
         if replayed != *step.output {
             return Err(StructuralRewriteValidationError::Nondeterministic {
                 optimization: step.rewrite.optimization(),

@@ -60,15 +60,15 @@ fn recovery_audit_requires_the_exact_selected_rule() {
     let rematerialize = Optimization::ActiveResidentImmediateU64MultiUseRematerialization;
     let none = OptimizationSelections::default();
     let selected = OptimizationSelections::new([fixed]).unwrap();
-    assert_eq!(validate_recovery_selection(&none, None), Ok(()));
-    assert_eq!(validate_recovery_selection(&selected, Some(fixed)), Ok(()));
+    assert_eq!(validate_recovery_selection(&none, &[]), Ok(()));
+    assert_eq!(validate_recovery_selection(&selected, &[fixed]), Ok(()));
     for (selections, ran) in [
         (&none, Some(fixed)),
         (&selected, None),
         (&selected, Some(rematerialize)),
     ] {
         assert_eq!(
-            validate_recovery_selection(selections, ran),
+            validate_recovery_selection(selections, ran.as_slice()),
             Err(AllocationPublicationValidationError::SelectionMismatch)
         );
     }

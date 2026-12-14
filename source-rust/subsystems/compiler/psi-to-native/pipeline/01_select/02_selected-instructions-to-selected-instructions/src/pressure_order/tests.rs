@@ -7,7 +7,7 @@ use selected_instructions::{
 };
 use target::NativeTarget;
 
-pub(super) fn example(target: NativeTarget, order: [u32; 4]) -> SelectedFunction {
+pub(crate) fn example(target: NativeTarget, order: [u32; 4]) -> SelectedFunction {
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let mut function = caller_and_callee(&environment).caller;
@@ -140,7 +140,7 @@ fn stop_at_the_first_exhausted_resource_and_reindex_call_contracts() {
         let [visits, candidates, checks, commits] = limits;
         let budget = OptimizationWorkBudget::new(visits, candidates, checks, commits, 1).unwrap();
         let mut input = [original.clone(), original.clone()];
-        assert_eq!(experiment(&mut input, combined, budget), count);
+        assert_eq!(apply(&mut input, combined, budget), count);
         for function in &input[..count] {
             assert_eq!(cost(function).peak, 2);
             assert!(function.ids_are_positions());

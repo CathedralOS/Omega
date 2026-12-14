@@ -1,12 +1,13 @@
 /*
 We run the whole-program `SelectedLowering` rewrites a build selects, before
 liveness is staged and the pair-rule literal folds start:
-`SelectedAcyclicCallInlining` (`../call_inlining/call_inlining.rs`) and then
-`SelectedPackedVectorPromotion` (`../vector_promotion/vector_promotion.rs`). Neither is
-legalization. Every target lowers a program without them, so a build that
-does not name them in `builder.optimizations` never runs them
+`SelectedAcyclicCallInlining`, `SelectedPackedVectorPromotion`, then
+`SelectedReductionReassociation` and `SelectedPressureAwareScheduling`.
+The last two share a reduction certificate but make separate decisions.
+Every target lowers a program without these rules. A build that does not
+name them in `builder.optimizations` never runs them
 ([exact selection](../../../../../../../../wiki/spec/build/optimizations.md#exact-selection)).
-Instruction selection used to run both on every build.
+
 
 The catalog row (`SELECTED_LOWERING_RULE_CATALOG`) names the rewrite, so this
 coordinator reads the selected rows rather than its own name table. Promotion
@@ -40,13 +41,24 @@ use std::sync::Arc;
 pub(crate) enum StructuralRewrite {
     AcyclicCallInlining,
     PackedVectorPromotion,
+    GraphSearch(crate::aegraph::dp_extract::SearchPolicy),
+    ReductionReassociation,
+    PressureAwareScheduling,
 }
 
 impl StructuralRewrite {
     fn optimization(self) -> Optimization {
         SELECTED_LOWERING_RULE_CATALOG
             .iter()
-            .find(|entry| entry.payload().structural() == Some(self))
+            .find(|entry| match (entry.payload().structural(), self) {
+                (Some(Self::GraphSearch(rule)), Self::GraphSearch(selected)) => {
+                    (rule.exact && selected.exact)
+                        || (rule.revisit && selected.revisit)
+                        || (rule.extended && selected.extended)
+                        || (rule.lookback && selected.lookback)
+                }
+                (row, rewrite) => row == Some(rewrite),
+            })
             .map(|entry| entry.optimization())
             .expect("every structural rewrite has a catalog row")
     }
@@ -54,7 +66,13 @@ impl StructuralRewrite {
     /// Whether this target supplies every instruction form the rewrite emits.
     fn supports(self, environment: &ValidatedTargetRegisterEnvironment) -> bool {
         match self {
-            Self::AcyclicCallInlining => true,
+            Self::AcyclicCallInlining
+            | Self::ReductionReassociation
+            | Self::PressureAwareScheduling => true,
+            Self::GraphSearch(_) => matches!(
+                environment.target().architecture,
+                target::Architecture::X86_64 | target::Architecture::Aarch64
+            ),
             Self::PackedVectorPromotion => {
                 crate::selected_rewrites::vector_promotion::supports_target(environment)
             }
@@ -65,9 +83,52 @@ impl StructuralRewrite {
         self,
         functions: &mut [SelectedFunction],
         contracts: &selected_instructions::SelectedProgramContracts,
+        budget: optimization_core::OptimizationWorkBudget,
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Result<(), StructuralRewriteError> {
         match self {
+            Self::GraphSearch(policy) => {
+                let keys = environment.selected_keys();
+                let class = environment
+                    .constraint(keys.materialize_i64)
+                    .and_then(|row| row.operands.first())
+                    .ok_or(StructuralRewriteError::MissingConstraint(
+                        keys.materialize_i64,
+                    ))?
+                    .class;
+                let mut model = crate::aegraph::dp_extract::TargetCostModel::for_architecture(
+                    environment.target().architecture,
+                );
+                model.search = policy.resolved();
+                for function in functions {
+                    let ranges =
+                        crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
+                            .and_then(crate::aegraph::EntryRanges::without_selected);
+                    if crate::aegraph::optimize_function_aegraph_with_model(
+                        function,
+                        environment,
+                        &keys,
+                        class,
+                        ranges,
+                        &model,
+                    ) {
+                        selected_instructions::compaction::prune_dead_metadata(function);
+                        selected_instructions::compaction::renumber_function(function);
+                    }
+                }
+                Ok(())
+            }
+            Self::ReductionReassociation | Self::PressureAwareScheduling => {
+                crate::pressure_order::apply(
+                    functions,
+                    crate::pressure_order::Mode {
+                        schedule: self == Self::PressureAwareScheduling,
+                        reassociate: self == Self::ReductionReassociation,
+                    },
+                    budget,
+                );
+                Ok(())
+            }
             Self::AcyclicCallInlining => {
                 crate::selected_rewrites::call_inlining::inline_and_simplify(
                     functions,
@@ -106,11 +167,28 @@ pub(crate) fn selected_structural_rewrites(
     selections: &OptimizationSelections,
 ) -> Vec<StructuralRewrite> {
     let selected = selections.for_phase(OptimizationExecutionPhase::SelectedLowering);
-    SELECTED_LOWERING_RULE_CATALOG
+    let mut rewrites = Vec::new();
+    for rule in SELECTED_LOWERING_RULE_CATALOG
         .iter()
         .filter(|entry| selected.contains(entry.optimization()))
         .filter_map(|entry| entry.payload().structural())
-        .collect()
+    {
+        // The graph rules control a single search on the same input. Never
+        // rerun saturation just to change the placement or work limits.
+        if let (
+            Some(StructuralRewrite::GraphSearch(search)),
+            StructuralRewrite::GraphSearch(additional),
+        ) = (rewrites.last_mut(), rule)
+        {
+            search.exact |= additional.exact;
+            search.revisit |= additional.revisit;
+            search.extended |= additional.extended;
+            search.lookback |= additional.lookback;
+        } else {
+            rewrites.push(rule);
+        }
+    }
+    rewrites
 }
 
 /// Drop each intermediate plan as soon as the next rewrite completes.
@@ -132,7 +210,12 @@ pub(crate) fn run_structural_rewrites(
     require_applicable(&rewrites, environment)?;
     let mut current = Arc::clone(&program.plan);
     for rewrite in rewrites {
-        current = Arc::new(execute(rewrite, &current, environment)?);
+        current = Arc::new(execute(
+            rewrite,
+            &current,
+            environment,
+            custody.budget_per_pass,
+        )?);
     }
     Ok(Some(current))
 }
@@ -156,6 +239,7 @@ fn execute(
     rewrite: StructuralRewrite,
     input: &SelectedInstructionPlan,
     environment: &ValidatedTargetRegisterEnvironment,
+    budget: optimization_core::OptimizationWorkBudget,
 ) -> Result<SelectedInstructionPlan, StructuralRewriteError> {
     if input.target != environment.target() {
         return Err(StructuralRewriteError::custody_because(
@@ -163,7 +247,7 @@ fn execute(
         ));
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
-    rewrite.apply(&mut functions, &input.contracts, environment)?;
+    rewrite.apply(&mut functions, &input.contracts, budget, environment)?;
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }

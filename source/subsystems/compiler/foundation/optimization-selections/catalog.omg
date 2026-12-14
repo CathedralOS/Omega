@@ -1,9 +1,10 @@
-// Authoritative 60-rule optimization catalog, phases, bitmasks, and name pool.
+// Authoritative 69-rule optimization catalog, phases, bitmasks, and name pool.
 // Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs` 1:1.
 
 use {wire}/digest_encoder.omg as dde;
 
-public const OPT_COUNT: u64 = 60u64;
+public const OPT_COUNT: u64 = 69u64;
+public const OPT_ALL_MASK: u128 = 1180591620717411303422u128;
 public const OPT_NONE: u8 = 0u8;
 
 public const OPT_PHASE_PSI: u8 = 0u8;
@@ -14,14 +15,14 @@ public const OPT_PHASE_ALLOCATION_RECOVERY: u8 = 5u8;
 public const OPT_PHASE_POST_ALLOCATION_MACHINE: u8 = 6u8;
 public const OPT_PHASE_FUNCTION_RELATIVE_LAYOUT: u8 = 7u8;
 
-public const OPT_PHASE_MASK_PSI: u64 = 4516793766903934u64;
-public const OPT_PHASE_MASK_TARGET_OPERATIONS: u64 = 108086391056891904u64;
-public const OPT_PHASE_MASK_SELECTED_LOWERING: u64 = 432349962271982208u64;
-public const OPT_PHASE_MASK_PRE_ALLOCATION: u64 = 31507605205549056u64;
-public const OPT_PHASE_MASK_ALLOCATION_RECOVERY: u64 = 6144u64;
-public const OPT_PHASE_MASK_POST_ALLOCATION_MACHINE: u64 = 2089984u64;
-public const OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT: u64 = 1729382256910270720u64;
-public const OPT_POST_TERMINAL_MASK: u64 = 2301326215446790016u64;
+public const OPT_PHASE_MASK_PSI: u128 = 4516793766903934u128;
+public const OPT_PHASE_MASK_TARGET_OPERATIONS: u128 = 108086391056891904u128;
+public const OPT_PHASE_MASK_SELECTED_LOWERING: u128 = 1114154523412486161024u128;
+public const OPT_PHASE_MASK_PRE_ALLOCATION: u128 = 31507605205549056u128;
+public const OPT_PHASE_MASK_ALLOCATION_RECOVERY: u128 = 64563604257983436800u128;
+public const OPT_PHASE_MASK_POST_ALLOCATION_MACHINE: u128 = 2089984u128;
+public const OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT: u128 = 1729382256910270720u128;
+public const OPT_POST_TERMINAL_MASK: u128 = 1180587103923644399488u128;
 
 public const OPT_CONTROL_FLOW_CLEANUP: u8 = 1u8;
 public const OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION: u8 = 2u8;
@@ -84,10 +85,20 @@ public const OPT_SELECTED_PACKED_VECTOR_PROMOTION: u8 = 58u8;
 public const OPT_X86_THREAD_DIRECT_BRANCHES: u8 = 59u8;
 public const OPT_X86_ELIDE_FALLTHROUGH_JUMPS: u8 = 60u8;
 
-const OPT_NAME_POOL_LEN: u64 = 2314u64;
-const OPT_NAME_POOL: [u8; 2314] = "ControlFlowCleanupSparseConditionalConstantPropagationCopyPropagationGlobalValueNumberingDeadPureScalarEliminationProofCheckElisionSelectedIncomingU12ExactAddImmediateX86RelaxConditionalBranchesToRel8SelectedIncomingU12ExactSubtractImmediateAarch64FuseCompareI64ZeroBranchNonZeroToCbnzSharedEntryFixedViewCopyAfterCompareBeforeBranchActiveResidentImmediateU64MultiUseRematerializationAarch64SelectShortestMovnSeededI64MaterializationX86SelectXorZeroI64MaterializationX86SelectMovR32Imm32ZeroExtendedI64MaterializationX86SelectMovR64Imm32SignExtendedI64MaterializationAarch64ElideSameViewCopyI64BeforeReturnAarch64ElideSameViewCopyI64BeforeCompareZeroAarch64ElideSameViewCopyI64BeforeCompareI64LeftOperandAarch64ElideSameViewCopyI64BeforeCompareI64RightOperandSelectedIncomingU12CompareImmediateSelectedIncomingLiteralExtensionEliminationSelectedIncomingU12Load8IndexedOffsetSelectedIncomingLiteralCopyMaterializationSelectedIncomingU12ByteViewAddressOffsetSelectedIncomingExactDivideIdentityCopySelectedIncomingWrappingRemainderOneZeroMaterializationSelectedIncomingBitwiseAndZeroMaterializationSelectedIncomingBitwiseXorZeroIdentityCopySelectedIncomingWrappingAddZeroIdentityCopySelectedIncomingBitwiseAndOnesIdentityCopySelectedIncomingWrappingRemainderZeroDividendZeroMaterializationSelectedIncomingExactDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingAddZeroIdentityCopySelectedIncomingSaturatingSubtractZeroIdentityCopySelectedIncomingSaturatingDivideOneIdentityCopySelectedIncomingSaturatingDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingSubtractZeroMinuendZeroMaterializationSelectedIncomingSaturatingAddUpperBoundMaterializationSelectedIncomingWrappingRemainderMinusOneZeroMaterializationSelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterializationStateSpecializationRepresentationSpecializationSelectedSameBlockCopyI64RemovalSelectedRedundantExtensionRemovalSelectedAddressOffsetFoldSelectedConstantBooleanFoldSelectedConstantBranchFoldSelectedDeadCompareRemovalSelectedRedundantCompareRemovalSelectedEquivalentCompareRemovalLoopInvariantScalarMotionSelectedCopiedCallOperandFoldSelectedStoredLoadForwardingUnsignedPowerOfTwoRemainderMaskX86ScaledIndexedLoadSelectedAcyclicCallInliningSelectedPackedVectorPromotionX86ThreadDirectBranchesX86ElideFallthroughJumps";
+public const OPT_SELECTED_REDUCTION_REASSOCIATION: u8 = 61u8;
+public const OPT_SELECTED_PRESSURE_AWARE_SCHEDULING: u8 = 62u8;
+public const OPT_ADVANCED_SPILL_RECOVERY: u8 = 63u8;
+public const OPT_REMATERIALIZATION_ALTERNATIVES: u8 = 64u8;
+public const OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE: u8 = 65u8;
+public const OPT_SELECTED_BOUNDED_EXACT_EXTRACTION: u8 = 66u8;
+public const OPT_SELECTED_PLACEMENT_REVISITING: u8 = 67u8;
+public const OPT_SELECTED_EXTENDED_SEARCH_BUDGET: u8 = 68u8;
+public const OPT_SELECTED_REGION_LOOKBACK: u8 = 69u8;
 
-const OPT_NAME_START: [u16; 61] = [
+const OPT_NAME_POOL_LEN: u64 = 2563u64;
+const OPT_NAME_POOL: [u8; 2563] = "ControlFlowCleanupSparseConditionalConstantPropagationCopyPropagationGlobalValueNumberingDeadPureScalarEliminationProofCheckElisionSelectedIncomingU12ExactAddImmediateX86RelaxConditionalBranchesToRel8SelectedIncomingU12ExactSubtractImmediateAarch64FuseCompareI64ZeroBranchNonZeroToCbnzSharedEntryFixedViewCopyAfterCompareBeforeBranchActiveResidentImmediateU64MultiUseRematerializationAarch64SelectShortestMovnSeededI64MaterializationX86SelectXorZeroI64MaterializationX86SelectMovR32Imm32ZeroExtendedI64MaterializationX86SelectMovR64Imm32SignExtendedI64MaterializationAarch64ElideSameViewCopyI64BeforeReturnAarch64ElideSameViewCopyI64BeforeCompareZeroAarch64ElideSameViewCopyI64BeforeCompareI64LeftOperandAarch64ElideSameViewCopyI64BeforeCompareI64RightOperandSelectedIncomingU12CompareImmediateSelectedIncomingLiteralExtensionEliminationSelectedIncomingU12Load8IndexedOffsetSelectedIncomingLiteralCopyMaterializationSelectedIncomingU12ByteViewAddressOffsetSelectedIncomingExactDivideIdentityCopySelectedIncomingWrappingRemainderOneZeroMaterializationSelectedIncomingBitwiseAndZeroMaterializationSelectedIncomingBitwiseXorZeroIdentityCopySelectedIncomingWrappingAddZeroIdentityCopySelectedIncomingBitwiseAndOnesIdentityCopySelectedIncomingWrappingRemainderZeroDividendZeroMaterializationSelectedIncomingExactDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingAddZeroIdentityCopySelectedIncomingSaturatingSubtractZeroIdentityCopySelectedIncomingSaturatingDivideOneIdentityCopySelectedIncomingSaturatingDivideZeroDividendZeroMaterializationSelectedIncomingSaturatingSubtractZeroMinuendZeroMaterializationSelectedIncomingSaturatingAddUpperBoundMaterializationSelectedIncomingWrappingRemainderMinusOneZeroMaterializationSelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterializationStateSpecializationRepresentationSpecializationSelectedSameBlockCopyI64RemovalSelectedRedundantExtensionRemovalSelectedAddressOffsetFoldSelectedConstantBooleanFoldSelectedConstantBranchFoldSelectedDeadCompareRemovalSelectedRedundantCompareRemovalSelectedEquivalentCompareRemovalLoopInvariantScalarMotionSelectedCopiedCallOperandFoldSelectedStoredLoadForwardingUnsignedPowerOfTwoRemainderMaskX86ScaledIndexedLoadSelectedAcyclicCallInliningSelectedPackedVectorPromotionX86ThreadDirectBranchesX86ElideFallthroughJumpsSelectedReductionReassociationSelectedPressureAwareSchedulingAdvancedSpillRecoveryRematerializationAlternativesSimultaneousObstructionCoverageSelectedBoundedExactExtractionSelectedPlacementRevisitingSelectedExtendedSearchBudgetSelectedRegionLookback";
+
+const OPT_NAME_START: [u16; 70] = [
     0u16,
     0u16,
     18u16,
@@ -148,9 +159,18 @@ const OPT_NAME_START: [u16; 61] = [
     2211u16,
     2238u16,
     2267u16,
-    2290u16
+    2290u16,
+    2314u16,
+    2344u16,
+    2375u16,
+    2396u16,
+    2425u16,
+    2456u16,
+    2486u16,
+    2513u16,
+    2541u16
 ];
-const OPT_NAME_LEN: [u16; 61] = [
+const OPT_NAME_LEN: [u16; 70] = [
     0u16,
     18u16,
     36u16,
@@ -211,9 +231,18 @@ const OPT_NAME_LEN: [u16; 61] = [
     27u16,
     29u16,
     23u16,
-    24u16
+    24u16,
+    30u16,
+    31u16,
+    21u16,
+    29u16,
+    31u16,
+    30u16,
+    27u16,
+    28u16,
+    22u16
 ];
-const OPT_PHASE_TABLE: [u8; 61] = [
+const OPT_PHASE_TABLE: [u8; 70] = [
     0u8,
     0u8,
     0u8,
@@ -274,9 +303,18 @@ const OPT_PHASE_TABLE: [u8; 61] = [
     3u8,
     3u8,
     7u8,
-    7u8
+    7u8,
+    3u8,
+    3u8,
+    5u8,
+    5u8,
+    5u8,
+    3u8,
+    3u8,
+    3u8,
+    3u8
 ];
-const OPT_PSI_TAG_TABLE: [u8; 61] = [
+const OPT_PSI_TAG_TABLE: [u8; 70] = [
     0u8,
     1u8,
     2u8,
@@ -337,6 +375,15 @@ const OPT_PSI_TAG_TABLE: [u8; 61] = [
     0u8,
     0u8,
     0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
     0u8
 ];
 const PSI_TO_OPT_TABLE: [u8; 10] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 42u8, 43u8, 52u8];
@@ -356,7 +403,7 @@ public machine phase_is_post_terminal(
 
 public machine phase_mask(
     phase: u8
-) -> u64 {
+) -> u128 {
     match phase {
         0u8 -> OPT_PHASE_MASK_PSI,
         2u8 -> OPT_PHASE_MASK_TARGET_OPERATIONS,
@@ -365,28 +412,101 @@ public machine phase_mask(
         5u8 -> OPT_PHASE_MASK_ALLOCATION_RECOVERY,
         6u8 -> OPT_PHASE_MASK_POST_ALLOCATION_MACHINE,
         7u8 -> OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT,
-        _ -> 0u64
+        _ -> 0u128
     }
 }
 
 public machine opt_valid(
     tag: u8
 ) -> bool {
-    tag >= 1u8 && tag <= 60u8
+    tag >= 1u8 && tag <= 69u8
 }
+
+const OPT_BITS: [u128; 70] = [
+    0u128,
+    2u128,
+    4u128,
+    8u128,
+    16u128,
+    32u128,
+    64u128,
+    128u128,
+    256u128,
+    512u128,
+    1024u128,
+    2048u128,
+    4096u128,
+    8192u128,
+    16384u128,
+    32768u128,
+    65536u128,
+    131072u128,
+    262144u128,
+    524288u128,
+    1048576u128,
+    2097152u128,
+    4194304u128,
+    8388608u128,
+    16777216u128,
+    33554432u128,
+    67108864u128,
+    134217728u128,
+    268435456u128,
+    536870912u128,
+    1073741824u128,
+    2147483648u128,
+    4294967296u128,
+    8589934592u128,
+    17179869184u128,
+    34359738368u128,
+    68719476736u128,
+    137438953472u128,
+    274877906944u128,
+    549755813888u128,
+    1099511627776u128,
+    2199023255552u128,
+    4398046511104u128,
+    8796093022208u128,
+    17592186044416u128,
+    35184372088832u128,
+    70368744177664u128,
+    140737488355328u128,
+    281474976710656u128,
+    562949953421312u128,
+    1125899906842624u128,
+    2251799813685248u128,
+    4503599627370496u128,
+    9007199254740992u128,
+    18014398509481984u128,
+    36028797018963968u128,
+    72057594037927936u128,
+    144115188075855872u128,
+    288230376151711744u128,
+    576460752303423488u128,
+    1152921504606846976u128,
+    2305843009213693952u128,
+    4611686018427387904u128,
+    9223372036854775808u128,
+    18446744073709551616u128,
+    36893488147419103232u128,
+    73786976294838206464u128,
+    147573952589676412928u128,
+    295147905179352825856u128,
+    590295810358705651712u128
+];
 
 public machine opt_bit(
     tag: u8
-) -> u64
-    requires tag >= 1u8 && tag <= 60u8
+) -> u128
+    requires tag >= 1u8 && tag <= 69u8
 {
-    1u64 << (tag as u64)
+    OPT_BITS[tag as u64]
 }
 
 public machine opt_execution_phase(
     tag: u8
 ) -> u8
-    requires tag >= 1u8 && tag <= 60u8
+    requires tag >= 1u8 && tag <= 69u8
 {
     OPT_PHASE_TABLE[tag as u64]
 }
@@ -394,7 +514,7 @@ public machine opt_execution_phase(
 public machine opt_psi_tag(
     tag: u8
 ) -> u8
-    requires tag >= 1u8 && tag <= 60u8
+    requires tag >= 1u8 && tag <= 69u8
 {
     OPT_PSI_TAG_TABLE[tag as u64]
 }
@@ -411,7 +531,7 @@ public machine opt_from_psi_tag(
 public machine opt_name_len(
     tag: u8
 ) -> u64
-    requires tag >= 1u8 && tag <= 60u8
+    requires tag >= 1u8 && tag <= 69u8
 {
     OPT_NAME_LEN[tag as u64] as u64
 }
@@ -420,7 +540,7 @@ public machine opt_name_copy(
     tag: u8,
     out: @mutable [u8]
 ) -> u64
-    requires tag >= 1u8 && tag <= 60u8
+    requires tag >= 1u8 && tag <= 69u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
@@ -453,7 +573,7 @@ public machine opt_name_matches(
     tag: u8,
     name: @[u8]
 ) -> bool
-    requires tag >= 1u8 && tag <= 60u8
+    requires tag >= 1u8 && tag <= 69u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
@@ -492,10 +612,10 @@ public machine opt_from_build_case_name(
         name: @[u8],
         tag: u8
     ) -> u8
-        requires tag >= 1u8 && tag <= 61u8
-        terminates by 61u8 - tag
+        requires tag >= 1u8 && tag <= 70u8
+        terminates by 70u8 - tag
     {
-        transition tag <= 60u8 {
+        transition tag <= 69u8 {
             true ->
                 match opt_name_matches(tag, name) {
                     true -> tag,
@@ -510,13 +630,12 @@ public machine opt_feed_name_to_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     tag: u8
 )
-    requires tag >= 1u8 && tag <= 60u8
+    requires tag >= 1u8 && tag <= 69u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
     match start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN {
         true -> |dde|::dde_bytes(enc, @OPT_NAME_POOL[start..(start + len)]),
-        _ -> {
-        }
+        _ -> {}
     }
 }
