@@ -54,6 +54,7 @@ data Reason [copy] {
     case DiscardNonCall;
     case InvalidCompoundTarget;
     case BareArrow;
+    case BlockStatement;
     case RetiredTrap;
     case RetiredRelax;
     case RetiredSpawn;
@@ -723,6 +724,12 @@ public machine error_message(
             }
         },
         Reason::DiscardNonCall -> |src|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
+        Reason::BlockStatement ->
+            |src|::append_bytes(
+                out,
+                0,
+                "a block value holds `let` bindings, assignments, calls, `transition` and `crash` statements before its final expression; an `asm`, root or proof-output binding statement cannot appear in it"
+            ),
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
             transition issue {
@@ -908,6 +915,7 @@ public machine statement_error(
         |body|::Issue::Expression { error } -> expression_error(stream, cursor, error),
         |body|::Issue::InvalidCompoundTarget -> here(stream, cursor, Reason::InvalidCompoundTarget),
         |body|::Issue::DiscardNonCall -> here(stream, cursor, Reason::DiscardNonCall),
+        |body|::Issue::BlockStatement -> here(stream, cursor, Reason::BlockStatement),
         |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
         |body|::Issue::RetiredTrap -> here(stream, cursor, Reason::RetiredTrap),
         |body|::Issue::RetiredRelax -> here(stream, cursor, Reason::RetiredRelax),

@@ -75,6 +75,7 @@ data TypeFrame [copy] {
 }
 
 data Step [copy] {
+    case Block(opening: |input|::ParserCursor, depth: u64);
     case Expression(next: |expressions|::Step);
     case Evaluate(request: Embedded, cursor: |input|::ParserCursor);
     case Cast(action: |casts|::Action);
@@ -690,7 +691,7 @@ machine emit_array(
 // A type may contain an expression and a cast may contain a type. Both
 // use this one loop. The suspended cursor occupies a frame, never a
 // recursive machine call or a second copy of the file tables.
-data Stack {
+public data Stack {
     pending: |args|::Pending;
     frames: [TypeFrame; 128];
     depth: u64;
@@ -720,7 +721,7 @@ public machine parse_expression_handle(
     expression_result(result)
 }
 
-machine expression_result(
+public machine expression_result(
     result: TypeResult
 ) -> |expressions|::ExpressionResult {
     transition result {
@@ -745,6 +746,40 @@ data Start [copy] {
     case Expression(goal: |expressions|::Goal);
 }
 
+public machine initialize(
+    stack: @mutable Stack,
+    fields: u32
+) {
+    stack.depth = 0;
+    stack.pending.argument_count = 0;
+    stack.pending.constraint_count = 0;
+    stack.expressions.base = 0;
+    stack.expressions.matches.used = 0;
+    stack.expressions.field_lists = |expressions|::ExpressionLists { page_used: fields, .. };
+    stack.expressions.lists = |expressions|::ExpressionLists { .. };
+    stack.expressions.goal = |expressions|::Goal::Expression;
+}
+
+public data Progress [copy] {
+    case Done(result: TypeResult);
+    case Block(opening: |input|::ParserCursor, depth: u64);
+}
+
+// A statement operand can suspend at a block arm. Its caller owns the
+// enclosing checkpoint and resumes above the same pending argument lists.
+public machine statement_operand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
+    operand: |expressions|::Step
+) -> Progress {
+    stack.expressions.field_lists.page_used = tables.expressions.field_count;
+    let first: Step = Step::Expression { next: operand };
+    run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2)
+}
+
 machine parse(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -754,14 +789,7 @@ machine parse(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> TypeResult {
     mutable stack: Stack;
-    stack.depth = 0;
-    stack.pending.argument_count = 0;
-    stack.pending.constraint_count = 0;
-    stack.expressions.base = 0;
-    stack.expressions.matches.used = 0;
-    stack.expressions.field_lists = |expressions|::ExpressionLists { page_used: tables.expressions.field_count, .. };
-    stack.expressions.lists = |expressions|::ExpressionLists { .. };
-    stack.expressions.goal = |expressions|::Goal::Expression;
+    initialize(@mutable stack, tables.expressions.field_count);
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
     let values_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
     let first: Step = match start {
@@ -774,7 +802,10 @@ machine parse(
             }
         }
     };
-    let result: TypeResult = run(source, stream, generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2);
+    let result: TypeResult = match run(source, stream, generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
+        Progress::Done { result as parsed } -> parsed,
+        Progress::Block { .. } -> TypeResult::Incomplete
+    };
     match result {
         TypeResult::Parsed { .. } -> {},
         _ -> {
@@ -944,6 +975,12 @@ machine advance_type(
     transition step {
         Step::Expression { next } -> {
             transition next {
+                |expressions|::Step::Block { opening, depth as level } -> {
+                    transition depth == 0 {
+                        true -> Step::Block { opening: opening, depth: level },
+                        false -> Step::Stop { result: TypeResult::Incomplete }
+                    }
+                },
                 |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
                 |expressions|::Step::Cast { value, cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
@@ -1010,6 +1047,7 @@ machine advance_type(
                 }
             }
         },
+        Step::Block { .. } -> step,
         Step::Stop { .. } -> step
     }
 }
@@ -1022,17 +1060,18 @@ machine run(
     stack: @mutable Stack,
     step: Step,
     remaining: u64
-) -> TypeResult
+) -> Progress
     terminates by remaining
 {
     transition step {
+        Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
         Step::Stop { result } -> {
             // A malformed cast target can be nested inside a speculative
             // argument. Return its refusal through the enclosing expression
             // so the probe applies its usual fallback and rollback.
             let depth: u64 = stack.depth;
             transition (result in TypeResult::Refused) && depth > 0 && depth <= stack.frames.length && remaining > 0 {
-                false -> result,
+                false -> Progress::Done { result: result },
                 true -> {
                     let next: Step = match stack.frames[depth - 1] {
                         TypeFrame::Constant { .. } -> finish_expression(source, stream, generation, tables, stack, expression_result(result)),
@@ -1047,7 +1086,7 @@ machine run(
         },
         _ -> {
             transition remaining > 0 {
-                false -> TypeResult::Incomplete,
+                false -> Progress::Done { result: TypeResult::Incomplete },
                 true -> {
                     let next: Step = advance_type(source, stream, generation, tables, stack, step);
                     run(source, stream, generation, tables, stack, next, remaining - 1)
