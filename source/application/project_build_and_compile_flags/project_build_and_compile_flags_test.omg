@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -52,22 +51,19 @@ public machine test_batch_outcome_and_product_planning()
     assert_true(!|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::Build, false));
 
     match |pb|::select_prepared_product_kind(true, |pb|::ProjectBuildModeKind::Build, false) {
-        |pb|::PreparedProductKind::BuildOutputs -> {
-        },
+        |pb|::PreparedProductKind::BuildOutputs -> {},
         _ -> {
             crash Trap;
         }
     };
     match |pb|::select_prepared_product_kind(false, |pb|::ProjectBuildModeKind::Build, true) {
-        |pb|::PreparedProductKind::Check -> {
-        },
+        |pb|::PreparedProductKind::Check -> {},
         _ -> {
             crash Trap;
         }
     };
     match |pb|::select_prepared_product_kind(false, |pb|::ProjectBuildModeKind::Build, false) {
-        |pb|::PreparedProductKind::Native -> {
-        },
+        |pb|::PreparedProductKind::Native -> {},
         _ -> {
             crash Trap;
         }
@@ -83,38 +79,58 @@ public machine test_compile_flag_combination_matrix()
     crashes? Trap
 {
     match |pb|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false, false, false) {
-        |pb|::CompileFlagValidation::NoOptWithDisableOptimization -> {
-        },
+        |pb|::CompileFlagValidation::NoOptWithDisableOptimization -> {},
         _ -> {
             crash Trap;
         }
     };
     match |pb|::validate_compile_flag_combinations(false, false, false, false, true, false, false, false, false, false, false, false, false, false) {
-        |pb|::CompileFlagValidation::FloorOnlyRequiresCheck -> {
-        },
+        |pb|::CompileFlagValidation::FloorOnlyRequiresCheck -> {},
         _ -> {
             crash Trap;
         }
     };
     match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, true, true, false, false, false, false, false, false) {
-        |pb|::CompileFlagValidation::CompareTestsInvalidMode -> {
-        },
+        |pb|::CompileFlagValidation::CompareTestsInvalidMode -> {},
         _ -> {
             crash Trap;
         }
     };
     match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, false, true, false, false, false, false, false, true) {
-        |pb|::CompileFlagValidation::EmitPsiWithBuildDir -> {
-        },
+        |pb|::CompileFlagValidation::EmitPsiWithBuildDir -> {},
         _ -> {
             crash Trap;
         }
     };
     match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, false, false, true, false, true, true, false, true) {
-        |pb|::CompileFlagValidation::Valid -> {
-        },
+        |pb|::CompileFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
+}
+
+public machine test_build_help_and_mode_order()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { .. };
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
+    options.verify = true;
+    options.floor_only = true;
+    options.help = true;
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Help);
+    options.help = false;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::FloorOnly),
+        _ -> assert_true(false)
+    };
+    options = |pb|::BuildOptions { has_root: true, has_build_dir: true, compare_tests: true, .. };
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Continue);
+    options.saved = true;
+    options.tests = true;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CompareTests),
+        _ -> assert_true(false)
+    }
 }

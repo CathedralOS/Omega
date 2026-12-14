@@ -1,4 +1,5 @@
 // The program name occupies slot zero. Read option values literally after --.
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use {system}/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_argument_policies}/cli_argument_policies.omg as policies;
@@ -52,6 +53,7 @@ public data Invocation [copy] {
     case Help;
     case Version;
     case VersionUsage;
+    case BuildUsage(reason: |compile|::BuildRefusal);
     case SourceHelp;
     case ParseHelp;
     case ParseSource(length: u64);
@@ -851,6 +853,130 @@ machine parse_version(
     }
 }
 
+// A staged Build consumes the whole command before deciding whether
+// --help wins. Option values are literal, including a following --verbose.
+machine parse_build(
+    args: @mutable Arguments,
+    output: @mutable [u8]
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable options: |compile|::BuildOptions = |compile|::BuildOptions { .. };
+    build_arguments(args, output, @mutable options)
+}
+
+machine build_arguments(
+    args: @mutable Arguments,
+    output: @mutable [u8],
+    options: @mutable |compile|::BuildOptions
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    transition next_argument(args, output, false) {
+        |argv|::ArgumentRead::End -> {
+            transition |compile|::finish_build_arguments(options) {
+                |compile|::BuildDecision::Help -> Invocation::Help,
+                |compile|::BuildDecision::Refused { reason } -> Invocation::BuildUsage { reason: reason },
+                |compile|::BuildDecision::Continue -> Invocation::Unavailable
+            }
+        },
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> Invocation::ReadError,
+                true -> {
+                    let step: BuildStep = build_option(@output[..length], options);
+                    transition step {
+                        BuildStep::Next -> build_arguments(args, output, options),
+                        BuildStep::Stop { command } -> command,
+                        BuildStep::Value { directory } -> {
+                            transition next_value(args, output) {
+                                |argv|::ArgumentRead::End ->
+                                    Invocation::BuildUsage {
+                                        reason: match directory {
+                                            true -> |compile|::BuildRefusal::MissingDirectory,
+                                            false -> |compile|::BuildRefusal::MissingTarget
+                                        }
+                                    },
+                                |argv|::ArgumentRead::Ok { length as n } -> {
+                                    transition {
+                                        n > output.length -> Invocation::ReadError,
+                                        directory && !|policies|::option_value_admissible(@output[..n]) ->
+                                            Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingDirectory },
+                                        !directory && !|policies|::take_value_admissible(@output[..n]) ->
+                                            Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidTarget },
+                                        _ -> build_arguments(args, output, options)
+                                    }
+                                },
+                                _ -> Invocation::ReadError
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Invocation::ReadError
+    }
+}
+
+data BuildStep [copy] {
+    case Next;
+    case Value(directory: bool);
+    case Stop(command: Invocation);
+}
+
+machine set_build_switch(
+    flag: @mutable bool,
+    length: u64
+) -> BuildStep {
+    transition $flag {
+        true -> BuildStep::Stop {
+                command: Invocation::BuildUsage {
+                    reason: |compile|::BuildRefusal::Duplicate { length: length }
+                }
+            },
+        false -> {
+            $flag = true;
+            BuildStep::Next
+        }
+    }
+}
+
+machine build_option(
+    token: @[u8],
+    options: @mutable |compile|::BuildOptions
+) -> BuildStep {
+    transition {
+        |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "-h") -> set_build_switch(@mutable options.help, token.length),
+        |tokens|::bytes_equal(token, "--offline") -> set_build_switch(@mutable options.offline, token.length),
+        |tokens|::bytes_equal(token, "--check") -> set_build_switch(@mutable options.check_only, token.length),
+        |tokens|::bytes_equal(token, "--floor-only") -> set_build_switch(@mutable options.floor_only, token.length),
+        |tokens|::bytes_equal(token, "--verify") -> set_build_switch(@mutable options.verify, token.length),
+        |tokens|::bytes_equal(token, "--tests") -> set_build_switch(@mutable options.tests, token.length),
+        |tokens|::bytes_equal(token, "--compare-tests") -> set_build_switch(@mutable options.compare_tests, token.length),
+        |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { directory: false },
+        |tokens|::bytes_equal(token, "--build-dir") -> {
+            let step: BuildStep = set_build_switch(@mutable options.has_build_dir, token.length);
+            transition step {
+                BuildStep::Next -> BuildStep::Value { directory: true },
+                _ -> step
+            }
+        },
+        token.length > 0 && token[0] == 45u8 -> BuildStep::Stop { command: Invocation::Unavailable },
+        options.has_root -> BuildStep::Stop {
+                command: Invocation::BuildUsage {
+                    reason: |compile|::BuildRefusal::Extra { length: token.length }
+                }
+            },
+        _ -> {
+            options.has_root = true;
+            options.saved = |tokens|::has_psi_extension(token);
+            BuildStep::Next
+        }
+    }
+}
+
 public machine parse(
     output: @mutable [u8]
 ) -> Invocation
@@ -867,6 +993,7 @@ public machine parse(
                 true -> {
                     let token: @[u8] = @output[0..length];
                     transition {
+                        |tokens|::bytes_equal(token, "build") -> parse_build(@mutable args, output),
                         |tokens|::bytes_equal(token, "source") -> source_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "psi") -> psi_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "run") -> parse_run(@mutable args, output),

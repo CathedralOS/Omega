@@ -1,3 +1,4 @@
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use arguments/arguments.omg as args;
 use arguments/usage.omg;
 use commands/format.omg as format_cmd;
@@ -68,7 +69,12 @@ public machine run()
     let command: |args|::Invocation = |args|::parse(@mutable argument[..]);
     match command {
         |args|::Invocation::Help -> {
-            |usage|::help();
+            |usage|::help(false);
+        },
+        |args|::Invocation::BuildUsage { reason } -> {
+            build_usage_error(reason, @argument[..]);
+            |usage|::help(true);
+            |process_exit|::ProcessExit::exit_process(64);
         },
         |args|::Invocation::Version -> {
             |out|::Console::write_line("omega 0.1.0-dev (unrecorded; hosted)");
@@ -208,5 +214,43 @@ public machine run()
             |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(1);
         }
+    };
+}
+
+machine build_usage_error(
+    reason: |compile|::BuildRefusal,
+    argument: @[u8]
+)
+    reaches |process|::StandardError
+{
+    match reason {
+        |compile|::BuildRefusal::Duplicate { length } -> {
+            |err|::ErrorConsole::write("duplicate ");
+            match length <= argument.length {
+                true -> |err|::ErrorConsole::write_line(@argument[..length]),
+                false -> {}
+            };
+        },
+        |compile|::BuildRefusal::Extra { length } -> {
+            |err|::ErrorConsole::write("unexpected extra argument `");
+            match length <= argument.length {
+                true -> |err|::ErrorConsole::write(@argument[..length]),
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("`");
+        },
+        |compile|::BuildRefusal::MissingDirectory -> |err|::ErrorConsole::write_line("--build-dir requires a directory"),
+        |compile|::BuildRefusal::MissingTarget -> |err|::ErrorConsole::write_line("--target requires a value"),
+        |compile|::BuildRefusal::InvalidTarget -> |err|::ErrorConsole::write_line("--target requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::FloorOnly -> |err|::ErrorConsole::write_line("--floor-only requires --check"),
+        |compile|::BuildRefusal::Verify -> |err|::ErrorConsole::write_line("--verify requires --check"),
+        |compile|::BuildRefusal::MissingRoot -> |err|::ErrorConsole::write_line("missing root Omega source or Psi path"),
+        |compile|::BuildRefusal::CompareTests -> |err|::ErrorConsole::write_line("--compare-tests requires a source build that runs its registered tests"),
+        |compile|::BuildRefusal::Tests -> |err|::ErrorConsole::write_line("--tests requires a source build that runs its registered tests"),
+        |compile|::BuildRefusal::SavedFlags ->
+            |err|::ErrorConsole::write_line("saved Psi compilation accepts --trusted-artifact, --max-psi-input-bytes, --target and --build-dir"),
+        |compile|::BuildRefusal::SavedSource ->
+            |err|::ErrorConsole::write_line("omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>"),
+        |compile|::BuildRefusal::CheckOnly -> |err|::ErrorConsole::write_line("use omega --check to check source without building an artifact")
     };
 }
