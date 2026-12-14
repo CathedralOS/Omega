@@ -4356,7 +4356,12 @@ public machine check_divmod_inst(
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
         let neg1: |cint|::SmInt = |cint|::SmInt { neg: 1, mag: 1 };
-        let min_div_neg1: bool = is_sig && |cint|::sm_le(lo0, cmin) && |cint|::sm_le(lo1, neg1) && |cint|::sm_le(neg1, hi1);
+        let min_div_neg1: bool = is_sig && |cint|::sm_le(lo0, cmin) && |cint|::sm_le(lo1, neg1) && |cint|::sm_le(neg1, hi1) && !|crel|::excludes_division_overflow(
+            ir,
+            cs,
+            a0,
+            a1
+        );
         let is_ws: bool = ins.imm == |psi|::ARITH_WRAP || ins.imm == |psi|::ARITH_SAT;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> |cint|::reject(cs, |cst|::CHK_DIV_ZERO, idx, ins.src_tok),

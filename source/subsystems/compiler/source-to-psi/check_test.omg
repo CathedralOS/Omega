@@ -8579,6 +8579,31 @@ machine signed_nonzero_other_subject(
     require_true(!compile_and_check_mono(@source[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
 }
 
+machine signed_division_pair_guard(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SignedNonzeroTests::run
+    crashes? Trap
+    terminates?
+{
+    let pair: @[u8] = "machine main(x:i64,y:i64) -> i64 { match y == 0 || (x == -9223372036854775808i64 && y == -1i64) { true -> 0, false -> x / y } }";
+    require_true(compile_and_check_mono(pair, ts, prog, mono, ir, cs));
+    let reversed: @[u8] = "machine main(x:i32,y:i32) -> i32 { match y == 0 || (y == -1 && x == -2147483648i32) { true -> 0, false -> x % y } }";
+    require_true(compile_and_check_mono(reversed, ts, prog, mono, ir, cs));
+    let divisor: @[u8] = "machine main(x:i32,y:i32) -> i32 { match y == 0 || y == -1 { true -> 0, false -> x / y } }";
+    require_true(compile_and_check_mono(divisor, ts, prog, mono, ir, cs));
+    let other: @[u8] = "machine main(x:i32,y:i32,z:i32) -> i32 { match y == 0 || (x == -2147483648i32 && z == -1) { true -> 0, false -> x / y } }";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let extra: @[u8] = "machine main(x:i32,y:i32,z:i32) -> i32 { match y == 0 || (x == -2147483648i32 && y == -1 && z == 1) { true -> 0, false -> x % y } }";
+    require_true(!compile_and_check_mono(extra, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let changed: @[u8] = "machine main(x:i32,y:i32) -> i32 { mutable d:i32 = y; match d == 0 || (x == -2147483648i32 && d == -1) { true -> 0, false -> { d = -1; x / d } } }";
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
 machine signed_nonzero_negative_one_overflow(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

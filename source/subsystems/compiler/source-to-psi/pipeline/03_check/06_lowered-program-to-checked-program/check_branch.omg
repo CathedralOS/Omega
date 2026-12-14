@@ -862,6 +862,10 @@ public machine tighten_branch(
         terminates by di
     {
         let ins: |psi|::Inst = ir.insts[di];
+        match !is_t {
+            true -> exclude_conjunction(ir, di, ins, cs),
+            _ -> {}
+        };
         transition {
             ins.op == |psi|::OP_MATH_APP && is_t -> {
                 |cown|::record_math_app_fact(ir, ins.arg0, ins.arg1, ins.imm, cs);
@@ -899,6 +903,65 @@ public machine tighten_branch(
                 tighten_and_false(prog, ir, ins.arg0, ins.arg1, cs),
             ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
+        }
+    }
+    // A false conjunction excludes the pair, never either operand alone.
+    // For a short circuit require exactly one edge to the join, the matching
+    // initializer and a straight-line right operand feeding the same place.
+    // A false disjunction also excludes the pair.
+    machine exclude_conjunction(
+        ir: @|psi|::TerminalMachine,
+        di: u64,
+        ins: |psi|::Inst,
+        cs: @mutable |cst|::CheckState
+    )
+        requires di < |psi|::MAX_INSTS
+    {
+        transition {
+            ins.op == |psi|::OP_LOG_AND -> |crel|::exclude_pair(ir, cs, ins.arg0, ins.arg1),
+            ins.op == |psi|::OP_READ && di >= 3 && ins.arg0 > 0 -> {
+                let j: u64 = prev_non_nop(ir, di - 1);
+                let s: u64 = match j > 1 && j < |psi|::MAX_INSTS {
+                    true -> prev_non_nop(ir, j - 1),
+                    _ -> 0
+                };
+                transition j > 0 && j < |psi|::MAX_INSTS && ir.insts[j].op == |psi|::OP_JUMP && s > 1 && s < |psi|::MAX_INSTS && ir.insts[s].op == |psi|::OP_STORE
+                        && ir.insts[s].dst == ins.arg0 {
+                    true -> scan(ir, s - 1, ins.arg0, ir.insts[j].arg0, ir.insts[s].arg0, 0, 0, cs),
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+        machine scan(
+            ir: @|psi|::TerminalMachine,
+            k: u64,
+            place: u64,
+            join: u64,
+            rhs: u64,
+            lhs: u64,
+            initial: u64,
+            cs: @mutable |cst|::CheckState
+        )
+            requires k < |psi|::MAX_INSTS
+            terminates by k
+        {
+            let item: |psi|::Inst = ir.insts[k];
+            transition {
+                k == 0 -> {},
+                item.op == |psi|::OP_STORE && item.dst == place && lhs > 0 -> {
+                    let def: u64 = |psi|::defining_inst(ir, item.arg0, k);
+                    match def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_CONST_INT && ir.insts[def].imm == initial {
+                        true -> |crel|::exclude_pair(ir, cs, lhs, rhs),
+                        _ -> {}
+                    };
+                },
+                item.op == |psi|::OP_BRANCH && item.imm == join && lhs == 0 && item.arg0 > 0 -> scan(ir, k - 1, place, join, rhs, item.arg0, 0, cs),
+                item.op == |psi|::OP_BRANCH && item.arg1 == join && lhs == 0 && item.arg0 > 0 -> scan(ir, k - 1, place, join, rhs, item.arg0, 1, cs),
+                item.op == |psi|::OP_READ || item.op == |psi|::OP_CONST_INT || item.op == |psi|::OP_CMP_EQ || item.op == |psi|::OP_NOP ->
+                    scan(ir, k - 1, place, join, rhs, lhs, initial, cs),
+                _ -> {}
+            }
         }
     }
     machine tighten_read_side_effects(
@@ -2171,6 +2234,10 @@ public machine tighten_branch(
         requires di < |psi|::MAX_INSTS
     {
         let ins: |psi|::Inst = ir.insts[di];
+        match !is_t {
+            true -> exclude_conjunction(ir, di, ins, cs),
+            _ -> {}
+        };
         transition {
             ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(prog, ir, ins.arg0, !is_t, cs),
             (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> {
@@ -2322,6 +2389,10 @@ public machine tighten_branch(
             ensures result <= 32
         {
             let valid_bin: bool = ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS;
+            match !is_t {
+                true -> exclude_conjunction(ir, di, ins, cs),
+                _ -> {}
+            };
             transition {
                 ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> push_fwl(wl, ncnt, ins.arg0, !is_t),
                 ((is_t && ins.op == |psi|::OP_LOG_AND) || (!is_t && ins.op == |psi|::OP_LOG_OR)) && valid_bin -> {
@@ -3499,6 +3570,7 @@ public machine tighten_branch(
         requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
     {
         refine_tag_neq(a, lo_b, hi_b, cs);
+        |crel|::exclude_endpoint(ir, cs, a, b);
         match {
             cs.val_known[b] == 1 && lo_b.mag == 0 && hi_b.mag == 0 && lo_a.neg == 1 && hi_a.neg == 0 -> |crel|::record_nonzero(ir, a, cs),
             cs.val_known[a] == 1 && lo_a.mag == 0 && hi_a.mag == 0 && lo_b.neg == 1 && hi_b.neg == 0 -> |crel|::record_nonzero(ir, b, cs),
