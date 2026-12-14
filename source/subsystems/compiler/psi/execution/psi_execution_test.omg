@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -103,22 +102,22 @@ public machine callable_reach_test(
     require_true(!|cr|::possibilities_is_resolved(p));
 
     // Joining bottom changes nothing.
-    let changed0: bool = |cr|::possibilities_join(@mutable p, |cr|::possibilities_empty());
-    require_true(!changed0);
+    let join0: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, |cr|::possibilities_empty());
+    require_true(join0.ok && !join0.changed);
 
     // Join descriptors [2, 5].
     mutable d1: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
     d1.descriptors[0u64] = 2u32;
     d1.descriptors[1u64] = 5u32;
     d1.descriptors_len = 2u64;
-    let changed1: bool = |cr|::possibilities_join(@mutable p, d1);
-    require_true(changed1);
+    let join1: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, d1);
+    require_true(join1.ok && join1.changed);
     require_true(|cr|::possibilities_is_resolved(p));
     require_true(!|cr|::possibilities_is_bottom(p));
 
-    // Idempotent join returns false.
-    let changed2: bool = |cr|::possibilities_join(@mutable p, d1);
-    require_true(!changed2);
+    // Idempotent join returns ok && !changed.
+    let join2: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, d1);
+    require_true(join2.ok && !join2.changed);
 
     // Join overlapping descriptors [1, 5, 8] -> [1, 2, 5, 8].
     mutable d2: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
@@ -126,15 +125,46 @@ public machine callable_reach_test(
     d2.descriptors[1u64] = 5u32;
     d2.descriptors[2u64] = 8u32;
     d2.descriptors_len = 3u64;
-    let changed3: bool = |cr|::possibilities_join(@mutable p, d2);
-    require_true(changed3);
+    let join3: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, d2);
+    require_true(join3.ok && join3.changed);
     require_true(p.descriptors_len == 4u64);
     require_true(p.descriptors[0u64] == 1u32 && p.descriptors[1u64] == 2u32);
     require_true(p.descriptors[2u64] == 5u32 && p.descriptors[3u64] == 8u32);
 
+    // Overflowing 16-element descriptor set fails closed without mutating dst.
+    mutable full_p: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
+    full_p.descriptors = [
+        2u32,
+        4u32,
+        6u32,
+        8u32,
+        10u32,
+        12u32,
+        14u32,
+        16u32,
+        18u32,
+        20u32,
+        22u32,
+        24u32,
+        26u32,
+        28u32,
+        30u32,
+        32u32
+    ];
+    full_p.descriptors_len = 16u64;
+    mutable extra_d: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
+    extra_d.descriptors[0u64] = 1u32;
+    extra_d.descriptors_len = 1u64;
+    let join_ovf: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable full_p, extra_d);
+    require_true(!join_ovf.ok && !join_ovf.changed && full_p.descriptors_len == 16u64 && full_p.descriptors[0u64] == 2u32 && full_p.descriptors[15u64] == 32u32);
+    full_p.descriptors_len = 17u64;
+    require_true(!|cr|::possibilities_is_resolved(full_p));
+    let join_bad_len: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable full_p, d1);
+    require_true(!join_bad_len.ok);
+
     // Joining an unresolved ceiling makes possibilities unresolved.
-    let changed4: bool = |cr|::possibilities_join(@mutable p, |cr|::possibilities_ceiling(9u32));
-    require_true(changed4);
+    let join4: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, |cr|::possibilities_ceiling(9u32));
+    require_true(join4.ok && join4.changed);
     require_true(!|cr|::possibilities_is_resolved(p));
 
     // Build sorted invocation table for site binary search & caller operation scan.
@@ -251,6 +281,20 @@ public machine callable_values_test(
     require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 1u32, 1u32));
     require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 1u32, 2u32));
     require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 3u32, 1u32));
+
+    // Oversized parameter/reach counts (> 8) and unknown termination_kind must fail closed.
+    mutable c1_ovf: |cv|::TerminalCallableContract = c1;
+    mutable c2_ovf: |cv|::TerminalCallableContract = c2;
+    c1_ovf.scalar_param_len = 9u64;
+    c2_ovf.scalar_param_len = 9u64;
+    require_true(!|cv|::contract_structural_widens_from(c2_ovf, c1_ovf));
+    c1_ovf.scalar_param_len = 2u64;
+    c2_ovf.scalar_param_len = 2u64;
+    c1_ovf.envelope.service_reach_len = 9u64;
+    require_true(!|cv|::contract_structural_widens_from(c2_ovf, c1_ovf));
+    c1_ovf.envelope.service_reach_len = 1u64;
+    c1_ovf.envelope.termination_kind = 99u8;
+    require_true(!|cv|::contract_structural_widens_from(c2_ovf, c1_ovf));
 
     // Descriptor and indexed envelope lookups.
     bufs.descriptors[0u64] = |cv|::TerminalMachineDescriptor { id: 1u32, contract: 1u32, machine: 10u32 };

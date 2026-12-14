@@ -383,22 +383,16 @@ machine termination_widens(
     src: TerminalCallableEnvelope,
     dst: TerminalCallableEnvelope
 ) -> bool {
-    transition dst.termination_kind == TERM_NOT_GUARANTEED {
-        true -> true,
+    transition src.termination_kind > TERM_TERMINATES || dst.termination_kind > TERM_TERMINATES {
+        true -> false,
         false -> {
-            src.termination_kind == dst.termination_kind && src.termination_premise_hash == dst.termination_premise_hash
+            transition dst.termination_kind == TERM_NOT_GUARANTEED {
+                true -> true,
+                false -> {
+                    src.termination_kind == dst.termination_kind && src.termination_premise_hash == dst.termination_premise_hash
+                }
+            }
         }
-    }
-}
-
-machine clamp8(
-    count: u64
-) -> u64
-    ensures result <= 8u64
-{
-    transition count <= 8u64 {
-        true -> count,
-        false -> 8u64
     }
 }
 
@@ -409,35 +403,39 @@ public machine contract_structural_widens_from(
     transition dst.id == src.id || dst.has_requirement {
         true -> false,
         false -> {
-            let src_scalar_count: u64 = clamp8(src.scalar_param_len);
-            let dst_scalar_count: u64 = clamp8(dst.scalar_param_len);
-            let src_structural_count: u64 = clamp8(src.structural_param_len);
-            let dst_structural_count: u64 = clamp8(dst.structural_param_len);
-            let src_service_count: u64 = clamp8(src.envelope.service_reach_len);
-            let dst_service_count: u64 = clamp8(dst.envelope.service_reach_len);
-            let src_invocation_count: u64 = clamp8(src.envelope.invocations_len);
-            let dst_invocation_count: u64 = clamp8(dst.envelope.invocations_len);
-            let cheap_ok: bool = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src.scalar_param_len == dst.scalar_param_len
-                && src_scalar_count == dst_scalar_count && src.structural_param_len == dst.structural_param_len && src_structural_count == dst_structural_count
-                && src.parameter_order_hash == dst.parameter_order_hash && src.result_hash == dst.result_hash && src.proof_result_hash == dst.proof_result_hash
-                && !src.has_nonempty_proofs && !dst.has_nonempty_proofs && src.crash_routes_hash == dst.crash_routes_hash && src.entry_claim_hash == dst.entry_claim_hash
-                && src.result_claim_hash == dst.result_claim_hash && src.result_region_hash == dst.result_region_hash && src.evidence_contract_hash == dst.evidence_contract_hash
-                && termination_widens(src.envelope, dst.envelope);
-            transition cheap_ok {
+            let lengths_valid: bool = src.scalar_param_len <= 8u64 && dst.scalar_param_len <= 8u64 && src.structural_param_len <= 8u64 && dst.structural_param_len <= 8u64
+                && src.envelope.service_reach_len <= 8u64 && dst.envelope.service_reach_len <= 8u64 && src.envelope.invocations_len <= 8u64 && dst.envelope.invocations_len <= 8u64;
+            transition lengths_valid {
                 false -> false,
                 true -> {
-                    u32_slice_eq_step(@src.scalar_param_types[..], @dst.scalar_param_types[..], 0u64, src_scalar_count) && u64_slice_eq_step(
-                        @src.structural_param_hashes[..],
-                        @dst.structural_param_hashes[..],
-                        0u64,
-                        src_structural_count
-                    ) && u32_subset_step(src.envelope.service_reach, 0u64, src_service_count, dst.envelope.service_reach, dst_service_count) && u64_subset_step(
-                        src.envelope.invocations,
-                        0u64,
-                        src_invocation_count,
-                        dst.envelope.invocations,
-                        dst_invocation_count
-                    )
+                    let cheap_ok: bool = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src.scalar_param_len == dst.scalar_param_len
+                        && src.structural_param_len == dst.structural_param_len && src.parameter_order_hash == dst.parameter_order_hash && src.result_hash == dst.result_hash
+                        && src.proof_result_hash == dst.proof_result_hash && !src.has_nonempty_proofs && !dst.has_nonempty_proofs && src.crash_routes_hash == dst.crash_routes_hash
+                        && src.entry_claim_hash == dst.entry_claim_hash && src.result_claim_hash == dst.result_claim_hash && src.result_region_hash == dst.result_region_hash
+                        && src.evidence_contract_hash == dst.evidence_contract_hash && termination_widens(src.envelope, dst.envelope);
+                    transition cheap_ok {
+                        false -> false,
+                        true -> {
+                            u32_slice_eq_step(@src.scalar_param_types[..], @dst.scalar_param_types[..], 0u64, src.scalar_param_len) && u64_slice_eq_step(
+                                @src.structural_param_hashes[..],
+                                @dst.structural_param_hashes[..],
+                                0u64,
+                                src.structural_param_len
+                            ) && u32_subset_step(
+                                src.envelope.service_reach,
+                                0u64,
+                                src.envelope.service_reach_len,
+                                dst.envelope.service_reach,
+                                dst.envelope.service_reach_len
+                            ) && u64_subset_step(
+                                src.envelope.invocations,
+                                0u64,
+                                src.envelope.invocations_len,
+                                dst.envelope.invocations,
+                                dst.envelope.invocations_len
+                            )
+                        }
+                    }
                 }
             }
         }

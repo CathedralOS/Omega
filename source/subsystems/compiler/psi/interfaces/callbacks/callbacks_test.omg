@@ -13,8 +13,7 @@ machine expect(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -185,8 +184,9 @@ machine calling_abi_validation_test()
         has_physical_owner: true,
         has_storage: true
     };
-    let expected_coord: u64 = |cp|::compute_calling_abi_coordinate(probe, @ops[..], @identities[..], 5u64);
-    expect(expected_coord > 1u64);
+    let coord_res: |cp|::CallingAbiCoordinateResult = |cp|::compute_calling_abi_coordinate(probe, @ops[..], @identities[..], 5u64);
+    expect(coord_res.status == |cp|::ABI_IDENTITY_OK);
+    let expected_coord: u64 = coord_res.coordinate;
 
     let good_decl: |cp|::CallingAbiDeclaration = |cp|::CallingAbiDeclaration {
         id: expected_coord,
@@ -238,6 +238,20 @@ machine calling_abi_validation_test()
         has_storage: true
     };
     expect(|cp|::validate_calling_abi_identity(empty_text_decl, @ops[..], @identities[..], 5u64) == |cp|::ABI_IDENTITY_MISSING_TEXT);
+
+    // Unknown operand kind (99u8) must fail closed with ABI_IDENTITY_INVALID_OPERAND_KIND.
+    let bad_kind_ops: [|cp|::CallingStaticOperand; 1] = [|cp|::CallingStaticOperand { ordinal: 0u32, kind: 99u8, identity: 2u64 }];
+    let bad_kind_decl: |cp|::CallingAbiDeclaration = |cp|::CallingAbiDeclaration {
+        id: expected_coord,
+        requirement_identity: 0u64,
+        declaring_application: 1u64,
+        operands_start: 0u64,
+        operands_len: 1u64,
+        default_eligible: true,
+        has_physical_owner: true,
+        has_storage: true
+    };
+    expect(|cp|::validate_calling_abi_identity(bad_kind_decl, @bad_kind_ops[..], @identities[..], 5u64) == |cp|::ABI_IDENTITY_INVALID_OPERAND_KIND);
 }
 
 machine reference_result_regions_test()
