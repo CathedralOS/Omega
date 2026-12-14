@@ -334,6 +334,16 @@ public machine test_build_time_value_retained_cells_and_payload_bytes(
     let counts: |val|::RetainedCountsResult = |val|::value_retained_counts(@bufs.tree, 0u32);
     require_true(counts.ok && counts.cells == 5u64 && counts.text_bytes == 9u64);
 
+    // Unknown value node kind fails closed instead of defaulting to 0 bytes.
+    bufs.tree.nodes[3u64].kind = 11u8;
+    require_true(!|val|::value_retained_counts(@bufs.tree, 0u32).ok);
+    bufs.tree.nodes[3u64].kind = |val|::VAL_UNDETERMINED_NAN;
+
+    // Container child range past `tree.child_count` fails closed even when below `MAX_VALUE_CHILDREN`.
+    bufs.tree.nodes[1u64].child_len = 4u32;
+    require_true(!|val|::value_retained_counts(@bufs.tree, 0u32).ok);
+    bufs.tree.nodes[1u64].child_len = 3u32;
+
     // Behavior exclusion authored -> published strips selecting machine and symbol handles.
     let authored: |val|::AuthoredBehaviorExclusion = |val|::AuthoredBehaviorExclusion {
         kind: |val|::EXCL_CRASH_CAUSE,

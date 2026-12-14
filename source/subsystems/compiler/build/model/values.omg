@@ -81,22 +81,26 @@ public machine behavior_exclusion_publish(
 machine node_own_text_bytes(
     node: BuildTimeValueNode
 ) -> RetainedCountsResult {
-    match node.kind == VAL_TEXT || node.kind == VAL_LAYOUT_TARGET {
-        true -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: node.byte_len0 },
-        _ ->
-            match node.kind == VAL_STATIC_CALLABLE {
-                true ->
-                    match node.byte_len1 <= U64_MAX - node.byte_len0 {
-                        false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
-                        _ -> {
-                            let s01: u64 = node.byte_len0 + node.byte_len1;
-                            match node.byte_len2 <= U64_MAX - s01 {
+    match node.kind > VAL_STATIC_CALLABLE {
+        true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+        false ->
+            match node.kind == VAL_TEXT || node.kind == VAL_LAYOUT_TARGET {
+                true -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: node.byte_len0 },
+                _ ->
+                    match node.kind == VAL_STATIC_CALLABLE {
+                        true ->
+                            match node.byte_len1 <= U64_MAX - node.byte_len0 {
                                 false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
-                                _ -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: s01 + node.byte_len2 }
-                            }
-                        }
-                    },
-                _ -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: 0u64 }
+                                _ -> {
+                                    let s01: u64 = node.byte_len0 + node.byte_len1;
+                                    match node.byte_len2 <= U64_MAX - s01 {
+                                        false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+                                        _ -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: s01 + node.byte_len2 }
+                                    }
+                                }
+                            },
+                        _ -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: 0u64 }
+                    }
             }
     }
 }
@@ -123,7 +127,12 @@ public machine value_retained_counts(
         c_len: u64,
         i: u64
     ) -> u64
-        requires stack.length == MAX_STACK && top <= MAX_STACK && c_start <= MAX_VALUE_CHILDREN && c_len <= MAX_VALUE_CHILDREN - c_start && i <= c_len
+        requires stack.length == MAX_STACK
+            && top <= MAX_STACK
+            && tree.child_count <= MAX_VALUE_CHILDREN
+            && c_start <= tree.child_count
+            && c_len <= tree.child_count - c_start
+            && i <= c_len
         ensures result <= MAX_STACK
         terminates by c_len - i
     {
@@ -177,7 +186,7 @@ public machine value_retained_counts(
                                             true -> {
                                                 let cs: u64 = node.child_start as u64;
                                                 let cl: u64 = node.child_len as u64;
-                                                match cs <= MAX_VALUE_CHILDREN && cl <= MAX_VALUE_CHILDREN - cs && cl <= MAX_STACK - next_top {
+                                                match cs <= tree.child_count && cl <= tree.child_count - cs && cl <= MAX_STACK - next_top {
                                                     false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                                                     _ -> {
                                                         let pushed_top: u64 = push_children(tree, stack, next_top, cs, cl, 0u64);

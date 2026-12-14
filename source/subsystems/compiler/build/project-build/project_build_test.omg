@@ -696,10 +696,66 @@ public machine test_returned_stage_completion_invariants_and_retain_preparations
         empty_program_grant(),
         empty_program_grant()
     ];
-    let combined_count: u64 = |project_build|::returned_stage_used_programs(@prep_programs[..], 1u64, @eval_programs[..], 2u64, @mutable combined_programs[..]);
-    require_true(combined_count == 2u64);
+    let combined_res: |project_build|::MergeProgramsResult = |project_build|::returned_stage_used_programs(
+        @prep_programs[..],
+        1u64,
+        @eval_programs[..],
+        2u64,
+        @mutable combined_programs[..]
+    );
+    require_true(combined_res.ok && combined_res.count == 2u64);
     require_true(combined_programs[0u64].executable_digest == 5000u64);
     require_true(combined_programs[1u64].executable_digest == 6000u64);
+
+    // Undersized combined program table fails closed instead of silently dropping grants.
+    mutable combined_small: [|project_build|::ProgramLaunchGrantSummary; 1] = [empty_program_grant()];
+    let combined_overflow: |project_build|::MergeProgramsResult = |project_build|::returned_stage_used_programs(
+        @prep_programs[..],
+        1u64,
+        @eval_programs[..],
+        2u64,
+        @mutable combined_small[..]
+    );
+    require_true(!combined_overflow.ok && combined_overflow.count == 1u64);
+
+    // retain_preparations fails closed on validation/restricted buffer overflow and out-of-bounds pool ranges.
+    mutable small_preps: [|project_build|::BuildStageRecord; 4] = [
+        empty_stage_record(),
+        empty_stage_record(),
+        empty_stage_record(),
+        empty_stage_record()
+    ];
+    mutable small_vals: [u64; 2] = [10u64, 0u64];
+    mutable small_restricted: [u64; 6] = [200u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let retain_val_overflow: |project_build|::RetainedPreparationCounts = |project_build|::retain_preparations(
+        @preparation_stages[..],
+        2u64,
+        @stage_validations[..],
+        @stage_restricted[..],
+        @mutable small_preps[..],
+        0u64,
+        @mutable small_vals[..],
+        1u64,
+        @mutable small_restricted[..],
+        1u64
+    );
+    require_true(retain_val_overflow.status == |project_build|::BUILD_ERR_CAPACITY_EXHAUSTED);
+
+    let oob_stage: [|project_build|::BuildStageRecord; 1] = [|project_build|::BuildStageRecord { entry_path_hash: 1u64, configuration_digest: 2u64, dependency_validation_count: 1u64, has_independent_composition_request: false, validation_start: 99u64, validation_count: 1u64, restricted_start: 0u64, restricted_count: 0u64 }];
+    mutable oob_vals: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let retain_oob: |project_build|::RetainedPreparationCounts = |project_build|::retain_preparations(
+        @oob_stage[..],
+        1u64,
+        @stage_validations[..],
+        @stage_restricted[..],
+        @mutable small_preps[..],
+        0u64,
+        @mutable oob_vals[..],
+        0u64,
+        @mutable small_restricted[..],
+        0u64
+    );
+    require_true(retain_oob.status == |project_build|::BUILD_ERR_CAPACITY_EXHAUSTED);
 
     mutable product_preps: [|project_build|::BuildStageRecord; 4] = [
         empty_stage_record(),

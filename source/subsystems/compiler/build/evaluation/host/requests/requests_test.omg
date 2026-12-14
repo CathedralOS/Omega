@@ -25,53 +25,45 @@ public machine test_activation_handles_and_log()
 
     let m0: |ah|::MintedMarker = |ah|::select_input_binding(act2, 3u64, 1u64, 13u64, @mutable issued[..], @mutable issued_len);
     match m0.status == |ah|::HANDLE_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match issued_len == 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let m0_again: |ah|::MintedMarker = |ah|::select_input_binding(act2, 3u64, 1u64, 13u64, @mutable issued[..], @mutable issued_len);
     match m0_again.opaque_identity == m0.opaque_identity {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match issued_len == 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let ok_req: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], issued_len, m0.opaque_identity, 13u64);
     match ok_req.status == |ah|::HANDLE_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match ok_req.ordinal == 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let foreign: |ah|::MintedMarker = |ah|::mint_activation_handle(act1, |ah|::HANDLE_KIND_INPUT_BINDING, 0u64, 13u64);
     let rej_foreign: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], issued_len, foreign.opaque_identity, 13u64);
     match rej_foreign.status == |ah|::HANDLE_ERR_FOREIGN_MARKER {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let wrong_kind: |ah|::MintedMarker = |ah|::mint_activation_handle(act2, |ah|::HANDLE_KIND_REGISTRATION, 0u64, 13u64);
     let rej_kind: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], issued_len, wrong_kind.opaque_identity, 13u64);
     match rej_kind.status == |ah|::HANDLE_ERR_FOREIGN_MARKER {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -80,42 +72,35 @@ public machine test_activation_handles_and_log()
     let hi: [u8; 2] = [104u8, 105u8];
     let st1: u8 = |ah|::append_build_log(@mutable log_state, @mutable log_buf[..], @hi[..], true);
     match st1 == |ah|::LOG_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match log_state.byte_len == 3u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match log_buf[2u64] == 10u8 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let st2: u8 = |ah|::write_build_stream(@mutable log_state, @mutable log_buf[..], @hi[..], 3u64);
     match st2 == |ah|::LOG_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match log_state.stream_bytes == 2u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
     let st3: u8 = |ah|::write_build_stream(@mutable log_state, @mutable log_buf[..], @hi[..], 3u64);
     match st3 == |ah|::LOG_ERR_LIMIT {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match log_state.byte_len == 5u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 }
@@ -146,8 +131,7 @@ public machine test_workspace_catalogs_and_dependency_options()
     mutable member_count: u64 = 0u64;
     let c1: |wc|::CatalogExtendResult = |wc|::extend_workspace_catalog(@mutable members[..], @mutable member_count, 0u64, 7u64, sp_app.offset, sp_app.len, 7u64);
     match c1.status == |wc|::CATALOG_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -161,8 +145,7 @@ public machine test_workspace_catalogs_and_dependency_options()
         7u64
     );
     match c2.status == |wc|::CATALOG_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -176,8 +159,7 @@ public machine test_workspace_catalogs_and_dependency_options()
         7u64
     );
     match foreign_ext.status == |wc|::CATALOG_ERR_FOREIGN_PREFIX {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -191,23 +173,19 @@ public machine test_workspace_catalogs_and_dependency_options()
         @mutable resolved_paths[..]
     );
     match res_ok.status == |wc|::CATALOG_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match res_ok.count == 2u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match resolved_paths[0u64].offset == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match resolved_paths[1u64].offset == 4u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -229,8 +207,7 @@ public machine test_workspace_catalogs_and_dependency_options()
         @mutable resolved_paths[..]
     );
     match res_dup.status == |wc|::CATALOG_ERR_DUPLICATE {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -265,8 +242,7 @@ public machine test_workspace_catalogs_and_dependency_options()
             && |opts|::lookup_service_slot(@services[..], 3u64, 20u32) == 1u64 && |opts|::lookup_service_slot(@services[..], 3u64, 30u32) == 2u64
             && |opts|::lookup_service_slot(@services[..], 3u64, 5u32) == |opts|::NO_PRIOR_SET && |opts|::lookup_service_slot(@services[..], 3u64, 15u32) == |opts|::NO_PRIOR_SET
             && |opts|::lookup_service_slot(@services[..], 3u64, 99u32) == |opts|::NO_PRIOR_SET {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -274,8 +250,7 @@ public machine test_workspace_catalogs_and_dependency_options()
     mutable deferred_count: u64 = 0u64;
     let def_m: |opts|::OptionIssueResult = |opts|::issue_deferred_service(@pool[..], @mutable deferred[..], @mutable deferred_count, sp_tool, 11u64);
     match def_m.status == |opts|::OPT_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -310,8 +285,7 @@ public machine test_workspace_catalogs_and_dependency_options()
         22u64
     );
     match o_svc.status == |opts|::OPT_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -331,8 +305,7 @@ public machine test_workspace_catalogs_and_dependency_options()
         22u64
     );
     match o_def.status == |opts|::OPT_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -360,43 +333,35 @@ public machine test_workspace_catalogs_and_dependency_options()
         @mutable out_remaps[..]
     );
     match summary.status == |opts|::OPT_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match summary.inherit_network {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match summary.service_count == 3u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match summary.deferred_count == 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match summary.program_count == 2u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match summary.remap_count == 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match out_progs[0u64].offset == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match out_progs[1u64].offset == 4u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -417,18 +382,15 @@ public machine test_workspace_catalogs_and_dependency_options()
         @mutable out_remaps[..]
     );
     match empty_summary.status == |opts|::OPT_OK {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
     match empty_summary.inherit_network {
         true -> fail(),
-        false -> {
-        }
+        false -> {}
     };
     match empty_summary.service_count == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> fail()
     };
 
@@ -450,8 +412,70 @@ public machine test_workspace_catalogs_and_dependency_options()
         @mutable out_remaps[..]
     );
     match dup_summary.status == |opts|::OPT_ERR_DUPLICATE_PROGRAM {
-        true -> {
+        true -> {},
+        false -> fail()
+    };
+
+    // Undersized out_services buffer fails closed with OPT_ERR_CAPACITY instead of truncating the service closure.
+    mutable out_svcs_small: [u32; 2];
+    let small_out_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @sets[..],
+        set_count,
+        o_def.opaque_identity,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable out_svcs_small[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match small_out_summary.status == |opts|::OPT_ERR_CAPACITY {
+        true -> {},
+        false -> fail()
+    };
+
+    // Undersized work stack buffer fails closed with OPT_ERR_CAPACITY when a node pushes more parents than fit.
+    let services_branch: [|opts|::ServiceNode; 3] = [
+        |opts|::ServiceNode {
+            identity_index: 10u32,
+            parent_start: 0u64,
+            parent_count: 0u64
         },
+        |opts|::ServiceNode {
+            identity_index: 20u32,
+            parent_start: 0u64,
+            parent_count: 0u64
+        },
+        |opts|::ServiceNode {
+            identity_index: 30u32,
+            parent_start: 0u64,
+            parent_count: 2u64
+        }
+    ];
+    mutable work_small: [u64; 1];
+    let small_work_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services_branch[..],
+        3u64,
+        @parent_slots[..],
+        @sets[..],
+        set_count,
+        o_def.opaque_identity,
+        22u64,
+        @mutable visited[..],
+        @mutable work_small[..],
+        @mutable out_svcs[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match small_work_summary.status == |opts|::OPT_ERR_CAPACITY {
+        true -> {},
         false -> fail()
     };
 }

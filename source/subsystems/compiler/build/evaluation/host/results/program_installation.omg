@@ -344,25 +344,30 @@ public machine installation_uses_files(
     }
 }
 
+public data RecordLaunchResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 // Mirrors `ProgramInstallation::record_launch`: idempotently inserts `path_id`
-// into `launched[0..count]` and returns the updated count.
+// into `launched[0..count]` and returns `ok: false` if a new launch exceeds capacity.
 public machine record_launch_idempotent(
     launched: @mutable [u64],
     count: u64,
     path_id: u64
-) -> u64
+) -> RecordLaunchResult
     requires count <= launched.length
-    ensures result <= launched.length
+    ensures result.count <= launched.length
 {
     match contains_u64(@launched[..], count, path_id, 0u64) {
-        true -> count,
+        true -> RecordLaunchResult { ok: true, count: count },
         _ ->
             match count < launched.length {
                 true -> {
                     launched[count] = path_id;
-                    count + 1u64
+                    RecordLaunchResult { ok: true, count: count + 1u64 }
                 },
-                _ -> count
+                _ -> RecordLaunchResult { ok: false, count: count }
             }
     }
 
