@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -245,4 +244,31 @@ machine test_processor_state_and_descriptors()
     assert_true(((tss_res.gdt.entries[3u64] >> 40u64) & 255u64) == 139u64);
     assert_true(!tss_busy_reject.accepted);
     assert_true(irq_on.accepted && !irq_reject.accepted);
+
+    // Unknown segment reload kind fails closed with PROC_MALFORMED instead of falling into RELOAD_DATA.
+    let bad_reload_kind: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(st0, gdt, 99u64, 16u64);
+    assert_true(bad_reload_kind.status == |proc|::PROC_MALFORMED && !bad_reload_kind.accepted);
+
+    // Out-of-u16-range task register selector (0x10018) fails closed instead of masking to 24.
+    let bad_tss_sel: |proc|::ProcessorUpdateResult = |proc|::execute_activate_task_register(data_reload.state, gdt, tss_addr, 65560u64);
+    assert_true(!bad_tss_sel.accepted);
+
+    // Overflow machine table deduplicates duplicate IDs and marks overflowed past capacity.
+    let t_dup0: |vm|::MachineIndexTable = |vm|::register_machine(|vm|::empty_machine_table(), 50000u64, 2u64);
+    let t_dup1: |vm|::MachineIndexTable = |vm|::register_machine(t_dup0, 50000u64, 9u64);
+    assert_true(!t_dup1.overflowed && t_dup1.overflow_len == 1u64 && |vm|::lookup_machine_index(t_dup1, 50000u64) == 9u64);
+
+    // Unknown fast u64 comparison op and OOB edge param slot fall back instead of advancing.
+    let f0: |vm|::VmFrameSlots = |vm|::set_frame_slot(|vm|::set_frame_slot(|vm|::empty_frame_slots(), 0u64, 1u64), 1u64, 2u64);
+    let bad_cmp: |vm|::VmStepResult = |vm|::execute_fast_u64_cmp(f0, 99u64, 2u64, 0u64, 1u64);
+    assert_true(bad_cmp.flow == |vm|::FLOW_FALLBACK);
+
+    let oob_edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
+        target_block: 1u64,
+        arg_slots: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        param_slots: [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        arg_count: 1u64,
+        has_self_rebind: false
+    };
+    assert_true(|vm|::execute_fast_edge_binding(f0, oob_edge, false).flow == |vm|::FLOW_FALLBACK);
 }

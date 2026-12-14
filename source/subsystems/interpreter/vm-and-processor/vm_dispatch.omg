@@ -64,6 +64,7 @@ public data MachineIndexTable [copy] {
     dense_len: u64; // Active prefix length of `dense` (`<= MAX_DENSE_MACHINES`).
     overflow: [OverflowMachineEntry; 8]; // Fallback table for `machine_id >= dense_len`.
     overflow_len: u64; // Active prefix length of `overflow` (`<= MAX_OVERFLOW_MACHINES`).
+    overflowed: bool; // Set true if an overflow registration exceeded `MAX_OVERFLOW_MACHINES`.
 }
 
 public data MachineEligibility [copy] {
@@ -240,7 +241,8 @@ public machine empty_machine_table(
         ],
         dense_len: 0u64,
         overflow: [e, e, e, e, e, e, e, e],
-        overflow_len: 0u64
+        overflow_len: 0u64,
+        overflowed: false
     }
 }
 
@@ -261,7 +263,8 @@ public machine register_machine(
                         dense: next_dense,
                         dense_len: new_len,
                         overflow: table.overflow,
-                        overflow_len: table.overflow_len
+                        overflow_len: table.overflow_len,
+                        overflowed: table.overflowed
                     }
                 },
                 false -> insert_overflow_sorted(table, machine_id, machine_idx)
@@ -275,38 +278,68 @@ machine insert_overflow_sorted(
     machine_id: u64,
     machine_idx: u64
 ) -> MachineIndexTable {
-    transition (table.overflow_len >= MAX_OVERFLOW_MACHINES) {
-        true -> table,
+    let entry: OverflowMachineEntry = OverflowMachineEntry { machine_id: machine_id, machine_idx: machine_idx };
+    let pos: u64 = find_overflow_insert_pos(table.overflow, 0u64, table.overflow_len, machine_id);
+    transition (pos < table.overflow_len && pos < MAX_OVERFLOW_MACHINES && table.overflow[pos].machine_id == machine_id) {
+        true -> {
+            let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(table.overflow, pos, entry);
+            MachineIndexTable {
+                dense: table.dense,
+                dense_len: table.dense_len,
+                overflow: next_arr,
+                overflow_len: table.overflow_len,
+                overflowed: table.overflowed
+            }
+        },
         false -> {
-            let entry: OverflowMachineEntry = OverflowMachineEntry { machine_id: machine_id, machine_idx: machine_idx };
-            let can_append: bool = match table.overflow_len == 0u64 {
-                true -> true,
-                false -> table.overflow[table.overflow_len - 1u64].machine_id < machine_id
-            };
-            transition (can_append) {
-                true -> {
-                    let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(table.overflow, table.overflow_len, entry);
+            transition (table.overflow_len >= MAX_OVERFLOW_MACHINES) {
+                true ->
                     MachineIndexTable {
                         dense: table.dense,
                         dense_len: table.dense_len,
-                        overflow: next_arr,
-                        overflow_len: table.overflow_len + 1u64
-                    }
-                },
+                        overflow: table.overflow,
+                        overflow_len: table.overflow_len,
+                        overflowed: true
+                    },
                 false -> {
-                    let pos: u64 = find_overflow_insert_pos(table.overflow, 0u64, table.overflow_len, machine_id);
-                    let shifted: [OverflowMachineEntry; 8] = shift_overflow_right(table.overflow, table.overflow_len, pos);
-                    transition (pos < MAX_OVERFLOW_MACHINES) {
+                    let can_append: bool = match table.overflow_len == 0u64 {
+                        true -> true,
+                        false -> table.overflow[table.overflow_len - 1u64].machine_id < machine_id
+                    };
+                    transition (can_append) {
                         true -> {
-                            let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(shifted, pos, entry);
+                            let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(table.overflow, table.overflow_len, entry);
                             MachineIndexTable {
                                 dense: table.dense,
                                 dense_len: table.dense_len,
                                 overflow: next_arr,
-                                overflow_len: table.overflow_len + 1u64
+                                overflow_len: table.overflow_len + 1u64,
+                                overflowed: table.overflowed
                             }
                         },
-                        false -> table
+                        false -> {
+                            let shifted: [OverflowMachineEntry; 8] = shift_overflow_right(table.overflow, table.overflow_len, pos);
+                            transition (pos < MAX_OVERFLOW_MACHINES) {
+                                true -> {
+                                    let next_arr: [OverflowMachineEntry; 8] = set_overflow_8(shifted, pos, entry);
+                                    MachineIndexTable {
+                                        dense: table.dense,
+                                        dense_len: table.dense_len,
+                                        overflow: next_arr,
+                                        overflow_len: table.overflow_len + 1u64,
+                                        overflowed: table.overflowed
+                                    }
+                                },
+                                false ->
+                                    MachineIndexTable {
+                                        dense: table.dense,
+                                        dense_len: table.dense_len,
+                                        overflow: table.overflow,
+                                        overflow_len: table.overflow_len,
+                                        overflowed: true
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -727,7 +760,7 @@ public machine execute_fast_u64_cmp(
     lhs: u64,
     rhs: u64
 ) -> VmStepResult {
-    transition (dst >= MAX_VM_SLOTS || lhs >= MAX_VM_SLOTS || rhs >= MAX_VM_SLOTS) {
+    transition ((op != CMP_EQ && op != CMP_LT && op != CMP_LE) || dst >= MAX_VM_SLOTS || lhs >= MAX_VM_SLOTS || rhs >= MAX_VM_SLOTS) {
         true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
         false -> {
             transition (!slots.present[lhs] || !slots.present[rhs]) {
@@ -749,8 +782,10 @@ public machine compute_edge_has_self_rebind(
     param_slots: [u64; 8],
     arg_count: u64
 ) -> bool {
-    let clamped: u64 = min_u64(arg_count, MAX_EDGE_ARGS);
-    check_self_rebind_loop(arg_slots, param_slots, 0u64, clamped)
+    transition (arg_count > MAX_EDGE_ARGS) {
+        true -> true,
+        false -> check_self_rebind_loop(arg_slots, param_slots, 0u64, arg_count)
+    }
 }
 
 machine check_self_rebind_loop(
@@ -797,6 +832,26 @@ machine slot_occurs_in_range(
     }
 }
 
+machine all_edge_params_in_bounds(
+    param_slots: [u64; 8],
+    param_position: u64,
+    count: u64
+) -> bool
+    requires param_position <= MAX_EDGE_ARGS
+    requires count <= MAX_EDGE_ARGS
+    terminates by MAX_EDGE_ARGS - param_position
+{
+    transition (param_position >= count || param_position >= MAX_EDGE_ARGS) {
+        true -> true,
+        false -> {
+            transition (param_slots[param_position] >= MAX_VM_SLOTS) {
+                true -> false,
+                false -> all_edge_params_in_bounds(param_slots, param_position + 1u64, count)
+            }
+        }
+    }
+}
+
 public machine execute_fast_edge_binding(
     slots: VmFrameSlots,
     edge: FastEdgePlan,
@@ -805,24 +860,29 @@ public machine execute_fast_edge_binding(
     transition (has_live_frontier_or_claims || edge.arg_count > MAX_EDGE_ARGS) {
         true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
         false -> {
-            transition (edge.has_self_rebind) {
-                true -> {
-                    let zeros: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                    let staged: StagedArgs = stage_edge_args(slots, edge.arg_slots, 0u64, edge.arg_count, zeros, true);
-                    transition (!staged.ok) {
-                        true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
-                        false -> {
-                            let written: VmFrameSlots = write_edge_params(slots, edge.param_slots, staged.vals, 0u64, edge.arg_count);
-                            VmStepResult { flow: FLOW_ADVANCE, slots: written }
-                        }
-                    }
-                },
+            transition (!all_edge_params_in_bounds(edge.param_slots, 0u64, edge.arg_count)) {
+                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
                 false -> {
-                    transition (!all_edge_args_present(slots, edge.arg_slots, 0u64, edge.arg_count)) {
-                        true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
+                    transition (edge.has_self_rebind) {
+                        true -> {
+                            let zeros: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                            let staged: StagedArgs = stage_edge_args(slots, edge.arg_slots, 0u64, edge.arg_count, zeros, true);
+                            transition (!staged.ok) {
+                                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
+                                false -> {
+                                    let written: VmFrameSlots = write_edge_params(slots, edge.param_slots, staged.vals, 0u64, edge.arg_count);
+                                    VmStepResult { flow: FLOW_ADVANCE, slots: written }
+                                }
+                            }
+                        },
                         false -> {
-                            let written: VmFrameSlots = write_edge_params_direct(slots, edge.arg_slots, edge.param_slots, 0u64, edge.arg_count);
-                            VmStepResult { flow: FLOW_ADVANCE, slots: written }
+                            transition (!all_edge_args_present(slots, edge.arg_slots, 0u64, edge.arg_count)) {
+                                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
+                                false -> {
+                                    let written: VmFrameSlots = write_edge_params_direct(slots, edge.arg_slots, edge.param_slots, 0u64, edge.arg_count);
+                                    VmStepResult { flow: FLOW_ADVANCE, slots: written }
+                                }
+                            }
                         }
                     }
                 }

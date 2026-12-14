@@ -422,16 +422,16 @@ public machine execute_reload_segment_descriptors(
     kind: u64,
     selector: u64
 ) -> ProcessorUpdateResult {
-    transition (!state.has_descriptor_tables || gdt.count > MAX_GDT_ENTRIES) {
+    transition (kind != RELOAD_CODE && kind != RELOAD_DATA) {
         true -> ProcessorUpdateResult {
-                status: PROC_UNSUPPORTED,
+                status: PROC_MALFORMED,
                 accepted: false,
                 state: state,
                 gdt: gdt,
                 scratch: zero_scratch()
             },
         false -> {
-            transition (kind == RELOAD_CODE && !state.sysreg_present[SYSREG_CR4]) {
+            transition (!state.has_descriptor_tables || gdt.count > MAX_GDT_ENTRIES) {
                 true -> ProcessorUpdateResult {
                         status: PROC_UNSUPPORTED,
                         accepted: false,
@@ -440,31 +440,42 @@ public machine execute_reload_segment_descriptors(
                         scratch: zero_scratch()
                     },
                 false -> {
-                    let tables: DescriptorTables = state.tables;
-                    let byte_count: u64 = mul8_u64(gdt.count);
-                    let cr4_ok: bool = check_cr4_ok(state, kind);
-                    let priv_ok: bool = (tables.code_segment & 3u64) == 0u64 && !state.interrupts_enabled && cr4_ok;
-                    transition (!priv_ok) {
+                    transition (kind == RELOAD_CODE && !state.sysreg_present[SYSREG_CR4]) {
                         true -> ProcessorUpdateResult {
-                                status: PROC_OK,
+                                status: PROC_UNSUPPORTED,
                                 accepted: false,
                                 state: state,
                                 gdt: gdt,
                                 scratch: zero_scratch()
                             },
                         false -> {
-                            let scratch: [u64; 10] = gdtr_to_bytes(tables);
-                            let gdtr_ok: bool = tables.gdtr_limit <= 65535u64 && (tables.gdtr_limit + 1u64) == byte_count && tables.gdtr_base == gdt.base_address;
-                            let sel_ok: bool = gdtr_ok && (selector & 7u64) == 0u64 && selector != 0u64 && selector <= 65528u64 && (selector + 8u64) <= byte_count;
-                            transition (!sel_ok) {
+                            let tables: DescriptorTables = state.tables;
+                            let byte_count: u64 = mul8_u64(gdt.count);
+                            let cr4_ok: bool = check_cr4_ok(state, kind);
+                            let priv_ok: bool = (tables.code_segment & 3u64) == 0u64 && !state.interrupts_enabled && cr4_ok;
+                            transition (!priv_ok) {
                                 true -> ProcessorUpdateResult {
                                         status: PROC_OK,
                                         accepted: false,
                                         state: state,
                                         gdt: gdt,
-                                        scratch: scratch
+                                        scratch: zero_scratch()
                                     },
-                                false -> apply_segment_reload(state, gdt, kind, selector, scratch)
+                                false -> {
+                                    let scratch: [u64; 10] = gdtr_to_bytes(tables);
+                                    let gdtr_ok: bool = tables.gdtr_limit <= 65535u64 && (tables.gdtr_limit + 1u64) == byte_count && tables.gdtr_base == gdt.base_address;
+                                    let sel_ok: bool = gdtr_ok && (selector & 7u64) == 0u64 && selector != 0u64 && selector <= 65528u64 && (selector + 8u64) <= byte_count;
+                                    transition (!sel_ok) {
+                                        true -> ProcessorUpdateResult {
+                                                status: PROC_OK,
+                                                accepted: false,
+                                                state: state,
+                                                gdt: gdt,
+                                                scratch: scratch
+                                            },
+                                        false -> apply_segment_reload(state, gdt, kind, selector, scratch)
+                                    }
+                                }
                             }
                         }
                     }
@@ -557,7 +568,7 @@ public machine execute_activate_task_register(
                     let scratch: [u64; 10] = gdtr_to_bytes(tables);
                     let gdtr_ok: bool = tables.gdtr_limit <= 65535u64 && (tables.gdtr_limit + 1u64) == byte_count && tables.gdtr_base == gdt.base_address;
                     let offset: u64 = selector & 65528u64;
-                    let sel_ok: bool = gdtr_ok && (selector & 4u64) == 0u64 && offset != 0u64 && offset <= 65520u64 && (offset + 16u64) <= byte_count;
+                    let sel_ok: bool = gdtr_ok && selector <= 65535u64 && (selector & 4u64) == 0u64 && offset != 0u64 && offset <= 65520u64 && (offset + 16u64) <= byte_count;
                     transition (!sel_ok) {
                         true -> ProcessorUpdateResult {
                                 status: PROC_OK,
