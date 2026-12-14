@@ -4,13 +4,14 @@
     code. The alias declaration and its receiving slots still own admission.
 */
 
+use super::super::constructor_aliases::expand_pattern_head;
 use super::{Expansion, Identifier, SyntaxTrees, TypeReferenceHandle, TypeReferenceNode};
 use crate::declarations::generic_data::{
     collect_expression_handles, collect_statement_expression_handles, visit_expression_type_inputs,
 };
 use diagnostics::Diagnostic;
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument,
+    BinaryOperator, ExpressionHandle, ExpressionNode, MatchPattern, StaticMachineArgument,
 };
 use syntax_trees::statement::{StatementHandle, StatementNode};
 
@@ -25,27 +26,14 @@ impl Expansion<'_, '_> {
         collect_statement_expression_handles(syntax, statement, &mut expressions);
         if let StatementNode::Transition(transition) = syntax.statements.statement(statement) {
             let transition = *transition;
-            if !transition.patterns.is_empty()
-                && syntax
-                    .statements
-                    .transition_patterns(transition.patterns)
-                    .iter()
-                    .any(|row| row.pattern.application_type.is_valid())
-            {
-                let patterns = syntax
-                    .statements
-                    .transition_patterns(transition.patterns)
-                    .iter()
-                    .map(|row| row.pattern)
-                    .filter(|pattern| pattern.application_type.is_valid())
-                    .collect::<Vec<_>>();
-                for pattern in patterns {
-                    self.reference(syntax, pattern.application_type, bound)?;
-                    super::super::constructor_aliases::expand_pattern_head(
-                        syntax,
-                        self.selection,
-                        &pattern,
-                    );
+            for pattern_index in 0..transition.patterns.len() {
+                let pattern = &syntax.statements.transition_patterns(transition.patterns)
+                    [pattern_index]
+                    .pattern;
+                let (head, application_type) = (pattern.head, pattern.application_type);
+                if application_type.is_valid() {
+                    self.reference(syntax, application_type, bound)?;
+                    expand_pattern_head(syntax, self.selection, head, application_type);
                 }
             }
             let selectors = syntax
@@ -190,41 +178,20 @@ impl Expansion<'_, '_> {
             for &reference in &references {
                 self.reference(syntax, reference, bound)?;
             }
-            if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression)
-                && !dispatch.arms.is_empty()
-                && syntax
-                    .expressions
-                    .match_arms(dispatch.arms)
-                    .iter()
-                    .flat_map(|arm| syntax.expressions.match_patterns(arm.patterns))
-                    .any(|component| {
-                        matches!(
-                            component,
-                            syntax_trees::expression::MatchPattern::Destructure(pattern)
-                                if pattern.application_type.is_valid()
-                        )
-                    })
-            {
-                let patterns = syntax
-                    .expressions
-                    .match_arms(dispatch.arms)
-                    .iter()
-                    .flat_map(|arm| syntax.expressions.match_patterns(arm.patterns))
-                    .filter_map(|&component| match component {
-                        syntax_trees::expression::MatchPattern::Destructure(pattern)
-                            if pattern.application_type.is_valid() =>
+            if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
+                // Expansion can append names, but the arm and pattern spans stay fixed.
+                let arms = dispatch.arms;
+                for arm_index in 0..arms.len() {
+                    let patterns = syntax.expressions.match_arms(arms)[arm_index].patterns;
+                    for pattern_index in 0..patterns.len() {
+                        if let MatchPattern::Destructure(pattern) =
+                            &syntax.expressions.match_patterns(patterns)[pattern_index]
+                            && pattern.application_type.is_valid()
                         {
-                            Some(pattern)
+                            let (head, application_type) = (pattern.head, pattern.application_type);
+                            expand_pattern_head(syntax, self.selection, head, application_type);
                         }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                for pattern in patterns {
-                    super::super::constructor_aliases::expand_pattern_head(
-                        syntax,
-                        self.selection,
-                        &pattern,
-                    );
+                    }
                 }
             }
             if let ExpressionNode::StructLiteral(literal) =

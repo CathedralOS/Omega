@@ -61,6 +61,13 @@ public data DispatchPage {
     used: DispatchCheckpoint;
 }
 
+public data TransitionPattern [copy] {
+    is_structural: bool;
+    subject: |rel|::PageHandle;
+    capture: |rel|::PageHandle;
+    pattern: |values|::TableDestructurePattern;
+}
+
 public data TableTransition [copy] {
     patterns: |rel|::PageHandleSpan;
     target: |rel|::PageHandle;
