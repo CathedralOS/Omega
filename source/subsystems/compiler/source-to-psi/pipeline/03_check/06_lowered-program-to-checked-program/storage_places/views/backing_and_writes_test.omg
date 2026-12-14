@@ -88,8 +88,9 @@ machine make_backing_slice(
     }
 }
 
-machine make_blank_payload_origin(
-    origin_kind: u64
+machine make_payload_origin(
+    origin_kind: u64,
+    incoming_place: u64
 ) -> |backing_and_writes|::PayloadOriginNode {
     |backing_and_writes|::PayloadOriginNode {
         origin_kind: origin_kind,
@@ -100,8 +101,7 @@ machine make_blank_payload_origin(
         backing_is_bounded_owned_bytes: false,
         resolved_region_start: 0u64,
         resolved_region_count: 0u64,
-        incoming_view_valid: false,
-        incoming_view_place_id: 0u64,
+        incoming_view_place_id: incoming_place,
         provider_is_access_view: false,
         provider_debt_start: 0u64,
         provider_debt_count: 0u64,
@@ -797,7 +797,16 @@ public machine test_view_payload_backing_resolution_and_refusals()
     }) == |backing_and_writes|::INCOMING_VIEW_RESULT_GENERALIZED_ELEMENT);
     assert_true(|backing_and_writes|::classify_incoming_view_backing(|backing_and_writes|::IncomingViewBackingInput {
         query_succeeded: false,
-        query_has_exact_location: true,
+        query_has_exact_location: false,
+        descriptor_path_valid: true,
+        generalized_shape_valid: false,
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_CONTENTS,
+        root_is_parameter: true,
+        fallback_tip_is_reference: true
+    }) == |backing_and_writes|::INCOMING_VIEW_RESULT_FOREIGN);
+    assert_true(|backing_and_writes|::classify_incoming_view_backing(|backing_and_writes|::IncomingViewBackingInput {
+        query_succeeded: false,
+        query_has_exact_location: false,
         descriptor_path_valid: true,
         generalized_shape_valid: false,
         origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_SLOT,
@@ -836,7 +845,6 @@ public machine test_view_payload_backing_resolution_and_refusals()
         backing_is_bounded_owned_bytes: false,
         resolved_region_start: 0u64,
         resolved_region_count: 0u64,
-        incoming_view_valid: false,
         incoming_view_place_id: 0u64,
         provider_is_access_view: true,
         provider_debt_start: 0u64,
@@ -854,7 +862,6 @@ public machine test_view_payload_backing_resolution_and_refusals()
         backing_is_bounded_owned_bytes: false,
         resolved_region_start: 0u64,
         resolved_region_count: 0u64,
-        incoming_view_valid: false,
         incoming_view_place_id: 0u64,
         provider_is_access_view: false,
         provider_debt_start: 0u64,
@@ -863,7 +870,7 @@ public machine test_view_payload_backing_resolution_and_refusals()
         access_formation_local_non_resident: false,
         access_formation_has_source_backing: false
     };
-    let literal_node: |backing_and_writes|::PayloadOriginNode = make_blank_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_LITERAL);
+    let literal_node: |backing_and_writes|::PayloadOriginNode = make_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_LITERAL, 0);
     let direct_argument_node: |backing_and_writes|::PayloadOriginNode = |backing_and_writes|::PayloadOriginNode {
         origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT,
         has_enclosing_storage: true,
@@ -873,7 +880,6 @@ public machine test_view_payload_backing_resolution_and_refusals()
         backing_is_bounded_owned_bytes: false,
         resolved_region_start: 0u64,
         resolved_region_count: 0u64,
-        incoming_view_valid: false,
         incoming_view_place_id: 0u64,
         provider_is_access_view: false,
         provider_debt_start: 0u64,
@@ -891,7 +897,6 @@ public machine test_view_payload_backing_resolution_and_refusals()
         backing_is_bounded_owned_bytes: false,
         resolved_region_start: 0u64,
         resolved_region_count: 1u64,
-        incoming_view_valid: false,
         incoming_view_place_id: 0u64,
         provider_is_access_view: false,
         provider_debt_start: 0u64,
@@ -909,7 +914,6 @@ public machine test_view_payload_backing_resolution_and_refusals()
         backing_is_bounded_owned_bytes: false,
         resolved_region_start: 0u64,
         resolved_region_count: 0u64,
-        incoming_view_valid: false,
         incoming_view_place_id: 0u64,
         provider_is_access_view: false,
         provider_debt_start: 0u64,
@@ -918,7 +922,7 @@ public machine test_view_payload_backing_resolution_and_refusals()
         access_formation_local_non_resident: false,
         access_formation_has_source_backing: false
     };
-    let invocation_node: |backing_and_writes|::PayloadOriginNode = make_blank_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_INVOCATION);
+    let invocation_node: |backing_and_writes|::PayloadOriginNode = make_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_INVOCATION, 0);
 
     let origin_nodes: [|backing_and_writes|::PayloadOriginNode; 7] = [
         provider_node,
@@ -951,6 +955,37 @@ public machine test_view_payload_backing_resolution_and_refusals()
     assert_true(resolved_backings_contains_step(@output_backings[..], resolved.backing_count, |backing_and_writes|::PAYLOAD_BACKING_INLINE, 200u64, 0u64));
     assert_true(resolved_backings_contains_step(@output_backings[..], resolved.backing_count, |backing_and_writes|::PAYLOAD_BACKING_INLINE, 300u64, 0u64));
     assert_true(resolved_backings_contains_step(@output_backings[..], resolved.backing_count, |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW, 999u64, 0u64));
+
+    let incoming_nodes: [|backing_and_writes|::PayloadOriginNode; 2] = [
+        make_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_SLOT, 42),
+        make_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_CONTENTS, 0)
+    ];
+    let incoming_seeds: [u64; 2] = [0, 1];
+    let single_slot: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        true,
+        999,
+        @incoming_seeds[..1],
+        @incoming_nodes[..],
+        @region_descriptors[..],
+        @debt_indices[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        16
+    );
+    assert_true(single_slot.status == |backing_and_writes|::PAYLOAD_STATUS_OK && single_slot.backing_count == 1);
+    assert_true(output_backings[0].backing_kind == |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW && output_backings[0].place_id == 42);
+    let missing_place: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        true,
+        999,
+        @incoming_seeds[1..],
+        @incoming_nodes[..],
+        @region_descriptors[..],
+        @debt_indices[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        16
+    );
+    assert_true(missing_place.status == |backing_and_writes|::PAYLOAD_STATUS_FOREIGN && missing_place.backing_count == 0);
 
     // Negative: Invocation-local backing origin must be rejected as violation.
     let invocation_seeds: [u64; 1] = [6u64];

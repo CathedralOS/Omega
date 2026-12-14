@@ -59,7 +59,7 @@ public machine test_invalid_indexed_view_handles()
     }
 }
 
-public machine test_indexed_view_access_and_captured_array_and_incoming_view_cells()
+public machine test_indexed_view_access_and_captured_array_cells()
     satisfies StorageViewsAndStructureTests::run
     crashes? Trap
 {
@@ -119,55 +119,65 @@ public machine test_indexed_view_access_and_captured_array_and_incoming_view_cel
     assert_true(|vc|::is_plain_byte_element(plain_u8));
     assert_true(!|vc|::is_plain_byte_element(restricted_u8));
 
-    // Captured array cell requires plain u8 for byte views and exact element id for element views.
-    assert_true(|vc|::captured_array_cell_admitted(|vc|::CapturedArrayCellInput {
-        is_view_descriptor: true,
-        is_element_view: false,
-        viewed_element_type: 0u64,
-        origin_count: 1u64,
-        origin_kind: |vc|::SRC_ORIGIN_BACKING_ARG,
-        fixed_cell_resolved: true,
-        resolved_cell_element_type: 5u64,
-        resolved_cell_elem_spec: plain_u8
-    }));
-    assert_true(!|vc|::captured_array_cell_admitted(|vc|::CapturedArrayCellInput {
-        is_view_descriptor: true,
-        is_element_view: false,
-        viewed_element_type: 0u64,
-        origin_count: 1u64,
-        origin_kind: |vc|::SRC_ORIGIN_BACKING_ARG,
-        fixed_cell_resolved: true,
-        resolved_cell_element_type: 5u64,
-        resolved_cell_elem_spec: restricted_u8
-    }));
+    assert_true(array_cell(false, 0, 5, plain_u8));
+    assert_true(!array_cell(false, 0, 5, restricted_u8));
+    assert_true(!array_cell(false, 0, 0, plain_u8));
+    assert_true(array_cell(true, 5, 5, restricted_u8));
+    assert_true(!array_cell(true, 5, 6, plain_u8));
+    assert_true(!array_cell(true, 0, 0, plain_u8));
 
-    // Unsubsliced incoming view cell succeeds iff single incoming origin and backing place match.
-    assert_true(|vc|::incoming_view_cell_admitted(|vc|::IncomingViewCellInput {
-        is_view_shape: true,
-        origin_count: 1u64,
-        origin_kind: |vc|::SRC_ORIGIN_INCOMING_SLOT,
-        projection_empty: true,
-        query_has_exact_location: true,
-        backing_root_is_view_descriptor: false,
-        payload_backing_count: 1u64,
-        payload_is_incoming_view: true,
-        payload_incoming_place: 42u64,
-        descriptor_single_backing_valid: true,
-        descriptor_single_backing_place: 42u64
-    }));
-    assert_true(!|vc|::incoming_view_cell_admitted(|vc|::IncomingViewCellInput {
-        is_view_shape: true,
-        origin_count: 1u64,
-        origin_kind: |vc|::SRC_ORIGIN_INCOMING_CONTENTS,
-        projection_empty: false,
-        query_has_exact_location: true,
-        backing_root_is_view_descriptor: false,
-        payload_backing_count: 1u64,
-        payload_is_incoming_view: true,
-        payload_incoming_place: 42u64,
-        descriptor_single_backing_valid: true,
-        descriptor_single_backing_place: 42u64
-    }));
+    machine array_cell(
+        element_view: bool,
+        viewed: u64,
+        resolved: u64,
+        element: |vc|::ElementTypeSpec
+    ) -> bool {
+        |vc|::captured_array_cell_admitted(|vc|::CapturedArrayCellInput {
+            is_view_descriptor: true,
+            is_element_view: element_view,
+            viewed_element_type: viewed,
+            origin_count: 1,
+            origin_kind: |vc|::SRC_ORIGIN_BACKING_ARG,
+            resolved_cell_element_type: resolved,
+            resolved_cell_element_spec: element
+        })
+    }
+}
+
+public machine test_incoming_view_needs_one_exact_backing()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+{
+    assert_true(incoming(|vc|::SRC_ORIGIN_INCOMING_SLOT, true, false, 42, 42));
+    assert_true(!incoming(|vc|::SRC_ORIGIN_INCOMING_SLOT, true, true, 0, 0));
+    assert_true(!incoming(|vc|::SRC_ORIGIN_INCOMING_SLOT, true, true, 42, 0));
+    assert_true(!incoming(|vc|::SRC_ORIGIN_INCOMING_SLOT, true, true, 42, 43));
+    assert_true(incoming(|vc|::SRC_ORIGIN_INCOMING_CONTENTS, true, true, 42, 42));
+    assert_true(!incoming(|vc|::SRC_ORIGIN_INCOMING_CONTENTS, false, true, 42, 42));
+    assert_true(!incoming(|vc|::SRC_ORIGIN_INCOMING_CONTENTS, true, false, 42, 42));
+    assert_true(incoming(|vc|::SRC_ORIGIN_BACKING_ARG, true, false, 42, 42));
+    assert_true(!incoming(|vc|::SRC_ORIGIN_BACKING_ARG, false, false, 42, 42));
+
+    machine incoming(
+        kind: u64,
+        empty_projection: bool,
+        exact_location: bool,
+        payload: u64,
+        descriptor: u64
+    ) -> bool {
+        |vc|::incoming_view_cell_admitted(|vc|::IncomingViewCellInput {
+            is_view_shape: true,
+            origin_count: 1,
+            origin_kind: kind,
+            projection_empty: empty_projection,
+            query_has_exact_location: exact_location,
+            backing_root_is_view_descriptor: kind == |vc|::SRC_ORIGIN_BACKING_ARG,
+            payload_backing_count: 1,
+            payload_is_incoming_view: true,
+            payload_incoming_place: payload,
+            descriptor_single_backing_place: descriptor
+        })
+    }
 }
 
 public machine test_byte_predicate_stability_and_elementwise_bounds_match_rust()

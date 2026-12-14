@@ -359,7 +359,6 @@ public data PayloadOriginNode [copy] {
     backing_is_bounded_owned_bytes: bool;
     resolved_region_start: u64;
     resolved_region_count: u64;
-    incoming_view_valid: bool;
     incoming_view_place_id: u64;
     provider_is_access_view: bool;
     provider_debt_start: u64;
@@ -2715,8 +2714,9 @@ public machine classify_incoming_view_backing(
                     }
             },
         false -> {
-            let has_slot_fallback: bool = (input.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT || input.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS)
-                && input.query_has_exact_location;
+            // A slot carries its location directly. Contents must resolve an exact query.
+            let has_slot_fallback: bool = input.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT || (input.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS
+                && input.query_has_exact_location);
             match has_slot_fallback && input.root_is_parameter && input.descriptor_path_valid && input.fallback_tip_is_reference {
                 true -> INCOMING_VIEW_RESULT_PARAMETER_REFERENCE_FALLBACK,
                 false -> INCOMING_VIEW_RESULT_FOREIGN
@@ -3010,7 +3010,7 @@ machine payload_backings_worklist_step(
                                                     match origin_node.origin_kind == PAYLOAD_ORIGIN_OWNER_BACKING || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT
                                                             || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS {
                                                         true ->
-                                                            match origin_node.incoming_view_valid {
+                                                            match origin_node.incoming_view_place_id != 0 {
                                                                 false ->
                                                                     PayloadBackingResolutionResult {
                                                                         status: PAYLOAD_STATUS_FOREIGN,
