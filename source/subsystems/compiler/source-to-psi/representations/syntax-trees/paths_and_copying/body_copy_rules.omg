@@ -83,6 +83,91 @@ public data ExpressionCopy [copy] {
     copied: |rel|::PageHandle;
 }
 
+// Matches SyntaxCopy.match_subject_copies. Each slot belongs to one source
+// capture, even when two captures evaluate the same expression.
+public data MatchSubjectCopy [copy] {
+    source: |rel|::PageHandle;
+    copied: |rel|::PageHandle;
+}
+
+// A row must fit both its storage and the one-based page index range.
+machine destination_span(
+    used: u32,
+    capacity: u64,
+    count: u64,
+    generation: u32
+) -> |rel|::PageHandleSpan
+    ensures result.count == 0u32 || ((used as u64) <= capacity && count <= capacity - (used as u64))
+{
+    let base: u64 = used as u64;
+    transition {
+        count == 0u64 || base > capacity || used == 4294967295u32 -> |rel|::PageHandleSpan { .. },
+        count > capacity - base || count > 4294967295u64 - base -> |rel|::PageHandleSpan { .. },
+        _ -> |rel|::PageHandleSpan {
+                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
+                count: count as u32
+            }
+    }
+}
+
+// Subject expressions have already been copied. Append just the capture
+// handles in dispatch order, keeping any nested match's row separate.
+public machine copy_match_captures(
+    source: @[|rel|::PageHandle],
+    destination: @mutable [|rel|::PageHandle],
+    used: u32,
+    generation: u32,
+    match_subject_copies: @[MatchSubjectCopy]
+) -> |rel|::PageHandleSpan {
+    let span: |rel|::PageHandleSpan = destination_span(used, destination.length, source.length, generation);
+    transition span.count == 0u32 {
+        true -> span,
+        false -> {
+            let base: u64 = used as u64;
+            let row: @mutable [|rel|::PageHandle] = @mutable destination[base..];
+            transition write_captures(source, row, match_subject_copies, 0u64) {
+                false -> |rel|::PageHandleSpan { .. },
+                true -> span
+            }
+        }
+    }
+
+    machine write_captures(
+        source: @[|rel|::PageHandle],
+        row: @mutable [|rel|::PageHandle],
+        copies: @[MatchSubjectCopy],
+        index: u64
+    ) -> bool
+        requires index <= source.length && source.length <= row.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            false -> true,
+            true -> {
+                let capture: |rel|::PageHandle = source[index];
+                let slot: u64 = capture.arena_index as u64;
+                let copied: |rel|::PageHandle = match {
+                    slot == 0u64 || slot >= copies.length -> |rel|::PageHandle { .. },
+                    _ -> {
+                        let entry: MatchSubjectCopy = copies[slot];
+                        match entry.source.arena_index == capture.arena_index && entry.source.generation == capture.generation {
+                            true -> entry.copied,
+                            false -> |rel|::PageHandle { .. }
+                        }
+                    }
+                };
+                transition slot != 0u64 && copied.arena_index == 0u32 {
+                    true -> false,
+                    false -> {
+                        row[index] = copied;
+                        write_captures(source, row, copies, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The caller retains the identifier text and supplies the expression copies
 // for this row. Only a complete span advances the caller's field frontier.
 public machine copy_match_fields(
@@ -92,18 +177,15 @@ public machine copy_match_fields(
     generation: u32,
     expression_copies: @[ExpressionCopy]
 ) -> |rel|::PageHandleSpan {
-    let base: u64 = used as u64;
-    transition {
-        source.length == 0u64 || base > destination.length || used == 4294967295u32 -> |rel|::PageHandleSpan { .. },
-        source.length > destination.length - base || source.length > 4294967295u64 - base -> |rel|::PageHandleSpan { .. },
-        _ -> {
-            let row: @mutable [|values|::TableMatchField] = @mutable destination[base..base + source.length];
+    let span: |rel|::PageHandleSpan = destination_span(used, destination.length, source.length, generation);
+    transition span.count == 0u32 {
+        true -> span,
+        false -> {
+            let base: u64 = used as u64;
+            let row: @mutable [|values|::TableMatchField] = @mutable destination[base..];
             transition write_fields(source, row, expression_copies, 0u64) {
                 false -> |rel|::PageHandleSpan { .. },
-                true -> |rel|::PageHandleSpan {
-                        start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
-                        count: source.length as u32
-                    }
+                true -> span
             }
         }
     }

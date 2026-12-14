@@ -872,6 +872,28 @@ impl SyntaxCopy<'_> {
         )
     }
 
+    fn copy_match_captures(
+        &mut self,
+        other: &SyntaxTrees,
+        dispatch: TableMatchExpression,
+    ) -> HandleSpan<Handle<MatchSubjectCapture>> {
+        let Some((&first, remaining)) = other.expressions.match_captures(dispatch).split_first()
+        else {
+            return HandleSpan::empty();
+        };
+        let first = self.copy_match_subject(other, first);
+        // A single subject is complete on insertion. For a tuple, keep the
+        // remaining slots together even if a subject copies a nested match.
+        let captures = self.expressions.insert_match_captures(
+            std::iter::once(first).chain(std::iter::repeat_n(Handle::invalid(), remaining.len())),
+        );
+        for (&source, slot) in remaining.iter().zip(captures.handles().skip(1)) {
+            let capture = self.copy_match_subject(other, source);
+            self.expressions.set_match_capture(slot, capture);
+        }
+        captures
+    }
+
     fn copy_match_subject(
         &mut self,
         other: &SyntaxTrees,
@@ -994,17 +1016,7 @@ impl SyntaxCopy<'_> {
 
         let expression = match other.expressions.expression(handle) {
             ExpressionNode::Match(dispatch) => {
-                let subjects = if dispatch.subjects.is_empty() {
-                    HandleSpan::empty()
-                } else {
-                    let captures = other
-                        .expressions
-                        .match_captures(*dispatch)
-                        .iter()
-                        .map(|&capture| self.copy_match_subject(other, capture))
-                        .collect::<Vec<_>>();
-                    self.expressions.insert_match_captures(captures)
-                };
+                let subjects = self.copy_match_captures(other, *dispatch);
                 let arms = if dispatch.arms.is_empty() {
                     HandleSpan::empty()
                 } else {
