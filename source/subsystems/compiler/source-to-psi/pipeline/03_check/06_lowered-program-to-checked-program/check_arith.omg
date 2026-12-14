@@ -326,6 +326,144 @@ machine guarded_unsigned_sum(
     }
 }
 
+// A live relation x <= end - y proves a bound on the unordered sum
+// x + y. Addition can use any such endpoint. A comparison against a
+// difference needs the same endpoint, even if another bound appears first.
+machine lookup_sub_sum_bound(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u64,
+    right: u64,
+    endpoint: u64
+) -> SubSumBound {
+    let bound: SubSumBound = scan(ir, cs, left, right, endpoint, false, 0);
+    transition bound.lim > 0 {
+        true -> bound,
+        _ -> scan(ir, cs, left, right, endpoint, true, 0)
+    }
+
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        left: u64,
+        right: u64,
+        endpoint: u64,
+        strict: bool,
+        index: u64
+    ) -> SubSumBound
+        requires index <= 32
+        terminates by 32u64 - index
+    {
+        let count: u64 = match strict {
+            true -> cs.rel_count,
+            _ -> cs.rel_le_count
+        };
+        transition index < count && index < 32 {
+            true -> {
+                let lhs: u64 = match strict {
+                    true -> cs.rel_lhs[index],
+                    _ -> cs.rel_le_lhs[index]
+                };
+                let rhs: u64 = match strict {
+                    true -> cs.rel_rhs[index],
+                    _ -> cs.rel_le_rhs[index]
+                };
+                let bound: SubSumBound = from_relation(ir, cs, left, right, endpoint, lhs, rhs, strict);
+                transition bound.lim > 0 {
+                    true -> bound,
+                    _ -> scan(ir, cs, left, right, endpoint, strict, index + 1)
+                }
+            },
+            _ -> SubSumBound { .. }
+        }
+    }
+    machine from_relation(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        left: u64,
+        right: u64,
+        endpoint: u64,
+        lhs: u64,
+        rhs: u64,
+        strict: bool
+    ) -> SubSumBound {
+        let def: u64 = match rhs > 0 && rhs < |psi|::MAX_VALS {
+            true -> ir.vals[rhs].def_inst,
+            _ -> 0
+        };
+        let value: u64 = match def > 0 && def < |psi|::MAX_INSTS {
+            true -> {
+                let read: |psi|::Inst = ir.insts[def];
+                match read.op == |psi|::OP_READ && read.arg0 > 0 && read.arg0 < |psi|::MAX_PLACES && cs.place_live[read.arg0] == 1 {
+                    true -> cs.place_val[read.arg0],
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        };
+        let origin: u64 = match value > 0 && value < |psi|::MAX_VALS {
+            true -> ir.vals[value].def_inst,
+            _ -> def
+        };
+        transition lhs > 0 && origin > 0 && origin < |psi|::MAX_INSTS {
+            true -> {
+                let sub: |psi|::Inst = ir.insts[origin];
+                let end: u64 = sub.arg0;
+                let base: u64 = sub.arg1;
+                transition sub.op == |psi|::OP_SUB_TRAP && |crel|::exact_integer_mode(sub.imm) && end > 0 && end < |psi|::MAX_VALS && base > 0
+                        && base < |psi|::MAX_VALS && (endpoint == 0 || |crel|::same_val_cs(ir, cs, endpoint, end)) {
+                    true -> {
+                        let first: SubSumBound = ordered(ir, cs, left, right, lhs, end, base, strict);
+                        transition first.strict {
+                            true -> first,
+                            _ -> {
+                                let second: SubSumBound = ordered(ir, cs, right, left, lhs, end, base, strict);
+                                match second.lim > 0 {
+                                    true -> second,
+                                    _ -> first
+                                }
+                            }
+                        }
+                    },
+                    _ -> SubSumBound { .. }
+                }
+            },
+            _ -> SubSumBound { .. }
+        }
+    }
+    machine ordered(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a0: u64,
+        a1: u64,
+        lhs: u64,
+        lim: u64,
+        sub_b: u64,
+        rel_is_lt: bool
+    ) -> SubSumBound {
+        // A strict bound has one unit to spare when the first addend
+        // exceeds the subtrahend by one. Consuming it loses strictness.
+        let a0_eq: bool = |crel|::same_val_source(ir, cs, sub_b, a0);
+        let a0_lt: bool = !a0_eq && |crel|::has_rel_lt(ir, cs, a0, sub_b);
+        let a0_const_le: bool = !a0_eq && !a0_lt && a0 > 0 && a0 < |psi|::MAX_VALS && sub_b > 0 && sub_b < |psi|::MAX_VALS && cs.val_known[a0] == 1
+            && cs.val_known[sub_b] == 1 && cs.val_hi_neg[a0] == 0 && cs.val_lo_neg[sub_b] == 0 && cs.val_hi[a0] <= cs.val_lo[sub_b];
+        let a0_const_le_p1: bool = rel_is_lt && !a0_eq && !a0_lt && !a0_const_le && a0 > 0 && a0 < |psi|::MAX_VALS && sub_b > 0 && sub_b < |psi|::MAX_VALS
+            && cs.val_known[a0] == 1 && cs.val_known[sub_b] == 1 && cs.val_hi_neg[a0] == 0 && cs.val_lo_neg[sub_b] == 0 && cs.val_lo[sub_b] < |cint|::U64_MAX
+            && cs.val_hi[a0] <= cs.val_lo[sub_b] + 1;
+        let a0_le: bool = a0_eq || a0_lt || a0_const_le || a0_const_le_p1 || |crel|::has_rel_le(ir, cs, a0, sub_b);
+        let a1_eq: bool = |crel|::same_val_source(ir, cs, lhs, a1);
+        let a1_lt: bool = !a1_eq && |crel|::has_rel_lt(ir, cs, a1, lhs);
+        let a1_le: bool = a1_eq || a1_lt || |crel|::has_rel_le(ir, cs, a1, lhs);
+        transition a0_le && a1_le {
+            true -> SubSumBound {
+                    lim: lim,
+                    strict: !a0_const_le_p1 && (rel_is_lt || a0_lt || a1_lt)
+                },
+            _ -> SubSumBound { .. }
+        }
+    }
+}
+
 public machine check_add_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -377,7 +515,7 @@ public machine check_add_inst(
             _ -> sum_bound
         };
         let ssb: SubSumBound = match (cs.rel_le_count > 0 || cs.rel_count > 0) && lo0.neg == 0 && lo1.neg == 0 {
-            true -> lookup_sub_sum_bound(ir, cs, a0, a1),
+            true -> lookup_sub_sum_bound(ir, cs, a0, a1, 0),
             _ -> SubSumBound { lim: 0, strict: false }
         };
         let sub_lim: u64 = match ssb.lim == 0 && lo0.neg == 0 && lo1.neg == 0 && (cs.rel_count > 0 || cs.rel_le_count > 0) {
@@ -540,148 +678,6 @@ public machine check_add_inst(
         match sub_lim_known && sub_lim < 1024 && sub_lim_strict && sub_lim_raw.neg == 0 && sub_lim_raw.mag > 0 {
             true -> |cint|::SmInt { neg: 0, mag: sub_lim_raw.mag - 1 },
             _ -> sub_lim_raw
-        }
-    }
-    machine lookup_sub_sum_bound(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        a0: u64,
-        a1: u64
-    ) -> SubSumBound {
-        let le_res: SubSumBound = scan_ssb_le(ir, cs, a0, a1, 0);
-        transition le_res.lim > 0 {
-            true -> le_res,
-            _ -> scan_ssb_lt(ir, cs, a0, a1, 0)
-        }
-        machine scan_ssb_le(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            a0: u64,
-            a1: u64,
-            k: u64
-        ) -> SubSumBound
-            requires k <= 32
-            terminates by 32u64 - k
-        {
-            transition k < cs.rel_le_count && k < 32 {
-                true -> {
-                    let res: SubSumBound = check_ssb_entry(ir, cs, a0, a1, cs.rel_le_lhs[k], cs.rel_le_rhs[k], false);
-                    transition res.lim > 0 {
-                        true -> res,
-                        _ -> scan_ssb_le(ir, cs, a0, a1, k + 1)
-                    }
-                },
-                _ -> SubSumBound { lim: 0, strict: false }
-            }
-        }
-        machine scan_ssb_lt(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            a0: u64,
-            a1: u64,
-            k: u64
-        ) -> SubSumBound
-            requires k <= 32
-            terminates by 32u64 - k
-        {
-            transition k < cs.rel_count && k < 32 {
-                true -> {
-                    let res: SubSumBound = check_ssb_entry(ir, cs, a0, a1, cs.rel_lhs[k], cs.rel_rhs[k], true);
-                    transition res.lim > 0 {
-                        true -> res,
-                        _ -> scan_ssb_lt(ir, cs, a0, a1, k + 1)
-                    }
-                },
-                _ -> SubSumBound { lim: 0, strict: false }
-            }
-        }
-        machine check_ssb_entry(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            a0: u64,
-            a1: u64,
-            lhs: u64,
-            rhs: u64,
-            rel_is_lt: bool
-        ) -> SubSumBound {
-            let di: u64 = match rhs > 0 && rhs < |psi|::MAX_VALS {
-                true -> ir.vals[rhs].def_inst,
-                _ -> 0
-            };
-            transition lhs > 0 && di > 0 && di < |psi|::MAX_INSTS {
-                true -> {
-                    let rins0: |psi|::Inst = ir.insts[di];
-                    let di_eff: u64 = match rins0.op == |psi|::OP_READ && rins0.arg0 > 0 && rins0.arg0 < 128 && cs.place_live[rins0.arg0] == 1 {
-                        true -> {
-                            let pv: u64 = cs.place_val[rins0.arg0];
-                            match pv > 0 && pv < 1024 {
-                                true -> ir.vals[pv].def_inst,
-                                _ -> di
-                            }
-                        },
-                        _ -> di
-                    };
-                    transition di_eff > 0 && di_eff < 1024 {
-                        true -> {
-                            let rins: |psi|::Inst = ir.insts[di_eff];
-                            let is_sub: bool = rins.op == |psi|::OP_SUB_TRAP && rins.imm != |psi|::ARITH_WRAP && rins.imm != |psi|::ARITH_SAT
-                                && rins.arg0 > 0 && rins.arg0 < 1024 && rins.arg1 > 0 && rins.arg1 < 1024;
-                            transition is_sub {
-                                true -> chk_ssb_match(ir, cs, a0, a1, lhs, rins.arg0, rins.arg1, rel_is_lt),
-                                _ -> SubSumBound { lim: 0, strict: false }
-                            }
-                        },
-                        _ -> SubSumBound { lim: 0, strict: false }
-                    }
-                },
-                _ -> SubSumBound { lim: 0, strict: false }
-            }
-        }
-        machine chk_ssb_match(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            a0: u64,
-            a1: u64,
-            lhs: u64,
-            lim: u64,
-            sub_b: u64,
-            rel_is_lt: bool
-        ) -> SubSumBound {
-            // If `lhs <= lim - sub_b` (or `<`), then:
-            //   - `a0 <= sub_b && a1 <= lhs` => `a0 + a1 <= lim` (strict if any `<`),
-            //   - `a1 <= sub_b && a0 <= lhs` => `a0 + a1 <= lim` (strict if any `<`).
-            let a0_eq: bool = |crel|::same_val_source(ir, cs, sub_b, a0);
-            let a0_lt: bool = !a0_eq && |crel|::has_rel_lt(ir, cs, a0, sub_b);
-            let a0_const_le: bool = !a0_eq && !a0_lt && a0 > 0 && a0 < |psi|::MAX_VALS && sub_b > 0 && sub_b < 1024 && cs.val_known[a0] == 1 && cs.val_known[sub_b] == 1
-                && cs.val_hi_neg[a0] == 0 && cs.val_lo_neg[sub_b] == 0 && cs.val_hi[a0] <= cs.val_lo[sub_b];
-            let a0_const_le_p1: bool = rel_is_lt && !a0_eq && !a0_lt && !a0_const_le && a0 > 0 && a0 < |psi|::MAX_VALS && sub_b > 0 && sub_b < 1024
-                && cs.val_known[a0] == 1 && cs.val_known[sub_b] == 1 && cs.val_hi_neg[a0] == 0 && cs.val_lo_neg[sub_b] == 0 && cs.val_lo[sub_b] < |cint|::U64_MAX
-                && cs.val_hi[a0] <= cs.val_lo[sub_b] + 1;
-            let a0_le: bool = a0_eq || a0_lt || a0_const_le || a0_const_le_p1 || |crel|::has_rel_le(ir, cs, a0, sub_b);
-            let a1_eq: bool = |crel|::same_val_source(ir, cs, lhs, a1);
-            let a1_lt: bool = !a1_eq && |crel|::has_rel_lt(ir, cs, a1, lhs);
-            let a1_le: bool = a1_eq || a1_lt || |crel|::has_rel_le(ir, cs, a1, lhs);
-            let hit1: bool = a0_le && a1_le;
-            let strict1: bool = hit1 && !a0_const_le_p1 && (rel_is_lt || a0_lt || a1_lt);
-
-            let b1_eq: bool = |crel|::same_val_source(ir, cs, sub_b, a1);
-            let b1_lt: bool = !b1_eq && |crel|::has_rel_lt(ir, cs, a1, sub_b);
-            let b1_const_le: bool = !b1_eq && !b1_lt && a1 > 0 && a1 < |psi|::MAX_VALS && sub_b > 0 && sub_b < 1024 && cs.val_known[a1] == 1 && cs.val_known[sub_b] == 1
-                && cs.val_hi_neg[a1] == 0 && cs.val_lo_neg[sub_b] == 0 && cs.val_hi[a1] <= cs.val_lo[sub_b];
-            let b1_const_le_p1: bool = rel_is_lt && !b1_eq && !b1_lt && !b1_const_le && a1 > 0 && a1 < |psi|::MAX_VALS && sub_b > 0 && sub_b < 1024
-                && cs.val_known[a1] == 1 && cs.val_known[sub_b] == 1 && cs.val_hi_neg[a1] == 0 && cs.val_lo_neg[sub_b] == 0 && cs.val_lo[sub_b] < |cint|::U64_MAX
-                && cs.val_hi[a1] <= cs.val_lo[sub_b] + 1;
-            let b1_le: bool = b1_eq || b1_lt || b1_const_le || b1_const_le_p1 || |crel|::has_rel_le(ir, cs, a1, sub_b);
-            let b0_eq: bool = |crel|::same_val_source(ir, cs, lhs, a0);
-            let b0_lt: bool = !b0_eq && |crel|::has_rel_lt(ir, cs, a0, lhs);
-            let b0_le: bool = b0_eq || b0_lt || |crel|::has_rel_le(ir, cs, a0, lhs);
-            let hit2: bool = b1_le && b0_le;
-            let strict2: bool = hit2 && !b1_const_le_p1 && (rel_is_lt || b1_lt || b0_lt);
-
-            transition hit1 || hit2 {
-                true -> SubSumBound { lim: lim, strict: strict1 || strict2 },
-                _ -> SubSumBound { lim: 0, strict: false }
-            }
         }
     }
     // Derive an upper-bound ValId for `a0 + a1` when one operand is a constant C
@@ -4406,12 +4402,24 @@ machine sum_covers_difference(
             let sub: |psi|::Inst = ir.insts[def];
             let end: u64 = sub.arg0;
             let start: u64 = sub.arg1;
-            transition sub.op == |psi|::OP_SUB_TRAP && (sub.imm == |psi|::ARITH_EXACT || sub.imm == |psi|::ARITH_TRAP) && end > 0 && end < |psi|::MAX_VALS
-                    && start > 0 && start < |psi|::MAX_VALS && cs.val_known[end] == 1 && cs.val_lo_neg[end] == 0 && cs.val_lo[end] == cs.val_hi[end]
+            transition sub.op == |psi|::OP_SUB_TRAP && |crel|::exact_integer_mode(sub.imm) && end > 0 && end < |psi|::MAX_VALS && start > 0 && start < |psi|::MAX_VALS
                     && ir.vals[start].type_id == ir.vals[length].type_id && ir.vals[end].type_id == ir.vals[length].type_id {
                 true -> {
-                    let bound: |cint|::SmOpt = |crel|::lookup_sum_hi(ir, cs, start, length);
-                    bound.ok && bound.val.mag == cs.val_lo[end]
+                    let known: bool = match cs.sum_count > 0 && cs.val_known[end] == 1 && cs.val_lo_neg[end] == 0 {
+                        true -> {
+                            let bound: |cint|::SmOpt = |crel|::lookup_sum_hi(ir, cs, start, length);
+                            bound.ok && bound.val.mag <= cs.val_lo[end]
+                        },
+                        _ -> false
+                    };
+                    transition {
+                        known -> true,
+                        cs.rel_le_count > 0 || cs.rel_count > 0 -> {
+                            let bound: SubSumBound = lookup_sub_sum_bound(ir, cs, start, length, end);
+                            bound.lim != 0
+                        },
+                        _ -> false
+                    }
                 },
                 _ -> false
             }
@@ -4477,7 +4485,7 @@ public machine check_cmp_inst(
                             cs,
                             a0,
                             a1
-                        )) || (cs.sum_count > 0 && sum_covers_difference(ir, cs, a0, a1, idx)), // OP_CMP_LE
+                        )) || ((has_rel || cs.sum_count > 0) && sum_covers_difference(ir, cs, a0, a1, idx)), // OP_CMP_LE
                     7 -> |cint|::sm_lt(hi0, lo1) || (has_rel && |crel|::has_rel_lt(ir, cs, a0, a1)), // OP_CMP_LT
                     9 ->
                         same || (|cint|::sm_eq(lo0, hi0) && |cint|::sm_eq(lo1, hi1) && |cint|::sm_eq(lo0, lo1)) || (cs.rel_le_count > 0 && |crel|::has_rel_le(
