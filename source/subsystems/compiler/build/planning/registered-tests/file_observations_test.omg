@@ -252,6 +252,41 @@ public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
     require_true(interpret_required_native.psi_scheduled && interpret_required_native.has_native_destination && !interpret_required_native.native_scheduled
         && interpret_required_native.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_REQUIRES_BUILD);
 
+    // Unknown engine policy or execution mode tags fail closed without scheduling engines.
+    let bad_psi_policy: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        false,
+        false,
+        99u8,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::EXECUTION_MODE_COMPARE
+    );
+    require_true(!bad_psi_policy.psi_scheduled && !bad_psi_policy.native_scheduled && !bad_psi_policy.has_native_destination);
+    let bad_native_policy: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        false,
+        false,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        99u8,
+        |pw|::EXECUTION_MODE_COMPARE
+    );
+    require_true(!bad_native_policy.psi_scheduled && !bad_native_policy.native_scheduled && !bad_native_policy.has_native_destination);
+    let bad_exec_mode: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        false,
+        false,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        99u8
+    );
+    require_true(!bad_exec_mode.psi_scheduled && !bad_exec_mode.native_scheduled && !bad_exec_mode.has_native_destination);
+
     let unshared_wasm: [u8; 13] = [
         0u8,
         97u8,
@@ -568,6 +603,26 @@ public machine test_process_exit_stream_diffs_and_result_assessment()
         |ra|::OBS_CMP_AGREES
     );
     require_true(a_all_unavail.failed && a_all_unavail.has_unavailable);
+    let a_bad_psi: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        99u8,
+        true,
+        |ra|::ENGINE_OK,
+        |pw|::EXECUTION_MODE_AVAILABLE,
+        false,
+        |ra|::OBS_CMP_AGREES
+    );
+    require_true(a_bad_psi.failed);
+    let a_bad_native: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_OK,
+        true,
+        99u8,
+        |pw|::EXECUTION_MODE_AVAILABLE,
+        false,
+        |ra|::OBS_CMP_AGREES
+    );
+    require_true(a_bad_native.failed);
+    let a_bad_mode: |ra|::AssessmentOutcome = |ra|::assess_registered_test(|ra|::ENGINE_OK, true, |ra|::ENGINE_OK, 99u8, true, |ra|::OBS_CMP_AGREES);
+    require_true(a_bad_mode.failed);
 }
 
 public machine test_binding_inventory_receipt_and_canonical_order()

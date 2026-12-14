@@ -139,4 +139,9 @@ public machine test_registered_test_streams_and_comparison()
         @err_full[..]
     );
     require_true(cv_stream.code == |rt|::COMPARE_DIFF_STDOUT && cv_stream.offset == 1u64);
+
+    // Unknown PsiTermination kind must fail closed rather than falling through to PSI_TERM_EXITED.
+    let psi_unknown: |rt|::PsiTermination = |rt|::PsiTermination { kind: 99u8, crash_cause: 0u8, exit_code: 0i32 };
+    require_true(|rt|::native_termination_matches(nat_can_exit, psi_unknown) == |obs|::MATCH_FALSE);
+    require_true(|rt|::compare_streams_and_termination(psi_unknown, nat_can_exit, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |rt|::COMPARE_DIFF_TERMINATION);
 }
