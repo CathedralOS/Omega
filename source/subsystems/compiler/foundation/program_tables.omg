@@ -1153,6 +1153,8 @@ public data NativeCallbackParameter [copy] {
     // Bound only after all files and their generic requirements are indexed.
     binder_gparam: u64;
     requirement_decl: u64;
+    // An imported requirement has no declaration ID in this batch.
+    imported: StreamNativeCallback;
     static_machine_ordinal: u64;
 }
 
@@ -2320,9 +2322,10 @@ public data StreamProviderMember [copy] {
     operation: u64;
 }
 
-// The owning file scopes both names. The static ordinal selects the
-// binder even when several binders share one nominal requirement.
+// Zero means the declaring file. Imports carry the target package and
+// canonical path hash even if the target file has not been collected yet.
 public data StreamNativeCallback [copy] {
+    requirement_file: u64;
     requirement_owner: u64;
     requirement_name: u64;
     static_machine_ordinal: u16;

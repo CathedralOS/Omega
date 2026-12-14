@@ -2099,7 +2099,7 @@ public machine finish_stream_file_batch_ex(
 {
     let no_entries: [|ptab|::StreamDeclSummary; 0] = [];
     let no_links: [u16; 0] = [];
-    register_stream_declarations(src, fid, prog) && finish_stream_file_batch_scoped(
+    register_stream_declarations(src, fid, prog) && resolve_stream_signatures(src, prog, false) && finish_stream_file_batch_scoped(
         src,
         ts,
         prog,
@@ -2142,7 +2142,7 @@ public machine finish_indexed_stream_file_batch(
         true -> |arena|::STREAM_DECL_BUCKETS,
         false -> 0
     };
-    finish_stream_file_batch_scoped(
+    resolve_stream_signatures(src, prog, true) && (!index_complete || |callbacks|::validate_imports(prog, declarations)) && finish_stream_file_batch_scoped(
         src,
         ts,
         prog,
@@ -2152,6 +2152,18 @@ public machine finish_indexed_stream_file_batch(
         @declarations.buckets[0..bucket_end],
         @declarations.next_chain[0..table_end]
     )
+}
+
+// Bind after all items in the file are registered. Only the indexed
+// loader has a second pass that can check a forward import.
+machine resolve_stream_signatures(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    indexed: bool
+) -> bool
+    terminates?
+{
+    resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(src, prog) && |callbacks|::resolve_parameters(src, prog, indexed)
 }
 
 machine finish_stream_file_batch_scoped(
@@ -2166,10 +2178,7 @@ machine finish_stream_file_batch_scoped(
 ) -> bool
     terminates?
 {
-    // A callback may refer to a requirement declared in a later item.
-    // Bind it before this batch's source and generic parameters expire.
-    transition resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(src, prog) && |callbacks|::resolve_native_parameters(src, prog)
-            && resolve_file_semantics(src, prog, !collecting) && (!do_term || resolve_batch_termination(src, ts, prog)) && |ilay|::resolve_m16_decls_in_scope(
+    transition resolve_file_semantics(src, prog, !collecting) && (!do_term || resolve_batch_termination(src, ts, prog)) && |ilay|::resolve_m16_decls_in_scope(
             src,
             prog,
             collecting,

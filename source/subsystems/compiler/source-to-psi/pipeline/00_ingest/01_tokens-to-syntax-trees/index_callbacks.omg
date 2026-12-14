@@ -76,6 +76,105 @@ machine unused_binder(
     }
 }
 
+// The generic pass leaves unresolved qualified bounds in their authored
+// span. Keep a nominal key only for |alias|::Owner::member. A missing
+// import cannot be repaired by collecting more declarations.
+machine imported_requirement(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    file: u64,
+    param: |ptab|::GenericParam
+) -> |ptab|::StreamNativeCallback {
+    mutable key: |ptab|::StreamNativeCallback;
+    transition {
+        file > 0 && file < |arena|::MAX_FILES && param.kind == |arena|::GPARAM_TRAIT_IMPL && param.trait_decl_id == 0 -> {
+            let q: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, param.trait_args_start, param.trait_args_len);
+            let end: u64 = match q.is_qual && q.name_s <= src.length && q.name_l <= src.length - q.name_s {
+                true -> q.name_s + q.name_l,
+                _ -> 0
+            };
+            let sep: u64 = |icor|::find_byte_in_span(src, q.name_s, end, 58);
+            transition end >= 3 && end <= src.length && sep > q.name_s && sep < end - 2 && src[sep + 1] == 58 {
+                true -> {
+                    key.requirement_file = |arena|::qualified_file_key(src, prog, file, prog.mods.file_pkg_id[file], q);
+                    key.requirement_owner = |arena|::fnv1a_span(src, q.name_s, sep - q.name_s);
+                    key.requirement_name = |arena|::fnv1a_span(src, sep + 2, end - (sep + 2));
+                    key
+                },
+                _ -> key
+            }
+        },
+        _ -> key
+    }
+}
+
+machine exact_import(
+    declarations: @|pops|::StreamDeclIndex,
+    key: |ptab|::StreamNativeCallback
+) -> bool {
+    let pkg: u16 = ((key.requirement_file >> 32) & 65535) as u16;
+    let path: u32 = (key.requirement_file & 4294967295) as u32;
+    let external: bool = pkg != declarations.cur_pkg_id;
+    let trait_slot: u64 = |arena|::stream_decl_lookup(declarations, pkg, path, key.requirement_owner, |arena|::DECL_TRAIT, external);
+    let owner: u64 = match trait_slot == 0 {
+        true -> |arena|::stream_decl_lookup(declarations, pkg, path, key.requirement_owner, |arena|::DECL_BOUNDARY, external),
+        _ -> trait_slot
+    };
+    transition owner > 0 && owner < |arena|::MAX_STREAM_DECLS {
+        true -> {
+            let entry: |ptab|::StreamDeclSummary = declarations.entries[owner];
+            let first: u64 = entry.first_sub as u64;
+            let end: u64 = first + (entry.sub_count as u64);
+            end <= declarations.operation_count && end <= |ptab|::MAX_STREAM_OPERATIONS && unique(declarations, first, end, key.requirement_name, false)
+        },
+        _ -> false
+    }
+    machine unique(
+        declarations: @|pops|::StreamDeclIndex,
+        slot: u64,
+        end: u64,
+        name: u64,
+        found: bool
+    ) -> bool
+        requires slot <= end, end <= |ptab|::MAX_STREAM_OPERATIONS
+        terminates by end - slot
+    {
+        transition {
+            slot == end -> found,
+            slot < end && declarations.operations[slot].name_hash != name -> unique(declarations, slot + 1, end, name, found),
+            slot < end && !found -> unique(declarations, slot + 1, end, name, true),
+            _ -> false
+        }
+    }
+}
+
+public machine validate_imports(
+    prog: @mutable |pops|::ProgramArena,
+    declarations: @|pops|::StreamDeclIndex
+) -> bool {
+    walk(prog, declarations, 1)
+    machine walk(
+        prog: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex,
+        row: u64
+    ) -> bool
+        requires row <= |ptab|::MAX_NATIVE_CALLBACKS
+        terminates by |ptab|::MAX_NATIVE_CALLBACKS - row
+    {
+        transition {
+            row > prog.native_callback_count -> true,
+            row < |ptab|::MAX_NATIVE_CALLBACKS -> {
+                let callback: |ptab|::NativeCallbackParameter = prog.native_callbacks[row];
+                transition {
+                    callback.imported.requirement_file == 0 || exact_import(declarations, callback.imported) -> walk(prog, declarations, row + 1),
+                    _ -> |pops|::fail_program_span(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, callback.binder_start, callback.binder_len)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 // The static ordinal counts machine binders only. Two different binders
 // may name the same requirement, but one binder cannot fill two slots.
 machine bind_callback(
@@ -83,6 +182,7 @@ machine bind_callback(
     prog: @mutable |pops|::ProgramArena,
     first: u64,
     row: u64,
+    file: u64,
     gp: u64,
     remaining: u64,
     ordinal: u64
@@ -94,7 +194,8 @@ machine bind_callback(
     transition {
         remaining > 0 && gp > 0 && gp <= prog.gparam_count && gp < |arena|::MAX_GPARAMS && ordinal < |arena|::MAX_GPARAMS -> {
             let param: |ptab|::GenericParam = prog.gparams[gp];
-            let callable: bool = param.kind == |arena|::GPARAM_CALLABLE;
+            mutable imported: |ptab|::StreamNativeCallback = imported_requirement(src, prog, file, param);
+            let callable: bool = param.kind == |arena|::GPARAM_CALLABLE || imported.requirement_file != 0;
             transition {
                 !|icor|::spans_eq(src, param.name_start, param.name_len, callback.binder_start, callback.binder_len) ->
                     bind_callback(
@@ -102,6 +203,7 @@ machine bind_callback(
                         prog,
                         first,
                         row,
+                        file,
                         gp + 1,
                         remaining - 1,
                         match callable {
@@ -109,7 +211,10 @@ machine bind_callback(
                             false -> ordinal
                         }
                     ),
-                callable && exact_requirement(src, prog, param.trait_decl_id) && unused_binder(prog, first, row, gp) -> {
+                callable && callback.native_ordinal < 256 && (imported.requirement_file != 0 || exact_requirement(src, prog, param.trait_decl_id)) && unused_binder(prog, first, row, gp) -> {
+                    imported.static_machine_ordinal = ordinal as u16;
+                    imported.native_ordinal = callback.native_ordinal as u8;
+                    prog.native_callbacks[row].imported = imported;
                     prog.native_callbacks[row].binder_gparam = gp;
                     prog.native_callbacks[row].requirement_decl = param.trait_decl_id;
                     prog.native_callbacks[row].static_machine_ordinal = ordinal;
@@ -130,10 +235,21 @@ public machine resolve_native_parameters(
 ) -> bool
     terminates?
 {
-    operations(src, prog, 1)
+    resolve_parameters(src, prog, false)
+}
+
+public machine resolve_parameters(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    indexed: bool
+) -> bool
+    terminates?
+{
+    operations(src, prog, indexed, 1)
     machine operations(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
+        indexed: bool,
         first: u64
     ) -> bool
         terminates?
@@ -151,7 +267,7 @@ public machine resolve_native_parameters(
                     did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && op < |ptab|::MAX_TRAIT_OPS -> {
                         prog.trait_ops[op].first_callback = first as u16;
                         let signature: |ptab|::Decl = prog.decls[did];
-                        walk(src, prog, signature, op, first, first, 0, 0)
+                        walk(src, prog, indexed, signature, op, first, first, 0, 0)
                     },
                     _ -> |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, entry.name_start)
                 }
@@ -162,6 +278,7 @@ public machine resolve_native_parameters(
     machine walk(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
+        indexed: bool,
         signature: |ptab|::Decl,
         op: u64,
         first: u64,
@@ -173,7 +290,7 @@ public machine resolve_native_parameters(
     {
         let direct: bool = row <= prog.native_callback_count && row < |ptab|::MAX_NATIVE_CALLBACKS && prog.native_callbacks[row].operation == op;
         transition {
-            !direct && runtime == signature.param_count -> operations(src, prog, row),
+            !direct && runtime == signature.param_count -> operations(src, prog, indexed, row),
             ordinal >= |declarations|::BOUNDARY_NATIVE_PARAMETER_CAPACITY ->
                 |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, signature.name_start),
             direct && row < |ptab|::MAX_NATIVE_CALLBACKS && prog.native_callbacks[row].native_ordinal <= ordinal -> {
@@ -181,14 +298,14 @@ public machine resolve_native_parameters(
                 transition {
                     callback.native_ordinal != ordinal || |icor|::find_param_index(src, prog, signature.first_param, signature.param_count, callback.name_start, callback.name_len) != 0 ->
                         |pops|::fail_program_span(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, callback.name_start, callback.name_len),
-                    bind_callback(src, prog, first, row, signature.first_gparam, signature.gparam_count, 0) ->
-                        walk(src, prog, signature, op, first, row + 1, runtime, ordinal + 1),
+                    bind_callback(src, prog, first, row, match indexed { true -> signature.file_id, _ -> 0 }, signature.first_gparam, signature.gparam_count, 0) ->
+                        walk(src, prog, indexed, signature, op, first, row + 1, runtime, ordinal + 1),
                     _ -> false
                 }
             },
             runtime < signature.param_count && runtime < |arena|::MAX_PARAMS && signature.first_param < |arena|::MAX_PARAMS && signature.first_param + runtime < |arena|::MAX_PARAMS -> {
                 prog.native_parameter_ordinal[signature.first_param + runtime] = ordinal as u8;
-                walk(src, prog, signature, op, first, row, runtime + 1, ordinal + 1)
+                walk(src, prog, indexed, signature, op, first, row, runtime + 1, ordinal + 1)
             },
             _ -> |arena|::fail_program_kind(prog, |ptab|::CHK_CALLBACK_SLOT_INVALID, signature.name_start)
         }
