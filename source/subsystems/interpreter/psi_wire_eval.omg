@@ -778,19 +778,25 @@ public machine append_checked_ir_to_psi(
                 match ok && emitted > previous && emitted < |pw_cod|::PSI_MAX_OPS {
                     true -> {
                         m.op_source_boundary[emitted] = source_boundary(prog, ir, idx);
-                        m.op_upgrade[emitted] = match inst.op == |psi|::OP_NATIVE_UPGRADE_MUT && |evidence|::upgrade_admitted(cs) && |evidence|::scalar_upgrade(
-                                ir,
-                                idx
-                            ) {
-                            true ->
-                                |pw_cod|::CheckedUpgrade {
-                                    owner: m.machine_count as u16,
+                        let owner: u64 = m.machine_count;
+                        let place: u64 = inst.arg0;
+                        let element: u64 = inst.arg1;
+                        let destination: u64 = inst.dst;
+                        match inst.op == |psi|::OP_NATIVE_UPGRADE_MUT && owner < |pw_cod|::PSI_MAX_MACHINES && place < |psi|::MAX_PLACES && destination < |psi|::MAX_VALS
+                                && element <= 65535 && |evidence|::upgrade_admitted(cs) && |evidence|::scalar_upgrade(ir, idx) {
+                            true -> {
+                                m.has_upgrades = true;
+                                m.op_upgrade[emitted] = |pw_cod|::CheckedUpgrade {
+                                    owner: owner as u16,
                                     block_slot: bslot as u16,
-                                    place: inst.arg0 as u16,
-                                    destination: inst.dst as u16,
-                                    element: inst.arg1 as u16
-                                },
-                            _ -> |pw_cod|::CheckedUpgrade { .. }
+                                    place: place as u16,
+                                    destination: destination as u16,
+                                    element: element as u16
+                                };
+                            },
+                            _ -> {
+                                m.op_upgrade[emitted] = |pw_cod|::CheckedUpgrade { .. };
+                            }
                         };
                         m.op_build_request[emitted] = 0;
                         m.op_native_provider_import[emitted] = 0;

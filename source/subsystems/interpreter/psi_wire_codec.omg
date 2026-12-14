@@ -400,6 +400,7 @@ public data PsiModule {
     // Checked boundary requirement and explicitly installed Build request, indexed by emitted operation.
     // These belong to this in-process module and have no portable wire representation.
     op_source_boundary: [u16; 4096];
+    has_upgrades: bool;
     op_upgrade: [CheckedUpgrade; 4096];
     op_build_request: [u8; 4096];
     op_res_ty: [u16; 4096];
@@ -538,14 +539,15 @@ public machine reset_psi_buffer(
 public machine reset_psi_module(
     m: @mutable PsiModule
 ) {
-    match m.has_memset_admission || m.has_native_provider_calls {
-        true -> clear_live_foreign_calls(m, 0),
+    match m.has_upgrades || m.has_memset_admission || m.has_native_provider_calls {
+        true -> clear_live_admissions(m, 0),
         _ -> {}
     };
     match m.has_native_provider_calls {
         true -> clear_native_provider_signatures(m, 0),
         _ -> {}
     };
+    m.has_upgrades = false;
     m.has_memset_admission = false;
     m.has_native_provider_calls = false;
     m.native_code_layout_count = 0;
@@ -565,7 +567,7 @@ public machine reset_psi_module(
     m.big_place_count = 0;
     m.err_code = PSI_ERR_NONE;
     m.ok = false;
-    machine clear_live_foreign_calls(
+    machine clear_live_admissions(
         m: @mutable PsiModule,
         i: u64
     )
@@ -574,9 +576,10 @@ public machine reset_psi_module(
     {
         transition i <= m.op_count && i < PSI_MAX_OPS {
             true -> {
+                m.op_upgrade[i] = CheckedUpgrade { .. };
                 m.op_memset_extent[i] = 0;
                 m.op_native_provider_import[i] = 0;
-                clear_live_foreign_calls(m, i + 1)
+                clear_live_admissions(m, i + 1)
             },
             _ -> {}
         }
