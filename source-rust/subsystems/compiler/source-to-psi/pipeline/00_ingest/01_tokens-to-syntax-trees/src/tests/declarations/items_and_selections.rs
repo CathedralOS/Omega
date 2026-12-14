@@ -626,10 +626,54 @@ fn old_remains_an_ordinary_parameter_and_local_identifier() {
 }
 
 #[test]
+fn attached_machine_keeps_owner_and_entry_spans_separate() {
+    for (owner, separator, expected_owner) in [
+        ("Box", "::", "Box"),
+        ("Type::Domain", "::", "Type::Domain"),
+        (
+            "|lib|::Type::Domain",
+            " /* gap */ :: ",
+            "|lib|::Type::Domain",
+        ),
+        (
+            "|lib| :: Type /* gap */ :: Domain :: Nested",
+            "::",
+            "|lib|::Type::Domain::Nested",
+        ),
+    ] {
+        let path = format!("{owner}{separator}run");
+        let source: std::sync::Arc<str> = format!("machine {path} () {{}}").into();
+        let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
+        let parsed = parse_syntax_trees(&tokens).unwrap();
+        let machine = crate::tests::root_machine(&parsed, "attached machine");
+        let attached = machine.attached_data.as_ref().expect("attached data");
+        let entry = &parsed
+            .items
+            .state(parsed.items.state_handles(machine.states)[0])
+            .name;
+        let expected_name = format!("{expected_owner}::run");
+        for (identifier, authored, spelling) in [
+            (&machine.name, path.as_str(), expected_name.as_str()),
+            (attached, owner, expected_owner),
+            (entry, "run", "run"),
+        ] {
+            let span = identifier.source_span().span;
+            let original = &source[span.start..span.end];
+            assert_eq!(original, authored);
+            assert_eq!(identifier.as_str(&parsed), spelling);
+            if authored == spelling {
+                assert!(std::ptr::eq(identifier.as_str(&parsed), original));
+            }
+        }
+    }
+}
+
+#[test]
 fn entry_remains_an_ordinary_machine_name_with_a_generated_internal_entry() {
     let parsed = crate::tests::parse_source("machine entry() {}");
     let machine = crate::tests::root_machine(&parsed, "ordinary entry machine");
     assert_eq!(machine.name.as_str(&parsed), "entry");
+    assert!(machine.attached_data.is_none());
     let [state_handle] = parsed.items.state_handles(machine.states) else {
         panic!("ordinary machine must retain one generated internal entry");
     };

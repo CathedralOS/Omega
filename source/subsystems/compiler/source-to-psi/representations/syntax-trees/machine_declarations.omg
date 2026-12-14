@@ -43,7 +43,6 @@ public data Machine [copy] {
     file_qualifier: |ids|::Identifier;
     qualifier_offset: u64;
     path: |spans|::PageHandleSpan;
-    entry_name: |ids|::Identifier;
     parameters: |spans|::PageHandleSpan;
     return_type: |spans|::PageHandle;
     is_public: bool;
@@ -55,4 +54,25 @@ public data Machine [copy] {
     declares_no_crash_route: bool;
     clauses: |spans|::PageHandleSpan;
     span: |spans|::SyntaxSourceSpan;
+}
+
+// The path already owns the entry. A single member names the machine
+// itself and leaves the generated entry implicit.
+public machine entry_name(
+    path: |spans|::PageHandleSpan,
+    members: @[|ids|::Identifier]
+) -> |ids|::Identifier {
+    let start: u64 = path.start.arena_index as u64;
+    let count: u64 = path.count as u64;
+    transition {
+        start == 0 || path.start.generation == 0 || count < 2 -> |ids|::ident_missing(),
+        _ -> {
+            // Convert the one-based start to a slot and advance to the last member.
+            let slot: u64 = (start - 1) + (count - 1);
+            match slot < members.length {
+                true -> members[slot],
+                false -> |ids|::ident_missing()
+            }
+        }
+    }
 }

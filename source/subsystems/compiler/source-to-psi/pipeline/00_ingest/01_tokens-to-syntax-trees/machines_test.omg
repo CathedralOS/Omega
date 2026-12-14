@@ -39,8 +39,10 @@ public machine test_machine_paths_visibility_and_body_presence()
         |parser|::Root::Machine { declaration } -> {
             check(declaration.is_public && !declaration.bodyless);
             check(declaration.path.count == 2 && declaration.path.start.arena_index == 2);
-            check(declaration.entry_name.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
-            check(declaration.entry_name.source_span.span.start == 33 && declaration.entry_name.source_span.span.end == 36);
+            let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, @text.roots.members[..]);
+            check(entry.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+            check(entry.source_span.span.start == 33 && entry.source_span.span.end == 36);
+            check(|declarations|::entry_name(declaration.path, @text.roots.members[0..2]).kind == |ids|::IDENT_KIND_MISSING);
             check(declaration.span.span.start == 28 && declaration.span.span.end == 54);
         },
         _ -> {
@@ -51,7 +53,7 @@ public machine test_machine_paths_visibility_and_body_presence()
         |parser|::Root::Machine { declaration } -> {
             check(!declaration.is_public && declaration.bodyless);
             check(declaration.path.count == 1 && declaration.path.start.arena_index == 4);
-            check(declaration.entry_name.kind == |ids|::IDENT_KIND_MISSING);
+            check(|declarations|::entry_name(declaration.path, @text.roots.members[..]).kind == |ids|::IDENT_KIND_MISSING);
         },
         _ -> {
             crash Trap;
@@ -360,7 +362,8 @@ public machine test_machine_operator_spelling_and_boundary()
             check(declaration.boundary && declaration.is_public && declaration.bodyless);
             check(declaration.spelling.found && declaration.spelling.op == |semantics|::OP_RANGE);
             check(declaration.span.span.start == 24 && declaration.span.span.end == 63);
-            check(declaration.path.count == 2 && declaration.entry_name.source_span.span.start == 44);
+            let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, @text.roots.members[..]);
+            check(declaration.path.count == 2 && entry.source_span.span.start == 44);
             check(declaration.parameters.count == 1 && declaration.return_type.arena_index != 0);
         },
         _ -> {
@@ -460,7 +463,20 @@ public machine test_attached_machine_path_and_missing_member()
             check(!declaration.spelling.found && declaration.file_qualifier.kind == |ids|::IDENT_KIND_MISSING);
             check(declaration.path.count == 3 && declaration.path.start.arena_index == 1);
             check(text.roots.members[1].source_span.span.start == 14 && text.roots.members[1].source_span.span.end == 20);
-            check(declaration.entry_name.source_span.span.start == 22 && declaration.entry_name.source_span.span.end == 24);
+            let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, @text.roots.members[..]);
+            check(entry.source_span.span.start == 22 && entry.source_span.span.end == 24);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine |lib| :: Type /* gap */ :: Domain :: Nested::run () {}", @mutable text) in |syntax|::ParseResult::Complete);
+    match text.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.path.count == 4 && declaration.qualifier_offset == 8);
+            check(text.roots.members[2].source_span.span.start == 45 && text.roots.members[2].source_span.span.end == 51);
+            let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, @text.roots.members[..]);
+            check(entry.source_span.span.start == 53 && entry.source_span.span.end == 56);
         },
         _ -> {
             crash Trap;
@@ -483,7 +499,8 @@ public machine test_file_qualified_machine_and_bit_or_use_different_heads()
             check(declaration.file_qualifier.source_span.span.start == 9 && declaration.file_qualifier.source_span.span.end == 12);
             check(declaration.path.count == 2 && declaration.path.start.arena_index == 1);
             check(text.roots.members[0].source_span.span.start == 15 && text.roots.members[0].source_span.span.end == 19);
-            check(declaration.entry_name.source_span.span.start == 21 && declaration.entry_name.source_span.span.end == 24);
+            let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, @text.roots.members[..]);
+            check(entry.source_span.span.start == 21 && entry.source_span.span.end == 24);
         },
         _ -> {
             crash Trap;

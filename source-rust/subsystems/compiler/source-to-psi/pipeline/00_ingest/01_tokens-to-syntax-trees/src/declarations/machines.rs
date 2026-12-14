@@ -46,7 +46,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             entry_name,
         },
         input,
-    ) = parse_machine_path(syntax_trees, input)?;
+    ) = parse_machine_path(input)?;
     let (generic_parameters, input) = parse_generic_parameters(
         syntax_trees,
         input,
@@ -178,7 +178,6 @@ struct MachinePath {
 }
 
 fn parse_machine_path<'tokens, 'source>(
-    syntax_trees: &SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, MachinePath> {
     let (first, mut rest) = input.take_path_head()?;
@@ -193,24 +192,54 @@ fn parse_machine_path<'tokens, 'source>(
         ));
     }
 
-    let mut members = vec![first];
-    while rest.at_path_member() {
-        let member_start = rest.take_path_separator()?;
-        let (member, after_member) = member_start.take_identifier()?;
-        members.push(member);
+    // Only the final separator splits the attached data from the entry.
+    // Keep the owner in the token stream until that boundary is known.
+    let first_length = first.as_str(&input).len();
+    let mut owner_length = first_length;
+    let (entry_name, after_entry) = loop {
+        let (member, after_member) = rest.take_path_separator()?.take_identifier()?;
+        if !after_member.at_path_member() {
+            break (member, after_member);
+        }
+        owner_length += "::".len() + member.source_span().span.len();
         rest = after_member;
-    }
+    };
 
-    let name = Identifier::from_path(syntax_trees, &members);
-    let attached_data = Identifier::from_path(syntax_trees, &members[..members.len() - 1]);
-    let entry_name = members.pop();
+    let owner = if owner_length == first_length {
+        first
+    } else {
+        attached_data_name(input, rest, owner_length)
+    };
+    let members = [owner, entry_name];
+    let name = Identifier::from_path(&input, &members);
+    let [attached_data, entry_name] = members;
 
     Ok((
         MachinePath {
             name,
             attached_data: Some(attached_data),
-            entry_name,
+            entry_name: Some(entry_name),
         },
-        rest,
+        after_entry,
     ))
+}
+
+fn attached_data_name<'tokens, 'source>(
+    start: Input<'tokens, 'source>,
+    separator: Input<'tokens, 'source>,
+    spelling_length: usize,
+) -> Identifier {
+    let owner = start.name_until(separator);
+    if owner.source_span().span.len() == spelling_length {
+        return owner;
+    }
+
+    // Only paths with interior trivia need a normalized spelling.
+    let mut spelling = String::with_capacity(spelling_length);
+    for token in start.slice_before(separator).iter_tokens() {
+        if !token.is_trivia() {
+            spelling.push_str(start.spelling(token));
+        }
+    }
+    Identifier::new(spelling, owner.source_span())
 }

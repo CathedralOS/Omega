@@ -139,13 +139,8 @@ machine path_members(
                                 start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
                                 count: (index - first) + 1u32
                             };
-                            let entry: |ids|::Identifier = match index > first {
-                                true -> member,
-                                false -> |ids|::ident_missing()
-                            };
                             mutable initial: |declarations|::Machine = header;
                             initial.path = path;
-                            initial.entry_name = entry;
                             transition |callable|::parse_signature(source, stream, rest, initial, parameters, table) {
                                 |callable|::Result::Parsed { declaration, after_signature } ->
                                     parse_contracts(source, page, table, stream, start, after_signature, declaration),
