@@ -1,5 +1,6 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use identifiers.omg;
+use types.omg;
 use float_spelling.omg;
 use relocation.omg as rel;
 
@@ -50,6 +51,18 @@ public data TableBinaryExpression [copy] {
     negation: bool;
 }
 
+// expressions/postfix.rs. The target label keeps the exact source bytes
+// between its first and last token. Domain paths and arguments use the
+// same type page as declarations.
+public data TableCastExpression [copy] {
+    value: |rel|::PageHandle;
+    target_type: |rel|::PageHandle;
+    target_label: |rel|::SyntaxSpan;
+    domain: u8;
+    semantic_domain: |types|::DomainConstraint;
+    form: |semantics|::CastForm;
+}
+
 public data TableIndexedExpression [copy] {
     collection: |rel|::PageHandle;
     index: |rel|::PageHandle;
@@ -92,6 +105,7 @@ public data ExpressionNode [copy] {
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
     case Indexed(expression: TableIndexedExpression);
     case Range(expression: TableRangeExpression);
+    case Cast(expression: TableCastExpression);
     case Borrow(expression: TableBorrowExpression);
     case Unary(expression: TableUnaryExpression);
     case Binary(expression: TableBinaryExpression);
