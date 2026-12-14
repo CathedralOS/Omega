@@ -1,3 +1,4 @@
+use compound_assignment.omg as compound;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {stage01_pattern_rows}/pattern_rows.omg as rows;
@@ -76,15 +77,15 @@ public machine test_statement_tail_and_block_value_admission()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap
 {
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL, false) == |statements|::STATEMENT_TAIL_ASSIGN);
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS_EQUAL, false) == |statements|::STATEMENT_TAIL_ADD_ASSIGN);
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS_EQUAL, false) == |statements|::STATEMENT_TAIL_SUBTRACT_ASSIGN);
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_ASTERISK_EQUAL, false) == |statements|::STATEMENT_TAIL_MULTIPLY_ASSIGN);
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH_EQUAL, false) == |statements|::STATEMENT_TAIL_DIVIDE_ASSIGN);
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PERCENT_EQUAL, false) == |statements|::STATEMENT_TAIL_MODULO_ASSIGN);
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE, false) == |statements|::STATEMENT_TAIL_BARE_VALUE_TRANSITION);
-    assert_true(|statements|::classify_statement_tail(|tokens|::KIND_IDENTIFIER, true) == |statements|::STATEMENT_TAIL_BARE_VALUE_TRANSITION);
-    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON, false) == |statements|::STATEMENT_TAIL_SEMICOLON);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL, false) in |statements|::StatementTail::Assign);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS_EQUAL, false) in |statements|::StatementTail::Compound);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS_EQUAL, false) in |statements|::StatementTail::Compound);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_ASTERISK_EQUAL, false) in |statements|::StatementTail::Compound);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH_EQUAL, false) in |statements|::StatementTail::Compound);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PERCENT_EQUAL, false) in |statements|::StatementTail::Compound);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE, false) in |statements|::StatementTail::BareValue);
+    assert_true(|statements|::classify_statement_tail(|tokens|::KIND_IDENTIFIER, true) in |statements|::StatementTail::BareValue);
+    assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON, false) in |statements|::StatementTail::Semicolon);
 
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Assignment, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Call, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
@@ -598,4 +599,33 @@ public machine test_transition_values_and_fallbacks()
     expect_arm(finish_arm(0u64, @mutable pending[..1u64], handle(0u32)), 0u32, 6u32);
     expect_arm(finish_arm(2u64, @mutable pending[1u64..], handle(9u32)), 0u32, 9u32);
     expect_arm(finish_arm(2u64, @mutable pending[1u64..], handle(0u32)), 0u32, 0u32);
+}
+
+public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    mutable table: |values|::ExpressionTable;
+    let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 7 };
+    let second: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2, generation: 7 };
+    let third: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3, generation: 7 };
+    table.count = 2;
+    table.nodes[0] = |values|::ExpressionNode::Name { .. };
+    table.nodes[1] = |values|::ExpressionNode::Indexed {
+        expression: |values|::TableIndexedExpression { collection: first, index: third }
+    };
+    assert_true(|compound|::copy_target(@mutable table, second) in |compound|::CopyResult::NotPlace);
+    assert_true(table.count == 2);
+    table.nodes[1] = |values|::ExpressionNode::Member {
+        value: |values|::TableMemberExpression { receiver: second, .. }
+    };
+    assert_true(|compound|::copy_target(@mutable table, second) in |compound|::CopyResult::NotPlace);
+    let stale: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 6 };
+    table.nodes[1] = |values|::ExpressionNode::Member {
+        value: |values|::TableMemberExpression { receiver: stale, .. }
+    };
+    assert_true(|compound|::copy_target(@mutable table, second) in |compound|::CopyResult::NotPlace);
+    table.count = table.nodes.length;
+    assert_true(|compound|::copy_target(@mutable table, first) in |compound|::CopyResult::Full);
+    assert_true(table.count == table.nodes.length);
 }

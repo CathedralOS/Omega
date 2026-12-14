@@ -1,6 +1,7 @@
 // Stage 01 statement dispatch, compound assignment classification, and block-value statement admission.
 // Mirrors source-rust/.../01_tokens-to-syntax-trees/src/statements/{parse.rs,sequence.rs}.
 
+use {source_parser_expressions}/operators.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg;
 use {psi_tokens}/compact.omg as tokens;
@@ -17,14 +18,12 @@ public const STATEMENT_WORD_RETIRED_RELAX: u8 = 6u8;
 public const STATEMENT_WORD_RETIRED_SPAWN: u8 = 7u8;
 public const STATEMENT_WORD_RETIRED_TRAP: u8 = 8u8;
 
-public const STATEMENT_TAIL_SEMICOLON: u8 = 0u8;
-public const STATEMENT_TAIL_ASSIGN: u8 = 1u8;
-public const STATEMENT_TAIL_ADD_ASSIGN: u8 = 2u8;
-public const STATEMENT_TAIL_SUBTRACT_ASSIGN: u8 = 3u8;
-public const STATEMENT_TAIL_MULTIPLY_ASSIGN: u8 = 4u8;
-public const STATEMENT_TAIL_DIVIDE_ASSIGN: u8 = 5u8;
-public const STATEMENT_TAIL_MODULO_ASSIGN: u8 = 6u8;
-public const STATEMENT_TAIL_BARE_VALUE_TRANSITION: u8 = 7u8;
+public data StatementTail [copy] {
+    case Semicolon;
+    case Assign;
+    case Compound(infix: |operators|::Infix);
+    case BareValue;
+}
 
 public const BLOCK_STATEMENT_ALLOWED: u32 = 0u32;
 public const BLOCK_STATEMENT_TAIL_VALUE: u32 = 1u32;
@@ -82,16 +81,13 @@ public machine classify_statement_word(
 public machine classify_statement_tail(
     following_kind: u8,
     starts_nested_machine: bool
-) -> u8 {
+) -> StatementTail {
+    let compound: |operators|::Infix = |operators|::compound_operator(following_kind);
     transition {
-        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL -> STATEMENT_TAIL_ASSIGN,
-        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS_EQUAL -> STATEMENT_TAIL_ADD_ASSIGN,
-        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS_EQUAL -> STATEMENT_TAIL_SUBTRACT_ASSIGN,
-        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ASTERISK_EQUAL -> STATEMENT_TAIL_MULTIPLY_ASSIGN,
-        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH_EQUAL -> STATEMENT_TAIL_DIVIDE_ASSIGN,
-        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PERCENT_EQUAL -> STATEMENT_TAIL_MODULO_ASSIGN,
-        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE || starts_nested_machine -> STATEMENT_TAIL_BARE_VALUE_TRANSITION,
-        _ -> STATEMENT_TAIL_SEMICOLON
+        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL -> StatementTail::Assign,
+        compound.precedence > 0 -> StatementTail::Compound { infix: compound },
+        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE || starts_nested_machine -> StatementTail::BareValue,
+        _ -> StatementTail::Semicolon
     }
 }
 

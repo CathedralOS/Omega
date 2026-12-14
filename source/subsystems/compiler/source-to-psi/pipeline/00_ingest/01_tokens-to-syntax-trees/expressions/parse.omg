@@ -63,7 +63,8 @@ machine delimiter(
     cursor: |input|::ParserCursor,
     code: u8
 ) -> bool {
-    cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
+    let compound: |operators|::Infix = |operators|::compound_operator(code);
+    compound.precedence > 0 || cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
         || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL
 }
 
@@ -278,14 +279,7 @@ machine chain_operand(
                                     }
                                 },
                                 infix.precedence >= next.infix.precedence -> {
-                                    let binary: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
-                                        left: left,
-                                        operator: infix.operator,
-                                        right: right,
-                                        policy: infix.policy,
-                                        negation: false
-                                    };
-                                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Binary { expression: binary };
+                                    let node: |values|::ExpressionNode = |operators|::binary_node(left, infix, right);
                                     Step::Value {
                                         result: insert(table, generation, span, node, rest),
                                         depth: depth - 1
