@@ -837,7 +837,7 @@ fn eq_shared_nth_and_cross_page_append_skip_redundant_work() {
     let f = set.append(6);
     set.begin_page(10);
     let g = set.append(7);
-    let expected = vec![(a, 1), (c, 3), (d, 4), (e, 5), (f, 6), (g, 7)];
+    let expected = [(a, 1), (c, 3), (d, 4), (e, 5), (f, 6), (g, 7)];
 
     for index in 0..expected.len() {
         let mut iter = set.iter();
@@ -857,9 +857,13 @@ fn eq_shared_nth_and_cross_page_append_skip_redundant_work() {
     assert_eq!(mixed.nth_back(1).map(|(h, &v)| (h, v)), Some((f, 6)));
     assert_eq!(mixed.len(), 2);
     assert_eq!(mixed.nth_back(0).map(|(h, &v)| (h, v)), Some((e, 5)));
-    assert_eq!(mixed.nth(0).map(|(h, &v)| (h, v)), Some((d, 4)));
+    #[allow(clippy::iter_nth_zero)]
+    let next_item = mixed.nth(0).map(|(h, &v)| (h, v));
+    assert_eq!(next_item, Some((d, 4)));
     assert_eq!(mixed.len(), 0);
-    assert_eq!(mixed.nth(0), None);
+    #[allow(clippy::iter_nth_zero)]
+    let exhausted_item = mixed.nth(0);
+    assert_eq!(exhausted_item, None);
     assert_eq!(mixed.nth_back(0), None);
 
     let mut exhausted = set.iter();

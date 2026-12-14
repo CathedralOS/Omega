@@ -1371,7 +1371,8 @@ mod unsafe_atom_set_tests {
         let btree: BTreeSet<UnsafeAtom> = atoms.into_iter().collect();
         assert_eq!(set.len(), 3);
         assert!(set.contains(UnsafeAtom::RawMemoryRead));
-        assert!(set.contains(&UnsafeAtom::ForeignCodeExecution));
+        let foreign_ref: &UnsafeAtom = &UnsafeAtom::ForeignCodeExecution;
+        assert!(set.contains(foreign_ref));
         assert!(!set.contains(UnsafeAtom::RawMemoryWrite));
         assert_eq!(
             set.iter().copied().collect::<Vec<_>>(),

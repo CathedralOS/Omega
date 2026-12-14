@@ -449,6 +449,7 @@ mod tests {
             owned_sequences: &[],
             package_witnesses: &witnesses,
             execution_owners: &[],
+            disable_x86_64_internal_vector128: false,
         };
         assert!(inputs.is_package_witness(w1));
         assert!(inputs.is_package_witness(w2));

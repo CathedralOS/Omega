@@ -1164,6 +1164,70 @@ fn emit_dispatch_edge_jump(
     out.push(Instruction::Br(loop_depth));
 }
 
+fn find_leftmost_position(parent: &mut [usize], mut node: usize) -> usize {
+    let mut root = node;
+    while parent[root] != root {
+        root = parent[root];
+    }
+    while parent[node] != root {
+        let next = parent[node];
+        parent[node] = root;
+        node = next;
+    }
+    root
+}
+
+fn merge_half_open_into_leftmost(parent: &mut [usize], start_pos: usize, close_pos: usize) {
+    if start_pos >= close_pos {
+        return;
+    }
+    let target = find_leftmost_position(parent, start_pos);
+    let mut current = find_leftmost_position(parent, close_pos);
+    while current > target {
+        parent[current] = target;
+        current = find_leftmost_position(parent, current - 1);
+    }
+}
+
+/// Resolves all loop/forward and forward/forward interval crossings in a single
+/// left-to-right sweep by right endpoint (`O(N * alpha(N))`).
+///
+/// Mirrors `resolve_forward_span_crossings_dsu` in `cfg_stackifier.omg`.
+fn resolve_forward_span_crossings(
+    n_order: usize,
+    loops: &[(usize, usize)],
+    fwd_open: &mut [Option<usize>],
+    fwd_spans: &mut [(usize, usize)],
+) {
+    if n_order == 0 || fwd_spans.is_empty() {
+        return;
+    }
+    let mut loop_min_start = vec![usize::MAX; n_order];
+    for &(l_start, l_end) in loops {
+        if l_end < n_order && l_start < loop_min_start[l_end] {
+            loop_min_start[l_end] = l_start;
+        }
+    }
+    let mut parent: Vec<usize> = (0..n_order).collect();
+    let mut span_cursor = 0usize;
+    for (close_pos, &min_loop_start) in loop_min_start.iter().enumerate() {
+        let mut merge_start = min_loop_start;
+        if span_cursor < fwd_spans.len() && fwd_spans[span_cursor].0 == close_pos + 1 {
+            let (k_pos, open_pos) = fwd_spans[span_cursor];
+            let settled_open = find_leftmost_position(&mut parent, open_pos);
+            fwd_spans[span_cursor].1 = settled_open;
+            fwd_open[k_pos] = Some(settled_open);
+            if settled_open < merge_start {
+                merge_start = settled_open;
+            }
+            span_cursor += 1;
+        }
+        if merge_start < close_pos {
+            merge_half_open_into_leftmost(&mut parent, merge_start, close_pos);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1394,69 +1458,5 @@ mod tests {
         let mut chain_actual = chain_spans;
         resolve_forward_span_crossings(chain_n, &chain_loops, &mut chain_open, &mut chain_actual);
         assert_eq!(chain_actual, chain_expected);
-    }
-}
-
-fn find_leftmost_position(parent: &mut [usize], mut node: usize) -> usize {
-    let mut root = node;
-    while parent[root] != root {
-        root = parent[root];
-    }
-    while parent[node] != root {
-        let next = parent[node];
-        parent[node] = root;
-        node = next;
-    }
-    root
-}
-
-fn merge_half_open_into_leftmost(parent: &mut [usize], start_pos: usize, close_pos: usize) {
-    if start_pos >= close_pos {
-        return;
-    }
-    let target = find_leftmost_position(parent, start_pos);
-    let mut current = find_leftmost_position(parent, close_pos);
-    while current > target {
-        parent[current] = target;
-        current = find_leftmost_position(parent, current - 1);
-    }
-}
-
-/// Resolves all loop/forward and forward/forward interval crossings in a single
-/// left-to-right sweep by right endpoint (`O(N * alpha(N))`).
-///
-/// Mirrors `resolve_forward_span_crossings_dsu` in `cfg_stackifier.omg`.
-fn resolve_forward_span_crossings(
-    n_order: usize,
-    loops: &[(usize, usize)],
-    fwd_open: &mut [Option<usize>],
-    fwd_spans: &mut [(usize, usize)],
-) {
-    if n_order == 0 || fwd_spans.is_empty() {
-        return;
-    }
-    let mut loop_min_start = vec![usize::MAX; n_order];
-    for &(l_start, l_end) in loops {
-        if l_end < n_order && l_start < loop_min_start[l_end] {
-            loop_min_start[l_end] = l_start;
-        }
-    }
-    let mut parent: Vec<usize> = (0..n_order).collect();
-    let mut span_cursor = 0usize;
-    for (close_pos, &min_loop_start) in loop_min_start.iter().enumerate() {
-        let mut merge_start = min_loop_start;
-        if span_cursor < fwd_spans.len() && fwd_spans[span_cursor].0 == close_pos + 1 {
-            let (k_pos, open_pos) = fwd_spans[span_cursor];
-            let settled_open = find_leftmost_position(&mut parent, open_pos);
-            fwd_spans[span_cursor].1 = settled_open;
-            fwd_open[k_pos] = Some(settled_open);
-            if settled_open < merge_start {
-                merge_start = settled_open;
-            }
-            span_cursor += 1;
-        }
-        if merge_start < close_pos {
-            merge_half_open_into_leftmost(&mut parent, merge_start, close_pos);
-        }
     }
 }

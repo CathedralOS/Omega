@@ -333,8 +333,8 @@ mod tests {
             },
         )
         .expect("prepare saved program");
-        let mut timings = artifacts::compile_timings::CompileTimings::default();
-        let clock = crate::driver::observations::NativeTimings::for_request(&mut timings);
+        let timings = artifacts::compile_timings::CompileTimings::default();
+        let clock = crate::driver::observations::NativeTimings::for_request(&timings);
         program
             .finish(&[], &mut Vec::new(), true, |terminal, request| {
                 crate::driver::compile(&terminal, request, &clock)

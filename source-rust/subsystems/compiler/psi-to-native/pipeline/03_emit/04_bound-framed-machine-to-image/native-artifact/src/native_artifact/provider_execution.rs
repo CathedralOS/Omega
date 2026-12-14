@@ -950,6 +950,7 @@ fn validate_provider_execution_reports_borrowed<S: AsRef<str>>(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn validate_foreign_stack_contribution(
     requirement_identity: &str,
     execution: machine_code::ProviderExecutionRecord,
