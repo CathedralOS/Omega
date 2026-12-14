@@ -65,6 +65,7 @@ data Probe [copy] {
     goal: |expressions|::Goal;
     fields: |expressions|::ExpressionLists;
     matches: u64;
+    bound: u64;
     lists: |expressions|::ExpressionLists;
 }
 
@@ -823,6 +824,7 @@ public machine initialize(
     stack.pending.constraint_count = 0;
     stack.expressions.base = 0;
     stack.expressions.matches.used = 0;
+    stack.expressions.matches.bound = 0;
     stack.expressions.field_lists = |expressions|::ExpressionLists { page_used: fields, .. };
     stack.expressions.lists = |expressions|::ExpressionLists { .. };
     stack.expressions.goal = |expressions|::Goal::Expression;
@@ -904,6 +906,7 @@ machine evaluate(
                 goal: stack.expressions.goal,
                 fields: stack.expressions.field_lists,
                 matches: stack.expressions.matches.used,
+                bound: stack.expressions.matches.bound,
                 lists: stack.expressions.lists
             };
             stack.frames[slot] = TypeFrame::Constant { probe: probe };
@@ -963,6 +966,7 @@ machine finish_expression(
                                             stack.pending.constraint_count = probe.constraints;
                                             stack.expressions.field_lists = probe.fields;
                                             stack.expressions.matches.used = probe.matches;
+                                            stack.expressions.matches.bound = probe.bound;
                                             stack.expressions.lists = probe.lists;
                                             argument_fallback(source, stream, probe.cursor, generation, first, required, @mutable tables.type_references)
                                         }

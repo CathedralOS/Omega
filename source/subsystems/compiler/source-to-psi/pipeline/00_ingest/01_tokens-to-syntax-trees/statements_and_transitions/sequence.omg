@@ -10,6 +10,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use compound_assignment.omg as compound;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {source_parser_expressions}/operators.omg;
+use {source_parser_expressions}/match_arms.omg as arms;
 use {source_parser_expressions}/parse.omg as expressions;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
@@ -110,6 +111,7 @@ data Continuation [copy] {
 }
 
 data Block [copy] {
+    bound: u64;
     site: |input|::ParserCursor;
     resume: Continuation;
     opening: |input|::ParserCursor;
@@ -239,6 +241,7 @@ machine open_block(
         false -> ExpressionStep::Stop { result: Result::Incomplete },
         true -> {
             stack.blocks[index] = Block {
+                bound: stack.parser.expressions.matches.bound,
                 site: stack.site,
                 resume: resume,
                 opening: opening,
@@ -320,7 +323,17 @@ machine publish(
                         |input|::cursor_code(stream, rest) == |input|::PUNCT_RIGHT_BRACE
                     );
                     transition action {
-                        |dispatch|::BLOCK_STATEMENT_ALLOWED -> next,
+                        |dispatch|::BLOCK_STATEMENT_ALLOWED -> {
+                            transition node {
+                                |flow|::StatementNode::LocalData { value } -> {
+                                    transition |arms|::shadow_local(@mutable stack.parser.expressions.matches, value.name.source_span.span) {
+                                        true -> next,
+                                        false -> ExpressionStep::Stop { result: Result::Incomplete }
+                                    }
+                                },
+                                _ -> next
+                            }
+                        },
                         |dispatch|::BLOCK_STATEMENT_TAIL_VALUE -> {
                             let expression: |spans|::PageHandle = tail_expression(table, node);
                             transition expression.arena_index == 0 {
@@ -413,6 +426,7 @@ machine close_scope(
                 true -> {
                     stack.depth = depth - 1;
                     stack.site = frame.site;
+                    stack.parser.expressions.matches.bound = frame.bound;
                     let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
                     transition frame.resume {
                         Continuation::Target { frame as enclosing } -> {

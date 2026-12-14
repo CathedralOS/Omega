@@ -219,3 +219,112 @@ public machine test_block_refusals_restore_pages_and_point_to_the_statement()
     check(|syntax|::parse_text("machine f() { x = match y { _ -> { t(); a + b } }; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.block_count == 1 && file.roots.tables.statements.handle_count == 1);
 }
+
+machine saved_capture(
+    node: |values|::ExpressionNode
+) -> u32
+    crashes? Trap
+{
+    transition node {
+        |values|::ExpressionNode::SavedSubject { value } -> {
+            check(value.capture.generation == 1 && value.pattern_head.arena_index == 0);
+            value.capture.arena_index
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bare_pattern_binds_one_saved_subject_for_guard_and_body()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { match x { item if item -> item, _ -> item } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.subject_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 1);
+    check(file.roots.tables.expressions.pattern_count == 1);
+    match file.roots.tables.expressions.patterns[0] {
+        |values|::MatchPattern::Destructure { pattern } -> {
+            check(pattern.has_rest && pattern.fields.count == 0 && pattern.head.arena_index == 0);
+            check(pattern.subject_binding.arena_index == 2 && file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Name);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(saved_capture(file.roots.tables.expressions.nodes[2]) == 1 && file.roots.tables.expressions.spans[2].span.start == 20);
+    check(file.roots.tables.expressions.arms[0].guard.arena_index == 4 && file.roots.tables.expressions.arms[0].value.arena_index == 5);
+    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1 && file.roots.tables.expressions.spans[3].span.start == 32);
+    check(saved_capture(file.roots.tables.expressions.nodes[4]) == 1 && file.roots.tables.expressions.spans[4].span.start == 40);
+    check(file.roots.tables.expressions.arms[1].value.arena_index == 6 && file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
+}
+
+public machine test_nested_arm_and_local_shadowing_restore_the_outer_binding()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { match x { v -> match v { v -> v, _ -> v } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.subject_count == 2 && file.roots.tables.expressions.subjects[1].subject.arena_index == 4);
+    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
+    check(saved_capture(file.roots.tables.expressions.nodes[6]) == 2);
+    check(saved_capture(file.roots.tables.expressions.nodes[7]) == 1);
+    check(|syntax|::parse_text("machine f() { match x { v -> { let v: T = v; v } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+    check(|syntax|::parse_text("machine f() { match x { v -> { match y { _ -> { let v: T = z; v } }; v } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
+    check(saved_capture(file.roots.tables.expressions.nodes[8]) == 1);
+}
+
+public machine test_bare_pattern_excludes_values_and_rewinds_failed_guards()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { match get() { v if v -> v + , _ -> 1 } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("machine f() { match x { true -> yes, T::A -> a, v + 1 -> v, _ -> b } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.pattern_count == 3);
+    check(file.roots.tables.expressions.patterns[0] in |values|::MatchPattern::Value);
+    check(file.roots.tables.expressions.patterns[1] in |values|::MatchPattern::Value);
+    check(file.roots.tables.expressions.patterns[2] in |values|::MatchPattern::Value);
+    check(|syntax|::parse_text("machine f() { match { v -> v } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.pattern_count == 0 && file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Name);
+    check(|syntax|::parse_text("machine f() { match get() { v -> pair(v, v) } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.subject_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 2);
+    check(saved_capture(file.roots.tables.expressions.nodes[5]) == 1 && saved_capture(file.roots.tables.expressions.nodes[6]) == 1);
+}
+
+public machine test_bound_subject_excludes_qualified_and_applied_names()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { match x { v -> [v, v::Z, v::<T>, v.field] } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+    check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
+    check(saved_capture(file.roots.tables.expressions.nodes[6]) == 1);
+    check(file.roots.tables.expressions.nodes[7] in |values|::ExpressionNode::Member);
+}
+
+public machine test_bound_call_keeps_the_written_static_target()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { match x { v -> v() } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
+    match file.roots.tables.expressions.nodes[4] {
+        |values|::ExpressionNode::Call { value } -> {
+            check(value.target_is_static && value.callee.arena_index == 4);
+            check(value.target.source_span.span.start == 29 && value.target.source_span.span.end == 30);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
