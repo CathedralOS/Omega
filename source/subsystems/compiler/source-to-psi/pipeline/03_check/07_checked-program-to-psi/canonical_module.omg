@@ -39,6 +39,7 @@ const PLACE_WIRE_OPERATION_RESULT: u8 = 6u8;
 const PLACE_WIRE_BLOCK_PARAMETER: u8 = 8u8;
 const SEG_WIRE_FIELD: u8 = 1u8;
 const SEG_WIRE_REFERENT: u8 = 3u8;
+const SEG_WIRE_RUNTIME_INDEX: u8 = 6u8;
 const SEG_WIRE_CASE: u8 = 7u8;
 
 public data CanonicalStage03Module {
@@ -99,6 +100,7 @@ data ScalarFrame {
     next_value: u64;
     next_op: u64;
     next_edge: u64;
+    next_obligation: u64;
 }
 
 data FlowStep [copy] {
@@ -169,6 +171,22 @@ data StructDerefTarget [copy] {
     ok: bool;
     target_stid: u64;
     add_ref_seg: bool;
+}
+
+data ResolvedIndexTarget [copy] {
+    ok: bool;
+    add_ref_seg: bool;
+    has_field_seg: bool;
+    field_idx: u64;
+    field_id: u64;
+    elem_stid: u64;
+    elem_is_scalar: bool;
+}
+
+data PushedIndexPath [copy] {
+    ok: bool;
+    first_seg: u32;
+    seg_count: u32;
 }
 
 data CasePlan [copy] {
@@ -482,6 +500,8 @@ machine append_declaration_path(
                 transition {
                     current == 0 || current >= |arena|::MAX_DECLS -> false,
                     !append_component(input, src, prog.decls[current].name_start, prog.decls[current].name_len) -> false,
+                    prog.decls[current].mono_origin_decl != 0u64 && (|canon|::push_name_bytes(input, "#mono") == |canon|::CANONICAL_MAX_NAMES || !append_u64_decimal(input, current)) ->
+                        false,
                     _ -> append_names(input, src, prog, lineage, depth - 1, true)
                 }
             }
@@ -1972,7 +1992,7 @@ public machine canonical_stage03_collect_declarations(
             _ ->
                 d.mono_origin_decl <= prog.decl_count && d.mono_origin_decl < |arena|::MAX_DECLS && d.mono_origin_decl != did && prog.decls[d.mono_origin_decl].kind == |arena|::DECL_DATA
         };
-        let shape_ok: bool = d.contract_count == 0u64 && d.req_count == 0u64 && d.lifetime_count == 0u64 && mono_ok;
+        let shape_ok: bool = d.lifetime_count == 0u64 && mono_ok;
         let aux_ok: bool = prog.some_tbl.some_count[did] == 0u8 && prog.layout_plans.decl_layout_plan[did] == 0u16 && map_data_multiplicity(d.copy_kind) != 0u8;
         hdr_ok && shape_ok && aux_ok
     }
@@ -2209,11 +2229,7 @@ public machine canonical_stage03_collect_declarations(
         let d: |ptab|::Decl = prog.decls[did];
         let mult: u8 = map_data_multiplicity(d.copy_kind);
         let name_start: u64 = module.input.name_len;
-        let base_named: bool = append_declaration_path(@mutable module.input, src, prog, did, d.file_id);
-        let named: bool = match base_named && d.mono_origin_decl != 0u64 {
-            true -> |canon|::push_name_bytes(@mutable module.input, "#mono") < |canon|::CANONICAL_MAX_NAMES && append_u64_decimal(@mutable module.input, did),
-            _ -> base_named
-        };
+        let named: bool = append_declaration_path(@mutable module.input, src, prog, did, d.file_id);
         let name_end: u64 = module.input.name_len;
         transition !named || name_end <= name_start || mult == 0u8 || type_id == 0u64 || type_id > |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
             true -> false,
@@ -3048,9 +3064,9 @@ public machine canonical_stage03_collect_declarations(
 machine is_structural_opcode(
     op: u8
 ) -> bool {
-    op == |psi|::OP_FIELD_READ || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_DEREF_FIELD_WRITE || op == |psi|::OP_BORROW
-        || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_DEREF_READ || op == |psi|::OP_DEREF_WRITE || op == |psi|::OP_MOVE || op == |psi|::OP_MAKE_CASE
-        || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD
+    op == |psi|::OP_FIELD_READ || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_DEREF_FIELD_WRITE || op == |psi|::OP_INDEX_READ
+        || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_BORROW || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_DEREF_READ || op == |psi|::OP_DEREF_WRITE
+        || op == |psi|::OP_MOVE || op == |psi|::OP_MAKE_CASE || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD
 }
 
 machine machine_has_structural(
@@ -3151,7 +3167,8 @@ machine resolve_place_struct_type(
     module: @mutable CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
     p: |psi|::Place,
-    is_param: bool
+    is_param: bool,
+    is_borrowed_array: bool
 ) -> ResolvedStructType {
     let fail: ResolvedStructType = ResolvedStructType {
         ok: false,
@@ -3183,6 +3200,56 @@ machine resolve_place_struct_type(
                 access: 0u8,
                 is_ref_carrier: false
             },
+        is_borrowed_array && |psi|::is_borrow_type(p.type_id) -> {
+            let bref: BoundaryStructParamRef = classify_borrow_type_and_elem(prog, p.type_id, p.elem_type);
+            let elem_stid: u64 = intern_structural_type_for_ty(module, prog, p.elem_type, 8u64);
+            let st_cnt0: u64 = module.input.structural_type_count;
+            transition bref.access != 0u8 && p.field_count > 0u64 && elem_stid >= 1u64 && elem_stid <= st_cnt0 && st_cnt0 <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                false -> fail,
+                _ -> {
+                    let elem_mult: u8 = module.input.structural_types[elem_stid - 1u64].multiplicity;
+                    let arr_stid: u64 = intern_fixed_array_type(module, elem_stid, p.field_count, elem_mult);
+                    let st_cnt1: u64 = module.input.structural_type_count;
+                    transition arr_stid >= 1u64 && arr_stid <= st_cnt1 && st_cnt1 <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                        false -> fail,
+                        _ ->
+                            match is_param {
+                                true ->
+                                    ResolvedStructType {
+                                        ok: true,
+                                        is_scalar: false,
+                                        is_unit: false,
+                                        type_id: arr_stid,
+                                        multiplicity: module.input.structural_types[arr_stid - 1u64].multiplicity,
+                                        access: bref.access,
+                                        is_ref_carrier: false
+                                    },
+                                _ -> {
+                                    let ref_mult: u8 = match bref.access == |sfield|::TAG_ACCESS_SHARED_BORROW {
+                                        true -> 1u8,
+                                        _ -> 2u8
+                                    };
+                                    let ref_stid: u64 = intern_reference_type(module, arr_stid, bref.access, ref_mult);
+                                    let st_cnt2: u64 = module.input.structural_type_count;
+                                    transition ref_stid >= 1u64 && ref_stid <= st_cnt2 && st_cnt2 <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                                        true ->
+                                            ResolvedStructType {
+                                                ok: true,
+                                                is_scalar: false,
+                                                is_unit: false,
+                                                type_id: ref_stid,
+                                                multiplicity: ref_mult,
+                                                access: |sfield|::TAG_ACCESS_OWNED,
+                                                is_ref_carrier: true
+                                            },
+                                        _ -> fail
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        },
         p.type_id == |psi|::TY_ARRAY -> {
             let elem_stid: u64 = intern_structural_type_for_ty(module, prog, p.elem_type, 8u64);
             let mult: u8 = map_data_multiplicity(p.copy_kind);
@@ -4964,6 +5031,432 @@ machine lower_struct_deref_prim(
     }
 }
 
+machine is_fixed_int_scalar(
+    st: |scalar|::ScalarType
+) -> bool {
+    st.tag != 0u8 && st.tag != 255u8 && !|scalar|::is_boolean(st) && st.width > 0u16 && st.width <= 64u16
+}
+
+machine finish_index_target(
+    module: @CanonicalStage03Module,
+    add_ref_seg: bool,
+    has_field_seg: bool,
+    field_idx: u64,
+    field_id: u64,
+    elem_stid: u64
+) -> ResolvedIndexTarget {
+    let fail: ResolvedIndexTarget = ResolvedIndexTarget {
+        ok: false,
+        add_ref_seg: false,
+        has_field_seg: false,
+        field_idx: 0u64,
+        field_id: 0u64,
+        elem_stid: 0u64,
+        elem_is_scalar: false
+    };
+    let st_cnt: u64 = module.input.structural_type_count;
+    transition elem_stid >= 1u64 && elem_stid <= st_cnt && st_cnt <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        false -> fail,
+        _ -> {
+            let elem_ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[elem_stid - 1u64];
+            ResolvedIndexTarget {
+                ok: true,
+                add_ref_seg: add_ref_seg,
+                has_field_seg: has_field_seg,
+                field_idx: field_idx,
+                field_id: field_id,
+                elem_stid: elem_stid,
+                elem_is_scalar: elem_ts.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR
+            }
+        }
+    }
+}
+
+machine resolve_index_target(
+    module: @CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    sframe: @StructFrame,
+    at: u64,
+    pid: u64,
+    imm: u64,
+    is_write: bool
+) -> ResolvedIndexTarget
+    requires at < |psi|::MAX_INSTS
+{
+    let fail: ResolvedIndexTarget = ResolvedIndexTarget {
+        ok: false,
+        add_ref_seg: false,
+        has_field_seg: false,
+        field_idx: 0u64,
+        field_id: 0u64,
+        elem_stid: 0u64,
+        elem_is_scalar: false
+    };
+    transition pid == 0u64 || pid >= |psi|::MAX_PLACES || !sframe.place_established[pid] || sframe.place_pub_id[pid] == 0u64 {
+        true -> fail,
+        _ -> {
+            let use_unwrap: bool = sframe.place_is_ref[pid] || sframe.place_access[pid] != |sfield|::TAG_ACCESS_OWNED;
+            let dt: StructDerefTarget = match use_unwrap {
+                true -> unwrap_ref_or_borrow_target(module, sframe, pid, is_write),
+                _ -> {
+                    let mut_ok: bool = !is_write || ir.places[pid].kind != |psi|::PLACE_PARAM || ir.places[pid].mutable_flag != 0u8;
+                    StructDerefTarget {
+                        ok: mut_ok && !sframe.place_moved[pid] && sframe.place_stid[pid] != 0u64,
+                        target_stid: sframe.place_stid[pid],
+                        add_ref_seg: false
+                    }
+                }
+            };
+            let st_cnt: u64 = module.input.structural_type_count;
+            transition !dt.ok || dt.target_stid < 1u64 || dt.target_stid > st_cnt || st_cnt > |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                true -> fail,
+                _ -> {
+                    let f_off: u64 = imm & 16777215u64;
+                    let count: u64 = imm >>% 40u64;
+                    let target_ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[dt.target_stid - 1u64];
+                    transition {
+                        target_ts.shape_tag == |stype|::TAG_FIXED_ARRAY ->
+                            match f_off == 0u64 && (count == 0u64 || count == target_ts.array_length) {
+                                true -> finish_index_target(module, dt.add_ref_seg, false, 0u64, 0u64, target_ts.target_type),
+                                _ -> fail
+                            },
+                        target_ts.shape_tag == |stype|::TAG_RECORD_PACKED -> {
+                            let ff: u64 = target_ts.first_field;
+                            let fc: u64 = target_ts.field_count;
+                            let total_f: u64 = module.input.structural_field_count;
+                            let fidx: u64 = match ir.inst_field_valid[at] != 0u8 {
+                                true -> ir.inst_field_idx[at] as u64,
+                                _ -> {
+                                    let did: u64 = find_decl_for_struct_type(module, prog, dt.target_stid, 1u64);
+                                    match did > 0u64 && did < |arena|::MAX_DECLS {
+                                        true -> find_member_by_byte_offset(prog, prog.decls[did].first_member, prog.decls[did].member_count, f_off),
+                                        _ -> fc
+                                    }
+                                }
+                            };
+                            transition fidx < fc && fidx <= 4294967295u64 && total_f <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS && ff <= total_f
+                                    && fc <= total_f - ff {
+                                false -> fail,
+                                _ -> {
+                                    let f: |canon|::PublishedStructuralField = module.input.structural_fields[ff + fidx];
+                                    let arr_stid: u64 = match f.field_type {
+                                        |sfield|::FieldType::Structural { type_id } -> type_id,
+                                        _ -> 0u64
+                                    };
+                                    transition f.id != 0u64 && arr_stid >= 1u64 && arr_stid <= st_cnt {
+                                        false -> fail,
+                                        _ -> {
+                                            let arr_ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[arr_stid - 1u64];
+                                            match arr_ts.shape_tag == |stype|::TAG_FIXED_ARRAY && (count == 0u64 || count == arr_ts.array_length) {
+                                                true -> finish_index_target(module, dt.add_ref_seg, true, fidx, f.id, arr_ts.target_type),
+                                                _ -> fail
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> fail
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_index_path_segs(
+    module: @mutable CanonicalStage03Module,
+    tgt: ResolvedIndexTarget,
+    idx_pub: u64,
+    ob_id: u64
+) -> PushedIndexPath {
+    let fail: PushedIndexPath = PushedIndexPath { ok: false, first_seg: 0u32, seg_count: 0u32 };
+    let seg_start: u64 = module.input.path_seg_count;
+    transition idx_pub == 0u64 || ob_id == 0u64 || seg_start > 4294967295u64 || (tgt.has_field_seg && tgt.field_idx > 4294967295u64) {
+        true -> fail,
+        _ -> {
+            let ref_ok: bool = !tgt.add_ref_seg || push_path_seg(module, SEG_WIRE_REFERENT, 0u32, 0u64, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+            let fld_ok: bool = ref_ok && (!tgt.has_field_seg || push_path_seg(module, SEG_WIRE_FIELD, tgt.field_idx as u32, tgt.field_id, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS);
+            let idx_ok: bool = fld_ok && push_path_seg(module, SEG_WIRE_RUNTIME_INDEX, 0u32, idx_pub, ob_id) < |canon|::CANONICAL_MAX_PATH_SEGS;
+            let seg_end: u64 = module.input.path_seg_count;
+            transition idx_ok && seg_end > seg_start && seg_end - seg_start <= 4294967295u64 {
+                true -> PushedIndexPath {
+                        ok: true,
+                        first_seg: seg_start as u32,
+                        seg_count: (seg_end - seg_start) as u32
+                    },
+                _ -> fail
+            }
+        }
+    }
+}
+
+machine check_struct_index_read_elem_type(
+    module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    elem_stid: u64,
+    res_ty: u16
+) -> bool {
+    let st_cnt: u64 = module.input.structural_type_count;
+    transition res_ty == 0u16 || map_scalar_type(prog, res_ty).tag != 0u8 || elem_stid < 1u64 || elem_stid > st_cnt || st_cnt > |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        true -> false,
+        _ -> {
+            let elem_ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[elem_stid - 1u64];
+            transition elem_ts.multiplicity == 3u8 {
+                true -> false,
+                _ ->
+                    match {
+                        |psi|::is_data_type(res_ty) -> {
+                            let did: u64 = |psi|::data_decl_id(res_ty);
+                            did > 0u64 && did < |arena|::MAX_DECLS && published_decl_id(@module.decl_to_type_id, did) == elem_stid
+                        },
+                        res_ty == |psi|::TY_ARRAY -> elem_ts.shape_tag == |stype|::TAG_FIXED_ARRAY,
+                        _ -> intern_structural_type_for_ty(module, prog, res_ty, 8u64) == elem_stid
+                    }
+            }
+        }
+    }
+}
+
+machine lower_struct_index_read(
+    module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    frame: @mutable ScalarFrame,
+    sframe: @mutable StructFrame,
+    at: u64,
+    ins: |psi|::Inst
+) -> bool
+    requires at < |psi|::MAX_INSTS
+{
+    let dst: u64 = ins.dst;
+    let pid: u64 = ins.arg0;
+    let idx_v: u64 = ins.arg1;
+    transition dst == 0u64 || dst >= |psi|::MAX_VALS || pid == 0u64 || pid >= |psi|::MAX_PLACES || idx_v == 0u64 || idx_v >= |psi|::MAX_VALS {
+        true -> false,
+        _ -> {
+            let idx_pub: u64 = frame.values[idx_v];
+            let idx_st: |scalar|::ScalarType = map_scalar_type(prog, ir.vals[idx_v].type_id);
+            let is_owned_direct: bool = !sframe.place_is_ref[pid] && sframe.place_access[pid] == |sfield|::TAG_ACCESS_OWNED;
+            let setup_ok: bool = idx_pub != 0u64 && is_fixed_int_scalar(idx_st) && match is_owned_direct {
+                true -> ensure_local_established(module, frame, sframe, ir, pid, true),
+                _ -> sframe.place_established[pid] && sframe.place_pub_id[pid] != 0u64
+            };
+            transition !setup_ok {
+                true -> false,
+                _ -> {
+                    let tgt: ResolvedIndexTarget = resolve_index_target(module, prog, ir, sframe, at, pid, ins.imm, false);
+                    let src_pub: u64 = sframe.place_pub_id[pid];
+                    let ob_id: u64 = frame.next_obligation;
+                    let st_cnt: u64 = module.input.structural_type_count;
+                    transition !tgt.ok || src_pub == 0u64 || ob_id == 0u64 || ob_id >= 18446744073709551615u64 || tgt.elem_stid < 1u64 || tgt.elem_stid > st_cnt
+                            || st_cnt > |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                        true -> false,
+                        _ -> {
+                            let res_ty: u16 = resolve_inst_type(ir, ins);
+                            match tgt.elem_is_scalar {
+                                true -> {
+                                    let st: |scalar|::ScalarType = map_scalar_type(prog, res_ty);
+                                    let sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, res_ty, 8u64);
+                                    let ty_ok: bool = st.tag != 0u8 && st.tag != 255u8 && sc.ok && |canon|::structural_type_is_primitive_scalar(
+                                        @module.input.structural_types[tgt.elem_stid - 1u64],
+                                        sc.spec
+                                    );
+                                    transition !ty_ok {
+                                        true -> false,
+                                        _ -> {
+                                            let path: PushedIndexPath = push_index_path_segs(module, tgt, idx_pub, ob_id);
+                                            transition !path.ok {
+                                                true -> false,
+                                                _ -> {
+                                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                                        op_tag: |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+                                                        id_a: src_pub,
+                                                        first_a: path.first_seg,
+                                                        count_a: path.seg_count,
+                                                        ..
+                                                    };
+                                                    transition emit_struct_op_scalar(module, frame, dst, st, sop, 0u64, 0u64) {
+                                                        true -> {
+                                                            frame.next_obligation = ob_id + 1u64;
+                                                            true
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let elem_ty_ok: bool = check_struct_index_read_elem_type(module, prog, tgt.elem_stid, res_ty);
+                                    transition elem_ty_ok {
+                                        false -> false,
+                                        _ -> {
+                                            let path: PushedIndexPath = push_index_path_segs(module, tgt, idx_pub, ob_id);
+                                            transition !path.ok {
+                                                true -> false,
+                                                _ -> {
+                                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                                        op_tag: |sop_enc|::OP_STRUCTURAL_LEAF_COPY,
+                                                        id_a: src_pub,
+                                                        first_a: path.first_seg,
+                                                        count_a: path.seg_count,
+                                                        ..
+                                                    };
+                                                    let new_pid: u64 = emit_struct_op_result(module, frame, sframe, tgt.elem_stid, sop, 0u64, 0u64);
+                                                    transition new_pid != 0u64 {
+                                                        true -> {
+                                                            sframe.val_struct_place[dst] = new_pid;
+                                                            sframe.val_struct_type[dst] = tgt.elem_stid;
+                                                            sframe.val_struct_access[dst] = |sfield|::TAG_ACCESS_OWNED;
+                                                            sframe.val_src_place[dst] = 0u8;
+                                                            frame.next_obligation = ob_id + 1u64;
+                                                            true
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_struct_index_write(
+    module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    frame: @mutable ScalarFrame,
+    sframe: @mutable StructFrame,
+    at: u64,
+    ins: |psi|::Inst
+) -> bool
+    requires at < |psi|::MAX_INSTS
+{
+    let pid: u64 = ins.dst;
+    let idx_v: u64 = ins.arg0;
+    let val_v: u64 = ins.arg1;
+    transition pid == 0u64 || pid >= |psi|::MAX_PLACES || idx_v == 0u64 || idx_v >= |psi|::MAX_VALS || val_v == 0u64 || val_v >= |psi|::MAX_VALS {
+        true -> false,
+        _ -> {
+            let idx_pub: u64 = frame.values[idx_v];
+            let idx_st: |scalar|::ScalarType = map_scalar_type(prog, ir.vals[idx_v].type_id);
+            let is_owned_direct: bool = !sframe.place_is_ref[pid] && sframe.place_access[pid] == |sfield|::TAG_ACCESS_OWNED;
+            let setup_ok: bool = idx_pub != 0u64 && is_fixed_int_scalar(idx_st) && match is_owned_direct {
+                true -> ensure_local_established(module, frame, sframe, ir, pid, true),
+                _ -> sframe.place_established[pid] && sframe.place_pub_id[pid] != 0u64
+            };
+            transition !setup_ok {
+                true -> false,
+                _ -> {
+                    let tgt: ResolvedIndexTarget = resolve_index_target(module, prog, ir, sframe, at, pid, ins.imm, true);
+                    let dst_pub: u64 = sframe.place_pub_id[pid];
+                    let ob_id: u64 = frame.next_obligation;
+                    let st_cnt: u64 = module.input.structural_type_count;
+                    transition !tgt.ok || dst_pub == 0u64 || ob_id == 0u64 || ob_id >= 18446744073709551615u64 || tgt.elem_stid < 1u64 || tgt.elem_stid > st_cnt
+                            || st_cnt > |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                        true -> false,
+                        _ ->
+                            match tgt.elem_is_scalar {
+                                true -> {
+                                    let v_pub: u64 = frame.values[val_v];
+                                    let v_sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, ir.vals[val_v].type_id, 8u64);
+                                    let v_ok: bool = v_pub != 0u64 && v_sc.ok && |canon|::structural_type_is_primitive_scalar(
+                                        @module.input.structural_types[tgt.elem_stid - 1u64],
+                                        v_sc.spec
+                                    );
+                                    let ins_ty_ok: bool = match ins.type_id == 0u16 {
+                                        true -> true,
+                                        _ -> {
+                                            let ins_sc: LoweredScalar = lower_plain_scalar(@module.domain_bit_to_id, prog, ins.type_id, 8u64);
+                                            ins_sc.ok && |canon|::structural_type_is_primitive_scalar(
+                                                @module.input.structural_types[tgt.elem_stid - 1u64],
+                                                ins_sc.spec
+                                            )
+                                        }
+                                    };
+                                    transition !v_ok || !ins_ty_ok {
+                                        true -> false,
+                                        _ -> {
+                                            let path: PushedIndexPath = push_index_path_segs(module, tgt, idx_pub, ob_id);
+                                            transition !path.ok {
+                                                true -> false,
+                                                _ -> {
+                                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                                        op_tag: |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+                                                        id_a: dst_pub,
+                                                        id_b: v_pub,
+                                                        first_a: path.first_seg,
+                                                        count_a: path.seg_count,
+                                                        ..
+                                                    };
+                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) {
+                                                        true -> {
+                                                            frame.next_obligation = ob_id + 1u64;
+                                                            true
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let src_val_pid: u64 = sframe.val_struct_place[val_v];
+                                    let src_val_stid: u64 = sframe.val_struct_type[val_v];
+                                    let src_val_acc: u8 = sframe.val_struct_access[val_v];
+                                    transition src_val_pid == 0u64 || src_val_stid != tgt.elem_stid || src_val_acc != |sfield|::TAG_ACCESS_OWNED {
+                                        true -> false,
+                                        _ -> {
+                                            let path: PushedIndexPath = push_index_path_segs(module, tgt, idx_pub, ob_id);
+                                            let sa_idx: u64 = match path.ok {
+                                                true -> push_struct_arg(module, src_val_pid, |sfield|::TAG_ACCESS_OWNED, 0u32, 0u32),
+                                                _ -> |canon|::CANONICAL_MAX_STRUCT_ARGS
+                                            };
+                                            transition path.ok && sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
+                                                false -> false,
+                                                _ -> {
+                                                    mark_val_origin_moved(sframe, val_v);
+                                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                                        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+                                                        id_a: dst_pub,
+                                                        id_b: 0u64,
+                                                        first_a: path.first_seg,
+                                                        count_a: path.seg_count,
+                                                        first_b: sa_idx as u32,
+                                                        count_b: 1u32,
+                                                        ..
+                                                    };
+                                                    transition emit_struct_op_unit(module, frame, sop, 0u64, 0u64) {
+                                                        true -> {
+                                                            frame.next_obligation = ob_id + 1u64;
+                                                            true
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine lower_struct_call(
     module: @mutable CanonicalStage03Module,
     prog: @|pops|::ProgramArena,
@@ -5516,8 +6009,7 @@ public machine canonical_stage03_append_checked(
         let next: u64 = collect_params(module, prog, ir, @mutable frame.places, 1, 1);
         transition {
             package >= prog.mods.package_key_count || package >= prog.mods.package_keys.length -> false,
-            // This profile encodes empty proposition and invokes lists, and no must_* effects.
-            decl.req_count != 0 || decl.contract_count != 0 -> false,
+            // Checked requires/ensures are encoded with empty proposition lists; must_* and invokes remain unlowered here.
             must_flags != 0u8 || cs.ceil_invokes != 0 || cs.derived_invokes != 0 || (crash_mask & 252u8) != 0u8 -> false,
             (reach_mask & 9223372036854775808u64) != 0u64 -> false,
             next == 0 || next >= |psi|::MAX_VALS || module.input.param_count < spec.first_param -> false,
@@ -5538,6 +6030,7 @@ public machine canonical_stage03_append_checked(
                 };
                 frame.next_op = 1;
                 frame.next_edge = 1;
+                frame.next_obligation = 1u64;
                 let track_ranks: bool = spec.promises.termination && flow.cyclic;
                 let first_rblk: u64 = module.input.ranked_block_count;
                 let first_redge: u64 = module.input.ranked_edge_count;
@@ -5615,10 +6108,11 @@ public machine canonical_stage03_append_checked(
         frame.next_value = 1u64;
         frame.next_op = 1u64;
         frame.next_edge = 1u64;
+        frame.next_obligation = 1u64;
         sframe.next_place_id = 1u64;
-        let hdr_ok: bool = package < prog.mods.package_key_count && package < prog.mods.package_keys.length && decl.req_count == 0u64 && decl.contract_count == 0u64
-            && must_flags == 0u8 && cs.ceil_invokes == 0u64 && cs.derived_invokes == 0u64 && (crash_mask & 252u8) == 0u8 && (reach_mask & 9223372036854775808u64) == 0u64
-            && spec.name_len > 0u64 && lower_machine_service_reach(module, prog, reach_mask, @mutable spec);
+        let hdr_ok: bool = package < prog.mods.package_key_count && package < prog.mods.package_keys.length && must_flags == 0u8 && cs.ceil_invokes == 0u64
+            && cs.derived_invokes == 0u64 && (crash_mask & 252u8) == 0u8 && (reach_mask & 9223372036854775808u64) == 0u64 && spec.name_len > 0u64
+            && lower_machine_service_reach(module, prog, reach_mask, @mutable spec);
         transition !hdr_ok || !prescan_struct_places(module, prog, ir, @mutable sframe, 1u64) || !prescan_place_writes(ir, @mutable sframe, 1u64)
                 || !collect_structural_params(module, prog, ir, @mutable frame, @mutable sframe, 1u64, 0u64) {
             true -> false,
@@ -5766,7 +6260,7 @@ public machine canonical_stage03_append_checked(
                     true -> prescan_struct_places(module, prog, ir, sframe, pid + 1u64),
                     _ -> {
                         let is_param: bool = p.kind == |psi|::PLACE_PARAM;
-                        let r: ResolvedStructType = resolve_place_struct_type(module, prog, p, is_param);
+                        let r: ResolvedStructType = resolve_place_struct_type(module, prog, p, is_param, ir.borrowed_array_params[pid]);
                         transition {
                             !r.ok || (r.is_unit && is_param) -> false,
                             r.is_scalar -> {
@@ -5838,7 +6332,7 @@ public machine canonical_stage03_append_checked(
                                 },
                                 _ -> {}
                             };
-                            match ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_MAKE_CASE {
+                            match ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_INDEX_WRITE || ins.op == |psi|::OP_MAKE_CASE {
                                 true -> {
                                     let prev: u16 = sframe.place_first_write_blk[ins.dst];
                                     let cur_b: u16 = bid as u16;
@@ -6072,6 +6566,12 @@ public machine canonical_stage03_append_checked(
                             && (sframe.place_first_write_blk[ins.dst] as u64) == block_id;
                         ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES && set_input(inputs, ins.dst, !kill_local) && need_value(inputs, ins.arg0)
                     },
+                    ins.op == |psi|::OP_INDEX_WRITE -> {
+                        let kill_local: bool = ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES && ir.places[ins.dst].kind == |psi|::PLACE_LOCAL
+                            && !sframe.place_is_ref[ins.dst] && (sframe.place_first_write_blk[ins.dst] as u64) == block_id;
+                        ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES && set_input(inputs, ins.dst, !kill_local) && need_value(inputs, ins.arg0)
+                            && need_value(inputs, ins.arg1)
+                    },
                     ins.op == |psi|::OP_DEREF_FIELD_WRITE || ins.op == |psi|::OP_DEREF_WRITE ->
                         ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES && set_input(inputs, ins.dst, true) && need_value(inputs, ins.arg0),
                     ins.op == |psi|::OP_MAKE_CASE ->
@@ -6089,12 +6589,23 @@ public machine canonical_stage03_append_checked(
                         ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES && (sframe.place_is_param_imm_scalar[ins.arg0] || set_input(inputs, ins.arg0, true)),
                     ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || ins.op == |psi|::OP_GET_TAG || ins.op == |psi|::OP_CASE_PAYLOAD || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_BORROW_FIELD || ins.op == |psi|::OP_DEREF_READ ->
                         ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES && set_input(inputs, ins.arg0, true),
+                    ins.op == |psi|::OP_INDEX_READ ->
+                        ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES && set_input(inputs, ins.arg0, true) && need_value(inputs, ins.arg1),
                     ins.op == |psi|::OP_CALL -> demand_arguments(ir, inputs, ins.arg1, ins.imm),
                     _ -> {
-                        let kind: u8 = leaf_kind(ins, operand_type(prog, ir, ins.arg0), map_scalar_type(prog, resolve_inst_type(ir, ins)));
-                        kinds[at] = kind;
-                        let arity: u8 = |scalar|::leaf_arity(kind);
-                        kind != 0u8 && (arity == 0u8 || need_value(inputs, ins.arg0)) && (arity < 2u8 || need_value(inputs, ins.arg1))
+                        let safety_tag: u8 = safety_binary_int_op_tag(ins);
+                        match safety_tag != 0u8 {
+                            true -> {
+                                kinds[at] = |canon|::OP_STRUCTURAL_DISPATCH;
+                                need_value(inputs, ins.arg0) && need_value(inputs, ins.arg1)
+                            },
+                            _ -> {
+                                let kind: u8 = leaf_kind(ins, operand_type(prog, ir, ins.arg0), map_scalar_type(prog, resolve_inst_type(ir, ins)));
+                                kinds[at] = kind;
+                                let arity: u8 = |scalar|::leaf_arity(kind);
+                                kind != 0u8 && (arity == 0u8 || need_value(inputs, ins.arg0)) && (arity < 2u8 || need_value(inputs, ins.arg1))
+                            }
+                        }
                     }
                 };
                 transition ok {
@@ -6336,43 +6847,6 @@ public machine canonical_stage03_append_checked(
         }
     }
 
-    machine has_struct_block_inputs(
-        ir: @|psi|::TerminalMachine,
-        inputs: @BlockInputs,
-        sframe: @StructFrame,
-        pid: u64
-    ) -> bool
-        requires pid <= |psi|::MAX_PLACES
-        terminates by |psi|::MAX_PLACES - pid
-    {
-        transition pid > ir.place_count || pid >= |psi|::MAX_PLACES {
-            true -> false,
-            _ ->
-                match sframe.place_stid[pid] != 0u64 && input_bit_is_set(inputs, pid) {
-                    true -> true,
-                    _ -> has_struct_block_inputs(ir, inputs, sframe, pid + 1u64)
-                }
-        }
-    }
-
-    machine has_pending_cleanups(
-        ir: @|psi|::TerminalMachine,
-        sframe: @StructFrame,
-        pid: u64
-    ) -> bool
-        requires pid <= |psi|::MAX_PLACES
-        terminates by |psi|::MAX_PLACES - pid
-    {
-        transition pid > ir.place_count || pid >= |psi|::MAX_PLACES {
-            true -> false,
-            _ ->
-                match sframe.place_block_local[pid] && !sframe.place_is_ref[pid] && sframe.place_established[pid] && sframe.place_pub_id[pid] != 0u64 {
-                    true -> true,
-                    _ -> has_pending_cleanups(ir, sframe, pid + 1u64)
-                }
-        }
-    }
-
     machine val_used_other_than(
         ir: @|psi|::TerminalMachine,
         at: u64,
@@ -6398,6 +6872,8 @@ public machine canonical_stage03_append_checked(
                                 false,
                             ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_DEREF_FIELD_WRITE || ins.op == |psi|::OP_DEREF_WRITE ->
                                 ins.arg0 == val,
+                            ins.op == |psi|::OP_INDEX_READ -> ins.arg1 == val,
+                            ins.op == |psi|::OP_INDEX_WRITE -> ins.arg0 == val || ins.arg1 == val,
                             _ -> ins.arg0 == val || ins.arg1 == val
                         }
                 };
@@ -6703,6 +7179,8 @@ public machine canonical_stage03_append_checked(
                     ins.op == |psi|::OP_DEREF_FIELD_READ -> lower_struct_field_read(module, prog, ir, frame, sframe, at, ins, true),
                     ins.op == |psi|::OP_FIELD_WRITE -> lower_struct_field_write(module, prog, ir, frame, sframe, at, end, ins, false),
                     ins.op == |psi|::OP_DEREF_FIELD_WRITE -> lower_struct_field_write(module, prog, ir, frame, sframe, at, end, ins, true),
+                    ins.op == |psi|::OP_INDEX_READ -> lower_struct_index_read(module, prog, ir, frame, sframe, at, ins),
+                    ins.op == |psi|::OP_INDEX_WRITE -> lower_struct_index_write(module, prog, ir, frame, sframe, at, ins),
                     ins.op == |psi|::OP_MAKE_CASE -> lower_struct_make_case(module, ir, frame, sframe, ins),
                     ins.op == |psi|::OP_CASE_PAYLOAD -> lower_struct_case_payload(module, prog, ir, frame, sframe, at, ins),
                     ins.op == |psi|::OP_MOVE -> lower_struct_move(module, prog, ir, frame, sframe, at, ins),
@@ -6854,44 +7332,104 @@ public machine canonical_stage03_append_checked(
                     _ -> false
                 }
             },
-            term.op == |psi|::OP_BRANCH && term.arg0 > 0u64 && term.arg0 < |psi|::MAX_VALS && term.arg1 < |psi|::MAX_BLOCKS && term.imm < |psi|::MAX_BLOCKS -> {
-                let cond: u64 = frame.values[term.arg0];
-                let no_struct_edge: bool = !has_struct_block_inputs(ir, @flow.inputs[term.arg1], sframe, 1u64) && !has_struct_block_inputs(
-                    ir,
-                    @flow.inputs[term.imm],
-                    sframe,
-                    1u64
-                ) && !has_pending_cleanups(ir, sframe, 1u64);
+            term.op == |psi|::OP_BRANCH -> lower_branch_exit(module, prog, ir, flow, frame, sframe, term, row, bext),
+            _ -> lower_exit(module, prog, ir, flow, frame, reach_mask, block_slot, term, row)
+        }
+    }
+
+    machine lower_branch_exit(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        flow: @ScalarFlow,
+        frame: @mutable ScalarFrame,
+        sframe: @StructFrame,
+        term: |psi|::Inst,
+        row: @mutable |scalar|::ScalarBlock,
+        bext: @mutable |canon|::PublishedBlockExt
+    ) -> bool {
+        let edge: u64 = frame.next_edge;
+        let cond_v: u64 = term.arg0;
+        let t_blk: u64 = term.arg1;
+        let f_blk: u64 = term.imm;
+        transition edge >= 1024u64 || cond_v == 0u64 || cond_v >= |psi|::MAX_VALS || t_blk >= |psi|::MAX_BLOCKS || f_blk >= |psi|::MAX_BLOCKS {
+            true -> false,
+            _ -> {
+                let cond: u64 = frame.values[cond_v];
                 let s0_start: u64 = module.input.arg_count;
-                let s0_ok: bool = cond != 0u64 && no_struct_edge && transfer_scalar_only(module, prog, ir, @flow.inputs[term.arg1], frame, sframe, false, 0u64);
+                let s0_ok: bool = cond != 0u64 && transfer_scalar_only(module, prog, ir, @flow.inputs[t_blk], frame, sframe, false, 0u64);
                 let s0_end: u64 = module.input.arg_count;
                 let s1_start: u64 = module.input.arg_count;
-                let s1_ok: bool = s0_ok && transfer_scalar_only(module, prog, ir, @flow.inputs[term.imm], frame, sframe, false, 0u64);
+                let s1_ok: bool = s0_ok && transfer_scalar_only(module, prog, ir, @flow.inputs[f_blk], frame, sframe, false, 0u64);
                 let s1_end: u64 = module.input.arg_count;
-                transition s1_ok && s0_end >= s0_start && s1_end >= s1_start {
+                let sa_t_start: u64 = module.input.struct_arg_count;
+                let sa_t_ok: bool = s1_ok && transfer_structural_args(module, ir, @flow.inputs[t_blk], sframe, 1u64);
+                let sa_t_end: u64 = module.input.struct_arg_count;
+                let sa_f_start: u64 = module.input.struct_arg_count;
+                let sa_f_ok: bool = sa_t_ok && transfer_structural_args(module, ir, @flow.inputs[f_blk], sframe, 1u64);
+                let sa_f_end: u64 = module.input.struct_arg_count;
+                let cl_t_start: u64 = module.input.cleanup_action_count;
+                let cl_t_ok: bool = sa_f_ok && emit_block_cleanups(module, ir, sframe, @flow.inputs[t_blk], true, 0u64, 1u64);
+                let cl_t_end: u64 = module.input.cleanup_action_count;
+                let cl_f_start: u64 = module.input.cleanup_action_count;
+                let cl_f_ok: bool = cl_t_ok && emit_block_cleanups(module, ir, sframe, @flow.inputs[f_blk], true, 0u64, 1u64);
+                let cl_f_end: u64 = module.input.cleanup_action_count;
+                transition cl_f_ok && s0_end >= s0_start && s1_end >= s1_start && sa_t_end >= sa_t_start && sa_f_end >= sa_f_start && cl_t_end >= cl_t_start
+                        && cl_f_end >= cl_f_start && sa_t_start <= 4294967295u64 && sa_t_end - sa_t_start <= 4294967295u64 && sa_f_start <= 4294967295u64
+                        && sa_f_end - sa_f_start <= 4294967295u64 && cl_t_start <= 4294967295u64 && cl_t_end - cl_t_start <= 4294967295u64 && cl_f_start <= 4294967295u64
+                        && cl_f_end - cl_f_start <= 4294967295u64 {
+                    false -> false,
                     true -> {
                         row.exit = |scalar|::ScalarExit::Conditional {
                             condition: cond,
                             when_true: |scalar|::ScalarSuccessor {
                                 edge: edge,
-                                target: term.arg1,
+                                target: t_blk,
                                 argument_start: s0_start,
                                 argument_count: s0_end - s0_start
                             },
                             when_false: |scalar|::ScalarSuccessor {
                                 edge: edge + 1u64,
-                                target: term.imm,
+                                target: f_blk,
                                 argument_start: s1_start,
                                 argument_count: s1_end - s1_start
                             }
                         };
                         frame.next_edge = edge + 2u64;
+                        let has_t_sa: bool = sa_t_end > sa_t_start;
+                        let has_f_sa: bool = sa_f_end > sa_f_start;
+                        let has_t_cl: bool = cl_t_end > cl_t_start;
+                        let has_f_cl: bool = cl_f_end > cl_f_start;
+                        match has_t_sa || has_f_sa || has_t_cl || has_f_cl {
+                            true -> {
+                                bext.has_cleanup_override = true;
+                                bext.first_struct_arg = match has_t_sa {
+                                    true -> sa_t_start as u32,
+                                    _ -> 0u32
+                                };
+                                bext.struct_arg_count = (sa_t_end - sa_t_start) as u32;
+                                bext.first_cleanup = match has_t_cl {
+                                    true -> cl_t_start as u32,
+                                    _ -> 0u32
+                                };
+                                bext.cleanup_count = (cl_t_end - cl_t_start) as u32;
+                                bext.first_struct_arg_false = match has_f_sa {
+                                    true -> sa_f_start as u32,
+                                    _ -> 0u32
+                                };
+                                bext.struct_arg_count_false = (sa_f_end - sa_f_start) as u32;
+                                bext.first_cleanup_false = match has_f_cl {
+                                    true -> cl_f_start as u32,
+                                    _ -> 0u32
+                                };
+                                bext.cleanup_count_false = (cl_f_end - cl_f_start) as u32;
+                            },
+                            _ -> {}
+                        };
                         true
-                    },
-                    _ -> false
+                    }
                 }
-            },
-            _ -> lower_exit(module, prog, ir, flow, frame, reach_mask, block_slot, term, row)
+            }
         }
     }
 
@@ -7561,10 +8099,19 @@ public machine canonical_stage03_append_checked(
                         demand_arguments(ir, inputs, ins.arg1, ins.imm)
                     },
                     _ -> {
-                        let kind: u8 = leaf_kind(ins, operand_type(prog, ir, ins.arg0), map_scalar_type(prog, resolve_inst_type(ir, ins)));
-                        kinds[at] = kind;
-                        let arity: u8 = |scalar|::leaf_arity(kind);
-                        kind != 0 && (arity == 0 || need_value(inputs, ins.arg0)) && (arity < 2 || need_value(inputs, ins.arg1))
+                        let safety_tag: u8 = safety_binary_int_op_tag(ins);
+                        match safety_tag != 0u8 {
+                            true -> {
+                                kinds[at] = |canon|::OP_STRUCTURAL_DISPATCH;
+                                need_value(inputs, ins.arg0) && need_value(inputs, ins.arg1)
+                            },
+                            _ -> {
+                                let kind: u8 = leaf_kind(ins, operand_type(prog, ir, ins.arg0), map_scalar_type(prog, resolve_inst_type(ir, ins)));
+                                kinds[at] = kind;
+                                let arity: u8 = |scalar|::leaf_arity(kind);
+                                kind != 0 && (arity == 0 || need_value(inputs, ins.arg0)) && (arity < 2 || need_value(inputs, ins.arg1))
+                            }
+                        }
                     }
                 };
                 transition ok {
@@ -8447,6 +8994,67 @@ public machine canonical_stage03_append_checked(
         }
     }
 
+    machine safety_binary_int_op_tag(
+        ins: |psi|::Inst
+    ) -> u8 {
+        match {
+            ins.op == |psi|::OP_SHR && ins.imm == |psi|::ARITH_EXACT -> |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT,
+            ins.op == |psi|::OP_SHL && ins.imm == |psi|::ARITH_EXACT -> |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+            ins.op == |psi|::OP_ADD_TRAP && ins.imm == |psi|::ARITH_EXACT -> |sop_enc|::OP_EXACT_INTEGER_ADD,
+            ins.op == |psi|::OP_SUB_TRAP && ins.imm == |psi|::ARITH_EXACT -> |sop_enc|::OP_EXACT_INTEGER_SUBTRACT,
+            ins.op == |psi|::OP_MUL_TRAP && ins.imm == |psi|::ARITH_EXACT -> |sop_enc|::OP_EXACT_INTEGER_MULTIPLY,
+            ins.op == |psi|::OP_DIV_TRAP && ins.imm == |psi|::ARITH_EXACT -> |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+            ins.op == |psi|::OP_MOD_TRAP && ins.imm == |psi|::ARITH_EXACT -> |sop_enc|::OP_EXACT_INTEGER_REMAINDER,
+            ins.op == |psi|::OP_DIV_TRAP && ins.imm == |psi|::ARITH_WRAP -> |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE,
+            ins.op == |psi|::OP_MOD_TRAP && ins.imm == |psi|::ARITH_WRAP -> |sop_enc|::OP_WRAPPING_INTEGER_REMAINDER,
+            ins.op == |psi|::OP_DIV_TRAP && ins.imm == |psi|::ARITH_SAT -> |sop_enc|::OP_SATURATING_INTEGER_DIVIDE,
+            ins.op == |psi|::OP_MOD_TRAP && ins.imm == |psi|::ARITH_SAT -> |sop_enc|::OP_SATURATING_INTEGER_REMAINDER,
+            _ -> 0u8
+        }
+    }
+
+    machine lower_safety_binary_int_op(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        frame: @mutable ScalarFrame,
+        ins: |psi|::Inst,
+        op_tag: u8
+    ) -> bool {
+        let st: |scalar|::ScalarType = map_scalar_type(prog, resolve_inst_type(ir, ins));
+        let left_t: |scalar|::ScalarType = operand_type(prog, ir, ins.arg0);
+        let right_t: |scalar|::ScalarType = operand_type(prog, ir, ins.arg1);
+        let left_int: bool = is_fixed_int_scalar(left_t);
+        let right_int: bool = is_fixed_int_scalar(right_t);
+        let is_shift: bool = op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT || op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT;
+        let types_ok: bool = match is_shift {
+            true -> left_int && right_int && |scalar|::same_type(left_t, st),
+            _ -> left_int && |scalar|::same_type(left_t, right_t) && |scalar|::same_type(left_t, st)
+        };
+        let ob_id: u64 = frame.next_obligation;
+        transition types_ok && ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0u64 && ins.arg1 < |psi|::MAX_VALS && ob_id > 0u64
+                && ob_id < 18446744073709551615u64 {
+            false -> false,
+            _ -> {
+                let lv: u64 = frame.values[ins.arg0];
+                let rv: u64 = frame.values[ins.arg1];
+                transition lv != 0u64 && rv != 0u64 {
+                    false -> false,
+                    _ -> {
+                        let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp { op_tag: op_tag, id_a: lv, id_b: rv, id_c: ob_id, .. };
+                        transition emit_struct_op_scalar(module, frame, ins.dst, st, sop, 0u64, 0u64) {
+                            true -> {
+                                frame.next_obligation = ob_id + 1u64;
+                                true
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine lower_op(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
@@ -8455,44 +9063,55 @@ public machine canonical_stage03_append_checked(
         ins: |psi|::Inst,
         kind: u8
     ) -> bool {
-        let st: |scalar|::ScalarType = map_scalar_type(prog, resolve_inst_type(ir, ins));
-        mutable row: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
-            id: frame.next_op,
-            result: |scalar|::ScalarValue {
-                id: match kind == |scalar|::UNIT_CALL {
-                    true -> 0,
-                    _ -> frame.next_value
-                },
-                scalar_type: st
+        transition kind == |canon|::OP_STRUCTURAL_DISPATCH {
+            true -> {
+                let op_tag: u8 = safety_binary_int_op_tag(ins);
+                transition op_tag != 0u8 {
+                    true -> lower_safety_binary_int_op(module, prog, ir, frame, ins, op_tag),
+                    _ -> false
+                }
             },
-            kind: kind,
-            constant: 0,
-            callee: 0,
-            argument_count: 0,
-            argument_start: 0,
-            left: 0,
-            right: 0
-        };
-        let supported: bool = match |scalar|::direct_call(kind) {
-            true -> fill_call(module, ir, @frame.values, ins, @mutable row),
-            _ -> fill_leaf(prog, ir, @frame.values, ins, @mutable row)
-        };
-        let destination: u64 = match kind == |scalar|::UNIT_CALL {
-            true -> 0,
-            _ -> ins.dst
-        };
-        transition {
-            !supported || !append_op(module, frame, destination, row) -> false,
-            // The optimizer also forms OP_CMP_NEQ from !(a == b). Public Psi
-            // represents both spellings as a typed equality and BooleanNot.
-            ins.op != |psi|::OP_CMP_NEQ -> true,
             _ -> {
-                row.left = row.result.id;
-                row.right = 0;
-                row.kind = |scalar|::BOOLEAN_NOT;
-                row.id = frame.next_op;
-                row.result.id = frame.next_value;
-                append_op(module, frame, ins.dst, row)
+                let st: |scalar|::ScalarType = map_scalar_type(prog, resolve_inst_type(ir, ins));
+                mutable row: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
+                    id: frame.next_op,
+                    result: |scalar|::ScalarValue {
+                        id: match kind == |scalar|::UNIT_CALL {
+                            true -> 0,
+                            _ -> frame.next_value
+                        },
+                        scalar_type: st
+                    },
+                    kind: kind,
+                    constant: 0,
+                    callee: 0,
+                    argument_count: 0,
+                    argument_start: 0,
+                    left: 0,
+                    right: 0
+                };
+                let supported: bool = match |scalar|::direct_call(kind) {
+                    true -> fill_call(module, ir, @frame.values, ins, @mutable row),
+                    _ -> fill_leaf(prog, ir, @frame.values, ins, @mutable row)
+                };
+                let destination: u64 = match kind == |scalar|::UNIT_CALL {
+                    true -> 0,
+                    _ -> ins.dst
+                };
+                transition {
+                    !supported || !append_op(module, frame, destination, row) -> false,
+                    // The optimizer also forms OP_CMP_NEQ from !(a == b). Public Psi
+                    // represents both spellings as a typed equality and BooleanNot.
+                    ins.op != |psi|::OP_CMP_NEQ -> true,
+                    _ -> {
+                        row.left = row.result.id;
+                        row.right = 0;
+                        row.kind = |scalar|::BOOLEAN_NOT;
+                        row.id = frame.next_op;
+                        row.result.id = frame.next_value;
+                        append_op(module, frame, ins.dst, row)
+                    }
+                }
             }
         }
     }
