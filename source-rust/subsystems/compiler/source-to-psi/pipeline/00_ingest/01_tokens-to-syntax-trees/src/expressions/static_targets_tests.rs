@@ -23,7 +23,7 @@ fn explicit_call_lifetimes_precede_the_other_static_arguments() {
 
 #[test]
 fn evidence_projections_retain_identifiers_without_a_path() {
-    let source = "machine f() { g::<ev.part, | lib | :: ev.part, A::B>() } use lib.omg;";
+    let source = "machine process_batch() { encode::<witness.key, | catalog | :: witness.key, Storage::Block>() } use catalog.omg;";
     let syntax = crate::tests::parse_source(source);
     let call = syntax
         .expressions
@@ -36,22 +36,24 @@ fn evidence_projections_retain_identifiers_without_a_path() {
     let [plain, qualified, name] = &*call.machine_arguments else {
         panic!("two projections and a name");
     };
-    for (argument, term) in [(plain, "ev"), (qualified, "|lib|::ev")] {
+    for (argument, term) in [(plain, "witness"), (qualified, "|catalog|::witness")] {
         let projection = argument.evidence_projection.as_ref().unwrap();
         assert_eq!(projection.term.as_str(&syntax), term);
-        assert_eq!(projection.member.as_str(&syntax), "part");
+        assert_eq!(projection.member.as_str(&syntax), "key");
         assert!(argument.path.is_empty() && argument.application.is_none());
     }
     assert!(name.evidence_projection.is_none());
     assert_eq!(name.path.len(), 2);
-    assert_eq!(name.path[0].as_str(&syntax), "A");
-    assert_eq!(name.path[1].as_str(&syntax), "B");
-    crate::tests::parse_error("machine f() { g::<| lib | :: ev.>() } use lib.omg;");
+    assert_eq!(name.path[0].as_str(&syntax), "Storage");
+    assert_eq!(name.path[1].as_str(&syntax), "Block");
+    crate::tests::parse_error(
+        "machine process_batch() { encode::<| catalog | :: witness.>() } use catalog.omg;",
+    );
 }
 
 #[test]
 fn nested_static_arguments_keep_each_list_contiguous() {
-    let source = "machine f() { g::<'outer, L, Outer<'inner, Inner<T>, U>, Tool::<V>, R>(x) }";
+    let source = "machine process_batch() { encode::<'outer, Header, Outer<'inner, Inner<Entry>, Key>, Tool::<Policy>, Footer>(record) }";
     let syntax = crate::tests::parse_source(source);
     let call = syntax
         .expressions
@@ -62,29 +64,31 @@ fn nested_static_arguments_keep_each_list_contiguous() {
         })
         .unwrap();
     assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "outer");
-    let [left, outer, tool, right] = &*call.machine_arguments else {
+    let [header, outer, tool, footer] = &*call.machine_arguments else {
         panic!("four direct arguments");
     };
-    assert_eq!(left.path[0].as_str(&syntax), "L");
-    assert_eq!(right.path[0].as_str(&syntax), "R");
+    assert_eq!(header.path[0].as_str(&syntax), "Header");
+    assert_eq!(footer.path[0].as_str(&syntax), "Footer");
     assert_eq!(outer.path[0].as_str(&syntax), "Outer");
     let application = outer.application.as_ref().unwrap();
     assert_eq!(application.lifetime_arguments[0].as_str(&syntax), "inner");
-    let [inner, second] = &*application.arguments else {
+    let [inner, key] = &*application.arguments else {
         panic!("two nested arguments");
     };
     assert_eq!(inner.path[0].as_str(&syntax), "Inner");
     assert_eq!(
         inner.application.as_ref().unwrap().arguments[0].path[0].as_str(&syntax),
-        "T"
+        "Entry"
     );
-    assert_eq!(second.path[0].as_str(&syntax), "U");
+    assert_eq!(key.path[0].as_str(&syntax), "Key");
     assert_eq!(
         tool.application.as_ref().unwrap().arguments[0].path[0].as_str(&syntax),
-        "V"
+        "Policy"
     );
     assert_eq!(call.arguments.count(), 1);
-    let syntax = crate::tests::parse_source("machine f() { g::<Owner<T>::Group<U>::field, R>() }");
+    let syntax = crate::tests::parse_source(
+        "machine process_batch() { encode::<Owner<Entry>::Group<Key>::field, Footer>() }",
+    );
     let call = syntax
         .expressions
         .iter_expressions()
@@ -93,10 +97,10 @@ fn nested_static_arguments_keep_each_list_contiguous() {
             _ => None,
         })
         .unwrap();
-    let [owner, right] = &*call.machine_arguments else {
+    let [owner, footer] = &*call.machine_arguments else {
         panic!("two direct arguments");
     };
-    assert_eq!(right.path[0].as_str(&syntax), "R");
+    assert_eq!(footer.path[0].as_str(&syntax), "Footer");
     let group = syntax
         .expressions
         .static_member(owner.application.as_ref().unwrap().member)
@@ -108,8 +112,8 @@ fn nested_static_arguments_keep_each_list_contiguous() {
         .unwrap();
     assert_eq!(field.path[0].as_str(&syntax), "field");
     assert!(field.application.is_none());
-    crate::tests::parse_error("machine f() { g::<Outer<T, 'late>>() }");
-    crate::tests::parse_error("machine f() { g::<Outer<T>, 'late>() }");
+    crate::tests::parse_error("machine process_batch() { encode::<Outer<Entry, 'late>>() }");
+    crate::tests::parse_error("machine process_batch() { encode::<Outer<Entry>, 'late>() }");
 }
 
 #[test]
@@ -356,7 +360,7 @@ fn applied_requirement_call_keeps_its_trait_application_as_static_receiver() {
 
 #[test]
 fn applied_calls_keep_receiver_and_method_arguments_separate() {
-    let source = "machine f() { consume(A::Owner::<'a, T> /* gap */ ::run::<'b, U>(x; proof), Parent::<u64>::read()) }";
+    let source = "machine process_batch() { consume(Storage::Owner::<'source, Entry> /* gap */ ::run::<'index, Key>(record; proof), Parent::<u64>::read()) }";
     let syntax = crate::tests::parse_source(source);
     let expressions = &syntax.expressions;
     let mut calls = expressions.iter_expressions().filter_map(|(handle, node)| {
@@ -366,13 +370,19 @@ fn applied_calls_keep_receiver_and_method_arguments_separate() {
         Some((expressions.source_span(handle).span, call))
     });
     let (span, method) = calls.next().unwrap();
-    assert_eq!((span.start, span.end), (22, 74));
+    assert_eq!(
+        &source[span.start..span.end],
+        "Storage::Owner::<'source, Entry> /* gap */ ::run::<'index, Key>(record; proof)"
+    );
     let receiver = expressions.source_span(method.receiver).span;
-    assert_eq!((receiver.start, receiver.end), (22, 39));
+    assert_eq!(
+        &source[receiver.start..receiver.end],
+        "Storage::Owner::<'source, Entry>"
+    );
     assert!(method.target_is_static && !method.callee.is_valid());
     assert_eq!(method.target.as_str(&syntax), "run");
-    assert_eq!(method.lifetime_arguments[0].as_str(&syntax), "b");
-    assert_eq!(method.machine_arguments[0].path[0].as_str(&syntax), "U");
+    assert_eq!(method.lifetime_arguments[0].as_str(&syntax), "index");
+    assert_eq!(method.machine_arguments[0].path[0].as_str(&syntax), "Key");
     assert_eq!(method.arguments.count(), 1);
     assert_eq!(method.evidence_arguments[0].as_str(&syntax), "proof");
     let ExpressionNode::TypeExpression(reference) = expressions.expression(method.receiver) else {
@@ -386,8 +396,8 @@ fn applied_calls_keep_receiver_and_method_arguments_separate() {
     else {
         panic!("generic receiver");
     };
-    assert_eq!(base_name.as_str(&syntax), "A::Owner");
-    assert_eq!(lifetime_arguments[0].as_str(&syntax), "a");
+    assert_eq!(base_name.as_str(&syntax), "Storage::Owner");
+    assert_eq!(lifetime_arguments[0].as_str(&syntax), "source");
     assert_eq!(arguments.count(), 1);
 
     let (_, read) = calls.next().unwrap();
@@ -395,16 +405,18 @@ fn applied_calls_keep_receiver_and_method_arguments_separate() {
     assert_eq!(read.target.as_str(&syntax), "read");
     assert!(read.machine_arguments.is_empty() && read.arguments.is_empty());
     assert_eq!(calls.next().unwrap().1.arguments.count(), 2);
-    crate::tests::parse_error("machine f() { Owner::<T>::run::<U>(x;) }");
+    crate::tests::parse_error("machine process_batch() { Owner::<Entry>::run::<Key>(record;) }");
 }
 
 #[test]
 fn chained_requirement_calls_retain_only_the_receiver_selection() {
-    let source =
-        "machine f() { A::Owner::<'a, T>::Group::<'b, U> /* gap */ ::run::<'c, V>(x; proof) }";
+    let source = "machine process_batch() { Storage::Owner::<'source, Entry>::Group::<'index, Key> /* gap */ ::run::<'output, Policy>(record; proof) }";
     for (source, target) in [
         (source, "run"),
-        ("machine f() { Owner::<T>::Group::field::read() }", "read"),
+        (
+            "machine process_batch() { Owner::<Entry>::Group::field::read() }",
+            "read",
+        ),
     ] {
         let syntax = crate::tests::parse_source(source);
         let expressions = &syntax.expressions;
@@ -427,7 +439,7 @@ fn chained_requirement_calls_retain_only_the_receiver_selection() {
             panic!("receiver selection");
         };
         let root = owner.application.as_ref().unwrap();
-        assert_eq!(root.arguments[0].path[0].as_str(&syntax), "T");
+        assert_eq!(root.arguments[0].path[0].as_str(&syntax), "Entry");
         let group = expressions.static_member(root.member).unwrap();
         assert_eq!(group.path[0].as_str(&syntax), "Group");
         if target == "read" {
@@ -436,18 +448,23 @@ fn chained_requirement_calls_retain_only_the_receiver_selection() {
             continue;
         }
         let receiver = expressions.source_span(call.receiver).span;
-        assert_eq!((receiver.start, receiver.end), (14, 47));
-        assert_eq!(root.lifetime_arguments[0].as_str(&syntax), "a");
+        assert_eq!(
+            &source[receiver.start..receiver.end],
+            "Storage::Owner::<'source, Entry>::Group::<'index, Key>"
+        );
+        assert_eq!(root.lifetime_arguments[0].as_str(&syntax), "source");
         let application = group.application.as_ref().unwrap();
-        assert_eq!(application.lifetime_arguments[0].as_str(&syntax), "b");
-        assert_eq!(application.arguments[0].path[0].as_str(&syntax), "U");
+        assert_eq!(application.lifetime_arguments[0].as_str(&syntax), "index");
+        assert_eq!(application.arguments[0].path[0].as_str(&syntax), "Key");
         assert!(!application.member.is_valid());
-        assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "c");
-        assert_eq!(call.machine_arguments[0].path[0].as_str(&syntax), "V");
+        assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "output");
+        assert_eq!(call.machine_arguments[0].path[0].as_str(&syntax), "Policy");
         assert_eq!(call.arguments.count(), 1);
         assert_eq!(call.evidence_arguments[0].as_str(&syntax), "proof");
     }
-    crate::tests::parse_error("machine f() { Owner::<T>::Group::<U>::run::<V>(x;) }");
+    crate::tests::parse_error(
+        "machine process_batch() { Owner::<Entry>::Group::<Key>::run::<Policy>(record;) }",
+    );
 }
 
 #[test]
