@@ -2384,6 +2384,67 @@ machine modres_g5_build_parsing(
     |fix|::require_true(g5_build_parsing(ts));
 }
 
+machine discovery_defers_invalid_root_policy(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.proof.index_expansion_terms = 0; }";
+    mutable pool: |pl_pool|::ProjectPool;
+    |loader|::project_pool_init(@mutable pool);
+    let base: u64 = |pl_pool|::PACKAGE_BUILD_START;
+    |fix|::require_true(write_pool_at(@mutable pool, src, base) && base <= |pl_pool|::POOL_CAP && src.length <= |pl_pool|::POOL_CAP - base && |pl_stm|::enqueue_policy_sources(
+        @mutable pool,
+        |arena|::PKG_ROOT,
+        base,
+        src.length,
+        ts
+    ) && pool.file_count == 0);
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable providers: |ptab|::ProviderTable;
+    |fix|::require_true(!|cli|::parse_build_file_policies(src, ts, @mutable cfg, @mutable providers) && cfg.err_code == |arena|::CHK_OPT_INVALID
+        && cfg.err_pos > 0);
+}
+
+machine selected_package_sources(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    |loader|::project_pool_init(@mutable pool);
+    let source: @[u8] = "use api.omg; use impl.omg as driver; use unused.omg; use native.omg as platform_api; machine dead(b: @mutable BuildPlan) { Build::select_provider::<|api|::Required, |unused|::Other>(b, linux_x86_64); } machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: \"kit\" }; Build::select_provider::<|api|::Required, |driver|::Actual>(b, linux_x86_64); Build::bind_native::<|platform_api|::Layer::read>(b, macos_arm64, lib); }";
+    let base: u64 = |pl_pool|::PACKAGE_BUILD_START;
+    let written: bool = write_pool_at(@mutable pool, source, base);
+    let queued: bool = written && base <= |pl_pool|::POOL_CAP && source.length <= |pl_pool|::POOL_CAP - base && |pl_stm|::enqueue_policy_sources(
+        @mutable pool,
+        7,
+        base,
+        source.length,
+        ts
+    ) && |pl_stm|::enqueue_policy_sources(@mutable pool, 7, base, source.length, ts);
+    |fix|::require_true(queued && pool.file_count == 3 && file(@pool, 0, "api.omg") && file(@pool, 1, "impl.omg") && file(@pool, 2, "native.omg"));
+
+    machine file(
+        pool: @|pl_pool|::ProjectPool,
+        index: u64,
+        path: @[u8]
+    ) -> bool
+        requires index < |pl_pool|::MAX_LOADED_FILES
+    {
+        pool.file_pkg[index] == 7 && pool.file_path_start[index] < |pl_pool|::META_CAP && |pl_pool|::buf_span_eq_lit(
+            @pool.buf[..],
+            pool.file_path_start[index],
+            pool.file_path_len[index],
+            path
+        )
+    }
+}
+
 machine project_package_root_limit()
     satisfies |fix|::AppUnitTests::run
     crashes? Trap

@@ -2164,7 +2164,7 @@ public machine load_project_from_disk(
             _ -> |pl_pool|::LOAD_ERR_BUILD_PARSE
         };
         transition status == |pl_pool|::LOAD_ERR_NONE {
-            true -> blocks? process_build(path, bsrc_s, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
+            true -> blocks? process_build(path, bsrc_s, bsrc_l, dir_s, dir_l, pool, ts, prog, sidx, chain_depth),
             _ -> {
                 |lex|::reset_tokens(ts);
                 |pl_pool|::pool_fail(
@@ -2181,6 +2181,7 @@ public machine load_project_from_disk(
     machine process_build(
         path: |pl_pool|::BuildPath,
         bsrc_s: u64,
+        bsrc_l: u64,
         dir_s: u64,
         dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
@@ -2189,7 +2190,7 @@ public machine load_project_from_disk(
         sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
-        requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH
+        requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH, bsrc_s <= |pl_pool|::POOL_CAP, bsrc_l <= |pl_pool|::POOL_CAP - bsrc_s
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         terminates?
@@ -2259,6 +2260,8 @@ public machine load_project_from_disk(
             },
             !incoming_ok || !uses_ok -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_UNDECLARED_DEP),
             !reg_ok -> false,
+            info.has_bind && info.has_prod_only_op && !info.has_interp_entry && !|pl_stm|::enqueue_policy_sources(pool, |arena|::PKG_ROOT, bsrc_s, bsrc_l, ts) ->
+                false,
             _ -> blocks? follow_plan(dir_s, dir_l, @uses, @info, pool, ts, prog, sidx, chain_depth)
         }
     }
