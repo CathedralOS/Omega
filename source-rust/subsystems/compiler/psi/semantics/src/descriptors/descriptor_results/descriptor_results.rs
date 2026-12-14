@@ -825,18 +825,12 @@ pub fn insert_invocation(
     let calls = calls
         .entry_or_insert_with(position, || Some(Vec::new()))
         .as_mut()?;
-    if !calls.is_empty()
-        && (matches!(
-            call.owner,
-            DescriptorInvocationOwner::Operation(_) | DescriptorInvocationOwner::InvokeNoNormal(_)
-        ) || matches!(
-            calls[0].owner,
-            DescriptorInvocationOwner::Operation(_) | DescriptorInvocationOwner::InvokeNoNormal(_)
-        ))
+    if let Some(first) = calls.first()
+        && (first.owner.is_direct() || call.owner.is_direct())
     {
         return None;
     }
-    if calls.last().is_some_and(|last| last.owner < call.owner) {
+    if calls.last().is_none_or(|last| last.owner < call.owner) {
         calls.push(call);
         return Some(());
     }
@@ -896,11 +890,7 @@ impl DescriptorMachine {
         let [call] = self.calls_at(position) else {
             return None;
         };
-        matches!(
-            call.owner,
-            DescriptorInvocationOwner::Operation(_) | DescriptorInvocationOwner::InvokeNoNormal(_)
-        )
-        .then_some(call)
+        call.owner.is_direct().then_some(call)
     }
 
     pub fn invocation(
@@ -933,73 +923,75 @@ impl DescriptorMachine {
     }
 
     pub(crate) fn validate_invocation_owners(&self) -> Option<()> {
+        // Only wide, unordered branches need scratch. Reuse it across steps.
+        let mut unordered_edges = Vec::new();
         for (&position, calls) in &self.calls {
             let step = self.flow.get(&position)?;
             let Some(calls) = calls else {
                 continue;
             };
-            if calls.is_empty() || !calls.windows(2).all(|rows| rows[0].owner < rows[1].owner) {
+            let first = calls.first()?.owner;
+            if first.is_direct() {
+                (calls.len() == 1).then_some(())?;
+                continue;
+            }
+            if !calls.is_sorted_by(|left, right| left.owner < right.owner) {
                 return None;
             }
-            if matches!(
-                calls[0].owner,
-                DescriptorInvocationOwner::Operation(_)
-                    | DescriptorInvocationOwner::InvokeNoNormal(_)
-            ) {
-                if calls.len() != 1 {
+            let successors = &step.successors;
+            if self.normal_exits.contains(&position) {
+                // A sorted cleanup roster uses one edge iff its endpoints agree.
+                let DescriptorInvocationOwner::Cleanup { edge, .. } = first else {
+                    return None;
+                };
+                if !successors.is_empty()
+                    || !matches!(calls.last()?.owner, DescriptorInvocationOwner::Cleanup { edge: last, .. } if last == edge)
+                {
                     return None;
                 }
                 continue;
             }
-            let is_normal_exit = self.normal_exits.contains(&position);
-            let mut exit_edge = None;
-            let mut large_successor_edges: Option<Vec<semantic_vocabulary::EdgeId>> = None;
-            if is_normal_exit {
-                if !step.successors.is_empty() {
-                    return None;
-                }
-            } else if step.successors.len() <= 8 {
-                for (index, edge) in step.successors.iter().enumerate() {
-                    if let Some(edge_id) = edge.edge
-                        && step.successors[..index]
-                            .iter()
-                            .any(|prev| prev.edge == Some(edge_id))
-                    {
+
+            // Internal sequence edges have no ID. Skip them when checking
+            // uniqueness and when walking the two sorted sequences together.
+            let named = successors.iter().filter_map(|successor| successor.edge);
+            let ordered = named.clone().is_sorted_by(|left, right| left < right);
+            let mut remaining = named.clone().peekable();
+            if !ordered {
+                if successors.len() <= 8 {
+                    for (index, successor) in successors.iter().enumerate() {
+                        if successor.edge.is_some()
+                            && successors[..index]
+                                .iter()
+                                .any(|prev| prev.edge == successor.edge)
+                        {
+                            return None;
+                        }
+                    }
+                } else {
+                    unordered_edges.clear();
+                    unordered_edges.extend(named);
+                    unordered_edges.sort_unstable();
+                    if unordered_edges.windows(2).any(|pair| pair[0] == pair[1]) {
                         return None;
                     }
                 }
-            } else {
-                let mut edges: Vec<semantic_vocabulary::EdgeId> = step
-                    .successors
-                    .iter()
-                    .filter_map(|edge| edge.edge)
-                    .collect();
-                edges.sort_unstable();
-                if edges.windows(2).any(|pair| pair[0] == pair[1]) {
-                    return None;
-                }
-                large_successor_edges = Some(edges);
             }
             for call in calls {
                 let DescriptorInvocationOwner::Cleanup { edge, .. } = call.owner else {
                     return None;
                 };
-                if is_normal_exit {
-                    if !step.successors.is_empty()
-                        || exit_edge.is_some_and(|selected| selected != edge)
-                    {
-                        return None;
-                    }
-                    exit_edge = Some(edge);
+                let found = if ordered {
+                    while remaining.next_if(|candidate| *candidate < edge).is_some() {}
+                    remaining.peek() == Some(&edge)
+                } else if successors.len() <= 8 {
+                    successors
+                        .iter()
+                        .any(|successor| successor.edge == Some(edge))
                 } else {
-                    let has_edge = match &large_successor_edges {
-                        Some(edges) => edges.binary_search(&edge).is_ok(),
-                        None => step.successors.iter().any(|succ| succ.edge == Some(edge)),
-                    };
-                    if !has_edge {
-                        return None;
-                    }
-                }
+                    unordered_edges.binary_search(&edge).is_ok()
+                };
+                found.then_some(())?;
             }
         }
         Some(())

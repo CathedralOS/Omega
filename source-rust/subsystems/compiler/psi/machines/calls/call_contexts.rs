@@ -19,6 +19,14 @@ pub enum InvocationOwner {
     Cleanup { edge: EdgeId, action_ordinal: u32 },
 }
 
+impl InvocationOwner {
+    /// A direct invocation occupies its step alone. Cleanup actions share
+    /// the terminator step, distinguished by edge and action ordinal.
+    pub const fn is_direct(self) -> bool {
+        matches!(self, Self::Operation(_) | Self::InvokeNoNormal(_))
+    }
+}
+
 impl From<InvocationOwner> for semantic_vocabulary::InvocationSite {
     fn from(owner: InvocationOwner) -> Self {
         match owner {

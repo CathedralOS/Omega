@@ -1,5 +1,6 @@
 // Access origin ordering and caller ranges from
 // source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs.
+use {psi_machine_calls}/call_contexts.omg as calls;
 use access_ram_origins.omg as aro;
 
 public data FlatAccessOrigin [copy] {
@@ -21,7 +22,7 @@ public data CalleeCallerEdge [copy] {
     caller_id: u64;
     position_block: u64;
     position_step: u32;
-    owner_id: u64;
+    owner: |calls|::InvocationOwner;
 }
 
 public data CallerRange [copy] {

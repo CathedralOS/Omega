@@ -1529,6 +1529,23 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         ],
         "the artifact codec must stay below its source and execution consumers",
     ),
+    // Invocation owners belong to machines. Descriptor and access analyses
+    // consume them independently and cannot depend on one another.
+    (
+        "source/subsystems/compiler/psi/machines/calls",
+        &["omega"],
+        "machine calls must remain independent of their analysis consumers",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/descriptor-results-core",
+        &["omega", "psi_machine_calls"],
+        "descriptor results may only depend on omega and machine calls",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/access-ram",
+        &["omega", "psi_machine_calls"],
+        "access RAM may only depend on omega and machine calls",
+    ),
     // Match the protocol adapter before its enclosing Psi subsystem. The
     // standalone model has no dependency on its callers.
     (
@@ -1690,6 +1707,18 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "compiler_math_kernel",
     ),
     ("source/subsystems/compiler/psi", "compiler_psi"),
+    (
+        "source/subsystems/compiler/psi/machines/calls",
+        "psi_machine_calls",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/descriptor-results-core",
+        "descriptor_results_core",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/access-ram",
+        "psi_semantics_access_ram",
+    ),
     (
         "source/subsystems/compiler/psi/identities/applications",
         "psi_application_identity",
@@ -3420,7 +3449,7 @@ mod tests {
     }
 
     #[test]
-    fn hosted_artifact_package_edges_are_directional_for_imports_and_build_paths() {
+    fn portable_psi_package_edges_are_directional_for_imports_and_build_paths() {
         let root =
             std::env::temp_dir().join(format!("omega-artifact-edges-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -3452,6 +3481,37 @@ mod tests {
                 }
             }
         };
+        for (consumer, name) in [
+            ("access-ram", "psi_semantics_access_ram"),
+            ("descriptor-results-core", "descriptor_results_core"),
+        ] {
+            let owner = format!("psi/semantics/{consumer}");
+            check(&owner, "psi_machine_calls", "../../machines/calls", true);
+            check(
+                &owner,
+                "compiler_source_to_psi",
+                "../../../source-to-psi",
+                false,
+            );
+            check(
+                "psi/machines/calls",
+                name,
+                &format!("../../semantics/{consumer}"),
+                false,
+            );
+        }
+        check(
+            "psi/semantics/access-ram",
+            "descriptor_results_core",
+            "../descriptor-results-core",
+            false,
+        );
+        check(
+            "psi/semantics/descriptor-results-core",
+            "psi_semantics_access_ram",
+            "../access-ram",
+            false,
+        );
         let wire = "psi/artifact/wire";
         let codec = "psi/artifact/codec";
         for owner in [wire, codec] {

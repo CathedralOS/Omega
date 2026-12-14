@@ -696,6 +696,27 @@ mod tests {
     }
 
     #[test]
+    fn caller_range_preserves_distinct_cleanup_actions_on_one_edge() {
+        let machine = MachineId::new(1).unwrap();
+        let position = (BlockId::new(1).unwrap(), 0);
+        let edge = semantic_vocabulary::EdgeId::new(u64::MAX).unwrap();
+        let edges = [0, u32::MAX].map(|action_ordinal| {
+            (
+                machine,
+                machine,
+                position,
+                DescriptorInvocationOwner::Cleanup {
+                    edge,
+                    action_ordinal,
+                },
+            )
+        });
+        let (start, end) = callee_caller_range(&edges, machine);
+        assert_eq!(&edges[start..end], &edges);
+        assert_ne!(edges[start].3, edges[end - 1].3);
+    }
+
+    #[test]
     fn callee_caller_range_returns_exact_contiguous_slice() {
         let m1 = MachineId::new(1).unwrap();
         let m2 = MachineId::new(2).unwrap();
