@@ -3521,7 +3521,14 @@ mod tests {
         )
         .unwrap();
         let source_to_psi = dir.join("source/subsystems/compiler/source-to-psi");
-        fs::create_dir_all(&source_to_psi).unwrap();
+        let representations = source_to_psi.join("representations");
+        fs::create_dir_all(&representations).unwrap();
+        fs::write(
+            representations.join("layout_fields.omg"),
+            "use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;\n\
+             use {compiler_compile_time_fixed_layouts_schema}/schema.omg;\n",
+        )
+        .unwrap();
         fs::write(
             source_to_psi.join("clean_sync.omg"),
             "use {sync_model}/sync_model.omg as sm;\n",
@@ -3530,11 +3537,6 @@ mod tests {
         fs::write(
             source_to_psi.join("build.omg"),
             "let s = Source::Path { location: \"../psi/semantics/sync-model\" };\n",
-        )
-        .unwrap();
-        fs::write(
-            source_to_psi.join("layout_fields.omg"),
-            "use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;\nuse {compiler_compile_time_fixed_layouts_schema}/schema.omg;\n",
         )
         .unwrap();
         let clean = source_subsystem_violations(&dir);
