@@ -89,9 +89,9 @@ public machine is_aligned_pow2(
 ) -> bool
     ensures !result || alignment > 0u64
 {
-    match alignment == 0u64 {
-        true -> false,
-        _ -> (alignment & (alignment - 1u64)) == 0u64 && (value & (alignment - 1u64)) == 0u64
+    match is_power_of_two_u64(alignment) {
+        true -> (value & (alignment - 1u64)) == 0u64,
+        _ -> false
     }
 }
 
@@ -435,8 +435,7 @@ public machine write_tag(
                 image[offset + byte_index] = byte_value;
                 encode_le(tag, image, offset, width, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -457,8 +456,7 @@ public machine write_tag(
                 image[offset + byte_index] = byte_value;
                 encode_be(tag, image, offset, width, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

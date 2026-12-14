@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/layout.rs` and
 // `materialization_records.rs` (`field_values`, `scalar_fragments`) 1:1.
 
+use {compiler_foundation}/semantic-records/bit_ranges.omg;
 use layouts/geometry/geometry.omg as geom;
 use layouts/geometry/tagged.omg as tag;
 
@@ -162,10 +163,7 @@ public machine low_mask(
 ) -> u64
     requires width <= 64u16
 {
-    match width == 64u16 {
-        true -> |geom|::U64_MAX,
-        _ -> (1u64 << (width as u64)) - 1u64
-    }
+    |bit_ranges|::bit_width_mask_u64(width as u64)
 }
 
 public machine validate_authored_width(
@@ -532,16 +530,13 @@ machine sift_down_ranges(
                                 ranges[largest_index] = swapped_range;
                                 sift_step(ranges, largest_index, end_index)
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -588,12 +583,10 @@ machine sort_ranges(
     requires count <= ranges.length
 {
     transition count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             transition ranges_prefix_is_sorted(ranges, count) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     heapify(ranges, count, count / 2u64);
                     extract(ranges, count - 1u64);
@@ -616,8 +609,7 @@ machine sort_ranges(
                 sift_down_ranges(ranges, root_index, count);
                 heapify(ranges, count, root_index)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -636,8 +628,7 @@ machine sort_ranges(
                 sift_down_ranges(ranges, 0u64, last_index);
                 extract(ranges, last_index - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
