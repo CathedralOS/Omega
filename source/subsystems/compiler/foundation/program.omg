@@ -3350,80 +3350,90 @@ public machine stream_decl_record_batch(
         let is_pr: bool = rl >= 4 && rs < 1000000000 && rs + 4 <= src.length && src[rs] == 80 && src[rs + 1] == 114 && src[rs + 2] == 111 && src[rs + 3] == 112;
         is_st || is_pr
     }
-    machine extract_stream_ret_target(
+    machine qualified_file_key(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         fid: u64,
         pkg_id: u16,
-        s: u64,
-        l: u64
+        qn: |ptab|::QualNameSpan
     ) -> u64 {
-        let qn: |ptab|::QualNameSpan = |pops|::split_file_qual_span(src, s, l);
         let imp: u64 = match qn.is_qual && fid > 0 && fid < |ptab|::MAX_FILES {
             true -> |pops|::find_file_import(src, prog, fid, qn.alias_s, qn.alias_l),
             _ -> 0
         };
-        transition imp > 0 && imp < |ptab|::MAX_IMPORTS && fid > 0 && fid < |ptab|::MAX_FILES {
-            true -> pack_imp(src, prog, pkg_id, imp),
+        transition imp > 0 && imp < |ptab|::MAX_IMPORTS {
+            true -> {
+                let target: u16 = stream_import_package(src, prog, pkg_id, imp);
+                let hash: u32 = stream_import_file_hash(src, prog, fid, pkg_id, imp);
+                match target != |ptab|::PKG_INVALID && hash != 0 {
+                    true -> ((target as u64) << 32) | (hash as u64),
+                    _ -> 0
+                }
+            },
             _ -> 0
         }
-        machine pack_imp(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            cur_pkg: u16,
-            i: u64
-        ) -> u64
-            requires i < |ptab|::MAX_IMPORTS
-        {
-            let rs: u64 = prog.mods.imp_root_start[i];
-            let rl: u64 = prog.mods.imp_root_len[i];
-            let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 {
-                true -> prog.mods.imp_rel_start[i],
-                _ -> prog.imports[i].path_start
-            };
-            let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 {
-                true -> prog.mods.imp_rel_len[i],
-                _ -> prog.imports[i].path_len
-            };
-            let tgt_pkg: u16 = match rl > 0 {
-                true -> |pops|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl),
-                _ -> cur_pkg
-            };
-            let fhash: u32 = match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
-                true -> |pops|::fnv1a_span32(src, rel_s, rel_l),
-                _ -> 0
-            };
-            match tgt_pkg != |ptab|::PKG_INVALID && fhash != 0 {
-                true -> (((tgt_pkg as u64) << 32) | (fhash as u64)),
-                _ -> 0
-            }
-        }
+    }
+    // Collection can precede the boundary's file. Keep its identity even
+    // when conformance checking has deferred the declaration lookup.
+    machine provider_owner(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        pkg: u16,
+        path: u32
+    ) -> |ptab|::StreamProviderMember {
+        let id: u64 = d.const_val;
+        mutable key: |ptab|::StreamProviderMember;
+        match {
+            id > 0 && id <= prog.decl_count && id < |ptab|::MAX_DECLS && d.alias_type_len == 0 -> {
+                let boundary: |ptab|::Decl = prog.decls[id];
+                match boundary.kind == |ptab|::DECL_BOUNDARY {
+                    true -> {
+                        key.boundary_file = |pops|::stream_record_target(src, prog, id);
+                        key.boundary_name = match boundary.name_len == 0 {
+                            true -> boundary.name_start,
+                            _ -> |ptab|::fnv1a_span(src, boundary.name_start, boundary.name_len)
+                        };
+                    },
+                    _ -> {}
+                };
+            },
+            id == 0 && d.alias_type_len > 0 && d.alias_type_start <= src.length && d.alias_type_len <= src.length - d.alias_type_start -> {
+                let qn: |ptab|::QualNameSpan = |pops|::split_file_qual_span(src, d.alias_type_start, d.alias_type_len);
+                key.boundary_file = match qn.is_qual {
+                    true -> qualified_file_key(src, prog, d.file_id, pkg, qn),
+                    _ -> ((pkg as u64) << 32) | (path as u64)
+                };
+                key.boundary_name = |ptab|::fnv1a_span(src, qn.name_s, qn.name_l);
+            },
+            _ -> {}
+        };
+        key
     }
     machine record_provider_members(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         did: u64,
-        owner: u64,
+        owner: |ptab|::StreamProviderMember,
         row: u64,
         remaining: u64,
         sidx: @mutable |pops|::StreamDeclIndex
     )
         terminates by remaining
     {
-        transition remaining > 0 && row > 0 && row <= prog.sat_row_count && row < |ptab|::MAX_SAT_ROWS && owner > 0 && owner < |ptab|::MAX_DECLS {
+        transition remaining > 0 && row > 0 && row <= prog.sat_row_count && row < |ptab|::MAX_SAT_ROWS && owner.boundary_file != 0 && owner.boundary_name != 0 {
             true -> {
-                let boundary: |ptab|::Decl = prog.decls[owner];
                 let member: |ptab|::SatisfiesRow = prog.sat_rows[row];
                 let impl: u64 = member.impl_decl;
                 let inline_body: bool = member.sat_decl == did && member.row_kind == |ptab|::SAT_ROW_INLINE && impl > 0 && impl <= prog.decl_count
                     && impl < |ptab|::MAX_DECLS && prog.decls[impl].parent_decl == did && prog.decls[impl].body_len != 0;
                 let slot: u64 = sidx.provider_member_count;
                 match {
-                    !inline_body || boundary.kind != |ptab|::DECL_BOUNDARY || boundary.name_len == 0 -> {},
+                    !inline_body -> {},
                     slot < |ptab|::MAX_STREAM_OPERATIONS -> {
                         sidx.provider_members[slot] = |ptab|::StreamProviderMember {
-                            boundary_name: |ptab|::fnv1a_span(src, boundary.name_start, boundary.name_len),
-                            boundary_file: |pops|::stream_record_target(src, prog, owner),
+                            boundary_name: owner.boundary_name,
+                            boundary_file: owner.boundary_file,
                             operation: |ptab|::fnv1a_span(src, member.op_name_start, member.op_name_len)
                         };
                         sidx.provider_member_count = slot + 1;
@@ -3473,7 +3483,7 @@ public machine stream_decl_record_batch(
             _ -> raw_rty
         };
         let ret_tgt: u64 = match is_data_ret {
-            true -> extract_stream_ret_target(src, prog, d.file_id, pkg_id, d.ret_type_start, d.ret_type_len),
+            true -> qualified_file_key(src, prog, d.file_id, pkg_id, |pops|::split_file_qual_span(src, d.ret_type_start, d.ret_type_len)),
             _ -> 0
         };
         let cval: u64 = match is_arr_const {
@@ -3504,9 +3514,12 @@ public machine stream_decl_record_batch(
         };
         let is_gen_trait: bool = is_trait_decl && ((d.flags & |ptab|::FLAG_GENERIC_TEMPLATE) != 0 || t_gcnt > 0);
         let first_provider: u64 = sidx.provider_member_count;
-        let satisfaction: bool = d.kind == |ptab|::DECL_SATISFIES && d.gparam_count == 0 && d.alias_type_len == 0;
+        let satisfaction: bool = d.kind == |ptab|::DECL_SATISFIES && d.gparam_count == 0 && (d.flags & |ptab|::FLAG_GENERIC_TEMPLATE) == 0;
         match satisfaction {
-            true -> record_provider_members(src, prog, did, d.const_val, d.first_member, d.member_count, sidx),
+            true -> {
+                let owner: |ptab|::StreamProviderMember = provider_owner(src, prog, d, pkg_id, fhash);
+                record_provider_members(src, prog, did, owner, d.first_member, d.member_count, sidx);
+            },
             _ -> {}
         };
         let fsub: u16 = match {
