@@ -1148,7 +1148,7 @@ machine find_data_decl_pat(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[i];
-        transition d.kind == |arena|::DECL_DATA && span_matches(src, d.name_start, d.name_len, pat) {
+        transition d.kind == |arena|::DECL_DATA && plan_name_matches(src, d.name_start, d.name_len, pat) {
             true -> i,
             _ -> walk(src, prog, pat, i + 1)
         }
@@ -1422,7 +1422,7 @@ machine vm_push_frame(
     }
 }
 
-// The stream loader retains a member or case name as its FNV-1a hash
+// The stream loader retains a declaration, member or case name as its FNV-1a hash
 // when the declaring file leaves the source window. Keep exact spans
 // for resident names, including any that share a hash.
 machine plan_name_matches(
