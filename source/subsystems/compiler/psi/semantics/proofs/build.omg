@@ -1,0 +1,55 @@
+use {omega}/build/dependency.omg;
+use psi_semantics_proofs_test.omg as pf_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_proofs" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/affine_and_quotient_bounds" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/affine_bound_mapping" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/affine_remainder" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/affine_witness_checking" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/arithmetic_bitwise_prefix" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/arithmetic_bounds" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/arithmetic_multiple_remainder" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/arithmetic_numerals" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/bounded_denotation_core" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/bounds_chain" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/bounds_chain_parse" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/bounds_correlated_rem" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/bounds_order_cast" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/bounds_shift_mul_quot" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/data_subjects_and_theorems" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/denotation_carriers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/elaboration_driver" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/elaboration_term_cache" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/equality_and_normalization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/equality_closed_eval" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/equality_transport" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/float_integer_conversion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/float_rules_and_admission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/forbidden_root_chains" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/integer_bounds_and_open_terms" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/integer_cast_chains" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/integer_order_rules" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/kernel_word_deciders" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/propositions_booleans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/propositions_equality" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/propositions_float_meaning" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/propositions_logical" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/shift_and_forbidden_root" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/source_theories" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/traversal_and_denotation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/value_equalities" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bounded/vocabulary_and_bound_rules" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/binary_arithmetic_and_whnf" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/bitwise_and_binary_bridge" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/division_and_remainder" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/ieee_and_bitwise_arithmetic" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/ieee_order_div_sqrt_and_narrow" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/integer_arithmetic" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical/quotient_and_levels" }));
+    _ = builder.tests.group::<|pf_tests|::PsiSemanticsProofsTests::run>();
+}

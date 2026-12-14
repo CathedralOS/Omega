@@ -1,0 +1,35 @@
+use psi_semantics_proofs.omg as pf;
+
+public trait PsiSemanticsProofsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_psi_semantics_proofs_envelope()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    let ok_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0x3f800000u32);
+    require_ok(ok_res.status == |pf|::PROOFS_OK);
+    require_ok(ok_res.finite_nonzero);
+    require_ok(ok_res.checked_subpackages == 46u64);
+    require_ok(|pf|::psi_semantics_proofs_ready());
+
+    // Negative twin: zero f32 bits must be refused by is_finite_nonzero_f32.
+    let bad_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0u32);
+    require_ok(bad_res.status == |pf|::PROOFS_ERR_FLOAT);
+    require_ok(!bad_res.finite_nonzero);
+}
