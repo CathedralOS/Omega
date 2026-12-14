@@ -13,6 +13,27 @@ fn a_runtime_element_field_reference_returns_to_the_caller_when_interpreted_and_
 }
 
 #[test]
+fn a_helper_reads_a_nested_view_through_a_borrowed_element() {
+    program::assert_fixture_silent_return(
+        &support::repository_root()
+            .join("source-rust/application/tests/fixtures/ownership/run/nested_view_argument"),
+    );
+}
+
+#[test]
+fn a_nested_view_lookup_still_needs_permission_to_read_the_table() {
+    let fixture = support::repository_root()
+        .join("source-rust/application/tests/fixtures/ownership/fail/nested_view_reader");
+    let (output, report) = program::check_fixture(&fixture);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("this function is not allowed to read this value")
+            && report.contains("in machine `lookup`"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_returned_element_reference_leaves_the_other_fields_of_its_argument_free() {
     program::assert_fixture_silent_return(&support::repository_root().join(
         "source-rust/application/tests/fixtures/ownership/run/returned_reference_disjoint_field",

@@ -358,17 +358,6 @@ impl<'a> DescriptorDataflow<'a> {
             .map(std::borrow::Cow::Owned)
     }
 
-    pub(crate) fn canonical_storage_with_depth(
-        &self,
-        machine: &DescriptorMachine,
-        state: &State,
-        location: &DescriptorLocation,
-        depth: &DescriptorReadDepth<'_>,
-    ) -> Option<DescriptorLocation> {
-        self.resolve_storage_with_depth(machine, state, location, depth)?
-            .into_local_coordinate()
-    }
-
     pub(crate) fn reference_backing_matches(
         &self,
         machine: &DescriptorMachine,
