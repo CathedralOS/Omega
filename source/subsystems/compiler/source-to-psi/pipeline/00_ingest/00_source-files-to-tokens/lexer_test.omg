@@ -1,3 +1,4 @@
+use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/punctuation.omg;
@@ -149,4 +150,29 @@ public machine test_capacity_never_publishes_truncated_output()
         128u64,
         129u64
     );
+}
+
+public machine test_single_file_lexical_refusals_and_reuse()
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    check(|syntax|::parse_text("/* outer /* inner */ */", @mutable parsed) in |syntax|::ParseResult::Complete);
+    check(parsed.tokens.finished && parsed.tokens.token_len == 1);
+    match |syntax|::parse_text("\n\"a\\q\"", @mutable parsed) {
+        |syntax|::ParseResult::Lex { error } -> {
+            check(error.status == |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE);
+            check(error.span_start == 3 && error.span_end == 5);
+            mutable description: [u8; 80];
+            let size: u64 = |lexer|::error_message("\n\"a\\q\"", error, @mutable description[..]);
+            check(|keywords|::lexeme_equals(@description[0..size], "unsupported escape sequence `\\q`"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!parsed.tokens.finished && parsed.tokens.token_len == 0);
+    check(|syntax|::parse_text("machine", @mutable parsed) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("", @mutable parsed) in |syntax|::ParseResult::Complete);
+    check(parsed.tokens.finished && parsed.tokens.token_len == 0);
 }

@@ -1,0 +1,25 @@
+// Stage 01 consumes the finished stream. Exhaustion after skipping trivia
+// is the only successful end of the root item sequence.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+
+public data ParseResult [copy] {
+    case Complete;
+    case Incomplete;
+}
+
+public machine parse_into(
+    stream: @|tokens|::CompactTokenStream,
+    source_id: u32
+) -> ParseResult {
+    transition stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> {
+            let cursor: |input|::ParserCursor = |input|::cursor_new(stream, source_id);
+            transition cursor.pos == cursor.end {
+                true -> ParseResult::Complete,
+                false -> ParseResult::Incomplete
+            }
+        },
+        false -> ParseResult::Incomplete
+    }
+}

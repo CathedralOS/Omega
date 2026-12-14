@@ -1,3 +1,5 @@
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use commands/read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -33,25 +35,45 @@ machine read_error(
 machine parse_bytes(
     path: @[u8],
     bytes: @[u8]
-)
+) -> bool
     reaches |process|::StandardError
 {
-    match |src|::validate_source_encoding(bytes) {
+    mutable message: [u8; 256];
+    transition |src|::validate_source_encoding(bytes) {
         |src|::SourceEncoding::Invalid { diagnostic } -> {
-            mutable message: [u8; 256];
             let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
             |err|::ErrorConsole::write(path);
             |err|::ErrorConsole::write_line(@message[0..length]);
+            (false)
         },
         |src|::SourceEncoding::Valid -> {
-            |err|::ErrorConsole::write_line("omega: full source parsing is not yet available in the hosted compiler");
+            mutable parsed: |syntax|::ParsedText;
+            transition |syntax|::parse_text(bytes, @mutable parsed) {
+                |syntax|::ParseResult::Complete -> true,
+                |syntax|::ParseResult::Lex { error } -> {
+                    mutable reason: [u8; 128];
+                    let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
+                    let length: u64 = |src|::format_source_diagnostic("", bytes, error.span_start, error.span_end, @reason[0..count], @mutable message[..]);
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write_line(@message[0..length]);
+                    (false)
+                },
+                |syntax|::ParseResult::TokenCapacity -> {
+                    |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
+                    (false)
+                },
+                |syntax|::ParseResult::Incomplete -> {
+                    |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
+                    (false)
+                }
+            }
         }
-    };
+    }
 }
 
 public machine parse_file(
     path: @[u8]
-)
+) -> bool
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -59,24 +81,28 @@ public machine parse_file(
     crashes? Abort
 {
     let result: |input|::Result = blocks? |input|::read(path);
-    match result {
+    transition result {
         |input|::Result::Failed { kind } -> {
             read_error(path, kind);
+            (false)
         },
         |input|::Result::OutOfMemory -> {
             |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+            (false)
         },
         |input|::Result::Loaded { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-            match length <= storage.length {
+            let success: bool = match length <= storage.length {
                 true -> {
-                    parse_bytes(path, @storage[0..length]);
+                    parse_bytes(path, @storage[0..length])
                 },
                 false -> {
                     |err|::ErrorConsole::write_line("omega: invalid source length");
+                    (false)
                 }
             };
             |input|::release(move buffer);
+            (success)
         }
-    };
+    }
 }

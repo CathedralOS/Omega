@@ -1,0 +1,33 @@
+// Single-file entry corresponding to source-syntax/source_syntax.rs.
+// The caller owns the stream so parsing and source editing share its spans.
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {psi_tokens}/compact.omg as tokens;
+
+public data ParsedText {
+    tokens: |tokens|::CompactTokenStream;
+}
+
+public data ParseResult [copy] {
+    case Complete;
+    case Lex(error: |lexer|::LexResult);
+    case TokenCapacity;
+    case Incomplete;
+}
+
+public machine parse_text(
+    text: @[u8],
+    parsed: @mutable ParsedText
+) -> ParseResult {
+    let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
+    transition lexed.status {
+        |lexer|::OK -> {
+            transition |parser|::parse_into(@parsed.tokens, 0u32) {
+                |parser|::ParseResult::Complete -> ParseResult::Complete,
+                |parser|::ParseResult::Incomplete -> ParseResult::Incomplete
+            }
+        },
+        |lexer|::STREAM_FULL -> ParseResult::TokenCapacity,
+        _ -> ParseResult::Lex { error: lexed }
+    }
+}
