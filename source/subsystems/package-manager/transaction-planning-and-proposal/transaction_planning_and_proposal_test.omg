@@ -36,8 +36,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -228,4 +227,54 @@ machine test_proposal_targets_envelope_and_source_diff(
 
     require_true(|tp|::can_append_source_diff(|tp|::MAXIMUM_SOURCE_DIFF_BYTES - 10, 10));
     require_true(!|tp|::can_append_source_diff(|tp|::MAXIMUM_SOURCE_DIFF_BYTES - 10, 11));
+
+    // Unknown refresh_mode fails closed in validate_proposal_envelope.
+    require_true(|tp|::validate_proposal_envelope(false, 1, 99) == |tp|::ENVELOPE_ERR_INVALID_REFRESH_MODE);
+    require_true(|tp|::validate_proposal_envelope(true, 1, 99) == |tp|::ENVELOPE_ERR_INVALID_REFRESH_MODE);
+
+    // Undersized scratch slice fails closed with SELECT_ERR_BUFFER_TOO_SMALL instead of silently dropping aliased packages.
+    bufs.root_edges[0] = |tp|::RootDepEdge { alias_id: 7, selected_pkg_id: 200 };
+    bufs.root_edges[1] = |tp|::RootDepEdge { alias_id: 7, selected_pkg_id: 400 };
+    bufs.names[0] = 7;
+    let small_scratch: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[0..2],
+        @bufs.packages[..],
+        @bufs.names[0..1],
+        @mutable bufs.scratch[0..1],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(small_scratch.status == |tp|::SELECT_ERR_BUFFER_TOO_SMALL);
+
+    // Duplicate accepted digests ([10, 10]) must NOT falsely satisfy [10, 20].
+    bufs.accepted_digests[0] = 10;
+    bufs.accepted_digests[1] = 10;
+    bufs.requested_digests[0] = 10;
+    bufs.requested_digests[1] = 20;
+    let dup_accepted: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[0..2],
+        @bufs.requested_digests[..],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(!dup_accepted.ok);
+
+    // Unsorted or duplicate requested_sorted fails closed.
+    bufs.accepted_digests[0] = 10;
+    bufs.accepted_digests[1] = 20;
+    bufs.requested_digests[0] = 20;
+    bufs.requested_digests[1] = 10;
+    let unsorted_req: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[0..2],
+        @bufs.requested_digests[..],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(!unsorted_req.ok);
+    bufs.requested_digests[0] = 20;
+    bufs.requested_digests[1] = 20;
+    let dup_req: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[0..2],
+        @bufs.requested_digests[..],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(!dup_req.ok);
 }

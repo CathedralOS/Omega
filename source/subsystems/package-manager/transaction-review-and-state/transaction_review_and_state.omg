@@ -8,6 +8,7 @@ public const ERR_MISSING_REVIEW_DOC: u64 = 2u64;
 public const ERR_CORRUPT_REVIEW_DOC: u64 = 3u64;
 public const ERR_BASELINE_UNAVAILABLE: u64 = 4u64;
 public const ERR_RECOVERY_MISMATCH: u64 = 5u64;
+public const ERR_INVALID_INPUT: u64 = 6u64;
 
 public const REVIEW_DOC_BYTE_LIMIT: u64 = 134217728u64;
 public const SOURCE_DIFF_BYTE_LIMIT: u64 = 8388608u64;
@@ -49,6 +50,7 @@ public data SourceDiffPatchRow [copy] {
 }
 
 public data SourceDiffBudgetOutcome [copy] {
+    status: u64;
     document_bytes: u64;
     appended_patches: u64;
     fallback_count: u64;
@@ -66,18 +68,6 @@ public data OldSourceRecoveryInput [copy] {
 public data OldSourceRecoveryResult [copy] {
     status: u64;
     source_path: u64;
-}
-
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= b
-{
-    transition (a <= b) {
-        true -> a,
-        false -> b
-    }
 }
 
 machine select_u64(
@@ -104,6 +94,9 @@ machine prepare_decisions_loop(
 ) -> DecisionsOutcome
     requires count <= 8u64
     requires idx <= count
+    requires total_bytes <= byte_limit
+    requires resolutions <= idx
+    requires reads <= idx
     terminates by count - idx
 {
     transition (idx >= count || idx >= 8u64) {
@@ -116,9 +109,9 @@ machine prepare_decisions_loop(
             },
         false -> {
             let row: TargetReviewRow = rows[idx];
-            let add_bytes: u64 = select_u64(resume, row.disk_bytes & 16777215u64, row.rendered_bytes & 16777215u64) & 16777215u64;
-            let next_bytes: u64 = (total_bytes & 268435455u64) + add_bytes;
-            transition (!resume && next_bytes > byte_limit) {
+            let add_bytes: u64 = select_u64(resume, row.disk_bytes, row.rendered_bytes);
+            let exceeds_budget: bool = add_bytes > byte_limit - total_bytes;
+            transition (!resume && exceeds_budget) {
                 true ->
                     DecisionsOutcome {
                         status: ERR_BYTE_LIMIT_EXCEEDED,
@@ -138,7 +131,7 @@ machine prepare_decisions_loop(
                                 reads_count: reads
                             },
                         false -> {
-                            transition (resume && next_bytes > byte_limit) {
+                            transition (exceeds_budget) {
                                 true ->
                                     DecisionsOutcome {
                                         status: ERR_BYTE_LIMIT_EXCEEDED,
@@ -148,7 +141,8 @@ machine prepare_decisions_loop(
                                         reads_count: reads
                                     },
                                 false -> {
-                                    transition (row.recovery_outcome == RECOVER_PARSE_ERROR) {
+                                    let next_bytes: u64 = total_bytes + add_bytes;
+                                    transition (row.recovery_outcome >= RECOVER_PARSE_ERROR) {
                                         true ->
                                             DecisionsOutcome {
                                                 status: ERR_CORRUPT_REVIEW_DOC,
@@ -160,7 +154,10 @@ machine prepare_decisions_loop(
                                         false -> {
                                             let is_unresolved: bool = row.recovery_outcome == RECOVER_UNRESOLVED;
                                             let is_rejected: bool = row.recovery_outcome == RECOVER_SOME_REJECTED;
-                                            let res_inc: u64 = select_u64(is_unresolved, 0u64, 1u64) & 1u64;
+                                            let next_resolutions: u64 = match (is_unresolved) {
+                                                true -> resolutions,
+                                                false -> resolutions + 1u64
+                                            };
                                             prepare_decisions_loop(
                                                 rows,
                                                 count,
@@ -169,8 +166,8 @@ machine prepare_decisions_loop(
                                                 byte_limit,
                                                 next_bytes,
                                                 blocked || is_unresolved || is_rejected,
-                                                (resolutions & 15u64) + res_inc,
-                                                (reads & 15u64) + 1u64
+                                                next_resolutions,
+                                                reads + 1u64
                                             )
                                         }
                                     }
@@ -191,8 +188,16 @@ public machine prepare_change_decisions(
     resume: bool,
     byte_limit: u64
 ) -> DecisionsOutcome {
-    let capped: u64 = min_u64(count, 8u64);
-    prepare_decisions_loop(rows, capped, 0u64, resume, byte_limit, 0u64, false, 0u64, 0u64)
+    transition (count > 8u64) {
+        true -> DecisionsOutcome {
+                status: ERR_INVALID_INPUT,
+                blocked: false,
+                total_bytes: 0u64,
+                resolutions_count: 0u64,
+                reads_count: 0u64
+            },
+        false -> prepare_decisions_loop(rows, count, 0u64, resume, byte_limit, 0u64, false, 0u64, 0u64)
+    }
 }
 
 machine source_diff_budget_loop(
@@ -206,25 +211,27 @@ machine source_diff_budget_loop(
 ) -> SourceDiffBudgetOutcome
     requires count <= 8u64
     requires idx <= count
+    requires appended <= idx
+    requires fallbacks <= idx
     terminates by count - idx
 {
     transition (idx >= count || idx >= 8u64) {
         true -> SourceDiffBudgetOutcome {
+                status: STATUS_OK,
                 document_bytes: doc_bytes,
                 appended_patches: appended,
                 fallback_count: fallbacks
             },
         false -> {
             let row: SourceDiffPatchRow = rows[idx];
-            let patch_add: u64 = row.patch_bytes & 16777215u64;
-            let with_patch: u64 = (doc_bytes & 16777215u64) + patch_add;
-            transition (row.patch_ok && with_patch <= byte_limit) {
-                true -> source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, with_patch, (appended & 15u64) + 1u64, fallbacks),
+            transition (row.patch_ok && doc_bytes <= byte_limit && row.patch_bytes <= byte_limit - doc_bytes) {
+                true -> source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, doc_bytes + row.patch_bytes, appended + 1u64, fallbacks),
                 false -> {
-                    let fb_add: u64 = row.fallback_bytes & 16777215u64;
-                    let with_fb: u64 = (doc_bytes & 16777215u64) + fb_add;
-                    let next_doc: u64 = select_u64(with_fb <= byte_limit, with_fb, doc_bytes);
-                    source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, (fallbacks & 15u64) + 1u64)
+                    let next_doc: u64 = match (doc_bytes <= byte_limit && row.fallback_bytes <= byte_limit - doc_bytes) {
+                        true -> doc_bytes + row.fallback_bytes,
+                        false -> doc_bytes
+                    };
+                    source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, fallbacks + 1u64)
                 }
             }
         }
@@ -238,8 +245,15 @@ public machine budget_source_diff_document(
     count: u64,
     byte_limit: u64
 ) -> SourceDiffBudgetOutcome {
-    let capped: u64 = min_u64(count, 8u64);
-    source_diff_budget_loop(rows, capped, 0u64, byte_limit, header_bytes & 16777215u64, 0u64, 0u64)
+    transition (count > 8u64) {
+        true -> SourceDiffBudgetOutcome {
+                status: ERR_INVALID_INPUT,
+                document_bytes: header_bytes,
+                appended_patches: 0u64,
+                fallback_count: 0u64
+            },
+        false -> source_diff_budget_loop(rows, count, 0u64, byte_limit, header_bytes, 0u64, 0u64)
+    }
 }
 
 // Mirrors `old_sources.rs::recover` baseline custody routing and post-check.

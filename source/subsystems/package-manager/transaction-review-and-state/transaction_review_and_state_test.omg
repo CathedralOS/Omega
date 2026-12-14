@@ -14,8 +14,7 @@ machine assert_eq_u64(
     ensures actual == expected
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -30,8 +29,7 @@ machine assert_eq_bool(
     ensures actual == expected
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -322,4 +320,127 @@ public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
     encoded_buf[recovered_update.digest_offset] = 65u8;
     let bad_hex: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(@encoded_buf[0u64..update_len], 1024u64, 512u64);
     assert_eq_u64(bad_hex.status, |pjournal|::JOURNAL_ERR_INVALID_DIGEST);
+
+    // 6. Unknown command_kind rejected instead of silently encoding as update
+    let bad_cmd: |pjournal|::JournalEncodeResult = |pjournal|::encode_publication_journal(
+        99u8,
+        @digest_hex[..],
+        @before_build[..],
+        @after_build[..],
+        false,
+        @before_lock[..],
+        @after_lock[..],
+        1024u64,
+        512u64,
+        @mutable encoded_buf[..]
+    );
+    assert_eq_u64(bad_cmd.status, |pjournal|::JOURNAL_ERR_UNEXPECTED_ROW);
+    assert_eq_u64(bad_cmd.bytes_written, 0u64);
+}
+
+public machine test_budget_wraparound_unknown_outcome_and_count_overflow_fail_closed()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+{
+    let pad: |trs|::TargetReviewRow = |trs|::TargetReviewRow {
+        rendered_bytes: 0u64,
+        disk_present: true,
+        disk_bytes: 0u64,
+        recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+    };
+
+    // 144 MiB (9 * 16 MiB) must NOT wrap to 0 via 24-bit masking and bypass the 128 MiB limit.
+    let rows_144m: [|trs|::TargetReviewRow; 8] = [
+        |trs|::TargetReviewRow {
+            rendered_bytes: 150994944u64,
+            disk_present: true,
+            disk_bytes: 150994944u64,
+            recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let over_144m: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_144m, 1u64, false, |trs|::REVIEW_DOC_BYTE_LIMIT);
+    assert_eq_u64(over_144m.status, |trs|::ERR_BYTE_LIMIT_EXCEEDED);
+    let over_144m_resume: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_144m, 1u64, true, |trs|::REVIEW_DOC_BYTE_LIMIT);
+    assert_eq_u64(over_144m_resume.status, |trs|::ERR_BYTE_LIMIT_EXCEEDED);
+
+    // Legitimate 64 MiB + 64 MiB == 128 MiB succeeds without truncation.
+    let rows_128m: [|trs|::TargetReviewRow; 8] = [
+        |trs|::TargetReviewRow {
+            rendered_bytes: 67108864u64,
+            disk_present: true,
+            disk_bytes: 67108864u64,
+            recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+        },
+        |trs|::TargetReviewRow {
+            rendered_bytes: 67108864u64,
+            disk_present: true,
+            disk_bytes: 67108864u64,
+            recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let ok_128m: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_128m, 2u64, false, |trs|::REVIEW_DOC_BYTE_LIMIT);
+    assert_eq_u64(ok_128m.status, |trs|::STATUS_OK);
+    assert_eq_u64(ok_128m.total_bytes, |trs|::REVIEW_DOC_BYTE_LIMIT);
+
+    // Unknown recovery_outcome must fail closed instead of silently approving as RECOVER_ALL_ACCEPTED.
+    let rows_bad_outcome: [|trs|::TargetReviewRow; 8] = [
+        |trs|::TargetReviewRow {
+            rendered_bytes: 100u64,
+            disk_present: true,
+            disk_bytes: 100u64,
+            recovery_outcome: 99u64
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let bad_outcome: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_bad_outcome, 1u64, true, 1000u64);
+    assert_eq_u64(bad_outcome.status, |trs|::ERR_CORRUPT_REVIEW_DOC);
+
+    // count > 8 fails closed instead of clamping.
+    let bad_count: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_128m, 9u64, false, |trs|::REVIEW_DOC_BYTE_LIMIT);
+    assert_eq_u64(bad_count.status, |trs|::ERR_INVALID_INPUT);
+
+    // 16 MiB source diff patch must NOT wrap to 0 via 24-bit masking and bypass the 8 MiB limit.
+    let sp_pad: |trs|::SourceDiffPatchRow = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 0u64, fallback_bytes: 0u64 };
+    let rows_16m_patch: [|trs|::SourceDiffPatchRow; 8] = [
+        |trs|::SourceDiffPatchRow {
+            patch_ok: true,
+            patch_bytes: 16777216u64,
+            fallback_bytes: 128u64
+        },
+        sp_pad,
+        sp_pad,
+        sp_pad,
+        sp_pad,
+        sp_pad,
+        sp_pad,
+        sp_pad
+    ];
+    let diff_16m: |trs|::SourceDiffBudgetOutcome = |trs|::budget_source_diff_document(100u64, @rows_16m_patch, 1u64, |trs|::SOURCE_DIFF_BYTE_LIMIT);
+    assert_eq_u64(diff_16m.status, |trs|::STATUS_OK);
+    assert_eq_u64(diff_16m.appended_patches, 0u64);
+    assert_eq_u64(diff_16m.fallback_count, 1u64);
+    assert_eq_u64(diff_16m.document_bytes, 228u64);
+
+    // count > 8 in budget_source_diff_document fails closed.
+    let diff_bad_count: |trs|::SourceDiffBudgetOutcome = |trs|::budget_source_diff_document(100u64, @rows_16m_patch, 9u64, |trs|::SOURCE_DIFF_BYTE_LIMIT);
+    assert_eq_u64(diff_bad_count.status, |trs|::ERR_INVALID_INPUT);
 }

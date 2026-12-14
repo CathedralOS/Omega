@@ -33,6 +33,7 @@ public const TARGETS_ERR_SOURCE_NOT_FIRST: u8 = 3;
 public const ENVELOPE_OK: u8 = 0;
 public const ENVELOPE_ERR_EMPTY: u8 = 1;
 public const ENVELOPE_ERR_MUST_PRESERVE_REVISIONS: u8 = 2;
+public const ENVELOPE_ERR_INVALID_REFRESH_MODE: u8 = 3;
 
 // Package selection status (`planning.rs::select_packages`)
 public const SELECT_OK: u8 = 0;
@@ -216,29 +217,29 @@ machine shift_u64_right(
             items[cursor] = items[cursor - 1];
             shift_u64_right(items, insert_at, cursor - 1)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
 // Inserts `target` into sorted unique `items[0..len]` with an O(1) ascending-tail
-// fast path, returning the updated length (unchanged if duplicate or full).
+// fast path, failing closed with `SELECT_ERR_BUFFER_TOO_SMALL` when a new element
+// does not fit in `items`.
 machine insert_sorted_unique_u64(
     items: @mutable [u64],
     len: u64,
     target: u64
-) -> u64
+) -> SelectResult
     requires len <= items.length
-    ensures result <= items.length
+    ensures result.selected_len <= items.length
 {
     transition len == 0 {
         true -> {
             transition len < items.length {
                 true -> {
                     items[0] = target;
-                    1
+                    SelectResult { status: SELECT_OK, selected_len: 1 }
                 },
-                false -> 0
+                false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
             }
         },
         false -> {
@@ -249,26 +250,26 @@ machine insert_sorted_unique_u64(
                     transition len < items.length {
                         true -> {
                             items[len] = target;
-                            len + 1
+                            SelectResult { status: SELECT_OK, selected_len: len + 1 }
                         },
-                        false -> len
+                        false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
                     }
                 },
                 false ->
                     match last_val == target {
-                        true -> len,
+                        true -> SelectResult { status: SELECT_OK, selected_len: len },
                         false -> {
                             let pos: u64 = lower_bound_u64(items, last_index, target, 0, last_index);
                             match pos < last_index && items[pos] == target {
-                                true -> len,
+                                true -> SelectResult { status: SELECT_OK, selected_len: len },
                                 false -> {
                                     transition len < items.length && pos <= len {
                                         true -> {
                                             shift_u64_right(items, pos, len);
                                             items[pos] = target;
-                                            len + 1
+                                            SelectResult { status: SELECT_OK, selected_len: len + 1 }
                                         },
-                                        false -> len
+                                        false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
                                     }
                                 }
                             }
@@ -287,9 +288,9 @@ machine collect_aliased_edges(
     idx: u64,
     scratch: @mutable [u64],
     count: u64
-) -> u64
+) -> SelectResult
     requires idx <= root_edges.length, count <= scratch.length
-    ensures result <= scratch.length
+    ensures result.selected_len <= scratch.length
     terminates by root_edges.length - idx
 {
     transition idx < root_edges.length {
@@ -297,13 +298,16 @@ machine collect_aliased_edges(
             let e: RootDepEdge = root_edges[idx];
             match e.alias_id == alias_id {
                 true -> {
-                    let next_count: u64 = insert_sorted_unique_u64(scratch, count, e.selected_pkg_id);
-                    collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, next_count)
+                    let ins: SelectResult = insert_sorted_unique_u64(scratch, count, e.selected_pkg_id);
+                    match ins.status == SELECT_OK {
+                        true -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, ins.selected_len),
+                        false -> ins
+                    }
                 },
                 false -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count)
             }
         },
-        false -> count
+        false -> SelectResult { status: SELECT_OK, selected_len: count }
     }
 }
 
@@ -430,38 +434,51 @@ machine select_update_packages_loop(
     transition idx < names.length {
         true -> {
             let name_id: u64 = names[idx];
-            let aliased_len: u64 = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
-            match aliased_len == 0 {
-                true -> {
-                    let nm: NameMatch = find_non_root_by_name(root_pkg_id, packages, name_id);
-                    match nm.match_count == 0 {
-                        true -> SelectResult { status: SELECT_ERR_NO_MATCH, selected_len: 0 },
-                        false ->
-                            match nm.match_count > 1 {
-                                true -> SelectResult { status: SELECT_ERR_AMBIGUOUS_NAME, selected_len: 0 },
+            let aliased: SelectResult = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
+            match aliased.status != SELECT_OK {
+                true -> aliased,
+                false ->
+                    match aliased.selected_len == 0 {
+                        true -> {
+                            let nm: NameMatch = find_non_root_by_name(root_pkg_id, packages, name_id);
+                            match nm.match_count == 0 {
+                                true -> SelectResult { status: SELECT_ERR_NO_MATCH, selected_len: 0 },
                                 false ->
-                                    match contains_u64_prefix(out, out_len, nm.matched_pkg_id, 0) {
-                                        true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
-                                        false -> {
-                                            transition out_len < out.length {
-                                                true -> {
-                                                    out[out_len] = nm.matched_pkg_id;
-                                                    select_update_packages_loop(root_pkg_id, root_edges, packages, names, idx + 1, scratch, out, out_len + 1)
-                                                },
-                                                false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
+                                    match nm.match_count > 1 {
+                                        true -> SelectResult { status: SELECT_ERR_AMBIGUOUS_NAME, selected_len: 0 },
+                                        false ->
+                                            match contains_u64_prefix(out, out_len, nm.matched_pkg_id, 0) {
+                                                true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
+                                                false -> {
+                                                    transition out_len < out.length {
+                                                        true -> {
+                                                            out[out_len] = nm.matched_pkg_id;
+                                                            select_update_packages_loop(
+                                                                root_pkg_id,
+                                                                root_edges,
+                                                                packages,
+                                                                names,
+                                                                idx + 1,
+                                                                scratch,
+                                                                out,
+                                                                out_len + 1
+                                                            )
+                                                        },
+                                                        false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
+                        },
+                        false -> {
+                            let app: SelectResult = append_unique_selected(scratch, aliased.selected_len, 0, out, out_len);
+                            match app.status == SELECT_OK {
+                                true -> select_update_packages_loop(root_pkg_id, root_edges, packages, names, idx + 1, scratch, out, app.selected_len),
+                                false -> app
+                            }
+                        }
                     }
-                },
-                false -> {
-                    let app: SelectResult = append_unique_selected(scratch, aliased_len, 0, out, out_len);
-                    match app.status == SELECT_OK {
-                        true -> select_update_packages_loop(root_pkg_id, root_edges, packages, names, idx + 1, scratch, out, app.selected_len),
-                        false -> app
-                    }
-                }
             }
         },
         false -> SelectResult { status: SELECT_OK, selected_len: out_len }
@@ -545,16 +562,20 @@ public machine validate_proposal_envelope(
     build_requests_len: u64,
     refresh_mode: u8
 ) -> u8 {
-    match !has_source {
-        true ->
-            match build_requests_len == 0 {
-                true -> ENVELOPE_ERR_EMPTY,
-                false -> ENVELOPE_OK
-            },
+    match refresh_mode > REFRESH_SELECTED_NONEMPTY {
+        true -> ENVELOPE_ERR_INVALID_REFRESH_MODE,
         false ->
-            match refresh_mode != REFRESH_SELECTED_EMPTY {
-                true -> ENVELOPE_ERR_MUST_PRESERVE_REVISIONS,
-                false -> ENVELOPE_OK
+            match !has_source {
+                true ->
+                    match build_requests_len == 0 {
+                        true -> ENVELOPE_ERR_EMPTY,
+                        false -> ENVELOPE_OK
+                    },
+                false ->
+                    match refresh_mode != REFRESH_SELECTED_EMPTY {
+                        true -> ENVELOPE_ERR_MUST_PRESERVE_REVISIONS,
+                        false -> ENVELOPE_OK
+                    }
             }
     }
 }
@@ -593,6 +614,32 @@ machine u64_bsearch(
     }
 }
 
+machine matched_digest_already_recorded(
+    accepted_digests: @[u64],
+    out_indices: @[u64],
+    matched_len: u64,
+    cursor: u64,
+    digest: u64
+) -> bool
+    requires matched_len <= out_indices.length, cursor <= matched_len
+    terminates by matched_len - cursor
+{
+    transition cursor < matched_len {
+        true -> {
+            let prev_idx: u64 = out_indices[cursor];
+            transition prev_idx < accepted_digests.length {
+                true ->
+                    match accepted_digests[prev_idx] == digest {
+                        true -> true,
+                        false -> matched_digest_already_recorded(accepted_digests, out_indices, matched_len, cursor + 1, digest)
+                    },
+                false -> true
+            }
+        },
+        false -> false
+    }
+}
+
 machine match_resume_loop(
     accepted_digests: @[u64],
     requested_sorted: @[u64],
@@ -605,17 +652,22 @@ machine match_resume_loop(
 {
     transition idx < accepted_digests.length && matched < requested_sorted.length {
         true -> {
-            let lk: LookupResult = u64_bsearch(requested_sorted, accepted_digests[idx], 0, requested_sorted.length);
+            let digest: u64 = accepted_digests[idx];
+            let lk: LookupResult = u64_bsearch(requested_sorted, digest, 0, requested_sorted.length);
             match lk.found {
-                true -> {
-                    transition matched < out_indices.length {
-                        true -> {
-                            out_indices[matched] = idx;
-                            match_resume_loop(accepted_digests, requested_sorted, idx + 1, out_indices, matched + 1)
-                        },
-                        false -> ResumeMatchResult { ok: false, matched_len: matched }
-                    }
-                },
+                true ->
+                    match matched_digest_already_recorded(accepted_digests, @out_indices[..], matched, 0, digest) {
+                        true -> ResumeMatchResult { ok: false, matched_len: 0 },
+                        false -> {
+                            transition matched < out_indices.length {
+                                true -> {
+                                    out_indices[matched] = idx;
+                                    match_resume_loop(accepted_digests, requested_sorted, idx + 1, out_indices, matched + 1)
+                                },
+                                false -> ResumeMatchResult { ok: false, matched_len: matched }
+                            }
+                        }
+                    },
                 false -> match_resume_loop(accepted_digests, requested_sorted, idx + 1, out_indices, matched)
             }
         },
@@ -659,7 +711,10 @@ public machine match_resume_refresh_keys(
     transition requested_sorted.length == 0 {
         true -> ResumeMatchResult { ok: true, matched_len: 0 },
         false -> {
-            transition requested_sorted.length > accepted_digests.length {
+            transition requested_sorted.length > accepted_digests.length || out_indices.length < requested_sorted.length || !strictly_ascending_u64(
+                    requested_sorted,
+                    0
+                ) {
                 true -> ResumeMatchResult { ok: false, matched_len: 0 },
                 false -> {
                     transition requested_sorted.length == 1 {
