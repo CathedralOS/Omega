@@ -1331,6 +1331,7 @@ public const PLACE_ERASED: u8 = 1;
 public const PLACE_COLLAPSE_SLOTS: u8 = 2;
 public const PLACE_WRITABLE_BINDING: u8 = 4; // Direct assignment may replace this local.
 public const PLACE_ANONYMOUS_LOCAL: u8 = 64; // Remains distinct from a binding after its name leaves scope.
+public const PLACE_TEMPORARY_ARRAY: u8 = 128; // A materialized value can back a view only within this expression.
 
 public const VAL_NONE: u8 = 0;
 public const VAL_CONST_INT: u8 = 1;

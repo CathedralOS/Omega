@@ -1398,6 +1398,8 @@ public machine check_store_inst(
         let br_dom_ok: bool = !is_br_p || is_fb_addr_store || (got_dom == exp_dom);
         transition {
             !br_dom_ok -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
+            pbty == |psi|::TY_SLICE && (ir.place_flags[pid] & |psi|::PLACE_ANONYMOUS_LOCAL) == 0 && temporary_array_loan(ir, cs, vid) ->
+                |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             ir.has_device_op != 0 && |cown|::has_dma_conflict(cs, pid, true) -> |cint|::reject(cs, |cst|::CHK_DMA_CONFINEMENT, idx, ins.src_tok),
             cs.witness_loan_count > 0 && is_witness_loaned(cs, pid) -> |cint|::reject(cs, |cst|::CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),
             prog.access_policies.dirty != 0 && cs.place_state[pid] != |cst|::PSTATE_UNINIT && !|cown|::check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) ->
@@ -1450,6 +1452,25 @@ public machine check_store_inst(
             }
         }
     }
+    // A call can forward its argument's loan. Follow the loan to the
+    // backing array even when the stored value is the result of a call.
+    machine temporary_array_loan(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        vid: u64
+    ) -> bool
+        requires vid < |psi|::MAX_VALS
+    {
+        let loan: u64 = cs.val_loan_id[vid] as u64;
+        transition loan > 0 && loan < 32 {
+            true -> {
+                let root: u64 = cs.loan_root[loan] as u64;
+                root > 0 && root < |psi|::MAX_PLACES && (ir.place_flags[root] & |psi|::PLACE_TEMPORARY_ARRAY) != 0
+            },
+            _ -> false
+        }
+    }
+
     machine apply_store_m16(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
