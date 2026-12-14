@@ -79,6 +79,12 @@ machine test_affine_frontier_root_and_projected_claims()
     let bad_claims: [|af|::ClaimEntry; 8] = [c_anc, ec, ec, ec, ec, ec, ec, ec];
     let proj_bad: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(bad_claims, 1u64, 3u64, p_f1_0);
     assert_true(!proj_bad.ok);
+
+    // Oversized PathKey lengths (> 2 segments) fail closed instead of silently ignoring extra segments.
+    let p_oversize: |af|::PathKey = |af|::PathKey { len: 3u64, seg0: 1u64, seg1: 0u64 };
+    assert_true(!|af|::path_eq(p_oversize, p_oversize));
+    assert_true(!|af|::path_starts_with(p_oversize, p_f1));
+    assert_true(!|af|::path_starts_with(p_f1_0, p_oversize));
 }
 
 machine test_restore_store_frontier_overlap_and_collapse()
@@ -113,6 +119,14 @@ machine test_restore_store_frontier_overlap_and_collapse()
     // Referent in path -> skip
     let r_ref: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, true, true, p_f1, 2u64);
     assert_true(r_ref.outcome == |fs|::STORE_RESTORE_SKIP);
+
+    // Oversized count and full-table insert both fail closed with mismatch.
+    let oversized_table: |af|::FrontierTable = |af|::FrontierTable { count: 9u64, entries: [e0, z, z, z, z, z, z, z] };
+    let r_ovf: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@oversized_table, 2u64, false, true, p_f1, 2u64);
+    assert_true(r_ovf.outcome == |fs|::STORE_RESTORE_MISMATCH);
+    let full_table: |af|::FrontierTable = |af|::FrontierTable { count: 8u64, entries: [e0, e0, e0, e0, e0, e0, e0, e0] };
+    let r_full: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@full_table, 99u64, false, true, p_f1, 3u64);
+    assert_true(r_full.outcome == |fs|::STORE_RESTORE_MISMATCH);
 }
 
 machine test_store_counts_only_active_direct_siblings_at_destination()
@@ -177,9 +191,12 @@ machine test_complete_value_component_prefix()
 
     let claims_at_root: [|af|::ClaimEntry; 2] = [c_root, c_sub];
     let selected: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims_at_root[1..], 4u64, p_f1_0);
-    assert_true(selected.has_component && selected.prefix.len == 1u64 && selected.linear_claims_under_prefix == 1u64);
+    assert_true(selected.ok && selected.has_component && selected.prefix.len == 1u64 && selected.linear_claims_under_prefix == 1u64);
     let whole: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims_at_root[..], 4u64, p_f1_0);
-    assert_true(!whole.has_component && whole.prefix.len == 0u64 && whole.linear_claims_under_prefix == 2u64);
+    assert_true(whole.ok && !whole.has_component && whole.prefix.len == 0u64 && whole.linear_claims_under_prefix == 2u64);
+    let oversized_frontier: |af|::FrontierTable = |af|::FrontierTable { count: 9u64, entries: [e0, z, z, z, z, z, z, z] };
+    let bad_frontier: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@oversized_frontier, @claims_at_root[1..], 4u64, p_f1_0);
+    assert_true(!bad_frontier.ok && !bad_frontier.has_component);
 
     // Place-scoped range removal removes only matching prefix entries for the target place
     let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
@@ -221,13 +238,13 @@ machine test_complete_value_component_prefix()
     };
     let claims: [|af|::ClaimEntry; 6] = [c_sub, sibling, other, exact, ec, ancestor];
     let scoped: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..5], 4u64, p_f1_0);
-    assert_true(scoped.has_component && |af|::path_eq(scoped.prefix, p_f1) && scoped.linear_claims_under_prefix == 2u64);
+    assert_true(scoped.ok && scoped.has_component && |af|::path_eq(scoped.prefix, p_f1) && scoped.linear_claims_under_prefix == 2u64);
     let blocked: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..], 4u64, p_f1_0);
-    assert_true(!blocked.has_component && blocked.prefix.len == 0u64 && blocked.linear_claims_under_prefix == 3u64);
+    assert_true(blocked.ok && !blocked.has_component && blocked.prefix.len == 0u64 && blocked.linear_claims_under_prefix == 3u64);
     let missing: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims[..5], 4u64, p_f2);
-    assert_true(!missing.has_component && missing.linear_claims_under_prefix == 3u64);
+    assert_true(missing.ok && !missing.has_component && missing.linear_claims_under_prefix == 3u64);
     let empty: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..0], 4u64, p_f2);
-    assert_true(empty.has_component && |af|::path_eq(empty.prefix, p_f2) && empty.linear_claims_under_prefix == 0u64);
+    assert_true(empty.ok && empty.has_component && |af|::path_eq(empty.prefix, p_f2) && empty.linear_claims_under_prefix == 0u64);
 
     let prefix_removed: |af|::RemovePlaceEntriesResult = |af|::remove_frontier_entries_for_place_prefix(mixed_frontier, 4u64, p_f1);
     assert_true(prefix_removed.removed_count == 2u64 && prefix_removed.table.count == 3u64);
@@ -269,6 +286,8 @@ machine test_projected_qualifications_and_binding_error_order()
     assert_true(wrong_type.status == |ab|::BIND_ERR_STRUCTURAL_ARGUMENT_TYPE);
     let duplicate: |ab|::StructuralBindResult = bind_projected_argument(2u64, 11u64, 2u64, 3u64, 3u64);
     assert_true(duplicate.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL);
+    let malformed_param: |ab|::StructuralBindResult = bind_projected_argument(3u64, 10u64, 2u64, 3u64, 5u64);
+    assert_true(malformed_param.status == |ab|::BIND_ERR_MALFORMED);
 }
 
 machine test_argument_binding_scalar_structural_and_retained_lenders()

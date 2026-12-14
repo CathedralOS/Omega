@@ -136,6 +136,10 @@ machine test_scalar_storage_and_loans()
     assert_true(p_miss.status == |ss|::REPLACE_MISSING_ACTIVE_RESIDENT);
     let p_type: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement(@orig[..], 1u64, @inc_bad_type[..], 1u64, true);
     assert_true(p_type.status == |ss|::REPLACE_TYPE_MISMATCH);
+    let p_bad_orig: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement(@orig[..], 2u64, @inc_ok[..], 1u64, true);
+    assert_true(p_bad_orig.status == |ss|::REPLACE_MALFORMED);
+    let p_bad_inc: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement(@orig[..], 1u64, @inc_ok[..], 2u64, false);
+    assert_true(p_bad_inc.status == |ss|::REPLACE_MALFORMED);
 }
 
 machine test_entry_identities_borrow_arguments_and_referents()
