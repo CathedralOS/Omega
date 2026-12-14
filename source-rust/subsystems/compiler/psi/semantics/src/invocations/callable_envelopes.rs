@@ -680,7 +680,8 @@ pub fn contract_progress_premises(
     if termination_premises.is_empty() {
         return Ok(Vec::new());
     }
-    let mut premises = Vec::with_capacity(termination_premises.len());
+    let mut premises: Vec<terminal_psi::TerminalCallableTerminationPremise> =
+        Vec::with_capacity(termination_premises.len());
     for row in termination_premises {
         let terminal_psi::RuntimeDomainMembership::Structural {
             root, path, domain, ..
@@ -700,28 +701,43 @@ pub fn contract_progress_premises(
             .map(|(position, _)| position)
             .and_then(|position| u32::try_from(position).ok())
             .ok_or("callable progress premise lost its formal position")?;
-        let path = path
-            .iter()
-            .map(|step| match step {
-                semantic_vocabulary::CanonicalStructuralPathSegment::Referent => {
-                    Ok(terminal_psi::StructuralPathSegment::Referent)
-                }
-                semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(index) => {
-                    Ok(terminal_psi::StructuralPathSegment::FixedIndex(*index))
-                }
-                _ => Err("callable progress premise on a projected field"),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let premise = terminal_psi::TerminalCallableTerminationPremise {
-            parameter,
-            path,
-            domain: *domain,
-        };
-        if !premises.contains(&premise) {
-            premises.push(premise);
+        // Contract versions describe the input fact. Publication keeps only
+        // the formal, domain and path. Compare those before owning any steps.
+        let steps = path.iter().map(progress_path_step);
+        if premises.iter().any(|premise| {
+            premise.parameter == parameter
+                && premise.domain == *domain
+                && premise.path.len() == path.len()
+                && steps
+                    .clone()
+                    .zip(&premise.path)
+                    .all(|(step, stored)| step.as_ref() == Some(stored))
+        }) {
+            continue;
         }
+        let mut published_path = Vec::with_capacity(path.len());
+        for step in steps {
+            published_path.push(step.ok_or("callable progress premise on a projected field")?);
+        }
+        premises.push(terminal_psi::TerminalCallableTerminationPremise {
+            parameter,
+            path: published_path,
+            domain: *domain,
+        });
     }
     Ok(premises)
+}
+
+fn progress_path_step(
+    step: &semantic_vocabulary::CanonicalStructuralPathSegment,
+) -> Option<terminal_psi::StructuralPathSegment> {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Canonical;
+    use terminal_psi::StructuralPathSegment;
+    match step {
+        Canonical::Referent => Some(StructuralPathSegment::Referent),
+        Canonical::FixedIndex(index) => Some(StructuralPathSegment::FixedIndex(*index)),
+        Canonical::Field(_) | Canonical::Case(_) => None,
+    }
 }
 
 /// The non-service axes shared by closed callables and open static schemas.
@@ -779,6 +795,102 @@ pub fn callable_operational_refines(
 mod tests {
     use super::*;
     use semantic_vocabulary::{CallableContractId, MachineId};
+
+    #[test]
+    fn progress_premises_preserve_subjects_and_deduplicate_in_publication_order() {
+        use semantic_vocabulary::{
+            CanonicalStructuralPathSegment as Canonical,
+            ContentPlaceVersion::{Current, Entry},
+            PlaceId, ScalarDomainId, ScalarTerm, StructuralCaseId, StructuralDomainId,
+            StructuralFieldId, StructuralTypeId,
+        };
+        use terminal_psi::{
+            BoundaryParameterKind::{Scalar, Structural},
+            RuntimeDomainMembership, StructuralAccess, StructuralMultiplicity,
+            StructuralPathSegment as Published, TerminalCallableTerminationPremise,
+        };
+
+        let place = |number| PlaceId::new(number).unwrap();
+        let parameter = |number, position| StructuralParameterDeclaration {
+            place: place(number),
+            position,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let high = (1_u64 << 32) + 7;
+        let parameters = [parameter(7, 1), parameter(high, 3)];
+        let order = [Scalar, Structural, Scalar, Structural];
+        let domain = |number| StructuralDomainId::new(number).unwrap();
+        let membership = |root, path, version, number| RuntimeDomainMembership::Structural {
+            root: place(root),
+            path,
+            version,
+            domain: domain(number),
+        };
+        let publish = |rows: &[RuntimeDomainMembership]| {
+            contract_progress_premises(&order, &parameters, rows)
+        };
+        let path = || vec![Canonical::Referent, Canonical::FixedIndex(high)];
+        let rows = [
+            membership(high, path(), Entry, high),
+            membership(7, Vec::new(), Current, 7),
+            membership(high, path(), Current, high),
+            membership(7, path(), Entry, high),
+            membership(high, path(), Entry, 7),
+            membership(
+                high,
+                vec![Canonical::Referent, Canonical::FixedIndex(7)],
+                Current,
+                high,
+            ),
+        ];
+        let published = |parameter, number, path| TerminalCallableTerminationPremise {
+            parameter,
+            domain: domain(number),
+            path,
+        };
+        let indexed = |index| vec![Published::Referent, Published::FixedIndex(index)];
+        assert_eq!(
+            publish(&rows).unwrap(),
+            [
+                published(3, high, indexed(high)),
+                published(1, 7, Vec::new()),
+                published(1, high, indexed(high)),
+                published(3, 7, indexed(high)),
+                published(3, high, indexed(7)),
+            ]
+        );
+        assert!(publish(&[]).unwrap().is_empty());
+        assert_eq!(
+            contract_progress_premises(&order[..2], &parameters, &rows),
+            Err("callable progress premise lost its formal position")
+        );
+        assert_eq!(
+            publish(&[membership(8, Vec::new(), Entry, 7)]),
+            Err("callable progress premise names no structural formal")
+        );
+        assert_eq!(
+            publish(&[RuntimeDomainMembership::Scalar {
+                subject: ScalarTerm::Boolean(true),
+                domain: ScalarDomainId::new(7).unwrap()
+            }]),
+            Err("callable progress premise on a scalar subject")
+        );
+        for invalid in [
+            Canonical::Field(StructuralFieldId::new(7).unwrap()),
+            Canonical::Case(StructuralCaseId::new(7).unwrap()),
+        ] {
+            let bad = membership(high, vec![Canonical::Referent, invalid], Current, high);
+            assert_eq!(
+                publish(&[rows[0].clone(), bad]),
+                Err("callable progress premise on a projected field")
+            );
+        }
+    }
 
     #[test]
     fn service_membership_uses_declarations_even_when_the_table_is_shuffled() {
