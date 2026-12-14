@@ -253,6 +253,27 @@ pub(super) struct DeclarationIdentityKey {
     carriers: Vec<TermHandle>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct FloatIntegerConversionKey {
+    pub(super) projection: numerics::float_projection::FloatProjectionContractIdentity,
+    pub(super) operation: numerics::float_semantics::FloatSemanticContractIdentity,
+    pub(super) source_carrier: TermHandle,
+    pub(super) result_carrier: TermHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum BinaryScalarPredicateKind {
+    PortWritten,
+    ModelSpecificWritten,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BinaryScalarPredicateKey {
+    pub(super) kind: BinaryScalarPredicateKind,
+    pub(super) left_carrier: TermHandle,
+    pub(super) right_carrier: TermHandle,
+}
+
 /// Maps declaration indices to closed mathematical integer values without
 /// allocating a dense prefix-sized vector when local numerals start after a
 /// shared checked integer prefix.
@@ -312,6 +333,8 @@ pub(super) struct DenotationTables {
     float_integer_exact: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>,
     pub(super) atoms: FlatIndexMap<Proposition, u32>,
     pub(super) declaration_identity_predicates: FlatIndexMap<DeclarationIdentityKey, u32>,
+    pub(super) float_integer_conversion_predicates: FlatIndexMap<FloatIntegerConversionKey, u32>,
+    pub(super) binary_scalar_predicates: FlatIndexMap<BinaryScalarPredicateKey, u32>,
     pub(super) carriers: FlatIndexMap<ScalarType, u32>,
     pub(super) terms: FlatIndexMap<ScalarTerm, u32>,
     pub(super) content_carriers: FlatIndexMap<ContentAlgebra, TermHandle>,
