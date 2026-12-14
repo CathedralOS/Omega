@@ -85,7 +85,7 @@ machine parse_alias(
 ) -> DataResult {
     transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, table) {
         |refs|::TypeResult::Incomplete -> DataResult::Incomplete,
-        |refs|::TypeResult::Refused { error, cursor: site } -> DataResult::Refused { error: |expected|::type_error(stream, site, error) },
+        |refs|::TypeResult::Refused { error, site } -> DataResult::Refused { error: |expected|::type_error(stream, site, error) },
         |refs|::TypeResult::Parsed { handle, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             transition {
@@ -261,7 +261,7 @@ machine parse_field(
         false -> {
             transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, table) {
                 |refs|::TypeResult::Incomplete -> MemberResult::Incomplete,
-                |refs|::TypeResult::Refused { error, cursor: site } -> MemberResult::Refused { error: |expected|::type_error(stream, site, error) },
+                |refs|::TypeResult::Refused { error, site } -> MemberResult::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
                     transition {

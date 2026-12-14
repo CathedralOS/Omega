@@ -8,6 +8,7 @@ use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use type_reference_dispatch.omg as dispatch;
 use static_names.omg as names;
 
@@ -22,12 +23,12 @@ public data TypeError [copy] {
 
 public data TypeResult [copy] {
     case Parsed(handle: |spans|::PageHandle, rest: |input|::ParserCursor);
-    case Refused(error: TypeError, cursor: |input|::ParserCursor);
+    case Refused(error: TypeError, site: |input|::ParserCursor);
     case Incomplete;
 }
 
 data TypeFrame [copy] {
-    case Borrow(access: |types|::ReferenceAccess, lifetime: |ids|::Identifier);
+    case Borrow(access: u8, lifetime: |ids|::Identifier);
     case BracketElement;
 }
 
@@ -42,7 +43,7 @@ machine expected(
     code: u8
 ) -> Step {
     Step::Stop {
-        result: TypeResult::Refused { error: TypeError::Expected { code: code }, cursor: cursor }
+        result: TypeResult::Refused { error: TypeError::Expected { code: code }, site: cursor }
     }
 }
 
@@ -71,18 +72,18 @@ machine access_mode(
     lifetime: |ids|::Identifier
 ) -> Step {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    let access: |types|::ReferenceAccess = match {
-        |keywords|::lexeme_equals(word, "mutable") -> |types|::ReferenceAccess::Mutable,
-        |keywords|::lexeme_equals(word, "write") -> |types|::ReferenceAccess::WriteOnly,
-        _ -> |types|::ReferenceAccess::Shared
+    let access: u8 = match {
+        |keywords|::lexeme_equals(word, "mutable") -> |semantics|::REF_MUTABLE,
+        |keywords|::lexeme_equals(word, "write") -> |semantics|::REF_WRITE_ONLY,
+        _ -> |semantics|::REF_SHARED
     };
-    let rest: |input|::ParserCursor = match access {
-        |types|::ReferenceAccess::Shared -> cursor,
+    let rest: |input|::ParserCursor = match access == |semantics|::REF_SHARED {
+        true -> cursor,
         _ -> |input|::cursor_advance(stream, cursor)
     };
     transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "relaxed") {
         true -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::RetiredRelaxed, cursor: rest }
+                result: TypeResult::Refused { error: TypeError::RetiredRelaxed, site: rest }
             },
         false -> Step::Enter {
                 frame: TypeFrame::Borrow { access: access, lifetime: lifetime },
@@ -114,20 +115,20 @@ machine enter_type(
             }
         },
         kind == |dispatch|::ENTER_TYPE_RETIRED_DYN -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::RetiredDyn, cursor: cursor }
+                result: TypeResult::Refused { error: TypeError::RetiredDyn, site: cursor }
             },
         kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE -> Step::Stop {
-                result: TypeResult::Refused { error: TypeError::InlineCallable, cursor: cursor }
+                result: TypeResult::Refused { error: TypeError::InlineCallable, site: cursor }
             },
         _ -> {
             transition |names|::parse_static_name(stream, cursor, generation, table) {
                 |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
-                |names|::NameResult::Expected { cursor: site, code } -> expected(site, code),
+                |names|::NameResult::Expected { site, code } -> expected(site, code),
                 |names|::NameResult::Parsed { name, rest } -> {
                     let next: u8 = |input|::cursor_code(stream, rest);
                     transition {
                         next == |input|::PUNCT_LEFT_BRACKET -> Step::Stop {
-                                result: TypeResult::Refused { error: TypeError::RetiredBrackets, cursor: rest }
+                                result: TypeResult::Refused { error: TypeError::RetiredBrackets, site: rest }
                             },
                         |dispatch|::requires_named_post_check(next) -> Step::Stop { result: TypeResult::Incomplete },
                         _ -> Step::Emit {
@@ -163,7 +164,7 @@ machine unwind(
                     },
                 code == |input|::PUNCT_SEMICOLON && after.pos == after.end ->
                     Step::Stop {
-                        result: TypeResult::Refused { error: TypeError::ExpectedExpression, cursor: after }
+                        result: TypeResult::Refused { error: TypeError::ExpectedExpression, site: after }
                     },
                 code == |input|::PUNCT_SEMICOLON -> Step::Stop { result: TypeResult::Incomplete },
                 _ -> expected(cursor, |input|::PUNCT_RIGHT_BRACKET)

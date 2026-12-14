@@ -1,0 +1,127 @@
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/types.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+
+public trait DataTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_alias_qualified_name_and_borrow_order()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data A = @'a mutable [@write |net|::Packet /* gap */ :: Header];";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 1 && file.roots.definitions.types.count == 4 && file.roots.definitions.types.used == 2);
+    match file.roots.items[0] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Alias { definition } -> {
+                    check(definition.authored_expansion.arena_index == 4u32 && definition.expansion.arena_index == 4u32);
+                    check(definition.name.source_span.span.start == 5);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.definitions.types.nodes[0] {
+        |types|::TypeReferenceNode::Named { name } -> {
+            check(name.path.count == 2u32 && name.path.start.arena_index == 1u32);
+            check(name.qualifier.source_span.span.start == 30);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.definitions.types.names[1].source_span.span.start == 56);
+    match file.roots.definitions.types.nodes[1] {
+        |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+            check(referee.arena_index == 1u32 && access == |semantics|::REF_WRITE_ONLY);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.definitions.types.nodes[2] {
+        |types|::TypeReferenceNode::Slice { element_type } -> {
+            check(element_type.arena_index == 2u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.definitions.types.nodes[3] {
+        |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+            check(referee.arena_index == 3u32 && access == |semantics|::REF_MUTABLE);
+            check(lifetime.source_span.span.start == 11);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_record_and_case_spans_on_reused_input()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "package p; data A { x: () y: [u8]; } public data B { case A; case B } data C = A;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 4 && file.roots.definitions.count == 4);
+    check(file.roots.definitions.types.count == 4 && file.roots.definitions.types.used == 2);
+    match file.roots.items[2] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Definition { definition } -> {
+                    check(definition.is_public && definition.members.start.arena_index == 3u32 && definition.members.count == 2u32);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.definitions.entries[3] in |decl|::DataMember::Variant);
+    match file.roots.definitions.entries[1] {
+        |decl|::DataMember::Field { name, type_reference } -> {
+            check(type_reference.arena_index == 3u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("data A = X; data B { x: [T }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.definitions.count == 0 && file.roots.definitions.types.count == 0);
+    check(|syntax|::parse_text("data A { case A; x: T; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.definitions.count == 0 && file.roots.definitions.types.used == 0);
+    check(|syntax|::parse_text("data A { case: () }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.definitions.types.nodes[0] in |types|::TypeReferenceNode::Unit);
+    check(file.roots.definitions.count == 1 && file.roots.definitions.entries[0] in |decl|::DataMember::Field);
+}

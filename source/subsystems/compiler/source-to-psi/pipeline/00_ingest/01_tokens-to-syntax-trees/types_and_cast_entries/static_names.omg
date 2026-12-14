@@ -12,7 +12,7 @@ const SEPARATOR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON;
 
 public data NameResult [copy] {
     case Parsed(name: |types|::StaticName, rest: |input|::ParserCursor);
-    case Expected(cursor: |input|::ParserCursor, code: u8);
+    case Expected(site: |input|::ParserCursor, code: u8);
     case Full;
 }
 
@@ -27,12 +27,12 @@ public machine parse_static_name(
         true -> {
             let alias: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::take_identifier(stream, alias, generation) {
-                |input|::IdentifierResult::Refused { refusal } -> NameResult::Expected { cursor: alias, code: |tokens|::KIND_IDENTIFIER },
+                |input|::IdentifierResult::Refused { refusal } -> NameResult::Expected { site: alias, code: |tokens|::KIND_IDENTIFIER },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let sep: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     transition {
-                        |input|::cursor_code(stream, rest) != PIPE -> NameResult::Expected { cursor: rest, code: PIPE },
-                        |input|::cursor_code(stream, sep) != SEPARATOR -> NameResult::Expected { cursor: sep, code: SEPARATOR },
+                        |input|::cursor_code(stream, rest) != PIPE -> NameResult::Expected { site: rest, code: PIPE },
+                        |input|::cursor_code(stream, sep) != SEPARATOR -> NameResult::Expected { site: sep, code: SEPARATOR },
                         _ -> members(stream, |input|::cursor_advance(stream, sep), generation, member, table.used, table, |tokens|::COMPACT_MAX_TOKENS)
                     }
                 }
@@ -54,7 +54,7 @@ machine members(
 {
     let slot: u64 = table.used;
     transition |input|::take_identifier(stream, cursor, generation) {
-        |input|::IdentifierResult::Refused { refusal } -> NameResult::Expected { cursor: cursor, code: |tokens|::KIND_IDENTIFIER },
+        |input|::IdentifierResult::Refused { refusal } -> NameResult::Expected { site: cursor, code: |tokens|::KIND_IDENTIFIER },
         |input|::IdentifierResult::Taken { member, rest } -> {
             transition start <= slot && slot < table.names.length {
                 false -> NameResult::Full,

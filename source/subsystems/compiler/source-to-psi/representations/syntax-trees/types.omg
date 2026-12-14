@@ -8,16 +8,10 @@ public data StaticName [copy] {
     path: |spans|::PageHandleSpan;
 }
 
-public data ReferenceAccess [copy] {
-    case Shared;
-    case Mutable;
-    case WriteOnly;
-}
-
 public data TypeReferenceNode [copy] {
     case Unit;
     case Named(name: StaticName);
-    case Reference(referee: |spans|::PageHandle, access: ReferenceAccess, lifetime: |ids|::Identifier);
+    case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);
     case Slice(element_type: |spans|::PageHandle);
 }
 
