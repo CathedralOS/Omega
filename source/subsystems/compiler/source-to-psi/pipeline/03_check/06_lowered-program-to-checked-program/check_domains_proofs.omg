@@ -3296,7 +3296,7 @@ public machine check_case_payload_inst(
             requires dst < |psi|::MAX_VALS, pid < |psi|::MAX_PLACES
         {
             let mc_v: u64 = match idx < |psi|::MAX_INSTS {
-                true -> find_make_case_arg(ir, idx, pid, tag, f_idx),
+                true -> |cplc|::constructed_payload(ir, idx, pid, tag, f_idx),
                 _ -> 0
             };
             transition mc_v > 0 && mc_v < |psi|::MAX_VALS {
@@ -3356,33 +3356,6 @@ public machine check_case_payload_inst(
                 },
                 _ -> |cint|::set_val_bounds(dst, cmin, cmax, cs)
             }
-        }
-    }
-    machine find_make_case_arg(
-        ir: @|psi|::TerminalMachine,
-        cur: u64,
-        pid: u64,
-        tag: u64,
-        f_idx: u64
-    ) -> u64
-        terminates by cur
-    {
-        transition cur > 1 && cur <= |psi|::MAX_INSTS {
-            true -> {
-                let k: u64 = cur - 1;
-                let i0: |psi|::Inst = ir.insts[k];
-                let op: u8 = i0.op;
-                let is_end: bool = op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP || op == |psi|::OP_RETURN || op == |psi|::OP_UNREACHABLE;
-                let hit: bool = op == |psi|::OP_MAKE_CASE && i0.dst == pid && i0.imm == tag && f_idx < 256 && f_idx < i0.arg1 && i0.arg0 > 0 && i0.arg0 < 512
-                    && i0.arg0 + f_idx < 512;
-                let muts: bool = (op == |psi|::OP_STORE || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_MAKE_CASE) && i0.dst == pid;
-                transition {
-                    hit && f_idx < 256 && i0.arg0 < 512 && i0.arg0 + f_idx < 512 -> ir.call_args[i0.arg0 + f_idx],
-                    is_end || muts -> 0,
-                    _ -> find_make_case_arg(ir, k, pid, tag, f_idx)
-                }
-            },
-            _ -> 0
         }
     }
 }
