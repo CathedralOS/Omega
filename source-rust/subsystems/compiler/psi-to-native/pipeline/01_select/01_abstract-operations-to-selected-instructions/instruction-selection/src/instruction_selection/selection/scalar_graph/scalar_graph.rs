@@ -779,7 +779,7 @@ pub(crate) fn select_function(
                     .extend(operation.work.iter().copied());
                 continue;
             }
-            if immediate_constants.is_folded_constant(operation.operation) {
+            if immediate_constants.is_folded_constant(operation) {
                 continue;
             }
             if let LegalizedScalarInstructionKind::PortWrite {
