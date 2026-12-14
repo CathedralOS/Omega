@@ -41,7 +41,7 @@ def main():
     sdk=None
     if host=='Darwin':
         sdk={}
-        for name,command in [('path',['xcrun','--show-sdk-path']),('version',['xcrun','--show-sdk-version']),('compiler',[args.cc,'--version'])]:
+        for name,command in [('path',['xcrun','--sdk','macosx','--show-sdk-path']),('version',['xcrun','--sdk','macosx','--show-sdk-version']),('compiler',[args.cc,'--version'])]:
             sdk[name]=subprocess.check_output(command,text=True).strip()
     print(json.dumps(dict(host=platform.platform(),architecture=platform.machine(),sdk=sdk,
         source_model='actual Darwin SDK struct stat' if host=='Darwin' else 'explicit Darwin format replica; no Darwin SDK qualification',
