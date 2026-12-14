@@ -1,6 +1,7 @@
 //! Generalized `65..=4096`-bit multiword N-limb integer native lowering.
 //!
-//! Every fixed-width integer above 64 bits is represented in a stack-backed
+//! Arithmetic on 128-bit values can directly reuse a block-local register
+//! pair. For ABI, control flow and general multiword operations retain a
 //! `LocalStorageSlotId::WideScalar { value }` slot of `ceil(W / 64) * 8` bytes
 //! (8-byte aligned, little-endian 64-bit limbs, zero hidden heap allocation).
 //!
@@ -132,6 +133,22 @@ pub(crate) fn scratch_u64_reg(
     Ok(id)
 }
 
+/// Each SSA value has one definition. Restrict pair reuse to its own
+/// selected block so a scratch register never becomes an edge argument.
+/// The extension tracks whether a single signed/unsigned multiply suffices.
+#[derive(Clone, Copy)]
+pub(crate) struct RegisterPair {
+    value: ValueId,
+    block: selected_instructions::SelectedBlockId,
+    words: [VirtualRegisterId; 2],
+    extension: Option<IntegerSign>,
+}
+impl super::KeyedByValueId for RegisterPair {
+    fn value_id(&self) -> ValueId {
+        self.value
+    }
+}
+
 pub(crate) struct WideEmitter<'a, 'b> {
     pub(crate) builder: &'a mut Builder<'b>,
     pub(crate) row: &'a LegalizedScalarInstruction,
@@ -196,6 +213,48 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         self.builder
             .emit_materialize_i64(IntegerValue::Unsigned(u128::from(bits)), dst, prov)?;
         Ok(dst)
+    }
+
+    fn pair(&self, value: ValueId) -> Option<RegisterPair> {
+        let pair = self.builder.wide_pairs.get(value)?;
+        (pair.block == self.builder.open_block?.id).then_some(pair)
+    }
+    fn remember_pair(
+        &mut self,
+        value: ValueId,
+        words: [VirtualRegisterId; 2],
+        extension: Option<IntegerSign>,
+    ) {
+        if let Some(block) = self.builder.open_block {
+            self.builder.wide_pairs.push(RegisterPair {
+                value,
+                block: block.id,
+                words,
+                extension,
+            });
+        }
+    }
+    fn pair_input(
+        &mut self,
+        value: ValueId,
+        ptr: VirtualRegisterId,
+    ) -> Result<[VirtualRegisterId; 2], SelectedInstructionError> {
+        if let Some(pair) = self.pair(value) {
+            return Ok(pair.words);
+        }
+        Ok([self.load_u64(ptr, 0)?, self.load_u64(ptr, 8)?])
+    }
+    fn pair_output(
+        &mut self,
+        value: ValueId,
+        ptr: VirtualRegisterId,
+        lo: VirtualRegisterId,
+        hi: VirtualRegisterId,
+    ) -> Result<(), SelectedInstructionError> {
+        self.store_u64(ptr, 0, lo)?;
+        self.store_u64(ptr, 8, hi)?;
+        self.remember_pair(value, [lo, hi], None);
+        Ok(())
     }
 
     pub(crate) fn slot_addr(

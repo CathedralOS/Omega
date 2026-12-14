@@ -280,6 +280,56 @@ pub(crate) fn emit_shift(
     let dst_ptr = e.slot_addr(dst_slot)?;
     let k = prepare_shift_count(&mut e, count, width, policy)?;
 
+    // Two limbs fit in a straight-line sequence. First shift by k % 64,
+    // then select the word shift. Split the complementary shift into
+    // 1 + (63 - bits) to avoid a native shift by 64 when bits == 0.
+    if width == 128 {
+        use SelectedInstructionKind::{
+            BitwiseAndI64 as And, BitwiseOrI64 as Or, WrappingShiftLeftI64 as Shl,
+            WrappingShiftRightI64 as Sar, WrappingShiftRightU64 as Shr, WrappingSubtractI64 as Sub,
+        };
+        let [lo, hi] = e.pair_input(value, src_ptr)?;
+        let zero = e.const_u64(0)?;
+        let one = e.const_u64(1)?;
+        let six = e.const_u64(6)?;
+        let max = e.const_u64(63)?;
+        let words = e.bin(Shr, k, six)?;
+        let bits = e.bin(And, k, max)?;
+        let inv = e.bin(Sub, max, bits)?;
+        let moved = e.bin(Sub, zero, words)?;
+        let same = e.bin(Sub, words, one)?;
+        let signed = integer.sign() == IntegerSign::Signed;
+        let (outer, inner, fill) = if is_left {
+            let outer = e.bin(Shl, lo, bits)?;
+            let high = e.bin(Shl, hi, bits)?;
+            let half = e.bin(Shr, lo, one)?;
+            let cross = e.bin(Shr, half, inv)?;
+            (outer, e.bin(Or, high, cross)?, zero)
+        } else {
+            let outer = e.bin(if signed { Sar } else { Shr }, hi, bits)?;
+            let low = e.bin(Shr, lo, bits)?;
+            let half = e.bin(Shl, hi, one)?;
+            let cross = e.bin(Shl, half, inv)?;
+            let fill = if signed { e.bin(Sar, hi, max)? } else { zero };
+            (outer, e.bin(Or, low, cross)?, fill)
+        };
+        let kept = e.bin(And, inner, same)?;
+        let shifted = e.bin(And, outer, moved)?;
+        let inner = e.bin(Or, kept, shifted)?;
+        let kept = e.bin(And, outer, same)?;
+        let pad = e.bin(And, fill, moved)?;
+        let outer = e.bin(Or, kept, pad)?;
+        let (lo, hi) = if is_left {
+            (outer, inner)
+        } else {
+            (inner, outer)
+        };
+        e.pair_output(result.value, dst_ptr, lo, hi)?;
+        builder
+            .wide_definitions
+            .push((result.value, dst_slot, result.definition_site, integer));
+        return Ok(());
+    }
     // sstate layout (64 bytes, 8 x u64) — keeps loop-live register pressure minimal for x86_64:
     // [0]=i, [8]=tmp_val, [16]=word_shift, [24]=bit_shift,
     // [32]=inv_shift, [40]=has_bit_shift, [48]=fill, [56]=aux (src_idx / lo_part)
@@ -649,6 +699,18 @@ pub(crate) fn emit_convert_with_policy(
             };
             e.store_u64(dst_ptr, 0, src_reg)?;
             e.fill_limbs(dst_ptr, 1, n, ext)?;
+            if dst_int.bits() == 128
+                && !(src_signed
+                    && !dst_signed
+                    && matches!(policy, WidePolicy::Trapping | WidePolicy::Saturating))
+            {
+                let extension = if src_signed {
+                    IntegerSign::Signed
+                } else {
+                    IntegerSign::Unsigned
+                };
+                e.remember_pair(result.value, [src_reg, ext], Some(extension));
+            }
 
             if src_signed
                 && !dst_signed

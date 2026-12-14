@@ -659,15 +659,14 @@ pub(crate) fn encode_unchecked(
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
             rr64(&mut bytes, 0x89, regs[3], regs[2]);
         }
+        // Both products define operand 2 (RAX, low) and operand 3 (RDX, high).
         Kind::MultiplyHighU64 => {
             require_div_layout(regs)?;
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 4, regs[1])]);
-            rr64(&mut bytes, 0x89, regs[3], regs[2]);
         }
         Kind::MultiplyHighI64 => {
             require_div_layout(regs)?;
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 5, regs[1])]);
-            rr64(&mut bytes, 0x89, regs[3], regs[2]);
         }
         Kind::WrappingDivideI64 { .. } => {
             require_div_layout(regs)?;

@@ -459,6 +459,9 @@ pub(super) fn compare(
             ),
         );
     }
+    let comparison = worker_budget::experiment::<optimization_core::emission::Comparison>();
+    let id = program.plan.functions[0].machine.get();
+    let mut ordinary_ok = false;
     let mut best = None;
     let mut selected = "ordinary";
     let run = |_name: &str, plan: &[Register]| {
@@ -466,6 +469,9 @@ pub(super) fn compare(
         let start = std::time::Instant::now();
         let trial = recover(plan);
         let cost = trial.0.as_ref().ok().and_then(score);
+        if _name == "ordinary" {
+            ordinary_ok = cost.is_some();
+        }
         if let Some(current) = cost
             && best.is_none_or(|score| current < score)
         {
@@ -505,7 +511,22 @@ pub(super) fn compare(
         proof.rematerialize.len(),
         proof.simultaneous.len()
     ));
+    if comparison.as_ref().is_some_and(|c| c.prefer_ordinary(id)) {
+        let mut run = run;
+        let (ordinary, cost) = run("ordinary", &[]);
+        if cost.is_some() {
+            report(format_args!("recovery selected=ordinary"));
+            return ordinary;
+        }
+        return choose(mode, &proof, run);
+    }
     let result = choose(mode, &proof, run);
+    if selected != "ordinary"
+        && ordinary_ok
+        && let Some(c) = comparison
+    {
+        c.finalist(id);
+    }
     if best.is_some() {
         report(format_args!("recovery selected={selected}"));
     } else {

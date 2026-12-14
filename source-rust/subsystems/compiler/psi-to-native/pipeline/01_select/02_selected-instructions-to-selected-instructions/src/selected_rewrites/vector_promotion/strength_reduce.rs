@@ -984,21 +984,23 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     });
 
                     // 2. High 64 bits of unsigned product: hi = mulhi_u64(lhs, magic).
+                    // x86 defines low in RAX and high in RDX. AArch64 defines only high.
                     let hi_is_final = !is_rem && !add && shift == 0;
                     let hi_id = if hi_is_final {
                         inst.id
                     } else {
                         next_instruction_id(&mut next_inst)
                     };
+                    let high_index = if mhrow.operands.len() == 4 { 3 } else { 2 };
                     let hi_vreg = if hi_is_final {
                         dst
                     } else {
-                        alloc_scratch_vreg(function, &mut next_vreg, hi_id, 2, gpr64_class)
+                        alloc_scratch_vreg(function, &mut next_vreg, hi_id, high_index, gpr64_class)
                     };
                     let hi_ops = if mhrow.operands.len() == 4 {
-                        let rdx_scratch =
-                            alloc_scratch_vreg(function, &mut next_vreg, hi_id, 3, gpr64_class);
-                        make_operands(mhrow, &[lhs, magic_vreg, hi_vreg, rdx_scratch])
+                        let low =
+                            alloc_scratch_vreg(function, &mut next_vreg, hi_id, 2, gpr64_class);
+                        make_operands(mhrow, &[lhs, magic_vreg, low, hi_vreg])
                     } else {
                         make_operands(mhrow, &[lhs, magic_vreg, hi_vreg])
                     };
@@ -1305,12 +1307,18 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             provenance: prov.clone(),
                         });
                         let hi_id = next_instruction_id(&mut next_inst);
-                        let hi0 =
-                            alloc_scratch_vreg(function, &mut next_vreg, hi_id, 2, gpr64_class);
+                        let high_index = if mhrow.operands.len() == 4 { 3 } else { 2 };
+                        let hi0 = alloc_scratch_vreg(
+                            function,
+                            &mut next_vreg,
+                            hi_id,
+                            high_index,
+                            gpr64_class,
+                        );
                         let hi_ops = if mhrow.operands.len() == 4 {
-                            let rdx_scratch =
-                                alloc_scratch_vreg(function, &mut next_vreg, hi_id, 3, gpr64_class);
-                            make_operands(mhrow, &[lhs, magic_vreg, hi0, rdx_scratch])
+                            let low =
+                                alloc_scratch_vreg(function, &mut next_vreg, hi_id, 2, gpr64_class);
+                            make_operands(mhrow, &[lhs, magic_vreg, low, hi0])
                         } else {
                             make_operands(mhrow, &[lhs, magic_vreg, hi0])
                         };

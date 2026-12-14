@@ -215,6 +215,13 @@ impl Source {
                     place,
                     byte_offset,
                 },
+                Origin::InstructionScratch {
+                    instruction: selected_instructions::SelectedInstructionId(0),
+                    operand: 0,
+                } => Origin::InstructionScratch {
+                    instruction,
+                    operand: 1,
+                },
                 Origin::ActivationOwner
                 | Origin::InstructionScratch { .. }
                 | Origin::StructuralObservation { .. }

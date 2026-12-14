@@ -58,6 +58,50 @@ up to three distinct alternatives using selected spill transfer bytes, then
 instruction count. Unscored trials and ties cannot displace a completed
 ordinary result. Every winner goes through normal allocation validation.
 
+For x86-64 native image builds within an execution budget, selecting any
+of these three searches also enables a second comparison. The driver can
+run up to two extra native compilations. It measures the first finalist
+after scheduling and branch patching, then measures ordinary recovery for
+machines with a scored alternative. Only complete, unambiguous pairs can
+override the first choice. An equal emitted score favors ordinary recovery.
+Compilation without a budget or a failed probe retains the original search.
+The extra compilations use private receipts and suppress their event reports.
+
+The estimated cost per block is four units per nonempty instruction span,
+two more per decoded load, four more per decoded store and one per cycle
+of the longest register dependency chain. Unknown spans serialize the
+estimate. A span can contain several hardware instructions. These are
+relative costs, not hardware counters. The layout profile supplies incoming
+edge counts when present, capped at one million per block. Otherwise the
+layout pass's loop, normal and cold weights apply. Enable the optimization
+report to see both sets of weighted counts and the decision for each machine.
+
+On x86-64 the post-allocation pass also folds adjacent materialized carry
+and borrow operations into ADC and SBB when the overwritten registers and
+flags are dead. The selected acyclic inliner accepts the fixed scratch input
+used for an indirect wide result, with matching copy provenance in the
+validator. Two-limb 128-bit shifts use straight-line operations after count
+validation or reduction. The ordinary inline limits still apply.
+
+Within a selected block, 128-bit SSA definitions retain their low and high
+virtual registers for later arithmetic. A slot remains available for calls,
+edges and operations that require an address. The packed promotion pass may
+remove unused stores to 16-byte wide scalar slots after its pointer escape
+checks. This does not guarantee physical register residency under pressure.
+
+The x86-64 multiply-high forms define both product halves. The four-operand
+form keeps the native result order, low in RAX and high in RDX. Both wide
+arithmetic and constant division consume the high half from operand 3.
+The three-operand AArch64 form still writes high to operand 2.
+A signed 64-bit product suffices for two known sign extensions. General
+products still need the low-word unsigned product and cross terms modulo
+2^128. Only a proven zero extension permits dropping its cross term.
+The carry fold can cross independent spill traffic within a bounded search
+when flags and the carry value are preserved. For adjacent high sums with
+a separate intermediate register, the fold targets the final destination
+when the intermediate and carry are dead. Other cases retain the
+materialized comparison.
+
 ## Research inventory and evidence
 
 The [exact catalog](../foundation/optimization-selections/rules.md) lists the

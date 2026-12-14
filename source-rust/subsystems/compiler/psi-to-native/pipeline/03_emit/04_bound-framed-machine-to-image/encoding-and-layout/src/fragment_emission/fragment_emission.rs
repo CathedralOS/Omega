@@ -222,6 +222,14 @@ pub(super) fn emit_functions(
             selected.target.architecture,
             &resolved_controls,
         )?;
+        if let Some(state) = worker_budget::experiment::<optimization_core::emission::Comparison>()
+            && state.measuring(fragment.machine.get())
+        {
+            state.record(
+                fragment.machine.get(),
+                crate::post_alloc_opt::cost::estimate(&fragment, &pgo_profile),
+            );
+        }
         Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
     };
     let emitted = if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {

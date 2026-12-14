@@ -429,6 +429,45 @@ pub(crate) struct FunctionBranchWeights {
 }
 
 impl FunctionBranchWeights {
+    // Use sampled incoming counts where present. Keep the existing layout
+    // priors for unprofiled blocks. Bound counts so aggregate cost fits u64.
+    pub(crate) fn frequencies(
+        &self,
+        fragment: &FunctionFragment,
+        profile: &PgoProfile,
+    ) -> Vec<u64> {
+        let mut weights: Vec<_> = (0..fragment.blocks.len())
+            .map(|i| {
+                if self.is_cold[i] {
+                    WEIGHT_COLD
+                } else if self.in_loop[i] {
+                    WEIGHT_HOT
+                } else {
+                    WEIGHT_WARM
+                }
+            })
+            .collect();
+        if !profile.is_empty() {
+            let mut sampled = vec![None; weights.len()];
+            for &((src, dst), _) in &self.edge_weights {
+                if let Some(n) = profile.edge_count(
+                    fragment.machine,
+                    fragment.blocks[src].block,
+                    fragment.blocks[dst].block,
+                ) {
+                    let sum = sampled[dst].get_or_insert(0u64);
+                    *sum = sum.saturating_add(n);
+                }
+            }
+            for (weight, count) in weights.iter_mut().zip(sampled) {
+                if let Some(n) = count {
+                    *weight = n.min(1_000_000)
+                }
+            }
+        }
+        weights
+    }
+
     pub(crate) fn edge_weight(&self, src: usize, dst: usize) -> u64 {
         self.edge_weights
             .binary_search_by_key(&(src, dst), |&(edge, _)| edge)
