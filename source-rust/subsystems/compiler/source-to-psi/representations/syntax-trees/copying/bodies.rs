@@ -74,6 +74,12 @@ macro_rules! copied_state_signature {
     }};
 }
 
+// Insert the first item directly and reserve the rest of the row before
+// recursive copies can append nested matches to the same page.
+fn match_row_slots<T: Copy + Default>(first: T, remaining: usize) -> impl Iterator<Item = T> {
+    std::iter::once(first).chain(std::iter::repeat_n(T::default(), remaining))
+}
+
 impl SyntaxCopy<'_> {
     /// A declaration operand keeps its name and telescope. A structural type or
     /// computed constant keeps its type-reference node, as it does at a written call.
@@ -480,17 +486,7 @@ impl SyntaxCopy<'_> {
                             .map(|(pattern, subject)| {
                                 let capture =
                                     self.copy_capture(other, pattern.capture, Some(*subject));
-                                let pattern = match pattern.pattern {
-                                    MatchPattern::Wildcard => MatchPattern::Wildcard,
-                                    MatchPattern::Value(value) => MatchPattern::Value(
-                                        self.copy_expression_handle(other, value),
-                                    ),
-                                    MatchPattern::Destructure(pattern) => {
-                                        MatchPattern::Destructure(
-                                            self.copy_destructure_pattern(other, pattern),
-                                        )
-                                    }
-                                };
+                                let pattern = self.copy_match_pattern(other, pattern.pattern);
                                 crate::statement::DispatchPattern { capture, pattern }
                             })
                             .collect();
@@ -882,11 +878,9 @@ impl SyntaxCopy<'_> {
             return HandleSpan::empty();
         };
         let first = self.copy_match_subject(other, first);
-        // A single subject is complete on insertion. For a tuple, keep the
-        // remaining slots together even if a subject copies a nested match.
-        let captures = self.expressions.insert_match_captures(
-            std::iter::once(first).chain(std::iter::repeat_n(Handle::invalid(), remaining.len())),
-        );
+        let captures = self
+            .expressions
+            .insert_match_captures(match_row_slots(first, remaining.len()));
         for (&source, slot) in remaining.iter().zip(captures.handles().skip(1)) {
             let capture = self.copy_match_subject(other, source);
             self.expressions.set_match_capture(slot, capture);
@@ -960,6 +954,68 @@ impl SyntaxCopy<'_> {
         copied
     }
 
+    fn copy_match_pattern(&mut self, other: &SyntaxTrees, pattern: MatchPattern) -> MatchPattern {
+        match pattern {
+            MatchPattern::Wildcard => MatchPattern::Wildcard,
+            MatchPattern::Value(value) => {
+                MatchPattern::Value(self.copy_expression_handle(other, value))
+            }
+            MatchPattern::Destructure(pattern) => {
+                MatchPattern::Destructure(self.copy_destructure_pattern(other, pattern))
+            }
+        }
+    }
+
+    fn copy_match_patterns(
+        &mut self,
+        other: &SyntaxTrees,
+        patterns: HandleSpan<MatchPattern>,
+    ) -> HandleSpan<MatchPattern> {
+        let Some((&first, remaining)) = other.expressions.match_patterns(patterns).split_first()
+        else {
+            return HandleSpan::empty();
+        };
+        let first = self.copy_match_pattern(other, first);
+        let copied = self
+            .expressions
+            .insert_match_patterns(match_row_slots(first, remaining.len()));
+        for (&pattern, slot) in remaining.iter().zip(copied.handles().skip(1)) {
+            if !matches!(pattern, MatchPattern::Wildcard) {
+                let pattern = self.copy_match_pattern(other, pattern);
+                self.expressions.set_match_pattern(slot, pattern);
+            }
+        }
+        copied
+    }
+
+    fn copy_match_arm(&mut self, other: &SyntaxTrees, arm: &TableMatchArm) -> TableMatchArm {
+        TableMatchArm {
+            patterns: self.copy_match_patterns(other, arm.patterns),
+            guard: self.copy_expression_handle(other, arm.guard),
+            value: self.copy_expression_handle(other, arm.value),
+            source_span: arm.source_span,
+        }
+    }
+
+    fn copy_match_arms(
+        &mut self,
+        other: &SyntaxTrees,
+        arms: HandleSpan<TableMatchArm>,
+    ) -> HandleSpan<TableMatchArm> {
+        let Some((first, remaining)) = other.expressions.match_arms(arms).split_first() else {
+            return HandleSpan::empty();
+        };
+        let first = self.copy_match_arm(other, first);
+        let copied = self
+            .expressions
+            .insert_match_arms(match_row_slots(first, remaining.len()));
+        for (arm, slot) in remaining.iter().zip(copied.handles().skip(1)) {
+            let arm = self.copy_match_arm(other, arm);
+            self.expressions.set_match_arm(slot, arm);
+        }
+        copied
+    }
+
     fn copy_destructure_pattern(
         &mut self,
         other: &SyntaxTrees,
@@ -1017,42 +1073,7 @@ impl SyntaxCopy<'_> {
         let expression = match other.expressions.expression(handle) {
             ExpressionNode::Match(dispatch) => {
                 let subjects = self.copy_match_captures(other, *dispatch);
-                let arms = if dispatch.arms.is_empty() {
-                    HandleSpan::empty()
-                } else {
-                    let source_arms = other.expressions.match_arms(dispatch.arms);
-                    let mut arms = Vec::with_capacity(source_arms.len());
-                    for arm in source_arms {
-                        let patterns = if arm.patterns.is_empty() {
-                            HandleSpan::empty()
-                        } else {
-                            let patterns = other
-                                .expressions
-                                .match_patterns(arm.patterns)
-                                .iter()
-                                .map(|pattern| match *pattern {
-                                    MatchPattern::Value(value) => MatchPattern::Value(
-                                        self.copy_expression_handle(other, value),
-                                    ),
-                                    MatchPattern::Wildcard => MatchPattern::Wildcard,
-                                    MatchPattern::Destructure(pattern) => {
-                                        MatchPattern::Destructure(
-                                            self.copy_destructure_pattern(other, pattern),
-                                        )
-                                    }
-                                })
-                                .collect::<Vec<_>>();
-                            self.expressions.insert_match_patterns(patterns)
-                        };
-                        arms.push(TableMatchArm {
-                            patterns,
-                            guard: self.copy_expression_handle(other, arm.guard),
-                            value: self.copy_expression_handle(other, arm.value),
-                            source_span: arm.source_span,
-                        });
-                    }
-                    self.expressions.insert_match_arms(arms)
-                };
+                let arms = self.copy_match_arms(other, dispatch.arms);
                 ExpressionNode::Match(TableMatchExpression { subjects, arms })
             }
             ExpressionNode::Block(block) => {

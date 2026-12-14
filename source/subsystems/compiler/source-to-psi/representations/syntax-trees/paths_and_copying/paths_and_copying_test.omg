@@ -330,6 +330,66 @@ public machine test_item_copy_and_expression_guards()
     require_true(|ice|::source_span_needs_cow_write(current, source_site(2u64, 4u64, 9u64)));
 }
 
+public machine test_copy_match_arms()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let condition: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
+    let copies: [|bcr|::ExpressionCopy; 3] = [
+        |bcr|::ExpressionCopy { .. },
+        |bcr|::ExpressionCopy {
+            source: condition,
+            copied: |relocation|::PageHandle { arena_index: 7u32, generation: 8u32 }
+        },
+        |bcr|::ExpressionCopy {
+            source: nested,
+            copied: |relocation|::PageHandle { arena_index: 9u32, generation: 8u32 }
+        }
+    ];
+    let site: |relocation|::SyntaxSourceSpan = source_site(7u64, 14u64, 61u64);
+    let arms: [|values|::TableMatchArm; 3] = [
+        |values|::TableMatchArm { value: condition, .. },
+        |values|::TableMatchArm {
+            patterns: |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 },
+                count: 3u32
+            },
+            guard: condition,
+            value: nested,
+            source_span: site
+        },
+        |values|::TableMatchArm { value: nested, .. }
+    ];
+    let patterns: [|relocation|::PageHandleSpan; 3] = [
+        |relocation|::PageHandleSpan { .. },
+        |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: 11u32, generation: 8u32 },
+            count: 3u32
+        },
+        |relocation|::PageHandleSpan { .. }
+    ];
+    mutable destination: [|values|::TableMatchArm; 4];
+    let single: |relocation|::PageHandleSpan = |bcr|::copy_match_arms(@arms[..1u64], @mutable destination[..], 0u32, 8u32, @patterns[..1u64], @copies[..]);
+    require_true(single.count == 1u32 && single.start.arena_index == 1u32);
+    let short: |relocation|::PageHandleSpan = |bcr|::copy_match_arms(@arms[..], @mutable destination[..3u64], 1u32, 8u32, @patterns[..], @copies[..]);
+    require_true(short.count == 0u32 && short.start.arena_index == 0u32);
+    let missing: |relocation|::PageHandleSpan = |bcr|::copy_match_arms(@arms[..], @mutable destination[..], 1u32, 8u32, @patterns[..], @copies[..2u64]);
+    require_true(missing.count == 0u32);
+    let mismatch: |relocation|::PageHandleSpan = |bcr|::copy_match_arms(@arms[1u64..2u64], @mutable destination[..], 1u32, 8u32, @patterns[..1u64], @copies[..]);
+    require_true(mismatch.count == 0u32);
+    let copied: |relocation|::PageHandleSpan = |bcr|::copy_match_arms(@arms[..], @mutable destination[..], 1u32, 8u32, @patterns[..], @copies[..]);
+    require_true(copied.start.arena_index == 2u32 && copied.start.generation == 8u32 && copied.count == 3u32);
+    require_true(destination[0].value.arena_index == 7u32 && destination[1].value.arena_index == 7u32);
+    require_true(destination[1].guard.arena_index == 0u32 && destination[3].guard.arena_index == 0u32);
+    require_true(destination[1].patterns.count == 0u32 && destination[3].patterns.start.arena_index == 0u32);
+    let middle: |values|::TableMatchArm = destination[2];
+    require_true(middle.patterns.count == 3u32 && middle.patterns.start.arena_index == 11u32 && middle.patterns.start.generation == 8u32);
+    require_true(middle.guard.arena_index == 7u32 && middle.guard.generation == 8u32);
+    require_true(middle.value.arena_index == 9u32 && middle.value.generation == 8u32 && destination[3].value.arena_index == 9u32);
+    require_true(|relocation|::same_source_span(middle.source_span, site));
+}
+
 public machine test_copy_match_captures()
     satisfies PathsAndCopyingTests::run
     crashes? Trap
