@@ -990,6 +990,25 @@ machine index_quotient_selection(
     require_true(!|index|::scan_file("data Q = u64 % same requires same satisfies MereEquivalence<u64, same> as ;", tokens, program));
 }
 
+machine index_full_contract_tail(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let measured: @[u8] = "machine f(x:u64)->u64 requires x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0 terminates by x {x}";
+    require_true(|index|::scan_file(measured, ts, prog) && prog.decls[1].contract_count == 32 && (prog.term.has_terminates[1] & |arena|::TERM_HAS_MEASURE) != 0);
+    let opt_out: @[u8] = "machine f(x:u64)->u64 requires x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0 terminates? {x}";
+    require_true(|index|::scan_file(opt_out, ts, prog) && prog.decls[1].contract_count == 32 && (prog.term.has_terminates[1] & |arena|::TERM_OPT_OUT) != 0);
+    let missing: @[u8] = "machine f(x:u64)->u64 requires x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0 terminates by {x}";
+    require_true(!|index|::scan_file(missing, ts, prog));
+    // Lowering still consumes at most 32 spans. Never drop an extra postcondition.
+    let extra: @[u8] = "machine f(x:u64)->u64 requires x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0,x>0 ensures result > 0 {x}";
+    require_true(!|index|::scan_file(extra, ts, prog));
+}
+
 machine index_contextual_contract_names(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
