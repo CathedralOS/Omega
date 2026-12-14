@@ -4,12 +4,12 @@ Mechanism (Notes Last Updated: 2026-11-30)
 This file implements MARK III's 6 Core Psi Optimization Passes
 (`source/subsystems/compiler/source-to-psi/psi_opt.omg`) in exact canonical
 order matching `b2f71900bb32a`:
-  (0) `OPT_CFG_CLEANUP`   — ControlFlowCleanup
-  (1) `OPT_SCCP`          — SparseConditionalConstantPropagation
-  (2) `OPT_COPY_PROP`     — CopyPropagation
-  (3) `OPT_GVN`           — GlobalValueNumbering
-  (4) `OPT_DEAD_PURE`     — DeadPureScalarElimination
-  (5) `OPT_PROOF_ELISION` — ProofCheckElision
+  (0) `OPT_CFG_CLEANUP`   â€” ControlFlowCleanup
+  (1) `OPT_SCCP`          â€” SparseConditionalConstantPropagation
+  (2) `OPT_COPY_PROP`     â€” CopyPropagation
+  (3) `OPT_GVN`           â€” GlobalValueNumbering
+  (4) `OPT_DEAD_PURE`     â€” DeadPureScalarElimination
+  (5) `OPT_PROOF_ELISION` â€” ProofCheckElision
 
 Pipeline contract:
   `Check(unopt) -> PreOptHistory -> PsiPasses (0..5) -> Check(opt)`
@@ -43,7 +43,7 @@ public const OPT_DEAD_PURE: u32 = 16; // (4) DeadPureScalarElimination
 public const OPT_PROOF_ELISION: u32 = 32; // (5) ProofCheckElision
 public const OPT_ALL_CORE: u32 = 63; // Bits 0..=5
 
-// Unimplemented passes — explicitly refused with CHK_OPT_UNSUPPORTED (182):
+// Unimplemented passes â€” explicitly refused with CHK_OPT_UNSUPPORTED (182):
 public const OPT_STATE_SPECIALIZATION: u32 = 64;
 public const OPT_REPR_SPECIALIZATION: u32 = 128;
 
@@ -166,55 +166,69 @@ machine pow2_log2(
     }
 }
 
-// The entire immediate is a ValId for these operations. Packed operands
-// still require their own decoding.
-machine immediate_is_value(
-    opcode: u8
-) -> bool {
-    opcode == |psi|::OP_SELECT || opcode == |psi|::OP_FFMA
-}
+// Canonical operand & effect queries live in `|psi|` (`psi.omg`) so
+// optimizer passes cannot drift from verifier/lowering operand layouts.
 
 // Conservatively checks that `vid` is referenced at most once across all
-// instructions and call arguments so an in-place OP_CONST_INT rewrite cannot
-// disturb any other consumer or proof obligation.
+// instructions, contract-formation clauses, call arguments, ProofArena
+// predicates, and old() snapshots so an in-place rewrite stays sound.
 machine is_single_use_val(
     ir: @|psi|::TerminalMachine,
     vid: u64
 ) -> bool {
-    let ic_refs: u64 = scan_insts(ir, vid, 1, 0);
-    transition ic_refs <= 1 {
-        true -> (scan_call_args(ir, vid, 1, ic_refs) == 1),
+    let ic: u64 = ir.inst_count;
+    let ic_refs: u64 = scan_insts(ir, vid, 1, ic, 0);
+    let has_form: bool = ir.formation.result_value != 0;
+    let form_first: u64 = ir.formation.first_clause as u64;
+    let form_end: u64 = ir.formation.clause_end as u64;
+    let form_refs: u64 = match ic_refs <= 1 && has_form && form_first < form_end && form_first <= |psi|::MAX_INSTS {
+        true -> scan_insts(ir, vid, form_first, form_end - 1, ic_refs),
+        _ -> ic_refs
+    };
+    let ca_refs: u64 = match form_refs <= 1 {
+        true -> scan_call_args(ir, vid, 1, form_refs),
+        _ -> form_refs
+    };
+    let pr_refs: u64 = match ca_refs <= 1 {
+        true -> scan_proofs(ir, vid, 1, ca_refs),
+        _ -> ca_refs
+    };
+    transition pr_refs <= 1 {
+        true -> (scan_snaps(ir, vid, 0, pr_refs) == 1),
         _ -> false
     }
     machine scan_insts(
         ir: @|psi|::TerminalMachine,
         vid: u64,
         idx: u64,
+        end_idx: u64,
         acc: u64
     ) -> u64
         requires idx <= |psi|::MAX_INSTS
         terminates by |psi|::MAX_INSTS - idx
     {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS && acc <= 1 {
+        transition idx <= end_idx && idx < |psi|::MAX_INSTS && acc <= 1 {
             true -> {
                 let ins: |psi|::Inst = ir.insts[idx];
-                let op: u8 = ins.op;
-                let skip: bool = op == |psi|::OP_NOP || op == |psi|::OP_CONST_INT || op == |psi|::OP_JUMP;
-                let n1: u64 = match !skip && op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL && ins.arg0 == vid {
+                let n1: u64 = match |psi|::machine_inst_arg0_uses_val(ir, ins) && ins.arg0 == vid {
                     true -> acc + 1,
                     _ -> acc
                 };
-                let n2: u64 = match !skip && op != |psi|::OP_BRANCH && op != |psi|::OP_CALL && op != |psi|::OP_RETURN && op != |psi|::OP_STORE
-                        && ins.arg1 == vid {
+                let n2: u64 = match |psi|::inst_arg1_uses_val(ins) && ins.arg1 == vid {
                     true -> n1 + 1,
                     _ -> n1
                 };
-                let n3: u64 = match !skip && ((immediate_is_value(op) && ins.imm == vid) || (op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4
-                        && (ins.imm >> 8) == vid) || (op == |psi|::OP_MAKE_SUBSLICE && (((ins.imm >> 16) & 65535) == vid || (ins.imm & 65535) == vid))) {
+                let iv0: u64 = |psi|::inst_imm_val0(ins);
+                let n3: u64 = match iv0 > 0 && iv0 == vid {
                     true -> n2 + 1,
                     _ -> n2
                 };
-                scan_insts(ir, vid, idx + 1, n3)
+                let iv1: u64 = |psi|::inst_imm_val1(ins);
+                let n4: u64 = match iv1 > 0 && iv1 == vid {
+                    true -> n3 + 1,
+                    _ -> n3
+                };
+                scan_insts(ir, vid, idx + 1, end_idx, n4)
             },
             _ -> acc
         }
@@ -239,47 +253,56 @@ machine is_single_use_val(
             _ -> acc
         }
     }
-}
-
-// Total scalar operations whose only inputs are the first N value
-// operands. Other operations need their own proof before each rewrite.
-machine pure_scalar_arity(
-    op: u8
-) -> u8 {
-    transition {
-        op == |psi|::OP_CONST_INT -> 0,
-        op == |psi|::OP_LOG_NOT || op == |psi|::OP_BIT_NOT || op == |psi|::OP_INT_BIT_OP -> 1,
-        op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP ->
-            2,
-        _ -> 255
+    machine scan_proofs(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        pid: u64,
+        acc: u64
+    ) -> u64
+        requires pid <= 256
+        terminates by 256u64 - pid
+    {
+        transition pid <= (ir.proof.prop_count as u64) && pid < 256 && acc <= 1 {
+            true -> {
+                let k: u8 = ir.proof.prop_kind[pid];
+                let a: u64 = ir.proof.prop_a[pid] as u64;
+                let b: u64 = ir.proof.prop_b[pid] as u64;
+                let n1: u64 = match (k == |psi|::PROP_CMP || k == |psi|::PROP_EXISTS) && a == vid {
+                    true -> acc + 1,
+                    _ -> acc
+                };
+                let n2: u64 = match k == |psi|::PROP_CMP && b == vid {
+                    true -> n1 + 1,
+                    _ -> n1
+                };
+                scan_proofs(ir, vid, pid + 1, n2)
+            },
+            _ -> acc
+        }
+    }
+    machine scan_snaps(
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        s: u64,
+        acc: u64
+    ) -> u64
+        requires s <= 16
+        terminates by 16u64 - s
+    {
+        transition s < (ir.old_snap_count as u64) && s < 16 && acc <= 1 {
+            true -> {
+                let next_acc: u64 = match (ir.old_snap_val[s] as u64) == vid {
+                    true -> acc + 1,
+                    _ -> acc
+                };
+                scan_snaps(ir, vid, s + 1, next_acc)
+            },
+            _ -> acc
+        }
     }
 }
 
-machine is_pure_dce_op(
-    op: u8
-) -> bool {
-    pure_scalar_arity(op) <= 2 || op == |psi|::OP_READ || op == |psi|::OP_CAST || op == |psi|::OP_SELECT || op == |psi|::OP_SIMD_PACKED
-}
-
-machine is_pure_dce_inst(
-    ins: |psi|::Inst
-) -> bool {
-    is_pure_dce_op(ins.op) || ((ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && (ins.imm == 0 || ins.imm == |psi|::ARITH_WRAP || ins.imm == |psi|::ARITH_SAT))
-}
-
-machine is_gvn_pure_op(
-    op: u8
-) -> bool {
-    let arity: u8 = pure_scalar_arity(op);
-    arity == 1 || arity == 2 || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_SIMD_PACKED
-}
-
-machine is_commutative_op(
-    op: u8
-) -> bool {
-    op == |psi|::OP_ADD_TRAP || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR
-        || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR
-}
+// Alias-chain resolution (`0` = unchanged).
 
 // Rewrite a ValId operand through `alias` (0 = unchanged).
 machine resolve_alias(
@@ -313,21 +336,32 @@ machine rewrite_inst_uses(
     alias: @[u16],
     start_idx: u64
 ) -> u32 {
+    let ic: u64 = ir.inst_count;
     let cnt0: u32 = match start_idx <= |psi|::MAX_INSTS {
-        true -> walk_i(ir, alias, start_idx, 0),
+        true -> walk_i(ir, alias, start_idx, ic, 0),
         _ -> 0
     };
-    rewrite_call_args(ir, alias, 1, cnt0)
+    let has_form: bool = ir.formation.result_value != 0;
+    let form_first: u64 = ir.formation.first_clause as u64;
+    let form_end: u64 = ir.formation.clause_end as u64;
+    let cnt1: u32 = match has_form && form_first < form_end && form_first <= |psi|::MAX_INSTS {
+        true -> walk_i(ir, alias, form_first, form_end - 1, cnt0),
+        _ -> cnt0
+    };
+    let cnt2: u32 = rewrite_call_args(ir, alias, 1, cnt1);
+    let cnt3: u32 = rewrite_proof_arena(ir, alias, 1, cnt2);
+    rewrite_old_snaps(ir, alias, 0, cnt3)
     machine walk_i(
         ir: @mutable |psi|::TerminalMachine,
         alias: @[u16],
         idx: u64,
+        end_idx: u64,
         cnt: u32
     ) -> u32
         requires idx <= |psi|::MAX_INSTS
         terminates by |psi|::MAX_INSTS - idx
     {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+        transition idx <= end_idx && idx < |psi|::MAX_INSTS {
             true -> {
                 let ins: |psi|::Inst = ir.insts[idx];
                 let op: u8 = ins.op;
@@ -335,7 +369,7 @@ machine rewrite_inst_uses(
                     true -> cnt,
                     _ -> step_live(ir, alias, idx, ins, op, cnt)
                 };
-                walk_i(ir, alias, idx + 1, next_cnt)
+                walk_i(ir, alias, idx + 1, end_idx, next_cnt)
             },
             _ -> cnt
         }
@@ -350,49 +384,36 @@ machine rewrite_inst_uses(
     ) -> u32
         requires idx < |psi|::MAX_INSTS
     {
-        let a0_is_val: bool = op == |psi|::OP_STORE || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_RETURN || op == |psi|::OP_CMP_LT
-            || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_BRANCH || op == |psi|::OP_MUL_TRAP
-            || op == |psi|::OP_DIV_TRAP || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_CAST
-            || op == |psi|::OP_SELECT || op == |psi|::OP_SHL || op == |psi|::OP_SHR || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR || op == |psi|::OP_LOG_NOT
-            || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_NEG_TRAP || op == |psi|::OP_BIT_NOT || op == |psi|::OP_BIT_XOR
-            || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_SLICE_WRITE || op == |psi|::OP_DEREF_FIELD_WRITE
-            || op == |psi|::OP_DEREF_WRITE || op == |psi|::OP_IO_CALL || op == |psi|::OP_PROCESS_EXIT || op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN
-            || op == |psi|::OP_DOMAIN_ASSERT || op == |psi|::OP_ASSUME || op == |psi|::OP_ASSERT_REQ || op == |psi|::OP_ASSERT_ENS || op == |psi|::OP_BYTE_OBS
-            || op == |psi|::OP_INT_BIT_OP || op == |psi|::OP_SIMD_PACKED;
-        let a1_is_val: bool = op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ
-            || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_DIV_TRAP || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_BIT_AND
-            || op == |psi|::OP_BIT_OR || op == |psi|::OP_SELECT || op == |psi|::OP_SHL || op == |psi|::OP_SHR || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR
-            || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_BIT_XOR || op == |psi|::OP_INDEX_READ || op == |psi|::OP_INDEX_WRITE
-            || op == |psi|::OP_SLICE_READ || op == |psi|::OP_SLICE_WRITE || op == |psi|::OP_IO_CALL || op == |psi|::OP_SIMD_PACKED;
-        let na0: u64 = match a0_is_val {
+        let na0: u64 = match |psi|::machine_inst_arg0_uses_val(ir, ins) {
             true -> resolve_alias(alias, ins.arg0),
             _ -> ins.arg0
         };
-        let na1: u64 = match a1_is_val {
+        let na1: u64 = match |psi|::inst_arg1_uses_val(ins) {
             true -> resolve_alias(alias, ins.arg1),
             _ -> ins.arg1
         };
-        let nimm: u64 = match op == |psi|::OP_MAKE_SUBSLICE {
-            true -> {
-                let sub_lo: u64 = resolve_alias(alias, (ins.imm >> 16) & 65535);
-                let sub_hi: u64 = resolve_alias(alias, ins.imm & 65535);
-                ((sub_lo & 65535) << 16) | (sub_hi & 65535)
+        let nimm: u64 = match {
+            op == |psi|::OP_MAKE_SUBSLICE || op == |psi|::OP_RANK_CAPTURE -> {
+                let hi_v: u64 = resolve_alias(alias, (ins.imm >> 16) & 65535);
+                let lo_v: u64 = resolve_alias(alias, ins.imm & 65535);
+                ((hi_v & 65535) << 16) | (lo_v & 65535)
             },
-            _ ->
-                match immediate_is_value(op) {
-                    true -> resolve_alias(alias, ins.imm),
-                    _ ->
-                        match op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
-                            true -> {
-                                let aux_r: u64 = resolve_alias(alias, ins.imm >> 8);
-                                match aux_r < |psi|::MAX_VALS {
-                                    true -> ((aux_r << 8) | (ins.imm & 255)),
-                                    _ -> ins.imm
-                                }
-                            },
-                            _ -> ins.imm
-                        }
+            |psi|::inst_imm_is_val(op) -> resolve_alias(alias, ins.imm),
+            op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 -> {
+                let aux_r: u64 = resolve_alias(alias, ins.imm >> 8);
+                match aux_r < |psi|::MAX_VALS {
+                    true -> ((aux_r << 8) | (ins.imm & 255)),
+                    _ -> ins.imm
                 }
+            },
+            op == |psi|::OP_IO_CALL && ((ins.imm & 255) == |psi|::IO_FS_READ_AT || (ins.imm & 255) == |psi|::IO_FS_WRITE_AT) -> {
+                let arg2_r: u64 = resolve_alias(alias, ins.imm >> 8);
+                match arg2_r < |psi|::MAX_VALS {
+                    true -> ((arg2_r << 8) | (ins.imm & 255)),
+                    _ -> ins.imm
+                }
+            },
+            _ -> ins.imm
         };
         let chg0: u32 = match na0 != ins.arg0 {
             true -> 1,
@@ -448,6 +469,81 @@ machine rewrite_inst_uses(
                     _ -> cnt
                 };
                 rewrite_call_args(ir, alias, ca + 1, ncnt)
+            },
+            _ -> cnt
+        }
+    }
+    machine rewrite_proof_arena(
+        ir: @mutable |psi|::TerminalMachine,
+        alias: @[u16],
+        pid: u64,
+        cnt: u32
+    ) -> u32
+        requires pid <= 256
+        terminates by 256u64 - pid
+    {
+        transition pid <= (ir.proof.prop_count as u64) && pid < 256 {
+            true -> {
+                let k: u8 = ir.proof.prop_kind[pid];
+                let old_a: u64 = ir.proof.prop_a[pid] as u64;
+                let old_b: u64 = ir.proof.prop_b[pid] as u64;
+                let new_a: u64 = match k == |psi|::PROP_CMP || k == |psi|::PROP_EXISTS {
+                    true -> resolve_alias(alias, old_a),
+                    _ -> old_a
+                };
+                let new_b: u64 = match k == |psi|::PROP_CMP {
+                    true -> resolve_alias(alias, old_b),
+                    _ -> old_b
+                };
+                let chg_a: u32 = match new_a != old_a && new_a < |psi|::MAX_VALS {
+                    true -> {
+                        ir.proof.prop_a[pid] = new_a as u32;
+                        1u32
+                    },
+                    _ -> 0u32
+                };
+                let chg_b: u32 = match new_b != old_b && new_b < |psi|::MAX_VALS {
+                    true -> {
+                        ir.proof.prop_b[pid] = new_b as u32;
+                        1u32
+                    },
+                    _ -> 0u32
+                };
+                let delta: u32 = chg_a + chg_b;
+                let ncnt: u32 = match cnt < 1000000 && delta <= 2 {
+                    true -> cnt + delta,
+                    _ -> cnt
+                };
+                rewrite_proof_arena(ir, alias, pid + 1, ncnt)
+            },
+            _ -> cnt
+        }
+    }
+    machine rewrite_old_snaps(
+        ir: @mutable |psi|::TerminalMachine,
+        alias: @[u16],
+        s: u64,
+        cnt: u32
+    ) -> u32
+        requires s <= 16
+        terminates by 16u64 - s
+    {
+        transition s < (ir.old_snap_count as u64) && s < 16 {
+            true -> {
+                let old_v: u64 = ir.old_snap_val[s] as u64;
+                let new_v: u64 = resolve_alias(alias, old_v);
+                let chg: u32 = match new_v != old_v && new_v < |psi|::MAX_VALS {
+                    true -> {
+                        ir.old_snap_val[s] = new_v;
+                        1u32
+                    },
+                    _ -> 0u32
+                };
+                let ncnt: u32 = match cnt < 1000000 && chg <= 1 {
+                    true -> cnt + chg,
+                    _ -> cnt
+                };
+                rewrite_old_snaps(ir, alias, s + 1, ncnt)
             },
             _ -> cnt
         }
@@ -1614,8 +1710,6 @@ public machine opt_pass_sccp_buf(
                 try_pow2_strength_reduce(prog, ir, cv, stats, idx, ins.arg0, ins.arg1, |psi|::OP_BIT_AND, v1, v1 - 1),
             same_ty && is_pow2 && op == |psi|::OP_DIV_TRAP ->
                 try_pow2_strength_reduce(prog, ir, cv, stats, idx, ins.arg0, ins.arg1, |psi|::OP_SHR, v1, pow2_log2(v1)),
-            same_ty && is_pow2 && op == |psi|::OP_MUL_TRAP ->
-                try_pow2_strength_reduce(prog, ir, cv, stats, idx, ins.arg0, ins.arg1, |psi|::OP_SHL, v1, pow2_log2(v1)),
             _ -> {}
         }
     }
@@ -1644,9 +1738,6 @@ public machine opt_pass_sccp_buf(
             // Commutative algebraic identities:
             same_ty && ((((op == |psi|::OP_ADD_TRAP && ins.imm == 0) || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_BIT_OR || op == |psi|::OP_LOG_OR || op == |psi|::OP_BIT_XOR) && v0 == 0) || (op == |psi|::OP_MUL_TRAP && ins.imm == 0 && v0 == 1) || (max_v > 0 && (op == |psi|::OP_BIT_AND || op == |psi|::OP_LOG_AND) && v0 == max_v)) ->
                 rewrite_to_copy(ir, stats, idx, ins.arg1),
-            // Commutative unsigned power-of-two multiply (2^k * x -> x << k):
-            same_ty && is_pow2 && op == |psi|::OP_MUL_TRAP ->
-                try_pow2_strength_reduce(prog, ir, cv, stats, idx, ins.arg1, ins.arg0, |psi|::OP_SHL, v0, pow2_log2(v0)),
             _ -> {}
         }
     }
@@ -1833,10 +1924,7 @@ public machine opt_pass_copy_prop_buf(
         let is_agg_store: bool = |psi|::is_data_type(ins.type_id) || ins.type_id == |psi|::TY_ARRAY || ins.type_id == |psi|::TY_SLICE || |psi|::is_simd_type(ins.type_id);
         let op: u8 = ins.op;
         let is_local_agg_wr: bool = op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_MAKE_CASE;
-        let clobbers_mem: bool = op == |psi|::OP_CALL || op == |psi|::OP_IO_CALL || op == |psi|::OP_FOREIGN_CALL || op == |psi|::OP_ASM_INST || op == |psi|::OP_HW_WRITE
-            || op == |psi|::OP_BORROW || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW || op == |psi|::OP_DEREF_WRITE || op == |psi|::OP_DEREF_FIELD_WRITE
-            || op == |psi|::OP_SLICE_WRITE || op == |psi|::OP_WIRE_STORE || op == |psi|::OP_ATOMIC_STORE || op == |psi|::OP_ATOMIC_SWAP || op == |psi|::OP_ATOMIC_CAS
-            || op == |psi|::OP_ATOMIC_RMW || op == |psi|::OP_ATOMIC_FENCE;
+        let clobbers_mem: bool = |psi|::op_clobbers_memory_or_aliases(op);
         transition {
             op == |psi|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && is_agg_store -> {
                 pv[ins.dst] = 0;
@@ -1851,6 +1939,7 @@ public machine opt_pass_copy_prop_buf(
             is_local_agg_wr && ins.dst > 0 && ins.dst < pv.length -> {
                 pv[ins.dst] = 0;
             },
+            is_local_agg_wr -> clr_u16_slice(pv, 1, ir.place_count),
             clobbers_mem -> clr_u16_slice(pv, 1, ir.place_count),
             _ -> {}
         }
@@ -2334,7 +2423,7 @@ public machine opt_pass_gvn_buf(
             true -> {
                 let ins: |psi|::Inst = ir.insts[idx];
                 let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-                match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.dst < alias.length {
+                match !is_er && |psi|::op_is_gvn_eligible_inst(ins) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.dst < alias.length {
                     true -> handle_gvn(ir, alias, tbl, any_e, stats, idx, ins),
                     _ -> {}
                 };
@@ -2356,7 +2445,7 @@ public machine opt_pass_gvn_buf(
     {
         let o0: GvnOp = gvn_resolve_op(ir, alias, ins.arg0);
         let o1: GvnOp = gvn_resolve_op(ir, alias, ins.arg1);
-        let swap: bool = is_commutative_op(ins.op) && gvn_op_lt(o1, o0);
+        let swap: bool = |psi|::op_is_commutative(ins.op) && gvn_op_lt(o1, o0);
         let c0: GvnOp = match swap {
             true -> o1,
             _ -> o0
@@ -2464,8 +2553,14 @@ public machine opt_pass_dead_pure_buf(
     uses: @mutable [u16]
 ) {
     clr_u16_slice(uses, 1, ir.val_count);
-    count_all_uses(ir, uses, 1);
+    count_all_uses(ir, uses, 1, ir.inst_count);
+    match ir.formation.result_value != 0 && (ir.formation.first_clause as u64) < (ir.formation.clause_end as u64) && (ir.formation.first_clause as u64) <= |psi|::MAX_INSTS {
+        true -> count_all_uses(ir, uses, ir.formation.first_clause as u64, (ir.formation.clause_end as u64) - 1),
+        _ -> {}
+    };
     count_call_arg_uses(ir, uses, 1);
+    count_proof_uses(ir, uses, 1);
+    count_snap_uses(ir, uses, 0);
     let ic: u64 = ir.inst_count;
     sweep_dead(ir, uses, stats, ic);
 
@@ -2518,45 +2613,32 @@ public machine opt_pass_dead_pure_buf(
     machine count_all_uses(
         ir: @|psi|::TerminalMachine,
         uses: @mutable [u16],
-        idx: u64
+        idx: u64,
+        end_idx: u64
     )
         requires idx <= |psi|::MAX_INSTS
         terminates by |psi|::MAX_INSTS - idx
     {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+        transition idx <= end_idx && idx < |psi|::MAX_INSTS {
             true -> {
                 let ins: |psi|::Inst = ir.insts[idx];
                 let op: u8 = ins.op;
                 match op != |psi|::OP_NOP && op != |psi|::OP_CONST_INT && op != |psi|::OP_JUMP {
                     true -> {
-                        // Count value uses conservatively, including operands encoded in imm.
-                        match op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL {
+                        match |psi|::machine_inst_arg0_uses_val(ir, ins) {
                             true -> inc_u(uses, ins.arg0),
                             _ -> {}
                         };
-                        match op != |psi|::OP_BRANCH && op != |psi|::OP_CALL && op != |psi|::OP_RETURN && op != |psi|::OP_STORE {
+                        match |psi|::inst_arg1_uses_val(ins) {
                             true -> inc_u(uses, ins.arg1),
                             _ -> {}
                         };
-                        match immediate_is_value(op) {
-                            true -> inc_u(uses, ins.imm),
-                            _ -> {}
-                        };
-                        match op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
-                            true -> inc_u(uses, ins.imm >> 8),
-                            _ -> {}
-                        };
-                        match op == |psi|::OP_MAKE_SUBSLICE {
-                            true -> {
-                                inc_u(uses, (ins.imm >> 16) & 65535);
-                                inc_u(uses, ins.imm & 65535);
-                            },
-                            _ -> {}
-                        };
+                        inc_u(uses, |psi|::inst_imm_val0(ins));
+                        inc_u(uses, |psi|::inst_imm_val1(ins));
                     },
                     _ -> {}
                 };
-                count_all_uses(ir, uses, idx + 1)
+                count_all_uses(ir, uses, idx + 1, end_idx)
             },
             _ -> {}
         }
@@ -2577,6 +2659,46 @@ public machine opt_pass_dead_pure_buf(
             _ -> {}
         }
     }
+    machine count_proof_uses(
+        ir: @|psi|::TerminalMachine,
+        uses: @mutable [u16],
+        pid: u64
+    )
+        requires pid <= 256
+        terminates by 256u64 - pid
+    {
+        transition pid <= (ir.proof.prop_count as u64) && pid < 256 {
+            true -> {
+                let k: u8 = ir.proof.prop_kind[pid];
+                match k == |psi|::PROP_CMP || k == |psi|::PROP_EXISTS {
+                    true -> inc_u(uses, ir.proof.prop_a[pid] as u64),
+                    _ -> {}
+                };
+                match k == |psi|::PROP_CMP {
+                    true -> inc_u(uses, ir.proof.prop_b[pid] as u64),
+                    _ -> {}
+                };
+                count_proof_uses(ir, uses, pid + 1)
+            },
+            _ -> {}
+        }
+    }
+    machine count_snap_uses(
+        ir: @|psi|::TerminalMachine,
+        uses: @mutable [u16],
+        s: u64
+    )
+        requires s <= 16
+        terminates by 16u64 - s
+    {
+        transition s < (ir.old_snap_count as u64) && s < 16 {
+            true -> {
+                inc_u(uses, ir.old_snap_val[s] as u64);
+                count_snap_uses(ir, uses, s + 1)
+            },
+            _ -> {}
+        }
+    }
     machine sweep_dead(
         ir: @mutable |psi|::TerminalMachine,
         uses: @mutable [u16],
@@ -2589,7 +2711,7 @@ public machine opt_pass_dead_pure_buf(
             true -> {
                 let ins: |psi|::Inst = ir.insts[idx];
                 let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-                match !is_er && is_pure_dce_inst(ins) && ins.dst > 0 && ins.dst < uses.length {
+                match !is_er && |psi|::op_is_dce_eliminable_inst(ins) && ins.dst > 0 && ins.dst < uses.length {
                     true -> try_elim(ir, uses, stats, idx, ins),
                     _ -> {}
                 };
@@ -2612,23 +2734,16 @@ public machine opt_pass_dead_pure_buf(
     {
         match uses[ins.dst] == 0 {
             true -> {
-                match ins.op != |psi|::OP_CONST_INT && ins.op != |psi|::OP_READ {
+                match |psi|::machine_inst_arg0_uses_val(ir, ins) {
                     true -> dec_u(uses, ins.arg0),
                     _ -> {}
                 };
-                match ins.op != |psi|::OP_CONST_INT && ins.op != |psi|::OP_READ && ins.op != |psi|::OP_LOG_NOT && ins.op != |psi|::OP_BIT_NOT
-                        && ins.op != |psi|::OP_INT_BIT_OP {
+                match |psi|::inst_arg1_uses_val(ins) {
                     true -> dec_u(uses, ins.arg1),
                     _ -> {}
                 };
-                match immediate_is_value(ins.op) {
-                    true -> dec_u(uses, ins.imm),
-                    _ -> {}
-                };
-                match ins.op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
-                    true -> dec_u(uses, ins.imm >> 8),
-                    _ -> {}
-                };
+                dec_u(uses, |psi|::inst_imm_val0(ins));
+                dec_u(uses, |psi|::inst_imm_val1(ins));
                 ir.insts[idx].op = |psi|::OP_NOP;
                 stats.dead_eliminated = match stats.dead_eliminated < 1000000 {
                     true -> stats.dead_eliminated + 1,
@@ -2647,13 +2762,33 @@ public machine opt_pass_proof_elision(
     cs: @|cst|::CheckState,
     stats: @mutable PsiOptStats
 ) {
+    let has_call: bool = body_has_call(ir, 1);
     transition cs.ok {
-        true -> walk_i(ir, stats, 1),
+        true -> walk_i(ir, stats, has_call, 1),
         _ -> {}
+    }
+    machine body_has_call(
+        ir: @|psi|::TerminalMachine,
+        idx: u64
+    ) -> bool
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
+    {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+            true -> {
+                let opcode: u8 = ir.insts[idx].op;
+                match opcode == |psi|::OP_CALL || opcode == |psi|::OP_CALL_INDIRECT {
+                    true -> true,
+                    _ -> body_has_call(ir, idx + 1)
+                }
+            },
+            _ -> false
+        }
     }
     machine walk_i(
         ir: @mutable |psi|::TerminalMachine,
         stats: @mutable PsiOptStats,
+        has_call: bool,
         idx: u64
     )
         requires idx <= |psi|::MAX_INSTS
@@ -2662,37 +2797,39 @@ public machine opt_pass_proof_elision(
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
             true -> {
                 let ins: |psi|::Inst = ir.insts[idx];
-                try_elide(ir, stats, idx, ins);
-                walk_i(ir, stats, idx + 1)
+                try_elide(ir, stats, has_call, idx, ins);
+                walk_i(ir, stats, has_call, idx + 1)
             },
             _ -> {}
         }
     }
-    // A predicate can be true on the last checked path and unknown at an
-    // earlier use. Only a literal definition in the current body witnesses
-    // this rewrite. Tagged assertions and place assertions also update
-    // checker state, even when the predicate is a constant.
+    // Preserve contract obligations required by Stage-06 (`OP_ASSERT_ENS`
+    // and any contracted/call-context `OP_ASSERT_REQ`). Only elide `OP_CRASH`
+    // with a literal `false` guard or standalone uncontracted `OP_ASSERT_REQ`
+    // probes with literal `true` predicates.
     machine try_elide(
         ir: @mutable |psi|::TerminalMachine,
         stats: @mutable PsiOptStats,
+        has_call: bool,
         idx: u64,
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS
     {
-        let assertion: bool = (ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS) && ins.dst == 0 && ins.arg1 == 0 && ins.imm == |psi|::ASSERT_REQ_FATAL;
+        let uncontracted_req: bool = ins.op == |psi|::OP_ASSERT_REQ && ins.dst == 0 && ins.arg1 == 0 && ins.imm == |psi|::ASSERT_REQ_FATAL && ir.decl_id == 0
+            && ir.inst_contract[idx] == 0 && !has_call;
         let predicate: u64 = match {
-            assertion -> ins.arg0,
+            uncontracted_req -> ins.arg0,
             ins.op == |psi|::OP_CRASH -> ins.arg1,
             _ -> 0
         };
         let definition: u64 = |psi|::defining_inst(ir, predicate, idx);
-        let expected: u64 = match assertion {
+        let expected: u64 = match uncontracted_req {
             true -> 1,
             _ -> 0
         };
-        match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].type_id == |psi|::TY_BOOL
-                && ir.insts[definition].arg0 == 0 && ir.insts[definition].imm == expected {
+        match (uncontracted_req || ins.op == |psi|::OP_CRASH) && definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT
+                && ir.insts[definition].type_id == |psi|::TY_BOOL && ir.insts[definition].arg0 == 0 && ir.insts[definition].imm == expected {
             true -> {
                 ir.insts[idx].op = |psi|::OP_NOP;
                 match stats.proofs_elided < 4294967295u32 {
@@ -2707,373 +2844,8 @@ public machine opt_pass_proof_elision(
     }
 }
 
-// --- Packed NEON Peephole Fusion (`bsl.16b`, `mla.4s`, `sqrshrn.4h + sqrshrn2.8h`, `sqshrun.8b + sqshrun2.16b`) ---
-
-public machine opt_pass_simd_fusion(
-    ir: @mutable |psi|::TerminalMachine,
-    stats: @mutable PsiOptStats
-) {
-    walk_f(ir, stats, 1)
-    machine walk_f(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64
-    )
-        requires idx <= |psi|::MAX_INSTS
-        terminates by |psi|::MAX_INSTS - idx
-    {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> {
-                let ins: |psi|::Inst = ir.insts[idx];
-                match ins.op == |psi|::OP_SIMD_PACKED {
-                    true -> try_fuse(ir, stats, idx, ins),
-                    _ -> {}
-                };
-                walk_f(ir, stats, idx + 1)
-            },
-            _ -> {}
-        }
-    }
-    machine def_of(
-        ir: @|psi|::TerminalMachine,
-        v: u64
-    ) -> u64 {
-        transition v > 0 && v < |psi|::MAX_VALS {
-            true -> ir.vals[v].def_inst,
-            _ -> 0
-        }
-    }
-    machine try_fuse(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        ins: |psi|::Inst
-    )
-        requires idx < |psi|::MAX_INSTS
-    {
-        let pk: u64 = ins.imm & 255;
-        let d0: u64 = def_of(ir, ins.arg0);
-        let d1: u64 = def_of(ir, ins.arg1);
-        transition {
-            pk == |psi|::SIMD_PK_VPOR && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_bsl(ir, stats, idx, d0, d1),
-            pk == |psi|::SIMD_PK_VPADDD_I32 -> fuse_mla(ir, stats, idx, ins.arg0, ins.arg1, d0, d1),
-            pk == |psi|::SIMD_PK_VPACKSSDW_I16X8 && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_sqrshrn(ir, stats, idx, d0, d1),
-            pk == |psi|::SIMD_PK_VPACKUSWB_U8X16 && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_sqshrun_pair(ir, stats, idx, d0, d1),
-            (pk == |psi|::SIMD_PK_VPACKUSWB || pk == |psi|::SIMD_PK_VPACKUSWB_LOW4) && d0 > 0 && d0 < 1024 -> fuse_sqshrun_low8(ir, stats, idx, d0),
-            _ -> {}
-        }
-    }
-    machine fuse_bsl(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        d0: u64,
-        d1: u64
-    )
-        requires idx < |psi|::MAX_INSTS, d0 < 1024, d1 < 1024
-    {
-        let i0: |psi|::Inst = ir.insts[d0];
-        let i1: |psi|::Inst = ir.insts[d1];
-        let ok_lr: bool = i0.op == |psi|::OP_SIMD_PACKED && (i0.imm & 255) == |psi|::SIMD_PK_VPAND && i1.op == |psi|::OP_SIMD_PACKED && (i1.imm & 255) == |psi|::SIMD_PK_VPANDN
-            && i0.arg0 == i1.arg0;
-        let ok_rl: bool = i1.op == |psi|::OP_SIMD_PACKED && (i1.imm & 255) == |psi|::SIMD_PK_VPAND && i0.op == |psi|::OP_SIMD_PACKED && (i0.imm & 255) == |psi|::SIMD_PK_VPANDN
-            && i1.arg0 == i0.arg0;
-        match ok_lr {
-            true -> {
-                ir.insts[idx].arg0 = i0.arg0;
-                ir.insts[idx].arg1 = i0.arg1;
-                ir.insts[idx].imm = ((i1.arg1 & 65535) << 8) | |psi|::SIMD_PK_BSL;
-                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 {
-                    true -> stats.gvn_eliminated + 1,
-                    _ -> stats.gvn_eliminated
-                };
-            },
-            _ ->
-                match ok_rl {
-                    true -> {
-                        ir.insts[idx].arg0 = i1.arg0;
-                        ir.insts[idx].arg1 = i1.arg1;
-                        ir.insts[idx].imm = ((i0.arg1 & 65535) << 8) | |psi|::SIMD_PK_BSL;
-                        stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 {
-                            true -> stats.gvn_eliminated + 1,
-                            _ -> stats.gvn_eliminated
-                        };
-                    },
-                    _ -> {}
-                }
-        };
-    }
-    machine fuse_mla(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        a0: u64,
-        a1: u64,
-        d0: u64,
-        d1: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-    {
-        transition {
-            d1 > 0 && d1 < 1024 -> try_mla_side(ir, stats, idx, a0, d1),
-            d0 > 0 && d0 < 1024 -> try_mla_side(ir, stats, idx, a1, d0),
-            _ -> {}
-        }
-    }
-    machine try_mla_side(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        acc_v: u64,
-        mul_di: u64
-    )
-        requires idx < |psi|::MAX_INSTS, mul_di < 1024
-    {
-        let mi: |psi|::Inst = ir.insts[mul_di];
-        match mi.op == |psi|::OP_SIMD_PACKED && (mi.imm & 255) == |psi|::SIMD_PK_VPMULLD {
-            true -> {
-                ir.insts[idx].arg0 = mi.arg0;
-                ir.insts[idx].arg1 = mi.arg1;
-                ir.insts[idx].imm = ((acc_v & 65535) << 8) | |psi|::SIMD_PK_MLA_I32;
-                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 {
-                    true -> stats.gvn_eliminated + 1,
-                    _ -> stats.gvn_eliminated
-                };
-            },
-            _ -> {}
-        };
-    }
-    machine fuse_sqrshrn(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        d0: u64,
-        d1: u64
-    )
-        requires idx < |psi|::MAX_INSTS, d0 < 1024, d1 < 1024
-    {
-        let i0: |psi|::Inst = ir.insts[d0];
-        let i1: |psi|::Inst = ir.insts[d1];
-        let c0: u64 = i0.imm >> 8;
-        let c1: u64 = i1.imm >> 8;
-        let ok: bool = i0.op == |psi|::OP_SIMD_PACKED && (i0.imm & 255) == |psi|::SIMD_PK_VSRSHRD && i1.op == |psi|::OP_SIMD_PACKED && (i1.imm & 255) == |psi|::SIMD_PK_VSRSHRD
-            && c0 == c1 && c0 >= 1 && c0 <= 16;
-        match ok {
-            true -> {
-                ir.insts[idx].arg0 = i0.arg0;
-                ir.insts[idx].arg1 = i1.arg0;
-                ir.insts[idx].imm = ((c0 & 31) << 8) | |psi|::SIMD_PK_SQRSHRN_PAIR;
-                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 {
-                    true -> stats.gvn_eliminated + 1,
-                    _ -> stats.gvn_eliminated
-                };
-            },
-            _ -> {}
-        };
-    }
-    machine fuse_sqshrun_pair(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        d0: u64,
-        d1: u64
-    )
-        requires idx < |psi|::MAX_INSTS, d0 < 1024, d1 < 1024
-    {
-        let i0: |psi|::Inst = ir.insts[d0];
-        let i1: |psi|::Inst = ir.insts[d1];
-        let c0: u64 = i0.imm >> 8;
-        let c1: u64 = i1.imm >> 8;
-        let ok: bool = i0.op == |psi|::OP_SIMD_PACKED && (i0.imm & 255) == |psi|::SIMD_PK_VPSRAW && i1.op == |psi|::OP_SIMD_PACKED && (i1.imm & 255) == |psi|::SIMD_PK_VPSRAW
-            && c0 == c1 && c0 >= 1 && c0 <= 8;
-        match ok {
-            true -> {
-                ir.insts[idx].arg0 = i0.arg0;
-                ir.insts[idx].arg1 = i1.arg0;
-                ir.insts[idx].imm = ((c0 & 15) << 8) | |psi|::SIMD_PK_SQSHRUN_PAIR;
-                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 {
-                    true -> stats.gvn_eliminated + 1,
-                    _ -> stats.gvn_eliminated
-                };
-            },
-            _ -> {}
-        };
-    }
-    machine fuse_sqshrun_low8(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        d0: u64
-    )
-        requires idx < |psi|::MAX_INSTS, d0 < 1024
-    {
-        let i0: |psi|::Inst = ir.insts[d0];
-        let c0: u64 = i0.imm >> 8;
-        let ok: bool = i0.op == |psi|::OP_SIMD_PACKED && (i0.imm & 255) == |psi|::SIMD_PK_VPSRAW && c0 >= 1 && c0 <= 8;
-        match ok {
-            true -> {
-                ir.insts[idx].arg0 = i0.arg0;
-                ir.insts[idx].imm = ((c0 & 15) << 8) | |psi|::SIMD_PK_SQSHRUN_LOW8;
-                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 {
-                    true -> stats.gvn_eliminated + 1,
-                    _ -> stats.gvn_eliminated
-                };
-            },
-            _ -> {}
-        };
-    }
-}
-
-// --- Bounded Acyclic Leaf-Call Inlining (single-block leaf <= 24 insts, 0 calls) ---
-
-public machine opt_pass_inline_leaf_call(
-    caller: @mutable |psi|::TerminalMachine,
-    callee: @|psi|::TerminalMachine,
-    stats: @mutable PsiOptStats
-) -> u64 {
-    let eligible: bool = callee.ok && callee.block_count == 1 && callee.inst_count >= 1 && callee.inst_count <= 24 && callee.decl_id > 0 && callee.decl_id != caller.decl_id
-        && is_acyclic_leaf(callee, 1);
-    transition eligible {
-        true -> scan_calls(caller, callee, stats, 1, 0),
-        _ -> 0
-    }
-    machine is_acyclic_leaf(
-        c: @|psi|::TerminalMachine,
-        idx: u64
-    ) -> bool
-        requires idx <= |psi|::MAX_INSTS
-        terminates by |psi|::MAX_INSTS - idx
-    {
-        transition idx <= c.inst_count && idx < |psi|::MAX_INSTS {
-            true -> {
-                let op: u8 = c.insts[idx].op;
-                let bad: bool = op == |psi|::OP_CALL || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP;
-                match bad {
-                    true -> false,
-                    _ -> is_acyclic_leaf(c, idx + 1)
-                }
-            },
-            _ -> true
-        }
-    }
-    machine scan_calls(
-        caller: @mutable |psi|::TerminalMachine,
-        callee: @|psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        inlined: u64
-    ) -> u64
-        requires idx <= |psi|::MAX_INSTS
-        terminates by |psi|::MAX_INSTS - idx
-    {
-        transition idx <= caller.inst_count && idx < |psi|::MAX_INSTS && inlined < 16 {
-            true -> {
-                let ins: |psi|::Inst = caller.insts[idx];
-                let is_hit: bool = ins.op == |psi|::OP_CALL && ins.arg0 == callee.decl_id && caller.inst_count < 1000 && callee.inst_count < 1000 - caller.inst_count
-                    && caller.val_count < 1000 && callee.val_count < 1000 - caller.val_count;
-                let next_in: u64 = match is_hit {
-                    true -> do_inline(caller, callee, stats, idx, ins, inlined),
-                    _ -> inlined
-                };
-                scan_calls(caller, callee, stats, idx + 1, next_in)
-            },
-            _ -> inlined
-        }
-    }
-    machine do_inline(
-        caller: @mutable |psi|::TerminalMachine,
-        callee: @|psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        call_ins: |psi|::Inst,
-        inlined: u64
-    ) -> u64
-        requires idx < |psi|::MAX_INSTS, inlined < 16
-    {
-        // Inline single-instruction packed-SIMD / pure leaf callees directly in-place at `idx`:
-        let pk_idx: u64 = find_single_packed(callee, 1, 0);
-        transition pk_idx > 0 && pk_idx < 1024 {
-            true -> rewrite_packed_call(caller, callee, stats, idx, call_ins, pk_idx, inlined),
-            _ -> inlined
-        }
-    }
-    machine find_single_packed(
-        c: @|psi|::TerminalMachine,
-        idx: u64,
-        found: u64
-    ) -> u64
-        requires idx <= |psi|::MAX_INSTS
-        terminates by |psi|::MAX_INSTS - idx
-    {
-        transition idx <= c.inst_count && idx < |psi|::MAX_INSTS {
-            true -> {
-                let op: u8 = c.insts[idx].op;
-                match op == |psi|::OP_SIMD_PACKED {
-                    true ->
-                        match found == 0 {
-                            true -> find_single_packed(c, idx + 1, idx),
-                            _ -> 0
-                        },
-                    _ -> find_single_packed(c, idx + 1, found)
-                }
-            },
-            _ -> found
-        }
-    }
-    machine rewrite_packed_call(
-        caller: @mutable |psi|::TerminalMachine,
-        callee: @|psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        call_ins: |psi|::Inst,
-        pk_idx: u64,
-        inlined: u64
-    ) -> u64
-        requires idx < |psi|::MAX_INSTS, pk_idx < 1024, inlined < 16
-    {
-        let pk_ins: |psi|::Inst = callee.insts[pk_idx];
-        let pk: u64 = pk_ins.imm & 255;
-        let shape: u64 = |psi|::simd_pk_shape(pk);
-        let first_a: u64 = call_ins.arg1;
-        let argc: u64 = call_ins.imm & 255;
-        let a0: u64 = match first_a > 0 && first_a < |psi|::MAX_CALL_ARGS && argc >= 1 {
-            true -> caller.call_args[first_a],
-            _ -> 0
-        };
-        let a1: u64 = match first_a > 0 && first_a < 511 && argc >= 2 {
-            true -> caller.call_args[first_a + 1],
-            _ -> 0
-        };
-        let a2: u64 = match first_a > 0 && first_a < 510 && argc >= 3 {
-            true -> caller.call_args[first_a + 2],
-            _ -> 0
-        };
-        let ok: bool = a0 > 0 && ((shape == 1 || shape == 3) || a1 > 0) && (shape != 4 || a2 > 0);
-        match ok {
-            true -> {
-                caller.insts[idx].op = |psi|::OP_SIMD_PACKED;
-                caller.insts[idx].arg0 = a0;
-                caller.insts[idx].arg1 = match shape == 2 || shape == 4 || shape == 5 {
-                    true -> a1,
-                    _ -> 0
-                };
-                caller.insts[idx].imm = match shape == 4 {
-                    true -> (((a2 & 65535) << 8) | (pk & 255)),
-                    _ -> pk_ins.imm
-                };
-                stats.copies_propagated = match stats.copies_propagated < 1000000 {
-                    true -> stats.copies_propagated + 1,
-                    _ -> stats.copies_propagated
-                };
-            },
-            _ -> {}
-        };
-        match ok {
-            true -> (inlined + 1),
-            _ -> inlined
-        }
-    }
-}
+// Note: unsound unguarded `opt_pass_simd_fusion` and `opt_pass_inline_leaf_call`
+// passes were retired (dead code with zero callers and no dominance/full-body inline lowering).
 
 public machine psi_opt_effective_mask(
     req_mask: u32,
@@ -3086,7 +2858,7 @@ public machine psi_opt_effective_mask(
 // --- Stage 03_check/07: CheckedPsi -> CheckedPsi (pure optimization passes) ---
 //
 // Pre-opt checking (03_check/06), post-opt self-checking (03_check/06), and
-// publication sealing (03_check/07) are orchestrated by `driver/driver.omg`
+// publication sealing (03_check/08) are orchestrated by `driver/driver.omg`
 // so this stage stays strictly decoupled from `03_check/06`.
 
 // --- Pass (6): Loop-Invariant Scalar Motion (OPT_LICM) ---
@@ -3166,17 +2938,227 @@ public machine opt_pass_licm_buf(
     {
         let preheader: u64 = find_unique_preheader(ir, header, 1, 0, 0);
         let max_tail: u64 = find_max_backedge(ir, header, header, 0);
-        transition preheader > 0 && preheader < header && max_tail >= header && max_tail <= ir.block_count && max_tail < |psi|::MAX_BLOCKS && block_is_direct_jump_to(
-                ir,
-                preheader,
-                header
-            ) && body_has_no_outside_entry(ir, header, max_tail, header + 1) {
+        let preheader_term: u64 = match preheader > 0 && preheader < header {
+            true -> ir.blocks[preheader].term_inst,
+            _ -> 0
+        };
+        let header_cycle: bool = (ir.block_flags[header] & |psi|::BLK_ASM_CYCLE_HEADER) != 0;
+        let pre_jump_ok: bool = preheader_term > 0 && preheader_term < |psi|::MAX_INSTS && ir.insts[preheader_term].op == |psi|::OP_JUMP && ir.insts[preheader_term].imm == |psi|::JUMP_NORMAL;
+        transition !header_cycle && preheader > 0 && preheader < header && pre_jump_ok && max_tail >= header && max_tail <= ir.block_count && max_tail < |psi|::MAX_BLOCKS
+                && block_is_direct_jump_to(ir, preheader, header) {
             true -> {
-                let header_first: u64 = ir.blocks[header].first_inst;
-                init_invariant_vals(ir, header_first, inv_val, 0);
-                hoist_loop_blocks(ir, st, inv_val, preheader, header, max_tail, header)
+                mutable in_loop: [u8; 512];
+                compute_loop_body_mask(ir, header, max_tail, @mutable in_loop);
+                match loop_body_has_no_outside_entry(ir, header, max_tail, @in_loop, header + 1) {
+                    true -> {
+                        init_invariant_vals(ir, preheader_term, inv_val, 0);
+                        hoist_loop_blocks(ir, st, inv_val, @in_loop, preheader, header, max_tail, header);
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
+        }
+    }
+
+    // Compute exact blocks belonging to the natural loop of `header` inside `header..=max_tail`:
+    // reachable forward from `header` AND capable of reaching a backedge targeting `header`
+    // without passing back through `header` (excluding interior exit blocks numbered < max_tail).
+    machine compute_loop_body_mask(
+        ir: @|psi|::TerminalMachine,
+        header: u64,
+        max_tail: u64,
+        in_loop: @mutable [u8; 512]
+    )
+        requires header >= 2, header <= max_tail, max_tail < |psi|::MAX_BLOCKS
+    {
+        mutable from_header: [u8; 512];
+        mutable reaches_latch: [u8; 512];
+        from_header[header] = 1;
+        seed_latches(ir, header, max_tail, @mutable reaches_latch, header);
+        propagate_forward(ir, header, max_tail, @mutable from_header, max_tail - header + 1);
+        propagate_backward(ir, header, max_tail, @mutable reaches_latch, max_tail - header + 1);
+        combine_masks(header, max_tail, @from_header, @reaches_latch, in_loop, header);
+
+        machine seed_latches(
+            ir: @|psi|::TerminalMachine,
+            header: u64,
+            max_tail: u64,
+            reaches_latch: @mutable [u8; 512],
+            block_id: u64
+        )
+            requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, block_id <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - block_id
+        {
+            transition block_id <= max_tail && block_id < |psi|::MAX_BLOCKS {
+                true -> {
+                    match block_targets_target(ir, block_id, header) {
+                        true -> {
+                            reaches_latch[block_id] = 1;
+                        },
+                        _ -> {}
+                    };
+                    seed_latches(ir, header, max_tail, reaches_latch, block_id + 1)
+                },
+                _ -> {}
+            }
+        }
+        machine propagate_forward(
+            ir: @|psi|::TerminalMachine,
+            header: u64,
+            max_tail: u64,
+            from_header: @mutable [u8; 512],
+            rounds_left: u64
+        )
+            requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS
+            terminates by rounds_left
+        {
+            transition rounds_left > 0 {
+                true -> {
+                    let changed: bool = step_fwd(ir, header, max_tail, from_header, header, false);
+                    match changed {
+                        true -> propagate_forward(ir, header, max_tail, from_header, rounds_left - 1),
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+        machine step_fwd(
+            ir: @|psi|::TerminalMachine,
+            header: u64,
+            max_tail: u64,
+            from_header: @mutable [u8; 512],
+            src: u64,
+            changed: bool
+        ) -> bool
+            requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, src <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - src
+        {
+            transition src <= max_tail && src < |psi|::MAX_BLOCKS {
+                true -> {
+                    let next_changed: bool = changed || match from_header[src] == 1 {
+                        true -> mark_succs(ir, header + 1, max_tail, from_header, src, header + 1, false),
+                        _ -> false
+                    };
+                    step_fwd(ir, header, max_tail, from_header, src + 1, next_changed)
+                },
+                _ -> changed
+            }
+        }
+        machine mark_succs(
+            ir: @|psi|::TerminalMachine,
+            lo: u64,
+            max_tail: u64,
+            from_header: @mutable [u8; 512],
+            src: u64,
+            dst: u64,
+            changed: bool
+        ) -> bool
+            requires lo <= |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, src < |psi|::MAX_BLOCKS, dst <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - dst
+        {
+            transition dst <= max_tail && dst < |psi|::MAX_BLOCKS {
+                true -> {
+                    let next_changed: bool = match from_header[dst] == 0 && block_targets_target(ir, src, dst) {
+                        true -> {
+                            from_header[dst] = 1;
+                            true
+                        },
+                        _ -> changed
+                    };
+                    mark_succs(ir, lo, max_tail, from_header, src, dst + 1, next_changed)
+                },
+                _ -> changed
+            }
+        }
+        machine propagate_backward(
+            ir: @|psi|::TerminalMachine,
+            header: u64,
+            max_tail: u64,
+            reaches_latch: @mutable [u8; 512],
+            rounds_left: u64
+        )
+            requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS
+            terminates by rounds_left
+        {
+            transition rounds_left > 0 {
+                true -> {
+                    let changed: bool = step_bwd(ir, header + 1, max_tail, reaches_latch, header + 1, false);
+                    match changed {
+                        true -> propagate_backward(ir, header, max_tail, reaches_latch, rounds_left - 1),
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+        machine step_bwd(
+            ir: @|psi|::TerminalMachine,
+            lo: u64,
+            max_tail: u64,
+            reaches_latch: @mutable [u8; 512],
+            node: u64,
+            changed: bool
+        ) -> bool
+            requires lo <= |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, node <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - node
+        {
+            transition node <= max_tail && node < |psi|::MAX_BLOCKS {
+                true -> {
+                    let next_changed: bool = match reaches_latch[node] == 0 && targets_any_marked(ir, lo, max_tail, reaches_latch, node, lo) {
+                        true -> {
+                            reaches_latch[node] = 1;
+                            true
+                        },
+                        _ -> changed
+                    };
+                    step_bwd(ir, lo, max_tail, reaches_latch, node + 1, next_changed)
+                },
+                _ -> changed
+            }
+        }
+        machine targets_any_marked(
+            ir: @|psi|::TerminalMachine,
+            lo: u64,
+            max_tail: u64,
+            reaches_latch: @[u8; 512],
+            node: u64,
+            succ: u64
+        ) -> bool
+            requires lo <= |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, node < |psi|::MAX_BLOCKS, succ <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - succ
+        {
+            transition succ <= max_tail && succ < |psi|::MAX_BLOCKS {
+                true ->
+                    match reaches_latch[succ] == 1 && block_targets_target(ir, node, succ) {
+                        true -> true,
+                        _ -> targets_any_marked(ir, lo, max_tail, reaches_latch, node, succ + 1)
+                    },
+                _ -> false
+            }
+        }
+        machine combine_masks(
+            header: u64,
+            max_tail: u64,
+            from_header: @[u8; 512],
+            reaches_latch: @[u8; 512],
+            in_loop: @mutable [u8; 512],
+            block_id: u64
+        )
+            requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, block_id <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - block_id
+        {
+            transition block_id <= max_tail && block_id < |psi|::MAX_BLOCKS {
+                true -> {
+                    in_loop[block_id] = match block_id == header || (from_header[block_id] == 1 && reaches_latch[block_id] == 1) {
+                        true -> 1,
+                        _ -> 0
+                    };
+                    combine_masks(header, max_tail, from_header, reaches_latch, in_loop, block_id + 1)
+                },
+                _ -> {}
+            }
         }
     }
 
@@ -3229,10 +3211,11 @@ public machine opt_pass_licm_buf(
         }
     }
 
-    machine body_has_no_outside_entry(
+    machine loop_body_has_no_outside_entry(
         ir: @|psi|::TerminalMachine,
         header: u64,
         max_tail: u64,
+        in_loop: @[u8; 512],
         body_block: u64
     ) -> bool
         requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, body_block <= |psi|::MAX_BLOCKS
@@ -3240,36 +3223,40 @@ public machine opt_pass_licm_buf(
     {
         transition body_block <= max_tail && body_block < |psi|::MAX_BLOCKS {
             true ->
-                match block_has_outside_pred(ir, header, body_block, 1) {
+                match in_loop[body_block] == 1 && block_has_nonloop_pred(ir, header, max_tail, in_loop, body_block, 1) {
                     true -> false,
-                    _ -> body_has_no_outside_entry(ir, header, max_tail, body_block + 1)
+                    _ -> loop_body_has_no_outside_entry(ir, header, max_tail, in_loop, body_block + 1)
                 },
             _ -> true
         }
     }
 
-    machine block_has_outside_pred(
+    machine block_has_nonloop_pred(
         ir: @|psi|::TerminalMachine,
         header: u64,
+        max_tail: u64,
+        in_loop: @[u8; 512],
         body_block: u64,
         pred: u64
     ) -> bool
-        requires header < |psi|::MAX_BLOCKS, pred <= |psi|::MAX_BLOCKS
+        requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, pred <= |psi|::MAX_BLOCKS
         terminates by |psi|::MAX_BLOCKS - pred
     {
-        transition pred < header && pred < |psi|::MAX_BLOCKS {
-            true ->
-                match block_targets_target(ir, pred, body_block) {
+        transition pred <= ir.block_count && pred < |psi|::MAX_BLOCKS {
+            true -> {
+                let pred_outside: bool = pred < header || pred > max_tail || in_loop[pred] == 0;
+                match pred_outside && block_targets_target(ir, pred, body_block) {
                     true -> true,
-                    _ -> block_has_outside_pred(ir, header, body_block, pred + 1)
-                },
+                    _ -> block_has_nonloop_pred(ir, header, max_tail, in_loop, body_block, pred + 1)
+                }
+            },
             _ -> false
         }
     }
 
     machine init_invariant_vals(
         ir: @|psi|::TerminalMachine,
-        header_first: u64,
+        preheader_term: u64,
         inv_val: @mutable [u8],
         val_id: u64
     )
@@ -3279,11 +3266,11 @@ public machine opt_pass_licm_buf(
         transition val_id <= ir.val_count && val_id < |psi|::MAX_VALS {
             true -> {
                 let def_inst: u64 = ir.vals[val_id].def_inst;
-                inv_val[val_id] = match val_id > 0 && (def_inst == 0 || def_inst < header_first) {
+                inv_val[val_id] = match val_id > 0 && (def_inst == 0 || def_inst < preheader_term) {
                     true -> 1,
                     _ -> 0
                 };
-                init_invariant_vals(ir, header_first, inv_val, val_id + 1)
+                init_invariant_vals(ir, preheader_term, inv_val, val_id + 1)
             },
             _ -> {}
         }
@@ -3293,6 +3280,7 @@ public machine opt_pass_licm_buf(
         ir: @mutable |psi|::TerminalMachine,
         st: @mutable PsiOptStats,
         inv_val: @mutable [u8],
+        in_loop: @[u8; 512],
         preheader: u64,
         header: u64,
         max_tail: u64,
@@ -3305,11 +3293,11 @@ public machine opt_pass_licm_buf(
             true -> {
                 let first: u64 = ir.blocks[block_id].first_inst;
                 let term: u64 = ir.blocks[block_id].term_inst;
-                match first > 0 && first < term && term <= ir.inst_count && term < |psi|::MAX_INSTS {
+                match in_loop[block_id] == 1 && first > 0 && first < term && term <= ir.inst_count && term < |psi|::MAX_INSTS {
                     true -> hoist_block_insts(ir, st, inv_val, preheader, block_id, first, term),
                     _ -> {}
                 };
-                hoist_loop_blocks(ir, st, inv_val, preheader, header, max_tail, block_id + 1)
+                hoist_loop_blocks(ir, st, inv_val, in_loop, preheader, header, max_tail, block_id + 1)
             },
             _ -> {}
         }
@@ -3330,8 +3318,9 @@ public machine opt_pass_licm_buf(
         transition inst_id < term_inst {
             true -> {
                 let ins: |psi|::Inst = ir.insts[inst_id];
-                let arity: u8 = pure_scalar_arity(ins.op);
-                let dst_ok: bool = ir.inst_flags[inst_id] == 0 && ins.dst > 0 && ins.dst <= ir.val_count && ins.dst < |psi|::MAX_VALS && arity != 255;
+                let arity: u8 = |psi|::pure_value_op_arity(ins.op);
+                let pure_ok: bool = !|psi|::inst_can_trap(ins) && |psi|::op_is_pure_value_op(ins) && arity != 255;
+                let dst_ok: bool = pure_ok && ir.inst_flags[inst_id] == 0 && ins.dst > 0 && ins.dst <= ir.val_count && ins.dst < |psi|::MAX_VALS;
                 let arg0_ok: bool = match arity >= 1 {
                     true -> ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && inv_val[ins.arg0] == 1,
                     _ -> true
@@ -3366,6 +3355,7 @@ public machine opt_pass_licm_buf(
     {
         let saved_inst: |psi|::Inst = ir.insts[src_idx];
         let saved_flag: u8 = ir.inst_flags[src_idx];
+        let saved_fb: |psi|::FieldBorrow = ir.field_borrows[src_idx];
         let saved_fidx: u16 = ir.inst_field_idx[src_idx];
         let saved_fval: u8 = ir.inst_field_valid[src_idx];
         let saved_acc: u8 = ir.inst_acc_op[src_idx];
@@ -3375,6 +3365,7 @@ public machine opt_pass_licm_buf(
         shift_insts_right(ir, dst_idx, src_idx);
         ir.insts[dst_idx] = saved_inst;
         ir.inst_flags[dst_idx] = saved_flag;
+        ir.field_borrows[dst_idx] = saved_fb;
         ir.inst_field_idx[dst_idx] = saved_fidx;
         ir.inst_field_valid[dst_idx] = saved_fval;
         ir.inst_acc_op[dst_idx] = saved_acc;
@@ -3382,9 +3373,16 @@ public machine opt_pass_licm_buf(
         ir.inst_invoke_bit[dst_idx] = saved_inv;
         ir.call_ret_expected_elem[dst_idx] = saved_ret;
         remap_val_defs(ir, dst_idx, src_idx, 1);
+        remap_field_borrows(ir, dst_idx, src_idx, 1);
+        match ir.formation.result_value != 0 && (ir.formation.entry_end as u64) >= dst_idx && (ir.formation.entry_end as u64) < src_idx {
+            true -> {
+                ir.formation.entry_end = ir.formation.entry_end + 1;
+            },
+            _ -> {}
+        };
         ir.blocks[preheader].inst_count = ir.blocks[preheader].inst_count +% 1;
         ir.blocks[preheader].term_inst = ir.blocks[preheader].term_inst +% 1;
-        shift_mid_blocks(ir, preheader + 1, src_block);
+        shift_mid_blocks(ir, preheader, src_block, dst_idx, src_idx, 1);
         ir.blocks[src_block].first_inst = ir.blocks[src_block].first_inst +% 1;
         transition ir.blocks[src_block].inst_count > 0 {
             true -> {
@@ -3407,6 +3405,7 @@ public machine opt_pass_licm_buf(
                 let prev: u64 = cursor - 1;
                 ir.insts[cursor] = ir.insts[prev];
                 ir.inst_flags[cursor] = ir.inst_flags[prev];
+                ir.field_borrows[cursor] = ir.field_borrows[prev];
                 ir.inst_field_idx[cursor] = ir.inst_field_idx[prev];
                 ir.inst_field_valid[cursor] = ir.inst_field_valid[prev];
                 ir.inst_acc_op[cursor] = ir.inst_acc_op[prev];
@@ -3414,6 +3413,33 @@ public machine opt_pass_licm_buf(
                 ir.inst_invoke_bit[cursor] = ir.inst_invoke_bit[prev];
                 ir.call_ret_expected_elem[cursor] = ir.call_ret_expected_elem[prev];
                 shift_insts_right(ir, dst_idx, prev)
+            },
+            _ -> {}
+        }
+    }
+
+    machine remap_field_borrows(
+        ir: @mutable |psi|::TerminalMachine,
+        dst_idx: u64,
+        src_idx: u64,
+        inst_idx: u64
+    )
+        requires dst_idx < |psi|::MAX_INSTS, src_idx < |psi|::MAX_INSTS, inst_idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - inst_idx
+    {
+        transition inst_idx <= ir.inst_count && inst_idx < |psi|::MAX_INSTS {
+            true -> {
+                let ra: u64 = ir.field_borrows[inst_idx].restored_at as u64;
+                match {
+                    ra == src_idx -> {
+                        ir.field_borrows[inst_idx].restored_at = dst_idx as u16;
+                    },
+                    ra >= dst_idx && ra < src_idx -> {
+                        ir.field_borrows[inst_idx].restored_at = (ra + 1) as u16;
+                    },
+                    _ -> {}
+                };
+                remap_field_borrows(ir, dst_idx, src_idx, inst_idx + 1)
             },
             _ -> {}
         }
@@ -3446,19 +3472,30 @@ public machine opt_pass_licm_buf(
         }
     }
 
+    // Shift ONLY live blocks whose instruction range lies inside `[dst_idx, src_idx)`.
     machine shift_mid_blocks(
         ir: @mutable |psi|::TerminalMachine,
-        block_id: u64,
-        src_block: u64
+        preheader: u64,
+        src_block: u64,
+        dst_idx: u64,
+        src_idx: u64,
+        block_id: u64
     )
-        requires block_id <= src_block, src_block < |psi|::MAX_BLOCKS
-        terminates by src_block - block_id
+        requires block_id <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - block_id
     {
-        transition block_id < src_block {
+        transition block_id <= ir.block_count && block_id < |psi|::MAX_BLOCKS {
             true -> {
-                ir.blocks[block_id].first_inst = ir.blocks[block_id].first_inst +% 1;
-                ir.blocks[block_id].term_inst = ir.blocks[block_id].term_inst +% 1;
-                shift_mid_blocks(ir, block_id + 1, src_block)
+                let first: u64 = ir.blocks[block_id].first_inst;
+                let term: u64 = ir.blocks[block_id].term_inst;
+                match block_id != preheader && block_id != src_block && first > 0 && first >= dst_idx && first < src_idx && term >= dst_idx && term < src_idx {
+                    true -> {
+                        ir.blocks[block_id].first_inst = first +% 1;
+                        ir.blocks[block_id].term_inst = term +% 1;
+                    },
+                    _ -> {}
+                };
+                shift_mid_blocks(ir, preheader, src_block, dst_idx, src_idx, block_id + 1)
             },
             _ -> {}
         }
@@ -3511,11 +3548,15 @@ public machine optimize_checked_ir(
     ) -> PsiOptStats {
         let eff_mask: u32 = psi_opt_effective_mask(req_mask, disable_mask);
         let did16: u16 = (ir.decl_id & 65535) as u16;
-        st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);
-        // Empty selection or full rollback: literal identity (zero IR mutations):
-        transition eff_mask == 0 {
-            true -> finish_identity(eff_mask != req_mask, st),
-            _ -> run_passes(prog, ir, cs, req_mask, eff_mask, st)
+        let cap_ok: bool = ir.block_count < |psi|::MAX_BLOCKS && ir.inst_count < |psi|::MAX_INSTS && ir.val_count < |psi|::MAX_VALS && ir.place_count < |psi|::MAX_PLACES
+            && ir.call_arg_count < |psi|::MAX_CALL_ARGS;
+        transition {
+            eff_mask == 0 -> finish_identity(eff_mask != req_mask, st),
+            !cap_ok -> fail_st(st, |cst|::CHK_OPT_DEFECT),
+            _ -> {
+                st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);
+                run_passes(prog, ir, cs, req_mask, eff_mask, st)
+            }
         }
     }
 
@@ -3563,8 +3604,16 @@ public machine optimize_checked_ir(
         };
         match (eff_mask & OPT_SCCP) != 0 {
             true -> {
+                let pre_sccp: u32 = st.sccp_folded;
                 opt_pass_sccp_buf(prog, ir, st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]);
                 st.passes_run = st.passes_run | OPT_SCCP;
+                match (eff_mask & OPT_CFG_CLEANUP) != 0 && ir.block_count > 1 && st.sccp_folded > pre_sccp {
+                    true -> {
+                        mutable empty_branch_edges: [u8; 512];
+                        opt_pass_cfg_cleanup_buf(ir, st, @empty_branch_edges[..], @mutable cs.work_scratch.reached[..]);
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
         };
