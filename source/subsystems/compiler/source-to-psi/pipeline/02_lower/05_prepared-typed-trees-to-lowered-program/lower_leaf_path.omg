@@ -901,39 +901,7 @@ machine count_data_leaves_rec(
         let owner_fid: u64 = stk_fid[top];
         let is_mono: bool = stk_mono[top] != 0;
         let m: |ptab|::Member = prog.members[slot];
-        let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |psi|::TY_NONE {
-            true -> m.type_id,
-            _ ->
-                match m.type_len > 0 {
-                    true -> indexed_field_type(src, prog, owner_fid, m),
-                    _ -> |psi|::TY_NONE
-                }
-        };
-        let tid: u64 = m.type_id as u64;
-        let fty: u16 = match rty != |psi|::TY_NONE {
-            true -> rty,
-            _ ->
-                match tid > 0 && tid < |arena|::MAX_TYPES {
-                    true ->
-                        match prog.types[tid].kind == |arena|::TYK_ARRAY {
-                            true -> |psi|::TY_ARRAY,
-                            _ ->
-                                match prog.types[tid].kind == |arena|::TYK_SLICE {
-                                    true -> |psi|::TY_SLICE,
-                                    _ ->
-                                        match prog.types[tid].kind == |arena|::TYK_ATOMIC {
-                                            true -> (|psi|::TY_ATOMIC_BASE + (tid as u16)),
-                                            _ ->
-                                                match prog.types[tid].kind == |arena|::TYK_QUAL || prog.types[tid].kind == |arena|::TYK_BORROW {
-                                                    true -> |lcor|::resolve_type_entry_to_psi(prog, tid),
-                                                    _ -> |psi|::TY_NONE
-                                                }
-                                        }
-                                }
-                        },
-                    _ -> |psi|::TY_NONE
-                }
-        };
+        let fty: u16 = resolve_member_ir_ty(src, prog, owner_fid, is_mono, m);
         let base_fty: u16 = |psi|::strip_domains(prog, fty);
         let sub_did: u64 = match |psi|::is_data_type(base_fty) {
             true -> |psi|::data_decl_id(base_fty),
@@ -995,53 +963,23 @@ public machine resolve_member_ir_ty(
 ) -> u16
     terminates?
 {
-    let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |psi|::TY_NONE {
-        true -> m.type_id,
-        _ ->
-            match m.type_len > 0 {
-                true -> indexed_field_type(src, prog, owner_fid, m),
-                _ -> |psi|::TY_NONE
-            }
-    };
+    // Specializations already carry Psi IDs. For source members the index
+    // owns the resolved carrier, including aliases whose spelling cannot be
+    // looked up as a data declaration. Keep any authored qualifications.
     let tid: u64 = m.type_id as u64;
-    match rty != |psi|::TY_NONE {
-        true -> rty,
-        _ ->
-            match tid > 0 && tid < |arena|::MAX_TYPES {
-                true -> |lcor|::resolve_type_entry_to_psi(prog, tid),
+    transition {
+        (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |psi|::TY_NONE -> m.type_id,
+        _ -> {
+            let authored: u16 = match m.type_len > 0 {
+                true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len),
+                _ -> |psi|::TY_NONE
+            };
+            transition {
+                authored != |psi|::TY_NONE -> authored,
+                tid > 0 && tid < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_psi(prog, tid),
                 _ -> |psi|::TY_NONE
             }
-    }
-}
-
-machine indexed_field_type(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    owner_fid: u64,
-    member: |ptab|::Member
-) -> u16
-    terminates?
-{
-    let authored: u16 = resolve_type_in_file(src, prog, owner_fid, member.type_start, member.type_len);
-    let index: u64 = member.type_id as u64;
-    let concrete: u64 = match index > 0 && index < |arena|::MAX_TYPES {
-        true -> {
-            let entry: |ptab|::TypeEntry = prog.types[index];
-            match entry.kind == |arena|::TYK_RECORD || entry.kind == |arena|::TYK_SUM {
-                true -> entry.decl_id,
-                _ -> 0
-            }
-        },
-        _ -> 0
-    };
-    let applied: bool = match concrete > 0 && concrete <= prog.decl_count && concrete < |arena|::MAX_DECLS {
-        true -> prog.decls[concrete].mono_origin_decl > 0 || prog.decls[concrete].parent_decl > 0,
-        _ -> false
-    };
-    transition {
-        authored != |psi|::TY_NONE -> authored,
-        applied -> |psi|::TY_DATA_BASE + (concrete as u16),
-        _ -> |psi|::TY_NONE
+        }
     }
 }
 
@@ -1061,7 +999,7 @@ public machine resolve_variant_member_ty(
         _ -> m.type_id
     };
     let rty: u16 = match m.type_len > 0 && (base_ty == |psi|::TY_NONE || |psi|::type_domain_mask(prog, base_ty) == 0) {
-        true -> indexed_field_type(src, prog, owner_fid, m),
+        true -> resolve_member_ir_ty(src, prog, owner_fid, false, m),
         _ -> |psi|::TY_NONE
     };
     match {
@@ -1402,43 +1340,17 @@ public machine find_data_field(
             _ -> |psi|::TY_NONE
         };
         let tid: u64 = m.type_id as u64;
-        let agg_tid_ty: u16 = match tid > 31 && tid < |arena|::MAX_TYPES {
-            true ->
-                match prog.types[tid].kind == |arena|::TYK_ARRAY {
-                    true -> |psi|::TY_ARRAY,
-                    _ ->
-                        match prog.types[tid].kind == |arena|::TYK_SLICE {
-                            true -> |psi|::TY_SLICE,
-                            _ ->
-                                match prog.types[tid].kind == |arena|::TYK_LAYOUT_STORAGE {
-                                    true -> (|psi|::TY_LAYOUT_BASE + (tid as u16)),
-                                    _ ->
-                                        match prog.types[tid].kind == |arena|::TYK_ATOMIC {
-                                            true -> (|psi|::TY_ATOMIC_BASE + (tid as u16)),
-                                            _ ->
-                                                match prog.types[tid].kind == |arena|::TYK_QUAL || prog.types[tid].kind == |arena|::TYK_BORROW {
-                                                    true -> |lcor|::resolve_type_entry_to_psi(prog, tid),
-                                                    _ -> |psi|::TY_NONE
-                                                }
-                                        }
-                                }
-                        }
-                },
-            _ -> |psi|::TY_NONE
+        let kind: u8 = match tid > 31 && tid < |arena|::MAX_TYPES {
+            true -> prog.types[tid].kind,
+            _ -> 0
         };
-        let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |psi|::TY_NONE {
-            true -> m.type_id,
-            _ ->
-                match m.type_len > 0 {
-                    true -> indexed_field_type(src, prog, owner_fid, m),
-                    _ -> |psi|::TY_NONE
-                }
+        let descriptor: bool = kind == |arena|::TYK_ARRAY || kind == |arena|::TYK_SLICE || kind == |arena|::TYK_LAYOUT_STORAGE || kind == |arena|::TYK_ATOMIC
+            || kind == |arena|::TYK_QUAL || kind == |arena|::TYK_BORROW;
+        let base_f: u16 = match descriptor && tid < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_psi(prog, tid),
+            _ -> resolve_member_ir_ty(src, prog, owner_fid, is_mono, m)
         };
-        let base_f: u16 = match agg_tid_ty != |psi|::TY_NONE {
-            true -> agg_tid_ty,
-            _ -> rty
-        };
-        let dm: u64 = match agg_tid_ty != |psi|::TY_NONE && (base_f == |psi|::TY_ARRAY || base_f == |psi|::TY_SLICE) && m.type_len > 0 {
+        let dm: u64 = match descriptor && (base_f == |psi|::TY_ARRAY || base_f == |psi|::TY_SLICE) && m.type_len > 0 {
             true -> |lcor|::field_domain_mask(src, prog, m, owner_fid, m.type_id),
             _ -> 0
         };

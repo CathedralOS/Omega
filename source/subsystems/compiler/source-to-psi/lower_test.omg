@@ -4560,6 +4560,26 @@ machine lower_sum_invariant_bindings(
     require_true(|chk|::check_machine(program, body, @mutable checker));
 }
 
+machine lower_alias_record_fields(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    let source: @[u8] = "data Leaf [copy] { base:u64; width:u64; } data Storage = Leaf; data Item [copy] { tail:Storage; len:u64; } machine make(leaf:Storage) -> Item ensures result.tail.base == leaf.base, result.len == leaf.width { Item { tail:leaf, len:leaf.width } } machine read(x:Item)->u64 { x.tail.width }";
+    require_true(|index|::scan_file(source, tokens, program));
+    require_true(lower_plain(source, program, mono, 4, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    require_true(lower_plain(source, program, mono, 5, tokens, body) && body.ok && |chk|::check_machine(program, body, @mutable state));
+    let wrong: @[u8] = "data Leaf [copy] { base:u64; } data Other [copy] { base:u64; } data Storage = Leaf; data Item [copy] { tail:Storage; } machine make(leaf:Other) -> Item { Item { tail:leaf } }";
+    require_true(|index|::scan_file(wrong, tokens, program));
+    require_true(!lower_plain(wrong, program, mono, 5, tokens, body) || !body.ok);
+}
+
 machine lower_nested_field_selectors(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
