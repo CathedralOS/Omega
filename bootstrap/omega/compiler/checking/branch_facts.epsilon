@@ -529,6 +529,7 @@ machine OmegaScalarCompiler::preserve_statement_arm_range(
             OmegaStatementKind::JoinedResult -> step(cursor - 1)
             OmegaStatementKind::LocalData -> step(cursor - 1)
             OmegaStatementKind::Call -> step(cursor - 1)
+            OmegaStatementKind::UnitExpression -> step(cursor - 1)
             OmegaStatementKind::Discard -> step(cursor - 1)
             OmegaStatementKind::Assembly -> target(cursor, self.parser.expressions[row.item_index].payload2)
             OmegaStatementKind::Assignment -> target(cursor, self.parser.assignment_statements[row.item_index].target)

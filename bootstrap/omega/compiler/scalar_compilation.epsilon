@@ -5998,6 +5998,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.parser.statements[statement].kind {
             OmegaStatementKind::CaseArmBody -> next_statement(index, state_index,
                 statement_offset + self.parser.arm_scope_ends[statement] - statement)
+            OmegaStatementKind::UnitExpression -> check_statement_value(index, state_index, statement_offset, self.parser.statements[statement].item_index, 2)
             OmegaStatementKind::Discard -> discard_result(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             OmegaStatementKind::ArmResult -> arm_result(index, state_index, statement_offset, statement)
             OmegaStatementKind::JoinedResult -> joined_terminal(index, state_index, statement_offset)
@@ -6028,20 +6029,16 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.parser.expressions[expression].kind {
             OmegaExpressionKind::Call -> discard_type(index, state_index, offset, expression,
                 self.expression_type(source, index, state_index, offset, expression))
-            OmegaExpressionKind::CaseMatch -> discard_type(index, state_index, offset, expression,
-                self.expression_type(source, index, state_index, offset, expression))
-            OmegaExpressionKind::Match -> discard_type(index, state_index, offset, expression,
-                self.expression_type(source, index, state_index, offset, expression))
             _ -> incomplete(4, self.diagnostic_offset)
         }
     }
     machine discard_type(index: i32, state_index: i32, offset: i32, expression: i32, kind: i32) {
         transition (kind > 0) && (self.type_copy(source, kind) == 1) {
-            true -> discard_call(index, state_index, offset, expression, kind)
+            true -> check_statement_value(index, state_index, offset, expression, kind)
             _ -> incomplete(4, self.diagnostic_offset)
         }
     }
-    machine discard_call(index: i32, state_index: i32, offset: i32, expression: i32, kind: i32) {
+    machine check_statement_value(index: i32, state_index: i32, offset: i32, expression: i32, kind: i32) {
         transition self.check_value(source, index, state_index, offset, expression, kind) {
             1 -> next_statement(index, state_index, offset + 1)
             _ -> return
@@ -7003,6 +7000,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition row.kind {
             OmegaStatementKind::CaseArmBody -> emit_statements(index, state_index,
                 statement_offset + self.parser.arm_scope_ends[statement] - statement)
+            OmegaStatementKind::UnitExpression -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::Discard -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::ArmResult -> emit_arm_result(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::JoinedResult -> emit_match_end(index, state_index, statement_offset, row.item_index)
@@ -11500,6 +11498,7 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
         transition row.kind {
             OmegaStatementKind::LocalData -> next(cursor + 1)
             OmegaStatementKind::Call -> next(cursor + 1)
+            OmegaStatementKind::UnitExpression -> next(cursor + 1)
             OmegaStatementKind::Discard -> next(cursor + 1)
             OmegaStatementKind::Assembly -> target(cursor, self.parser.expressions[row.item_index].payload2)
             OmegaStatementKind::Assignment -> target(cursor, self.parser.assignment_statements[row.item_index].target)

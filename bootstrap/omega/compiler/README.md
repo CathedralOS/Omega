@@ -810,8 +810,10 @@ Ordinary calls to visible nested declarations use their own parameter and result
 signature, entry requirements, effect acknowledgements and checked call loans.
 Lexical helpers take precedence over a free machine with the same name; a local
 value binding still takes precedence over a helper. A Unit call resumes at the next
-statement. A caller discarding a copyable result writes `_ = call();`. The callee
-still executes and its loans, entry conditions and effects are checked.
+statement, including when the call is parenthesized. A caller discarding a
+copyable result writes `_ = call();`. The callee still executes and its loans,
+entry conditions and effects are checked. A statement `match` checks each arm
+against Unit. Writing `_ =` before the match cannot discard the joined result.
 [Call result use](../../../wiki/spec/language/effects.md) ·
 [Call checker](checking/ordinary_calls.epsilon)
 

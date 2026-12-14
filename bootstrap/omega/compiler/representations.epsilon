@@ -816,12 +816,15 @@ data OmegaStatementKind {
     case ArmJoin;
     // A named match arm owns the following statements through arm_scope_ends.
     case CaseArmBody;
+    // A grouped call or expression-form match ending in a semicolon.
+    case UnitExpression;
+    // Only an explicit "_ =" can discard a copyable call result.
     case Discard;
     case Assembly;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
-// item_index. Expression and Discard select the shared expression arena directly.
+// item_index. Expression, UnitExpression and Discard select the expression arena.
 // Assembly selects an AssemblyInstruction in the expression arena.
 // A payload-free CrashTrap records the crash keyword coordinate there.
 data OmegaStatementSyntax {

@@ -6437,20 +6437,21 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::Equal -> begin_expression_assignment_value()
             OmegaPunctuationKind::RightBrace -> retain_expression_statement()
-            OmegaPunctuationKind::Semicolon -> retain_discard_expression_statement()
+            OmegaPunctuationKind::Semicolon -> retain_unit_expression_statement()
             _ -> internal_failure()
         }
     }
-    machine retain_discard_expression_statement() {
+    machine retain_unit_expression_statement() {
         transition self.expressions[self.expression_result].kind {
-            OmegaExpressionKind::Match -> retain_discard_expression_bounded()
-            OmegaExpressionKind::CaseMatch -> retain_discard_expression_bounded()
+            OmegaExpressionKind::Call -> retain_unit_expression_bounded()
+            OmegaExpressionKind::Match -> retain_unit_expression_bounded()
+            OmegaExpressionKind::CaseMatch -> retain_unit_expression_bounded()
             _ -> incomplete_root()
         }
     }
-    machine retain_discard_expression_bounded() {
+    machine retain_unit_expression_bounded() {
         transition self.statement_count < 16384 {
-            true -> emit_discard_expression_statement()
+            true -> emit_unit_expression_statement()
             _ -> resource_failure(
                 OmegaParserResource::Statements,
                 16384,
@@ -6458,8 +6459,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             )
         }
     }
-    machine emit_discard_expression_statement() {
-        self.statements[self.statement_count].kind = OmegaStatementKind::Discard;
+    machine emit_unit_expression_statement() {
+        self.statements[self.statement_count].kind = OmegaStatementKind::UnitExpression;
         self.statements[self.statement_count].item_index = self.expression_result;
         self.statement_count = self.statement_count + 1;
         self.cursor = self.scan.next_cursor;

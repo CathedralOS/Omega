@@ -19,12 +19,12 @@ unit-statement-empty	exit	42
 unit-statement-empty-right	exit	42
 unit-statement-both	exit	42
 unit-statement-boxed	exit	42
-unit-statement-left	refuse	1
-unit-statement-right	refuse	2
+unit-statement-left	refuse	1	0	42 }
+unit-statement-right	refuse	1	0	42,
 statement-none	exit	42
 statement-assign	exit	42
 statement-init	exit	42
-statement-normal	refuse	2
+statement-normal	refuse	1	0	42,
 statement-empty	refuse	1
 statement-literal	refuse	1
 statement-nested	refuse	1

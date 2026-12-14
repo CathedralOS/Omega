@@ -2805,6 +2805,7 @@ machine OmegaScalarCompiler::prove_exit_place_bound(
             OmegaStatementKind::Assignment -> assignment(first_stmt, cursor, self.parser.assignment_statements[row.item_index])
             OmegaStatementKind::LocalData -> step(first_stmt, cursor - 1)
             OmegaStatementKind::Call -> step(first_stmt, cursor - 1)
+            OmegaStatementKind::UnitExpression -> step(first_stmt, cursor - 1)
             OmegaStatementKind::Discard -> step(first_stmt, cursor - 1)
             OmegaStatementKind::Assembly -> assembly_target(first_stmt, cursor, self.parser.expressions[row.item_index].payload2)
             _ -> unsupported()

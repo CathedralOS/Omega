@@ -1,0 +1,7 @@
+data K [copy] { case A; case B; }
+
+machine main() -> u8 {
+    match K::B { K::B -> { _ = match false { true -> fetch(), _ -> fetch() }; 42 }, _ -> 7 }
+}
+
+machine fetch() -> u8 { 42 }

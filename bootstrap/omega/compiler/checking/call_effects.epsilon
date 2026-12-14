@@ -455,6 +455,7 @@ machine OmegaScalarCompiler::pre_summarize_machine_writes(@mutable self, source:
             OmegaStatementKind::ArmResult -> expr_or_self_call(state, end_state, cursor, limit, row.item_index)
             OmegaStatementKind::Expression -> expr_or_self_call(state, end_state, cursor, limit, row.item_index)
             OmegaStatementKind::MatchTest -> pure_expr(state, end_state, cursor, limit, row.item_index)
+            OmegaStatementKind::UnitExpression -> pure_expr(state, end_state, cursor, limit, row.item_index)
             OmegaStatementKind::Discard -> pure_expr(state, end_state, cursor, limit, row.item_index)
             OmegaStatementKind::MatchOtherwise -> scan_stmt(state, end_state, cursor + 1, limit)
             OmegaStatementKind::MatchEnd -> scan_stmt(state, end_state, cursor + 1, limit)

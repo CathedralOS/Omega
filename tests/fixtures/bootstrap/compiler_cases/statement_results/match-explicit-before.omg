@@ -1,0 +1,6 @@
+machine fetch() -> u8 { 42 }
+
+machine main() -> u8 {
+    _ = match true { true -> fetch(), _ -> fetch() };
+    42
+}

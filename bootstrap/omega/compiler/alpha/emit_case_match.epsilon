@@ -62,6 +62,7 @@ machine OmegaScalarCompiler::emit_case_arm_body(@mutable self, row: OmegaExpress
             OmegaStatementKind::LocalData -> advance(base, index, self.emit_declared_local(stmt.item_index, index - base))
             OmegaStatementKind::Assignment -> store(base, index, self.parser.assignment_statements[stmt.item_index])
             OmegaStatementKind::Call -> advance(base, index, self.emit_checked_statement_call(index))
+            OmegaStatementKind::UnitExpression -> advance(base, index, self.emit_value(stmt.item_index))
             OmegaStatementKind::Discard -> advance(base, index, self.emit_value(stmt.item_index))
             OmegaStatementKind::MatchTest -> advance(base, index, self.emit_boolean_test(index, stmt.item_index))
             OmegaStatementKind::MatchOtherwise -> advance(base, index, self.emit_boolean_alternative(stmt.item_index))
