@@ -89,11 +89,10 @@ public machine test_unknown_contents_extent_and_escape_checks()
     let origins: [|dr|::PacketOriginRow; 2] = [
         |dr|::PacketOriginRow {
             kind: |dr|::PACKET_PRODUCED,
-            produced_type: 50u64,
+            structural_type: 50u64,
             has_empty_projection: true,
             ends_with_unknown_contents: false,
-            param_index: 0u64,
-            carrier_type: 0u64,
+            parameter_index: 0u64,
             is_copyable: false,
             is_exact_location: true,
             all_steps_inline_or_element: true,
@@ -103,11 +102,10 @@ public machine test_unknown_contents_extent_and_escape_checks()
         },
         |dr|::PacketOriginRow {
             kind: |dr|::PACKET_INCOMING_CONTENTS,
-            produced_type: 0u64,
             has_empty_projection: true,
             ends_with_unknown_contents: true,
-            param_index: 0u64,
-            carrier_type: 50u64,
+            parameter_index: 0u64,
+            structural_type: 50u64,
             is_copyable: true,
             is_exact_location: false,
             all_steps_inline_or_element: true,
@@ -116,29 +114,29 @@ public machine test_unknown_contents_extent_and_escape_checks()
             mutable_accessible: false
         }
     ];
-    let pkt_ok: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
-        path_hash: 1u64,
+    let complete_packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+        path_handle: 1u64,
         excluded_by_case_facts: false,
         origin_start: 0u64,
         origin_len: 2u64
     };
-    require_true(|dr|::validate_unknown_packet(pkt_ok, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
+    require_true(|dr|::validate_unknown_packet(complete_packet, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
 
-    let pkt_excluded: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
-        path_hash: 2u64,
+    let excluded_packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+        path_handle: 2u64,
         excluded_by_case_facts: true,
         origin_start: 0u64,
         origin_len: 0u64
     };
-    require_true(|dr|::validate_unknown_packet(pkt_excluded, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
+    require_true(|dr|::validate_unknown_packet(excluded_packet, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
 
-    let pkt_missing: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
-        path_hash: 3u64,
+    let empty_packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+        path_handle: 3u64,
         excluded_by_case_facts: false,
         origin_start: 0u64,
         origin_len: 0u64
     };
-    require_true(|dr|::validate_unknown_packet(pkt_missing, 50u64, @origins[..], 1u64) == |dr|::ERR_UNKNOWN_EMPTY_UNEXCLUDED);
+    require_true(|dr|::validate_unknown_packet(empty_packet, 50u64, @origins[..], 1u64) == |dr|::ERR_UNKNOWN_EMPTY_UNEXCLUDED);
 
     // 2. Reference origin extent & mutability upgrade classification.
     let ext_within: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
@@ -194,6 +192,96 @@ public machine test_unknown_contents_extent_and_escape_checks()
         path_accessible: true
     };
     require_true(|dr|::validate_reference_origin_access_and_escape(owned_via_ref) == |dr|::ERR_OK);
+}
+
+public machine test_unknown_packets_match_each_carrier_once()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    let high: u64 = 18446744073709551615u64;
+    let types: [u64; 3] = [high, 1, high];
+    let origins: [|dr|::PacketOriginRow; 3] = [
+        |dr|::PacketOriginRow { kind: |dr|::PACKET_PRODUCED, structural_type: high, .. },
+        |dr|::PacketOriginRow { kind: |dr|::PACKET_PRODUCED, structural_type: 1, .. },
+        |dr|::PacketOriginRow {
+            kind: |dr|::PACKET_INCOMING_SLOT,
+            structural_type: high,
+            ends_with_unknown_contents: true,
+            is_exact_location: true,
+            carries_hidden_contents: true,
+            mutable_accessible: true,
+            ..
+        }
+    ];
+    let first: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow { path_handle: 1, origin_start: 0, origin_len: 1, .. };
+    let second: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow { path_handle: 2, origin_start: 1, origin_len: 1, .. };
+    let third: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow { path_handle: 3, origin_start: 2, origin_len: 1, .. };
+    let ordered: [|dr|::UnknownPacketRow; 3] = [first, second, third];
+    let shuffled: [|dr|::UnknownPacketRow; 3] = [third, first, second];
+    let duplicate: [|dr|::UnknownPacketRow; 3] = [third, first, third];
+    mutable scratch: [u64; 4] = [7, 8, 9, 10];
+    require_true(|dr|::validate_unknown_packets(@types[0..0], @ordered[0..0], @origins[..], 1, @mutable scratch[0..0]) == |dr|::ERR_OK);
+    require_true(|dr|::validate_unknown_packets(@types[..], @ordered[..], @origins[..], 1, @mutable scratch[0..0]) == |dr|::ERR_OK);
+    require_true(|dr|::validate_unknown_packets(@types[..], @shuffled[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_OK);
+    require_true(scratch[3] == 10);
+    require_true(|dr|::validate_unknown_packets(@types[..], @shuffled[..], @origins[..], 1, @mutable scratch[0..2]) == |dr|::ERR_BUFFER_OVERFLOW);
+    require_true(|dr|::validate_unknown_packets(@types[..], @duplicate[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
+    require_true(|dr|::validate_unknown_packets(@types[..], @ordered[0..2], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
+    let invalid: [|dr|::UnknownPacketRow; 2] = [
+        |dr|::UnknownPacketRow { .. },
+        |dr|::UnknownPacketRow { path_handle: high, .. }
+    ];
+    require_true(|dr|::validate_unknown_packets(@types[0..1], @invalid[0..1], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
+    require_true(|dr|::validate_unknown_packets(@types[0..1], @invalid[1..2], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
+    let absent: [u64; 3] = [high, 0, high];
+    require_true(|dr|::validate_unknown_packets(@absent[..], @ordered[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_TYPE_MISMATCH);
+    let wrong: [u64; 3] = [1, high, high];
+    require_true(|dr|::validate_unknown_packets(@wrong[..], @shuffled[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_TYPE_MISMATCH);
+}
+
+public machine test_unknown_packet_spans_and_custody()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    mutable packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+        path_handle: 1,
+        origin_start: 1,
+        excluded_by_case_facts: true,
+        ..
+    };
+    mutable origins: [|dr|::PacketOriginRow; 1];
+    origins[0] = |dr|::PacketOriginRow {
+        kind: |dr|::PACKET_INCOMING_CONTENTS,
+        has_empty_projection: true,
+        ends_with_unknown_contents: true,
+        structural_type: 1,
+        carries_hidden_contents: true,
+        shared_accessible: true,
+        ..
+    };
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_OK);
+    packet.origin_start = 18446744073709551615u64;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    packet.origin_len = 2;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    packet.origin_start = 0;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    packet.origin_len = 1;
+    require_true(|dr|::validate_unknown_packet(packet, 0, @origins[..], 1) == |dr|::ERR_UNKNOWN_TYPE_MISMATCH);
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 0) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_INDEXED_NONCOPY);
+    origins[0].is_exact_location = true;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_NO_ACCESS);
+    origins[0].mutable_accessible = true;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_OK);
+    origins[0].carries_hidden_contents = false;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_NO_ACCESS);
+    origins[0].carries_hidden_contents = true;
+    origins[0].ends_with_unknown_contents = false;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    origins[0].ends_with_unknown_contents = true;
+    origins[0].has_empty_projection = false;
+    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
 }
 
 public machine test_sorted_unresolved_and_unique_leaf_slot_matching()

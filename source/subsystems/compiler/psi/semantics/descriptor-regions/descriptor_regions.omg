@@ -27,10 +27,10 @@ public const ORIGIN_INCOMING_SLOT: u64 = 2u64;
 public const ORIGIN_INCOMING_CONTENTS: u64 = 3u64;
 public const ORIGIN_OTHER: u64 = 4u64;
 
-public const PACKET_PRODUCED: u64 = 1u64;
-public const PACKET_INCOMING_SLOT: u64 = 2u64;
-public const PACKET_INCOMING_CONTENTS: u64 = 3u64;
-public const PACKET_OTHER: u64 = 4u64;
+public const PACKET_PRODUCED: u8 = 1u8;
+public const PACKET_INCOMING_SLOT: u8 = 2u8;
+public const PACKET_INCOMING_CONTENTS: u8 = 3u8;
+public const PACKET_OTHER: u8 = 4u8;
 
 public const ERR_OK: u64 = 0u64;
 public const ERR_INDIRECT_BACKING: u64 = 1u64;
@@ -80,12 +80,12 @@ public data DynamicRegionRow [copy] {
 }
 
 public data PacketOriginRow [copy] {
-    kind: u64;
-    produced_type: u64;
+    // The produced value's type or the carrier selected by the input path.
+    structural_type: u64;
+    parameter_index: u64;
+    kind: u8;
     has_empty_projection: bool;
     ends_with_unknown_contents: bool;
-    param_index: u64;
-    carrier_type: u64;
     is_copyable: bool;
     is_exact_location: bool;
     all_steps_inline_or_element: bool;
@@ -95,10 +95,10 @@ public data PacketOriginRow [copy] {
 }
 
 public data UnknownPacketRow [copy] {
-    path_hash: u64;
-    excluded_by_case_facts: bool;
+    path_handle: u64;
     origin_start: u64;
     origin_len: u64;
+    excluded_by_case_facts: bool;
 }
 
 public data ExtentClassifyResult [copy] {
@@ -324,56 +324,110 @@ public machine check_unresolved_slots_are_views(
 // 1:1 port of unknown contents packet validation in `reference_result_contents`
 // =========================================================================
 
-machine check_packet_origins_loop(
+// Exact descriptor paths ending in UnknownContents have one-based handles
+// in the result inventory. Its type column is indexed by handle minus one.
+// The common ordered layout needs no scratch. Unordered packets use one
+// caller-supplied index per carrier and never move the shared origin rows.
+public machine validate_unknown_packets(
+    expected_types: @[u64],
+    packets: @[UnknownPacketRow],
     origins: @[PacketOriginRow],
-    start: u64,
-    len: u64,
-    off: u64,
-    expected_type: u64,
-    param_count: u64
-) -> u64
-    requires off <= len
-    terminates by len - off
-{
-    match off == len {
-        true -> ERR_OK,
-        false -> {
-            let idx: u64 = start +% off;
-            match idx < origins.length {
-                false -> ERR_UNKNOWN_BAD_PRODUCER,
-                true -> {
-                    let o: PacketOriginRow = origins[idx];
-                    match o.kind == PACKET_PRODUCED {
-                        true ->
-                            match o.produced_type == expected_type {
-                                false -> ERR_UNKNOWN_TYPE_MISMATCH,
-                                true -> check_packet_origins_loop(origins, start, len, off + 1u64, expected_type, param_count)
-                            },
-                        false -> {
-                            let incoming_ok: bool = o.kind == PACKET_INCOMING_SLOT || (o.kind == PACKET_INCOMING_CONTENTS && o.has_empty_projection);
-                            match incoming_ok && o.ends_with_unknown_contents && o.param_index < param_count {
-                                false -> ERR_UNKNOWN_BAD_PRODUCER,
-                                true ->
-                                    match o.carrier_type == expected_type {
-                                        false -> ERR_UNKNOWN_TYPE_MISMATCH,
-                                        true -> {
-                                            let indexed_ok: bool = o.is_exact_location || (o.is_copyable && o.all_steps_inline_or_element);
-                                            match indexed_ok {
-                                                false -> ERR_UNKNOWN_INDEXED_NONCOPY,
-                                                true -> {
-                                                    let accessible: bool = match o.is_copyable {
-                                                        true -> o.shared_accessible,
-                                                        false -> o.mutable_accessible
-                                                    };
-                                                    match o.carries_hidden_contents && accessible {
-                                                        false -> ERR_UNKNOWN_NO_ACCESS,
-                                                        true -> check_packet_origins_loop(origins, start, len, off + 1u64, expected_type, param_count)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
+    parameter_count: u64,
+    packet_indices: @mutable [u64]
+) -> u64 {
+    transition {
+        expected_types.length != packets.length -> ERR_UNKNOWN_COUNT_OR_DUP,
+        in_order(packets, 0) -> validate(expected_types, packets, origins, parameter_count, @packet_indices[0..0], 0),
+        packets.length > packet_indices.length -> ERR_BUFFER_OVERFLOW,
+        _ -> {
+            clear(@mutable packet_indices[0..packets.length], 0);
+            transition index_packets(packets, @mutable packet_indices[0..packets.length], 0) {
+                false -> ERR_UNKNOWN_COUNT_OR_DUP,
+                true -> validate(expected_types, packets, origins, parameter_count, @packet_indices[0..packets.length], 0)
+            }
+        }
+    }
+
+    machine in_order(
+        packets: @[UnknownPacketRow],
+        index: u64
+    ) -> bool
+        requires index <= packets.length
+        terminates by packets.length - index
+    {
+        transition {
+            index == packets.length -> true,
+            packets[index].path_handle != index + 1 -> false,
+            _ -> in_order(packets, index + 1)
+        }
+    }
+
+    machine clear(
+        indices: @mutable [u64],
+        index: u64
+    )
+        requires index <= indices.length
+        terminates by indices.length - index
+    {
+        transition index < indices.length {
+            false -> {},
+            true -> {
+                indices[index] = 0;
+                clear(indices, index + 1)
+            }
+        }
+    }
+
+    machine index_packets(
+        packets: @[UnknownPacketRow],
+        indices: @mutable [u64],
+        index: u64
+    ) -> bool
+        requires index <= packets.length, packets.length == indices.length
+        terminates by packets.length - index
+    {
+        transition index < packets.length {
+            false -> true,
+            true -> {
+                let handle: u64 = packets[index].path_handle;
+                transition {
+                    handle == 0 -> false,
+                    handle - 1 < indices.length && indices[handle - 1] == 0 -> {
+                        indices[handle - 1] = index + 1;
+                        index_packets(packets, indices, index + 1)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine validate(
+        expected_types: @[u64],
+        packets: @[UnknownPacketRow],
+        origins: @[PacketOriginRow],
+        parameter_count: u64,
+        indices: @[u64],
+        index: u64
+    ) -> u64
+        requires index <= expected_types.length
+        terminates by expected_types.length - index
+    {
+        transition {
+            index == expected_types.length -> ERR_OK,
+            indices.length != 0 && index >= indices.length -> ERR_UNKNOWN_COUNT_OR_DUP,
+            _ -> {
+                let packet_handle: u64 = match indices.length == 0 {
+                    true -> index + 1,
+                    false -> indices[index]
+                };
+                transition {
+                    packet_handle == 0 || packet_handle > packets.length -> ERR_UNKNOWN_COUNT_OR_DUP,
+                    _ -> {
+                        let status: u64 = validate_unknown_packet(packets[packet_handle - 1], expected_types[index], origins, parameter_count);
+                        transition status == ERR_OK {
+                            false -> status,
+                            true -> validate(expected_types, packets, origins, parameter_count, indices, index + 1)
                         }
                     }
                 }
@@ -386,15 +440,56 @@ public machine validate_unknown_packet(
     packet: UnknownPacketRow,
     expected_type: u64,
     origins: @[PacketOriginRow],
-    param_count: u64
+    parameter_count: u64
 ) -> u64 {
-    match packet.origin_len == 0u64 {
-        true ->
-            match packet.excluded_by_case_facts {
-                true -> ERR_OK,
-                false -> ERR_UNKNOWN_EMPTY_UNEXCLUDED
-            },
-        false -> check_packet_origins_loop(origins, packet.origin_start, packet.origin_len, 0u64, expected_type, param_count)
+    let start: u64 = packet.origin_start;
+    let count: u64 = packet.origin_len;
+    transition {
+        packet.path_handle == 0 -> ERR_UNKNOWN_COUNT_OR_DUP,
+        expected_type == 0 -> ERR_UNKNOWN_TYPE_MISMATCH,
+        start > origins.length || count > origins.length - start -> ERR_UNKNOWN_BAD_PRODUCER,
+        count == 0 && !packet.excluded_by_case_facts -> ERR_UNKNOWN_EMPTY_UNEXCLUDED,
+        _ -> validate_origins(@origins[start..start + count], expected_type, parameter_count, 0)
+    }
+
+    machine validate_origins(
+        origins: @[PacketOriginRow],
+        expected_type: u64,
+        parameter_count: u64,
+        index: u64
+    ) -> u64
+        requires index <= origins.length
+        terminates by origins.length - index
+    {
+        transition index < origins.length {
+            false -> ERR_OK,
+            true -> {
+                let status: u64 = validate_origin(@origins[index], expected_type, parameter_count);
+                transition status == ERR_OK {
+                    false -> status,
+                    true -> validate_origins(origins, expected_type, parameter_count, index + 1)
+                }
+            }
+        }
+    }
+
+    machine validate_origin(
+        origin: @PacketOriginRow,
+        expected_type: u64,
+        parameter_count: u64
+    ) -> u64 {
+        let produced: bool = origin.kind == PACKET_PRODUCED;
+        let incoming: bool = origin.kind == PACKET_INCOMING_SLOT || (origin.kind == PACKET_INCOMING_CONTENTS && origin.has_empty_projection);
+        transition {
+            !produced && (!incoming || !origin.ends_with_unknown_contents || origin.parameter_index >= parameter_count) -> ERR_UNKNOWN_BAD_PRODUCER,
+            origin.structural_type != expected_type -> ERR_UNKNOWN_TYPE_MISMATCH,
+            produced -> ERR_OK,
+            !origin.is_exact_location && (!origin.is_copyable || !origin.all_steps_inline_or_element) -> ERR_UNKNOWN_INDEXED_NONCOPY,
+            !origin.carries_hidden_contents -> ERR_UNKNOWN_NO_ACCESS,
+            origin.is_copyable && !origin.shared_accessible -> ERR_UNKNOWN_NO_ACCESS,
+            !origin.is_copyable && !origin.mutable_accessible -> ERR_UNKNOWN_NO_ACCESS,
+            _ -> ERR_OK
+        }
     }
 }
 

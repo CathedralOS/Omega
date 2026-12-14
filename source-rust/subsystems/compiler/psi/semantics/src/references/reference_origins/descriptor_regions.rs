@@ -5,7 +5,7 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape, TerminalDynamicReferenceRegion,
 };
 
-use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
+use crate::descriptors::descriptor_lifetimes::{DescriptorPathSegment, StructuralTypeIndex};
 use crate::descriptors::descriptor_results::{
     DescriptorContentsQuery, DescriptorContentsStep, DescriptorResultSlot, DescriptorStoredOrigin,
 };
@@ -190,24 +190,44 @@ pub(crate) fn reference_result_contents_indexed(
     if inventory.unknown_contents.len() != contents.unknown_contents.len() {
         return Err("reference result omits an unknown contents packet");
     }
-    let mut packets = contents.unknown_contents.iter().collect::<Vec<_>>();
-    if packets.len() > 1 && !packets.windows(2).all(|pair| pair[0].path < pair[1].path) {
-        packets.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-        if packets.windows(2).any(|pair| pair[0].path == pair[1].path) {
+    // Canonical packets already form their own index. Raw callers can supply
+    // them out of order, in which case only the references need sorting.
+    let packets = &contents.unknown_contents;
+    let reordered = if packets.is_sorted_by(|left, right| left.path < right.path) {
+        None
+    } else {
+        let mut ordered: Vec<_> = packets.iter().collect();
+        ordered.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if ordered.windows(2).any(|pair| pair[0].path == pair[1].path) {
             return Err("unknown result contents repeat or omit their origins");
         }
-    }
+        Some(ordered)
+    };
+    let mut steps = Vec::new();
     for expected in inventory.unknown_contents {
-        let mut path = type_index
+        let carrier = type_index
             .descriptor_location(result.place, result.structural_type, &expected.path, None)
-            .ok_or("unknown result contents lost their exact carrier")?
-            .path;
-        path.push(crate::descriptor_lifetimes::DescriptorPathSegment::UnknownContents);
-        let packet = packets
-            .binary_search_by(|packet| packet.path.cmp(&path))
-            .ok()
-            .map(|position| packets[position])
-            .ok_or("unknown result contents lost their custody packet")?;
+            .ok_or("unknown result contents lost their exact carrier")?;
+        // Compare the terminal marker without growing the carrier's path.
+        let compare = |packet: &DescriptorResultSlot| {
+            packet.path.iter().cmp(
+                carrier
+                    .path
+                    .iter()
+                    .chain([&DescriptorPathSegment::UnknownContents]),
+            )
+        };
+        let packet = match &reordered {
+            None => packets
+                .binary_search_by(compare)
+                .ok()
+                .map(|index| &packets[index]),
+            Some(ordered) => ordered
+                .binary_search_by(|packet| compare(packet))
+                .ok()
+                .map(|index| ordered[index]),
+        }
+        .ok_or("unknown result contents lost their custody packet")?;
         if packet.origins.is_empty() {
             if contents.case_facts.excludes_payload(
                 type_index,
@@ -225,28 +245,33 @@ pub(crate) fn reference_result_contents_indexed(
                 }
                 continue;
             }
-            let (position, mut steps) = match origin {
-                DescriptorStoredOrigin::IncomingSlot { position, path } => (
-                    *position,
-                    path.iter()
-                        .copied()
-                        .map(DescriptorContentsStep::Address)
-                        .collect(),
-                ),
+            steps.clear();
+            let position = match origin {
+                DescriptorStoredOrigin::IncomingSlot { position, path } => {
+                    let Some((DescriptorPathSegment::UnknownContents, prefix)) = path.split_last()
+                    else {
+                        return Err("a reference address cannot stand for unknown value contents");
+                    };
+                    steps.extend(prefix.iter().copied().map(DescriptorContentsStep::Address));
+                    *position
+                }
                 DescriptorStoredOrigin::IncomingContents {
                     position,
-                    steps,
+                    steps: incoming,
                     projection,
-                } if *projection == Projection::new(&[]) => (*position, steps.clone()),
+                } if *projection == Projection::new(&[]) => {
+                    let Some((
+                        DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents),
+                        prefix,
+                    )) = incoming.split_last()
+                    else {
+                        return Err("a reference address cannot stand for unknown value contents");
+                    };
+                    steps.extend_from_slice(prefix);
+                    *position
+                }
                 _ => return Err("unknown result contents need their exact admitted producer"),
             };
-            if steps.pop()
-                != Some(DescriptorContentsStep::Address(
-                    crate::descriptor_lifetimes::DescriptorPathSegment::UnknownContents,
-                ))
-            {
-                return Err("a reference address cannot stand for unknown value contents");
-            }
             let parameter = parameters
                 .get(position)
                 .ok_or("unknown contents name an absent input")?;
@@ -288,6 +313,7 @@ pub(crate) fn reference_result_contents_indexed(
             {
                 return Err("unknown contents were transferred without owned access");
             }
+            steps = query.steps;
         }
     }
     reference_sources_for_leaves(
