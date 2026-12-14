@@ -54,76 +54,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python tools/release/github_release.py prepare
 
-  build:
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 110
-    env:
-      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - name: Allow long compiler source paths on Windows
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.longpaths true
-          git config --global core.autocrlf false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          sparse-checkout: tools/release
-          persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: 0fc54473afde620ebf28f30891dcebe1b6901b07
-          path: candidate
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: '3.12'
-      - run: |
-          python -m pip install --only-binary=:all: blake3==1.0.8
-      - name: Install the source-pinned build wrapper
-        working-directory: candidate
-        run: |
-          if [[ "$RUNNER_OS" == Windows ]] && ! command -v unzip >/dev/null; then
-            # Git Bash on windows-2022 lacks unzip; the bootstrap has
-            # already pinned its archive and verifies SHA-256 before extraction.
-            shim_dir="$(mktemp -d)"
-            trap 'rm -rf "$shim_dir"' EXIT
-            cat > "$shim_dir/unzip" <<'EOF'
-          #!/usr/bin/env bash
-          set -eu
-          [[ $# == 2 && "$1" == -oq ]]
-          exec python -m zipfile -e "$2" .
-          EOF
-            chmod +x "$shim_dir/unzip"
-            export PATH="$shim_dir:$PATH"
-          fi
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            # The bootstrap uses MSYS paths; the Actions runner and native
-            # Python need a Windows path for the following bundle step.
-            install_dir="$(cygpath -u "$RUNNER_TEMP")/omega-release-mbx"
-            GITHUB_PATH= bash tools/xtask/bootstrap-mbx.sh --install-dir "$install_dir"
-            cygpath -w "$install_dir" >> "$GITHUB_PATH"
-          else
-            bash tools/xtask/bootstrap-mbx.sh
-          fi
-      - name: Build and test the relocated host bundle
-        run: python tools/release/package.py --version "$RELEASE_VERSION" --output build/releases
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: bundle-${{ matrix.host }}
-          path: build/releases/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
   publish:
-    needs: [prepare, build]
+    needs: prepare
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -143,13 +79,21 @@ jobs:
           python-version: '3.12'
       - run: |
           python -m pip install --only-binary=:all: blake3==1.0.8
+      - name: Verify the exact four-host build receipt
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49219702112" |
+            jq -e '.head_sha == "29aa5253ac2e455cc28f3308b5b56bbeebd2db6d" and .head_branch == "work/release-alpha4-flow" and .status == "completed"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49219702112/jobs?filter=latest" |
+            jq -e '[.jobs[] | select(.name | startswith("build ("))] | length == 4 and all(.conclusion == "success")'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 49219702112
           pattern: bundle-*
           path: build/release-assets
           merge-multiple: true
       - name: Verify all four identities and create the draft
-        run: python tools/release/github_release.py publish
+        run: python tools/release/github_release.py publish --assets "$GITHUB_WORKSPACE/build/release-assets"
 
   verify-download:
     needs: [prepare, publish]
