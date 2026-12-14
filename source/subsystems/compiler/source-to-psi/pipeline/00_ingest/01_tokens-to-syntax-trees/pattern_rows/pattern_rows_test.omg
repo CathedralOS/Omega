@@ -1,3 +1,4 @@
+use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
@@ -235,19 +236,30 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
     |cm|::stream_finish(@mutable stream);
     match stream.finished && stream.token_len == 6u64 {
         true -> {
+            mutable table: |values|::ExpressionTable;
+            |values|::rewind(@mutable table, |values|::ExpressionCheckpoint { .. });
+            let subject: |relocation|::PageHandle = |values|::insert(
+                @mutable table,
+                3u32,
+                |relocation|::SyntaxSourceSpan { .. },
+                |values|::ExpressionNode::Name { .. }
+            );
             let capture: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
-            let name: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 9u32, generation: 4u32 };
-            let saved: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 10u32, generation: 4u32 };
-            let row: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 0u64, 6u64, capture, name, saved);
+            table.subjects[1] = |values|::MatchSubjectCapture { subject: subject, .. };
+            table.subject_count = 2u32;
+            mutable cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+            let row: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
+            let saved: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
+            assert_true(table.nodes[2] in |values|::ExpressionNode::SavedSubject);
             match row {
                 |pr|::BareDecomposition::Bound { dispatch, field, next_pos } -> {
-                    assert_true(next_pos == 3u64 && field.binding.start == 1u32 && field.binding.end == 6u32);
+                    assert_true(next_pos == 3u64 && field.name.start == 1u32 && field.name.end == 6u32);
                     assert_true(dispatch.capture.arena_index == 2u32 && dispatch.capture.generation == 3u32);
                     assert_true(|pr|::classify_dispatch_row_path(1u64, @stream.kinds[..6u64], dispatch.pattern) == |pr|::ROW_PATH_DECOMPOSITION);
                     assert_true(|pr|::classify_dispatch_row_path(0u64, @stream.kinds[..6u64], dispatch.pattern) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
                     let pending: [|control_flow|::DispatchPattern; 1] = [dispatch];
                     mutable page: [|values|::MatchPattern; 1];
-                    let entry: [|pr|::BindingSubjectEntry; 1] = [|pr|::BindingSubjectEntry { name: field.binding, subject: field.subject_expression }];
+                    let entry: [|pr|::BindingSubjectEntry; 1] = [field];
                     let span: |relocation|::PageHandleSpan = expect_row(
                         |pr|::finish_match_row(source, @stream.kinds[..6u64], 1u64, @pending[..], @entry[..], saved, @mutable page[..], 0u32, 4u32),
                         saved
@@ -255,12 +267,12 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                     assert_true(
                         span.count == 1u32 && match page[0] {
                             |values|::MatchPattern::Destructure { pattern } ->
-                                pattern.has_rest && pattern.subject_binding.arena_index == 9u32 && pattern.subject_binding.generation == 4u32
+                                pattern.has_rest && pattern.subject_binding.arena_index == 2u32 && pattern.subject_binding.generation == 3u32
                                     && pattern.head.arena_index == 0u32 && pattern.fields.count == 0u32,
                             _ -> false
                         }
                     );
-                    let fields: [|bindings|::BoundFieldDescriptor; 1] = [field];
+                    let fields: [|bindings|::BoundFieldDescriptor; 1] = [|bindings|::BoundFieldDescriptor { binding: field.name, subject_expression: field.subject,.. }];
                     let read: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(
                         source,
                         false,
@@ -268,7 +280,7 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
                         |cm|::stream_span(@stream, 5u64),
                         @fields[..]
                     );
-                    assert_true(read.kind == |bindings|::REWRITE_SAVED_SUBJECT && read.subject_expression.arena_index == 10u32 && read.subject_expression.generation == 4u32);
+                    assert_true(read.kind == |bindings|::REWRITE_SAVED_SUBJECT && read.subject_expression.arena_index == 3u32 && read.subject_expression.generation == 3u32);
                 },
                 _ -> assert_true(false)
             };
@@ -290,17 +302,31 @@ public machine test_bare_row_respects_the_input_limit()
     |cm|::stream_finish(@mutable stream);
     match stream.finished && stream.token_len == 3u64 {
         true -> {
-            let capture: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, .. };
-            let name: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, .. };
-            let saved: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, .. };
-            let path: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 0u64, 3u64, capture, name, saved);
-            let empty: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 2u64, 2u64, capture, name, saved);
-            let short: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, @source[..4u64], 0u64, 1u64, capture, name, saved);
+            mutable table: |values|::ExpressionTable;
+            |values|::rewind(@mutable table, |values|::ExpressionCheckpoint { .. });
+            let subject: |relocation|::PageHandle = |values|::insert(
+                @mutable table,
+                3u32,
+                |relocation|::SyntaxSourceSpan { .. },
+                |values|::ExpressionNode::Name { .. }
+            );
+            let capture: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
+            table.subjects[1] = |values|::MatchSubjectCapture { subject: subject, .. };
+            table.subject_count = 2u32;
+            mutable cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+            let path: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
+            cursor.end = 1;
+            let short: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, @source[..4u64], cursor, capture, @mutable table);
+            cursor.pos = 2;
+            cursor.end = 2;
+            let empty: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
             assert_true((path in |pr|::BareDecomposition::None) && (empty in |pr|::BareDecomposition::None) && (short in |pr|::BareDecomposition::None));
-            let bounded: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, 2u64, 3u64, capture, name, saved);
+            assert_true(table.count == 1);
+            cursor.end = 3;
+            let bounded: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
             assert_true(
                 match bounded {
-                    |pr|::BareDecomposition::Bound { field, next_pos,.. } -> next_pos == 3u64 && field.binding.start == 7u32 && field.binding.end == 12u32,
+                    |pr|::BareDecomposition::Bound { field, next_pos,.. } -> next_pos == 3u64 && field.name.start == 7u32 && field.name.end == 12u32,
                     _ -> false
                 }
             );

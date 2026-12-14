@@ -39,6 +39,11 @@ public data Pending {
 
 // patterns/rows.rs::parse_decomposition. The pattern keeps the written
 // name. Its guard and value read the captured subject at their own spans.
+public data SubjectBinding [copy] {
+    name: |rel|::PageHandle;
+    saved: |rel|::PageHandle;
+}
+
 public machine bind_subject(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -47,18 +52,31 @@ public machine bind_subject(
     pending: @mutable Pending,
     capture: |rel|::PageHandle
 ) -> |rel|::PageHandle {
+    let pair: SubjectBinding = capture_subject(source, stream, cursor, table, capture);
+    transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(pending, |tokens|::stream_span(stream, cursor.pos), pair.saved, 0) {
+        true -> pair.name,
+        false -> |rel|::PageHandle { .. }
+    }
+}
+
+// In a tuple, collect all captures before introducing any of their
+// bindings. Sibling value patterns still see the enclosing scope.
+public machine capture_subject(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    capture: |rel|::PageHandle
+) -> SubjectBinding {
     let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
     transition |paths|::parse_path_handle_span(source, stream, cursor, capture.generation, table, |paths|::PathSpelling::LastMember) {
         |paths|::PathResult::Parsed { name, members,.. } -> {
             let head: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
             let binding: |rel|::PageHandle = |values|::insert(table, capture.generation, name.source_span, head);
             let subject: |rel|::PageHandle = save_subject(table, capture, missing);
-            transition binding.arena_index != 0 && subject.arena_index != 0 && introduce(pending, |tokens|::stream_span(stream, cursor.pos), subject, 0) {
-                true -> binding,
-                false -> missing
-            }
+            SubjectBinding { name: binding, saved: subject }
         },
-        _ -> missing
+        _ -> SubjectBinding { .. }
     }
 }
 

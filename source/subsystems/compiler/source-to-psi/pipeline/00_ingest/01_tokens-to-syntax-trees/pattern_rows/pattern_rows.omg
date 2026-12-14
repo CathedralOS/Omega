@@ -5,9 +5,10 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {psi_tokens}/compact.omg as cm;
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/match_arms.omg as arms;
 use {psi_tokens}/delimiters.omg;
 use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as heads;
-use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 
 public const ROW_PATH_DECOMPOSITION: u8 = 1u8;
 public const ROW_PATH_TUPLE_PATTERN: u8 = 2u8;
@@ -190,43 +191,43 @@ public machine finish_match_row(
 // distinct from the capture used by the dispatch, as in Decomposition::capture
 // and BoundField::for_pattern in the Rust parser.
 public data BareDecomposition [copy] {
+    case Full;
     case None;
-    case Bound(dispatch: |control_flow|::DispatchPattern, field: |bindings|::BoundFieldDescriptor, next_pos: u64);
+    case Bound(dispatch: |control_flow|::DispatchPattern, field: BindingSubjectEntry, next_pos: u64);
 }
 
-// The input ends before the arrow. Leave the guard or tuple delimiter
-// untouched for the enclosing row parser.
+// The input ends before the arrow. Allocate the name and its saved
+// subject only after the head matches. The caller owns the row checkpoint.
 public machine parse_bare_decomposition(
     stream: @|cm|::CompactTokenStream,
     source: @[u8],
-    start: u64,
-    end: u64,
+    cursor: |input|::ParserCursor,
     capture: |relocation|::PageHandle,
-    name: |relocation|::PageHandle,
-    saved_subject: |relocation|::PageHandle
-) -> BareDecomposition
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
-{
-    let kinds: @[u8] = @stream.kinds[0u64..end];
-    let head: u64 = |cm|::next_semantic(kinds, start);
-    let span: |cm|::TokenSpan = |cm|::stream_span(stream, head);
+    table: @mutable |values|::ExpressionTable
+) -> BareDecomposition {
+    let span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
     let first: u64 = span.start as u64;
     let last: u64 = span.end as u64;
     transition {
-        head >= end || first >= last || last > source.length -> BareDecomposition::None,
-        capture.arena_index == 0u32 || name.arena_index == 0u32 || saved_subject.arena_index == 0u32 -> BareDecomposition::None,
-        |heads|::is_bare_binding_pattern_head(@kinds[head..], @source[first..last]) -> {
-            let pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { subject_binding: name, has_rest: true, .. };
-            BareDecomposition::Bound {
-                dispatch: |control_flow|::DispatchPattern {
-                    capture: capture,
-                    pattern: |values|::MatchPattern::Destructure { pattern: pattern }
-                },
-                field: |bindings|::BoundFieldDescriptor { subject_expression: saved_subject, binding: span, .. },
-                next_pos: |cm|::following(kinds, head)
+        cursor.pos >= cursor.end || cursor.end > stream.kinds.length || first >= last || last > source.length -> BareDecomposition::None,
+        !|heads|::is_bare_binding_pattern_head(@stream.kinds[cursor.pos..cursor.end], @source[first..last]) -> BareDecomposition::None,
+        _ -> {
+            let pair: |arms|::SubjectBinding = |arms|::capture_subject(source, stream, cursor, table, capture);
+            transition pair.name.arena_index == 0 || pair.saved.arena_index == 0 {
+                true -> BareDecomposition::Full,
+                false -> {
+                    let pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { subject_binding: pair.name, has_rest: true, .. };
+                    BareDecomposition::Bound {
+                        dispatch: |control_flow|::DispatchPattern {
+                            capture: capture,
+                            pattern: |values|::MatchPattern::Destructure { pattern: pattern }
+                        },
+                        field: BindingSubjectEntry { subject: pair.saved, name: span },
+                        next_pos: |input|::cursor_advance(stream, cursor).pos
+                    }
+                }
             }
-        },
-        _ -> BareDecomposition::None
+        }
     }
 }
 
