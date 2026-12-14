@@ -235,8 +235,7 @@ machine sort_homes_loop(
             insert_home_step(homes, idx, key);
             sort_homes_loop(homes, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -244,15 +243,13 @@ public machine prepare_homes_stable_sort(
     homes: @mutable [VirtualRegisterHome]
 ) {
     match is_homes_sorted(homes) {
-        true -> {
-        },
+        true -> {},
         _ -> {
             transition homes.length > 1u64 {
                 true -> {
                     sort_homes_loop(homes, 1u64);
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -840,7 +837,6 @@ public const KIND_COMPARE_MEM_I64: u8 = 30u8;
 public const KIND_COMPARE_MEM_I64_IMM: u8 = 31u8;
 public const KIND_ADD_MEM_I64: u8 = 32u8;
 public const KIND_ACCESSOR_SCALAR_ACCESS: u8 = 33u8;
-public const KIND_HOSTED_READ_BYTE: u8 = 34u8;
 public const KIND_HOSTED_WRITE_BYTE_I32: u8 = 35u8;
 public const KIND_SAVE_FLOATING_CONTROL: u8 = 36u8;
 public const KIND_RESTORE_FLOATING_CONTROL: u8 = 37u8;
@@ -867,7 +863,6 @@ public const ADDR_COMPARE_MEM_I64: u8 = 17u8;
 public const ADDR_COMPARE_MEM_I64_IMM: u8 = 18u8;
 public const ADDR_ADD_MEM_I64: u8 = 19u8;
 public const ADDR_ACCESSOR_SCALAR_ACCESS: u8 = 20u8;
-public const ADDR_HOSTED_READ_BYTE: u8 = 21u8;
 public const ADDR_HOSTED_WRITE_BYTE_I32: u8 = 22u8;
 public const ADDR_SAVE_FLOATING_CONTROL: u8 = 23u8;
 public const ADDR_RESTORE_FLOATING_CONTROL: u8 = 24u8;
@@ -951,7 +946,6 @@ public machine physical_address_operation(
         31u8 -> addr_op(ADDR_COMPARE_MEM_I64_IMM, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
         32u8 -> addr_op(ADDR_ADD_MEM_I64, 1u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, false),
         33u8 -> addr_op(ADDR_ACCESSOR_SCALAR_ACCESS, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, inp.flag),
-        34u8 -> addr_op(ADDR_HOSTED_READ_BYTE, 0u16, 0u16, inp.slot, 0i64, 1u8, 0u8, false),
         35u8 -> addr_op(ADDR_HOSTED_WRITE_BYTE_I32, 0u16, 0u16, inp.slot, 0i64, 4u8, 0u8, false),
         36u8 -> addr_op(ADDR_SAVE_FLOATING_CONTROL, 0u16, 0u16, inp.slot, 0i64, 0u8, 0u8, false),
         37u8 -> addr_op(ADDR_RESTORE_FLOATING_CONTROL, 0u16, 0u16, inp.slot, 0i64, 0u8, 0u8, false),

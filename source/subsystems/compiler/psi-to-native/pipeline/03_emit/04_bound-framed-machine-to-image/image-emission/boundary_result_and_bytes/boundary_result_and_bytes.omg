@@ -1,13 +1,8 @@
-// Hosted read-byte structural result placement and Linux write-line byte-sequence custody validation.
+// Linux write-line byte-sequence custody validation.
 // Ported 1:1 from:
-// - `image-emission/src/object_artifact/replay/boundary/result_placement.rs`
 // - `image-emission/src/object_artifact/replay/boundary/byte_sequence_custody.rs`
 // - `targets/target-x86_64/src/write_line.rs`
 // - `targets/target-aarch64/src/write_line.rs`
-
-public const FIELD_KIND_OTHER: u32 = 0u32;
-public const FIELD_KIND_SCALAR_INTEGER: u32 = 1u32;
-public const FIELD_KIND_BOUNDED_INTEGER: u32 = 2u32;
 
 public const OBJECT_FORMAT_ELF: u32 = 1u32;
 public const OBJECT_FORMAT_MACHO: u32 = 2u32;
@@ -24,27 +19,6 @@ public const REALIZATION_LINUX_WRITE_LINE: u32 = 1u32;
 public const X86_64_WRITE_LINE_CODE_BYTES: u64 = 52u64;
 public const I32_MAX_U64: u64 = 2147483647u64;
 public const AARCH64_MAX_PAYLOAD_BYTES: u64 = 1048576u64;
-
-public data ReadByteDeclaration [copy] {
-    is_sum: bool;
-    case_count: u64;
-    declaration_identity: u32;
-    empty_case_id: u32;
-    empty_case_identity: u32;
-    empty_field_count: u64;
-    byte_case_id: u32;
-    byte_case_identity: u32;
-    byte_field_count: u64;
-    byte_field_identity: u32;
-    byte_field_is_erased: bool;
-    byte_field_kind: u32;
-    integer_is_address: bool;
-    integer_is_signed: bool;
-    integer_has_known_bits: bool;
-    integer_bits: u32;
-    bound_min: i64;
-    bound_max: i64;
-}
 
 public data WriteLineLayoutResult [copy] {
     valid: bool;
@@ -72,29 +46,6 @@ public data LinuxWriteLineSettlement [copy] {
     custody_data_offset: u64;
     custody_data_byte_count: u64;
     custody_literal_byte_count: u64;
-}
-
-// Mirrors `result_placement.rs::hosted_read_byte_declaration_is_valid`.
-public machine hosted_read_byte_declaration_is_valid(
-    declaration: @ReadByteDeclaration
-) -> bool {
-    let basic_valid: bool = declaration.is_sum && declaration.case_count == 2u64 && declaration.empty_field_count == 0u64 && declaration.byte_field_count == 1u64
-        && declaration.declaration_identity != 0u32 && declaration.empty_case_identity != 0u32 && declaration.byte_case_identity != 0u32 && declaration.byte_field_identity != 0u32
-        && declaration.empty_case_id < declaration.byte_case_id && declaration.empty_case_identity != declaration.byte_case_identity && !declaration.byte_field_is_erased;
-    match basic_valid {
-        false -> false,
-        true -> {
-            let signed_i32_ok: bool = !declaration.integer_is_address && declaration.integer_is_signed && declaration.integer_has_known_bits && declaration.integer_bits == 32u32;
-            match declaration.byte_field_kind == FIELD_KIND_SCALAR_INTEGER {
-                true -> signed_i32_ok,
-                false ->
-                    match declaration.byte_field_kind == FIELD_KIND_BOUNDED_INTEGER {
-                        true -> signed_i32_ok && declaration.bound_min <= 0i64 && declaration.bound_max >= 255i64,
-                        false -> false
-                    }
-            }
-        }
-    }
 }
 
 // Mirrors `target_x86_64::write_line::layout`.

@@ -95,7 +95,7 @@ pub use register_model::{
 pub use register_model::{
     X86_64_BITS_TO_FLOAT32, X86_64_BITS_TO_FLOAT64, X86_64_CRASH, X86_64_FLOAT_RESULT_SATURATING,
     X86_64_FLOAT_RESULT_TRAPPING, X86_64_FLOAT32_TO_BITS, X86_64_FLOAT64_TO_BITS,
-    X86_64_HOSTED_READ_BYTE, X86_64_IEEE_FLOAT_ARITHMETIC, X86_64_IEEE_FLOAT_CONVERSION_CONTROL,
+    X86_64_IEEE_FLOAT_ARITHMETIC, X86_64_IEEE_FLOAT_CONVERSION_CONTROL,
     X86_64_IEEE_FLOAT_DIRECTED_BINARY, X86_64_IEEE_FLOAT_DIRECTED_UNARY, X86_64_IEEE_FLOAT_TERNARY,
     X86_64_IEEE_FLOAT_UNARY, X86_64_PRIVILEGED_CRASH,
 };
@@ -161,10 +161,6 @@ pub use register_model::{
 pub use register_model::{
     x86_64_system_v_aggregate_call_keys, x86_64_system_v_aggregate_return_keys,
 };
-pub use selected_form_encoding::hosted_read_byte::{
-    decode_x86_64_selected_hosted_read_byte, encode_x86_64_selected_hosted_read_byte_form,
-    validate_x86_64_selected_hosted_read_byte_form,
-};
 pub use selected_form_encoding::hosted_write_byte::decode_x86_64_selected_hosted_write_byte_i32;
 pub use selected_form_encoding::materialization::mov_r32_imm32::X86_64MovR32Imm32I64MaterializationError;
 pub use selected_form_encoding::materialization::mov_r64_imm32_sign_extended::X86_64MovR64Imm32SignExtendedI64MaterializationError;
@@ -174,7 +170,6 @@ pub use target_x86_64::import_thunk::{
 pub use target_x86_64::x86_64_preservation_storage_catalog;
 
 pub use hosted_kernel::encode_linux_write_line_literal;
-pub(crate) use hosted_kernel::{encode_darwin_read_byte_to_stack, encode_linux_read_byte_to_stack};
 pub(crate) use hosted_kernel::{hosted_exit_syscall_number, hosted_syscall_target};
 pub use register_model::X86_64_HOSTED_EXIT_PROCESS_I32;
 pub use register_model::x86_64_indirect_aggregate_call_keys;

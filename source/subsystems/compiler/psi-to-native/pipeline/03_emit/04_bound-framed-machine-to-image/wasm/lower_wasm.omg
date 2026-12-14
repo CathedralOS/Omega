@@ -338,7 +338,7 @@ public machine lower_wasm_function(
         ws.param_wasm_cnt = 0;
         ws.ret_wasm_ty = match ws.coro_active {
             true -> |tp|::WASM_VAL_I32,
-            _ -> |wops|::type_to_wasm_val(ir.ret_type, is_m64)
+            _ -> |wops|::type_to_wasm_val(|psi|::strip_domains(prog, ir.ret_type), is_m64)
         };
 
         // 1. Build function signature (`WasmFuncType`): worker coroutines take `(ctrl_ptr: addr_ty) -> i32`.
@@ -354,13 +354,13 @@ public machine lower_wasm_function(
         };
         ft.results[0] = ws.ret_wasm_ty;
         mark_addr_taken(ir, ws, 1);
-        layout_places_and_params(ir, ws, is_m64, addr_ty, @mutable ft, 1);
+        layout_places_and_params(prog, ir, ws, is_m64, addr_ty, @mutable ft, 1);
         let tidx: u32 = |wops|::intern_func_type(wprog, ft);
         ws.param_wasm_cnt = ft.param_count as u32;
 
         // 2. Assign Wasm locals to all non-erased `Val`s and scalar `Place`s, plus scratch/frame locals.
         assign_place_locals(ir, ws, 1);
-        assign_val_locals(ir, ws, is_m64, 1);
+        assign_val_locals(prog, ir, ws, is_m64, 1);
         ws.frame_base_local = alloc_local(ws, addr_ty);
         ws.disp_local = alloc_local(ws, |tp|::WASM_VAL_I32);
         ws.coro_ctrl_local = 0u32;
@@ -643,6 +643,7 @@ public machine lower_wasm_function(
     }
 
     machine layout_places_and_params(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ws: @mutable WasmLowerWorkspace,
         is_m64: bool,
@@ -654,12 +655,13 @@ public machine lower_wasm_function(
         terminates by 128 - pid
     {
         transition pid <= ir.place_count && pid < 128 {
-            true -> step_lp(ir, ws, is_m64, addr_ty, ft, pid),
+            true -> step_lp(prog, ir, ws, is_m64, addr_ty, ft, pid),
             _ -> {
                 ws.frame_size = align_up64(ws.frame_size, 16);
             }
         }
         machine step_lp(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             ws: @mutable WasmLowerWorkspace,
             is_m64: bool,
@@ -670,11 +672,12 @@ public machine lower_wasm_function(
             requires pid < 128, pid < |psi|::MAX_PLACES
         {
             let pl: |psi|::Place = ir.places[pid];
-            let erased: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || pl.type_id == |psi|::TY_NONE || pl.type_id == |psi|::TY_UNIT
-                || (pl.type_id >= |psi|::TY_PROP && pl.type_id <= |psi|::TY_SQUASH);
-            let is_agg: bool = |psi|::is_data_type(pl.type_id) || pl.type_id == |psi|::TY_ARRAY || pl.type_id == |psi|::TY_SLICE;
+            let pl_base: u16 = |psi|::strip_domains(prog, pl.type_id);
+            let erased: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || pl_base == |psi|::TY_NONE || pl_base == |psi|::TY_UNIT || (pl_base >= |psi|::TY_PROP
+                && pl_base <= |psi|::TY_SQUASH);
+            let is_agg: bool = |psi|::is_data_type(pl_base) || pl_base == |psi|::TY_ARRAY || pl_base == |psi|::TY_SLICE;
             let force_mem: bool = is_agg || ws.place_addr_taken[pid] != 0;
-            let wty: u8 = |wops|::type_to_wasm_val(pl.type_id, is_m64);
+            let wty: u8 = |wops|::type_to_wasm_val(pl_base, is_m64);
             match erased {
                 true -> {
                     ws.place_kind[pid] = 0;
@@ -687,7 +690,7 @@ public machine lower_wasm_function(
                             ft.params[pc] = wty;
                             ft.param_count = pc + 1;
                             ws.place_loc[pid] = pc as u32;
-                            match pl.type_id == |psi|::TY_SLICE && ft.param_count < 16 {
+                            match pl_base == |psi|::TY_SLICE && ft.param_count < 16 {
                                 true -> {
                                     ft.params[pc + 1] = addr_ty;
                                     ft.param_count = pc + 2;
@@ -741,7 +744,7 @@ public machine lower_wasm_function(
                 }
             };
             transition {
-                _ -> layout_places_and_params(ir, ws, is_m64, addr_ty, ft, pid + 1)
+                _ -> layout_places_and_params(prog, ir, ws, is_m64, addr_ty, ft, pid + 1)
             }
         }
     }
@@ -780,6 +783,7 @@ public machine lower_wasm_function(
     }
 
     machine assign_val_locals(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ws: @mutable WasmLowerWorkspace,
         is_m64: bool,
@@ -789,10 +793,11 @@ public machine lower_wasm_function(
         terminates by 1024 - vid
     {
         transition vid <= ir.val_count && vid < 1024 {
-            true -> step_avl(ir, ws, is_m64, vid),
+            true -> step_avl(prog, ir, ws, is_m64, vid),
             _ -> {}
         }
         machine step_avl(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             ws: @mutable WasmLowerWorkspace,
             is_m64: bool,
@@ -815,7 +820,7 @@ public machine lower_wasm_function(
                 && (dimm >> 8) != 0);
             let wty: u8 = match is_simd_def {
                 true -> |tp|::WASM_VAL_V128,
-                _ -> |wops|::type_to_wasm_val(v.type_id, is_m64)
+                _ -> |wops|::type_to_wasm_val(|psi|::strip_domains(prog, v.type_id), is_m64)
             };
             ws.val_ty[vid] = wty;
             ws.val_const_ok[vid] = 0;
@@ -828,7 +833,7 @@ public machine lower_wasm_function(
                 }
             };
             transition {
-                _ -> assign_val_locals(ir, ws, is_m64, vid + 1)
+                _ -> assign_val_locals(prog, ir, ws, is_m64, vid + 1)
             }
         }
     }
@@ -2040,12 +2045,13 @@ public machine lower_wasm_function(
             true -> resolve_local(ws, ws.val_loc[imm_v]),
             _ -> 0u32
         };
+        let dst_base: u16 = |psi|::strip_domains(prog, dty);
         let lraw: u16 = match lv {
-            true -> ir.vals[lhs].type_id,
+            true -> |psi|::strip_domains(prog, ir.vals[lhs].type_id),
             _ -> 0u16
         };
         let rraw: u16 = match rv {
-            true -> ir.vals[rhs].type_id,
+            true -> |psi|::strip_domains(prog, ir.vals[rhs].type_id),
             _ -> 0u16
         };
         |wops|::WasmValCtx {
@@ -2055,7 +2061,7 @@ public machine lower_wasm_function(
                 true -> ws.val_ty[dst],
                 _ -> 0u8
             },
-            dst_raw_ty: dty,
+            dst_raw_ty: dst_base,
             dst_sty: |wops|::resolve_val_scalar_ty(prog, ir, dst, dty, 0),
             lhs_loc: ll,
             lhs_wty: match lv {
@@ -2098,10 +2104,11 @@ public machine lower_wasm_function(
         inst: |psi|::Inst
     ) -> bool {
         let dst: u64 = inst.dst;
-        let dty: u16 = match dst >= 1 && dst <= ir.val_count && dst < 1024 {
+        let raw_dty: u16 = match dst >= 1 && dst <= ir.val_count && dst < 1024 {
             true -> ir.vals[dst].type_id,
             _ -> inst.type_id
         };
+        let dty: u16 = |psi|::strip_domains(prog, raw_dty);
         let dw: u8 = |wops|::type_to_wasm_val(dty, is_m64);
         transition inst.op {
             1 -> emit_const_int(ws, dst, dw, inst.imm, ov, ob), // OP_CONST_INT
@@ -2141,7 +2148,7 @@ public machine lower_wasm_function(
             14 -> emit_field_read(ir, ws, is_m64, dty, dst, inst.arg0, inst.imm, ov, ob), // OP_FIELD_READ
             15 -> emit_field_write(ir, ws, is_m64, dst, inst.arg0, inst.imm, ov, ob), // OP_FIELD_WRITE
             16 -> emit_index_read(ir, ws, is_m64, dty, dst, inst.arg0, inst.arg1, ov, ob), // OP_INDEX_READ
-            17 -> emit_index_write(ir, ws, is_m64, dst, inst.arg0, inst.arg1, ov, ob), // OP_INDEX_WRITE
+            17 -> emit_index_write(prog, ir, ws, is_m64, dst, inst.arg0, inst.arg1, ov, ob), // OP_INDEX_WRITE
             18 -> {
                 emit_place_addr(ir, ws, inst.arg0, is_m64, ov, ob) && emit_val_set(ir, ws, dst, ov, ob)
             }, // OP_BORROW
@@ -2676,6 +2683,7 @@ public machine lower_wasm_function(
     }
 
     machine emit_index_write(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ws: @WasmLowerWorkspace,
         is_m64: bool,
@@ -2690,7 +2698,7 @@ public machine lower_wasm_function(
             _ -> 4u64
         };
         let vty: u16 = match val_v >= 1 && val_v < 1024 {
-            true -> ir.vals[val_v].type_id,
+            true -> |psi|::strip_domains(prog, ir.vals[val_v].type_id),
             _ -> |psi|::TY_U8
         };
         let esz: u64 = |psi|::scalar_byte_size_for(vty, ab);
@@ -2864,10 +2872,11 @@ public machine lower_wasm_function(
             true -> 8u64,
             _ -> 4u64
         };
-        let ety: u16 = match pid >= 1 && pid < |psi|::MAX_PLACES && ir.places[pid].elem_type != 0 {
+        let raw_ety: u16 = match pid >= 1 && pid < |psi|::MAX_PLACES && ir.places[pid].elem_type != 0 {
             true -> ir.places[pid].elem_type,
             _ -> fallback_ty
         };
+        let ety: u16 = |psi|::strip_domains(prog, raw_ety);
         transition |psi|::is_data_type(ety) {
             true -> {
                 let did: u64 = |psi|::data_decl_id(ety);
@@ -3384,7 +3393,7 @@ public machine lower_wasm_function(
                 _ -> 4u64
             };
             let sp: |psi|::Place = ir.places[src_p];
-            let ety: u16 = ir.places[hdr_p].elem_type;
+            let ety: u16 = |psi|::strip_domains(prog, ir.places[hdr_p].elem_type);
             let esz: u64 = match |psi|::scalar_byte_size_for(ety, ab) > 0 {
                 true -> |psi|::scalar_byte_size_for(ety, ab),
                 _ -> 1u64

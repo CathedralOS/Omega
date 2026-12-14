@@ -272,45 +272,41 @@ machine test_source_semantics_contracts_and_places()
     ) && bytes_eq(|ss|::open_axis_empty_clause(|ss|::OPEN_AXIS_CRASHES), "crashes none");
 
     // OperationalModality & CallOperationalAcknowledgement
-    let ack_s: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+    let ack_suspend_may: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
         origin: |ss|::ACK_ORIGIN_SOURCE,
-        acknowledges_suspend: true,
-        acknowledges_block: false,
-        suspend_modality: |ss|::MODALITY_NEVER,
+        suspend_modality: |ss|::MODALITY_MAY,
         block_modality: |ss|::MODALITY_NEVER
     };
-    let ack_b: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+    let ack_block_may: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
         origin: |ss|::ACK_ORIGIN_SOURCE,
-        acknowledges_suspend: false,
-        acknowledges_block: true,
         suspend_modality: |ss|::MODALITY_NEVER,
-        block_modality: |ss|::MODALITY_NEVER
+        block_modality: |ss|::MODALITY_MAY
     };
-    let ack_both: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+    let ack_both_may: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
         origin: |ss|::ACK_ORIGIN_SOURCE,
-        acknowledges_suspend: true,
-        acknowledges_block: true,
-        suspend_modality: |ss|::MODALITY_NEVER,
-        block_modality: |ss|::MODALITY_NEVER
+        suspend_modality: |ss|::MODALITY_MAY,
+        block_modality: |ss|::MODALITY_MAY
     };
-    let ack_must_s: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
+    let ack_suspend_must: |ss|::CallOperationalAcknowledgement = |ss|::CallOperationalAcknowledgement {
         origin: |ss|::ACK_ORIGIN_SOURCE,
-        acknowledges_suspend: true,
-        acknowledges_block: false,
         suspend_modality: |ss|::MODALITY_MUST,
         block_modality: |ss|::MODALITY_NEVER
     };
-    let ack_ok: bool = |ss|::ack_require_envelope(ack_s, true, true) == |ss|::ACK_CHECK_NEED_BLOCK && |ss|::ack_require_envelope(ack_b, true, true) == |ss|::ACK_CHECK_NEED_SUSPEND
-        && |ss|::ack_require_envelope(ack_both, true, true) == |ss|::ACK_CHECK_OK && |ss|::ack_require_envelope(ack_both, false, false) == |ss|::ACK_CHECK_OK
-        && |ss|::ack_require_envelope(|ss|::ack_default(), false, true) == |ss|::ACK_CHECK_NEED_BLOCK && |ss|::ack_require_modalities(
-        ack_must_s,
+    let ack_ok: bool = !|ss|::ack_has_waiting_acknowledgement(|ss|::ack_default()) && |ss|::ack_has_waiting_acknowledgement(ack_suspend_may) && |ss|::ack_has_waiting_acknowledgement(ack_block_may)
+        && |ss|::ack_require_modalities(ack_suspend_may, |ss|::MODALITY_MAY, |ss|::MODALITY_MAY) == |ss|::ACK_CHECK_NEED_BLOCK && |ss|::ack_require_modalities(
+        ack_block_may,
         |ss|::MODALITY_MAY,
-        |ss|::MODALITY_NEVER
-    ) == |ss|::ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST && |ss|::ack_require_modalities(ack_must_s, |ss|::MODALITY_MUST, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_OK
-        && |ss|::modality_join_branch(|ss|::MODALITY_NEVER, |ss|::MODALITY_MUST) == |ss|::MODALITY_MAY && |ss|::modality_compose_seq(
-        |ss|::MODALITY_MAY,
+        |ss|::MODALITY_MAY
+    ) == |ss|::ACK_CHECK_NEED_SUSPEND && |ss|::ack_require_modalities(ack_both_may, |ss|::MODALITY_MAY, |ss|::MODALITY_MAY) == |ss|::ACK_CHECK_OK
+        && |ss|::ack_require_modalities(ack_both_may, |ss|::MODALITY_NEVER, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_OK && |ss|::ack_require_modalities(
+        |ss|::ack_default(),
+        |ss|::MODALITY_NEVER,
+        |ss|::MODALITY_MAY
+    ) == |ss|::ACK_CHECK_NEED_BLOCK && |ss|::ack_require_modalities(ack_suspend_must, |ss|::MODALITY_MAY, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST
+        && |ss|::ack_require_modalities(ack_suspend_must, |ss|::MODALITY_MUST, |ss|::MODALITY_NEVER) == |ss|::ACK_CHECK_OK && |ss|::modality_join_branch(
+        |ss|::MODALITY_NEVER,
         |ss|::MODALITY_MUST
-    ) == |ss|::MODALITY_MUST;
+    ) == |ss|::MODALITY_MAY && |ss|::modality_compose_seq(|ss|::MODALITY_MAY, |ss|::MODALITY_MUST) == |ss|::MODALITY_MUST;
 
     // ReferenceAccess & CarryPolicy
     let strict: |ss|::CarryPolicy = |ss|::carry_policy_strict();

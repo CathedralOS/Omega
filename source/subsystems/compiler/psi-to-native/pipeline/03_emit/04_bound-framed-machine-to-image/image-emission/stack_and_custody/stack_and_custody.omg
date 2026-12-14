@@ -1,5 +1,5 @@
-// Shared function stack validation, read-byte declaration validation, and write-line custody checks.
-// 1:1 port of image-emission/src/{function_fragments/validation/stack,object_artifact/replay/boundary/{result_placement,byte_sequence_custody}}.rs.
+// Shared function stack validation and write-line custody checks.
+// 1:1 port of image-emission/src/{function_fragments/validation/stack,object_artifact/replay/boundary/byte_sequence_custody}.rs.
 
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
 
@@ -9,10 +9,6 @@ public const ERR_PREFIX_CHANGED: u64 = 2u64;
 public const ERR_DECOMPOSITION_CHANGED: u64 = 3u64;
 public const ERR_ENVELOPE_CHANGED: u64 = 4u64;
 public const ERR_OVERFLOW: u64 = 5u64;
-
-public const FIELD_OTHER: u64 = 0u64;
-public const FIELD_SCALAR_INT: u64 = 1u64;
-public const FIELD_BOUNDED_INT: u64 = 2u64;
 
 public data CallStackEdge [copy] {
     owner_id: u64;
@@ -44,25 +40,6 @@ public data StackEnvelopeSpec [copy] {
     has_scalar_stack: bool;
     scalar_peak_bytes: u64;
     scalar_alignment: u64;
-}
-
-public data ReadByteDeclaration [copy] {
-    is_sum_of_two_cases: bool;
-    empty_field_count: u64;
-    byte_field_count: u64;
-    decl_identity: u64;
-    empty_id: u64;
-    empty_identity: u64;
-    byte_id: u64;
-    byte_identity: u64;
-    field_identity: u64;
-    field_erased: bool;
-    field_kind: u64;
-    is_address: bool;
-    is_signed: bool;
-    bit_width: u64;
-    bound_min: i64;
-    bound_max: i64;
 }
 
 public data WriteLineEnvelope [copy] {
@@ -255,22 +232,6 @@ public machine validate_shared_function_stack(
                 }
             }
     }
-}
-
-public machine hosted_read_byte_declaration_is_valid(
-    decl: ReadByteDeclaration
-) -> bool {
-    let field_ok: bool = match decl.field_kind == FIELD_SCALAR_INT {
-        true -> !decl.is_address && decl.is_signed && decl.bit_width == 32u64,
-        false ->
-            match decl.field_kind == FIELD_BOUNDED_INT {
-                true -> !decl.is_address && decl.is_signed && decl.bit_width == 32u64 && decl.bound_min <= 0i64 && decl.bound_max >= 255i64,
-                false -> false
-            }
-    };
-    decl.is_sum_of_two_cases && decl.empty_field_count == 0u64 && decl.byte_field_count == 1u64 && decl.decl_identity != 0u64 && decl.empty_identity != 0u64
-        && decl.byte_identity != 0u64 && decl.field_identity != 0u64 && decl.empty_id < decl.byte_id && decl.empty_identity != decl.byte_identity
-        && !decl.field_erased && field_ok
 }
 
 public machine linux_write_line_envelope_is_exact(

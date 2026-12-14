@@ -128,8 +128,6 @@ public machine is_int_type(
         4 -> true,
         5 -> true,
         9 -> true,
-        11 -> true,
-        12 -> true,
         13 -> true,
         14 -> true,
         15 -> true,
@@ -155,14 +153,6 @@ public machine is_int_type_p(
     terminates?
 {
     is_int_type(|psi|::strip_domains(prog, ty))
-}
-
-public machine is_wrap_type(
-    ty: u16
-) -> bool
-    terminates?
-{
-    ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP
 }
 
 public machine push_named_place(

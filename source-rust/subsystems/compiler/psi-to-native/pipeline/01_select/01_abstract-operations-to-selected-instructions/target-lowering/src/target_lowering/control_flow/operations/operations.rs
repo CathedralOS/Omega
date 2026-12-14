@@ -1222,8 +1222,7 @@ pub(crate) fn lower_operation(
                 ),
                 BoundarySettlementRealization::Builtin(
                     BoundaryRealization::HostedWriteByteI32(_)
-                    | BoundaryRealization::HostedExitProcessI32(_)
-                    | BoundaryRealization::HostedReadByte(_),
+                    | BoundaryRealization::HostedExitProcessI32(_),
                 )
                 | BoundarySettlementRealization::NormalizedForeignCall(_) => {
                     crate::target_lowering::unit::boundary_call::lower_boundary_call(

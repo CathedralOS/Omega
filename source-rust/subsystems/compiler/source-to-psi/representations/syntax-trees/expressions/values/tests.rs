@@ -156,8 +156,8 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
     let snapshot = table.clone();
     let revision = table.expressions.revision();
     let acknowledgement = language_core::CallOperationalAcknowledgement {
-        acknowledges_suspend: true,
-        acknowledges_block: true,
+        suspend_modality: language_core::OperationalModality::May,
+        block_modality: language_core::OperationalModality::May,
         ..Default::default()
     };
     assert!(table.set_call_acknowledgement(call, acknowledgement));

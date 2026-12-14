@@ -136,7 +136,6 @@ fn build_x86_64_selected_constraint_keys(
                     crate::register_model::x86_64_microsoft_aggregate_return_keys()
                 }
             },
-            hosted_read_byte: is_hosted.then_some(crate::X86_64_HOSTED_READ_BYTE),
             hosted_exit_process_i32: is_hosted.then_some(crate::X86_64_HOSTED_EXIT_PROCESS_I32),
             hosted_write_byte_i32: is_hosted.then_some(crate::X86_64_HOSTED_WRITE_BYTE_I32),
             load64: Some(crate::X86_64_LOAD64),

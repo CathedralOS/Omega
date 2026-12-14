@@ -332,7 +332,7 @@ fn every_selected_branch_rule_rejects_encoded_control_forgery_on_every_target() 
 
             let mut corrupted = catalog.clone();
             encoded_mut(&mut corrupted, key, semantic, 0).trap =
-                MachineEncodedTrapBehavior::HostedReadFailureV1;
+                MachineEncodedTrapBehavior::HostedWriteFailureV1;
             reject_encoded!(corrupted, "{key:?} hosted trap shape must reject");
 
             let mut corrupted = catalog.clone();

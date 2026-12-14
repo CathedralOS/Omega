@@ -623,7 +623,6 @@ pub const fn is_call(control: MachineEncodedControlEffect) -> bool {
             | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
             | MachineEncodedControlEffect::SupervisorCallV1
             | MachineEncodedControlEffect::HostedExitOrTrapV1
-            | MachineEncodedControlEffect::HostedReadReturnOrTrapV1
             | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
     )
 }

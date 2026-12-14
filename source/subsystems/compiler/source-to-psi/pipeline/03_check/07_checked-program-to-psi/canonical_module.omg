@@ -194,21 +194,26 @@ public machine canonical_stage03_register_decl(
 }
 
 machine map_scalar_type(
+    prog: @|pops|::ProgramArena,
     type_id: u16
 ) -> |scalar|::ScalarType {
+    let base: u16 = match |psi|::type_domain_mask(prog, type_id) == |arena|::DOM_MASK_WRAPPING {
+        true -> |psi|::strip_domains(prog, type_id),
+        _ -> type_id
+    };
     transition {
-        type_id == |psi|::TY_NONE || type_id == |psi|::TY_UNIT -> |scalar|::unit_result_type(),
-        type_id == |psi|::TY_BOOL -> |scalar|::boolean_type(),
-        type_id == |psi|::TY_U8 -> |scalar|::unsigned_type(8u16),
-        type_id == |psi|::TY_U16 -> |scalar|::unsigned_type(16u16),
-        type_id == |psi|::TY_U32 || type_id == |psi|::TY_U32_WRAP -> |scalar|::unsigned_type(32u16),
-        type_id == |psi|::TY_U64 || type_id == |psi|::TY_U64_WRAP -> |scalar|::unsigned_type(64u16),
-        type_id == |psi|::TY_I8 -> |scalar|::signed_type(8u16),
-        type_id == |psi|::TY_I16 -> |scalar|::signed_type(16u16),
-        type_id == |psi|::TY_I32 -> |scalar|::signed_type(32u16),
-        type_id == |psi|::TY_I64 -> |scalar|::signed_type(64u16),
-        type_id > |psi|::TY_UINT_BASE && type_id <= |psi|::TY_UINT_BASE + |psi|::TY_INT_WIDTH_MAX -> |scalar|::unsigned_type(type_id - |psi|::TY_UINT_BASE),
-        type_id > |psi|::TY_SINT_BASE && type_id <= |psi|::TY_SINT_BASE + |psi|::TY_INT_WIDTH_MAX -> |scalar|::signed_type(type_id - |psi|::TY_SINT_BASE),
+        base == |psi|::TY_NONE || base == |psi|::TY_UNIT -> |scalar|::unit_result_type(),
+        base == |psi|::TY_BOOL -> |scalar|::boolean_type(),
+        base == |psi|::TY_U8 -> |scalar|::unsigned_type(8u16),
+        base == |psi|::TY_U16 -> |scalar|::unsigned_type(16u16),
+        base == |psi|::TY_U32 -> |scalar|::unsigned_type(32u16),
+        base == |psi|::TY_U64 -> |scalar|::unsigned_type(64u16),
+        base == |psi|::TY_I8 -> |scalar|::signed_type(8u16),
+        base == |psi|::TY_I16 -> |scalar|::signed_type(16u16),
+        base == |psi|::TY_I32 -> |scalar|::signed_type(32u16),
+        base == |psi|::TY_I64 -> |scalar|::signed_type(64u16),
+        base > |psi|::TY_UINT_BASE && base <= |psi|::TY_UINT_BASE + |psi|::TY_INT_WIDTH_MAX -> |scalar|::unsigned_type(base - |psi|::TY_UINT_BASE),
+        base > |psi|::TY_SINT_BASE && base <= |psi|::TY_SINT_BASE + |psi|::TY_INT_WIDTH_MAX -> |scalar|::signed_type(base - |psi|::TY_SINT_BASE),
         _ -> |scalar|::unknown_type()
     }
 }
@@ -417,8 +422,8 @@ machine plain_scalar_spec(
         type_id == |psi|::TY_BOOL -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 0u16 },
         type_id == |psi|::TY_U8 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 8u16 },
         type_id == |psi|::TY_U16 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 16u16 },
-        type_id == |psi|::TY_U32 || type_id == |psi|::TY_U32_WRAP -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 },
-        type_id == |psi|::TY_U64 || type_id == |psi|::TY_U64_WRAP -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64u16 },
+        type_id == |psi|::TY_U32 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 },
+        type_id == |psi|::TY_U64 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64u16 },
         type_id == |psi|::TY_I8 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 8u16 },
         type_id == |psi|::TY_I16 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 16u16 },
         type_id == |psi|::TY_I32 -> |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 32u16 },
@@ -608,7 +613,7 @@ machine lower_plain_scalar(
                 },
                 _ -> {
                     let bw: u64 = te.bit_width;
-                    let bad_flags: u8 = |arena|::TYF_WRAP | |arena|::TYF_MUT | |arena|::TYF_BOOL | |arena|::TYF_UNIT | |arena|::TYF_NEVER | |arena|::TYF_WRITE | |arena|::TYF_ERASED;
+                    let bad_flags: u8 = |arena|::TYF_MUT | |arena|::TYF_BOOL | |arena|::TYF_UNIT | |arena|::TYF_NEVER | |arena|::TYF_WRITE | |arena|::TYF_ERASED;
                     transition {
                         te.kind == |arena|::TYK_PRIM && te.lifetime_id == 0u8 && te.flags == |arena|::TYF_BOOL && bw == 1u64 ->
                             LoweredScalar {
@@ -2942,11 +2947,11 @@ public machine canonical_stage03_append_checked(
         };
         spec.first_param = module.input.param_count;
         spec.first_block = module.input.blocks.count;
-        spec.result.scalar_type = map_scalar_type(ir.ret_type);
+        spec.result.scalar_type = map_scalar_type(prog, ir.ret_type);
         mutable frame: ScalarFrame;
         mutable flow: ScalarFlow;
         clear_reached(@mutable flow, 1);
-        let next: u64 = collect_params(module, ir, @mutable frame.places, 1, 1);
+        let next: u64 = collect_params(module, prog, ir, @mutable frame.places, 1, 1);
         transition {
             package >= prog.mods.package_key_count || package >= prog.mods.package_keys.length -> false,
             // This profile encodes empty proposition and service lists. Never
@@ -2956,7 +2961,7 @@ public machine canonical_stage03_append_checked(
             cs.derived_reaches != 0 || cs.derived_invokes != 0 -> false,
             ((flags | cs.derived_op_flags) & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) != 0 -> false,
             next == 0 || next >= |psi|::MAX_VALS || module.input.param_count < spec.first_param -> false,
-            spec.result.scalar_type.tag == 0 || spec.name_len == 0 || !plan(ir, cs, @mutable flow, spec.promises.termination) -> false,
+            spec.result.scalar_type.tag == 0 || spec.name_len == 0 || !plan(prog, ir, cs, @mutable flow, spec.promises.termination) -> false,
             _ -> {
                 spec.param_count = module.input.param_count - spec.first_param;
                 // The signature declares its own result. Each return provides a
@@ -2972,7 +2977,7 @@ public machine canonical_stage03_append_checked(
                 };
                 frame.next_op = 1;
                 frame.next_edge = 1;
-                let ok: bool = lower_blocks(module, ir, @flow, @mutable frame, 1);
+                let ok: bool = lower_blocks(module, prog, ir, @flow, @mutable frame, 1);
                 let end: u64 = module.input.blocks.count;
                 transition ok && end > spec.first_block {
                     true -> {
@@ -3005,6 +3010,7 @@ public machine canonical_stage03_append_checked(
     }
 
     machine plan(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         flow: @mutable ScalarFlow,
@@ -3016,7 +3022,7 @@ public machine canonical_stage03_append_checked(
             // Terminating machines with control cycles require ranked_scc,
             // which this scalar profile does not yet emit. Fail closed.
             requires_termination && has_control_cycle(ir, flow) -> false,
-            _ -> analyze_fixpoint(ir, flow, ir.block_count + 1)
+            _ -> analyze_fixpoint(prog, ir, flow, ir.block_count + 1)
         }
     }
 
@@ -3238,22 +3244,24 @@ public machine canonical_stage03_append_checked(
     }
 
     machine analyze_fixpoint(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @mutable ScalarFlow,
         remaining: u64
     ) -> bool
         terminates by remaining
     {
-        let step: FlowStep = analyze(ir, flow, ir.block_count, false);
+        let step: FlowStep = analyze(prog, ir, flow, ir.block_count, false);
         transition {
             !step.ok -> false,
             !step.changed -> true,
             remaining == 0 -> false,
-            _ -> analyze_fixpoint(ir, flow, remaining - 1)
+            _ -> analyze_fixpoint(prog, ir, flow, remaining - 1)
         }
     }
 
     machine analyze(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @mutable ScalarFlow,
         id: u64,
@@ -3264,7 +3272,7 @@ public machine canonical_stage03_append_checked(
         transition {
             id == 0 -> FlowStep { ok: true, changed: changed },
             id >= |psi|::MAX_BLOCKS -> FlowStep { ok: false, changed: false },
-            !flow.reached[id] -> analyze(ir, flow, id - 1, changed),
+            !flow.reached[id] -> analyze(prog, ir, flow, id - 1, changed),
             _ -> {
                 let block: |psi|::Block = ir.blocks[id];
                 let term: |psi|::Inst = flow.terminators[id];
@@ -3283,10 +3291,10 @@ public machine canonical_stage03_append_checked(
                     true -> true,
                     _ -> need_value(@mutable next_inputs, term.arg0)
                 };
-                transition ok && demand(ir, @mutable next_inputs, @mutable flow.kinds, block.first_inst, block.term_inst) {
+                transition ok && demand(prog, ir, @mutable next_inputs, @mutable flow.kinds, block.first_inst, block.term_inst) {
                     true -> {
                         let diff: bool = replace_inputs(@mutable flow.inputs[id], @next_inputs, 0, false);
-                        analyze(ir, flow, id - 1, changed || diff)
+                        analyze(prog, ir, flow, id - 1, changed || diff)
                     },
                     _ -> FlowStep { ok: false, changed: false }
                 }
@@ -3390,6 +3398,7 @@ public machine canonical_stage03_append_checked(
     }
 
     machine demand(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         inputs: @mutable BlockInputs,
         kinds: @mutable [u8; 1024],
@@ -3419,14 +3428,14 @@ public machine canonical_stage03_append_checked(
                         demand_arguments(ir, inputs, ins.arg1, ins.imm)
                     },
                     _ -> {
-                        let kind: u8 = leaf_kind(ins, operand_type(ir, ins.arg0), map_scalar_type(resolve_inst_type(ir, ins)));
+                        let kind: u8 = leaf_kind(ins, operand_type(prog, ir, ins.arg0), map_scalar_type(prog, resolve_inst_type(ir, ins)));
                         kinds[at] = kind;
                         let arity: u8 = |scalar|::leaf_arity(kind);
                         kind != 0 && (arity == 0 || need_value(inputs, ins.arg0)) && (arity < 2 || need_value(inputs, ins.arg1))
                     }
                 };
                 transition ok {
-                    true -> demand(ir, inputs, kinds, start, at),
+                    true -> demand(prog, ir, inputs, kinds, start, at),
                     _ -> false
                 }
             }
@@ -3450,6 +3459,7 @@ public machine canonical_stage03_append_checked(
 
     machine collect_params(
         module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         place_to_val: @mutable [u64; 128],
         place_id: u64,
@@ -3464,9 +3474,9 @@ public machine canonical_stage03_append_checked(
                 let place: |psi|::Place = ir.places[place_id];
                 let is_erased: bool = (ir.place_flags[place_id] & |psi|::PLACE_ERASED) != 0u8;
                 transition place.kind != |psi|::PLACE_PARAM || is_erased {
-                    true -> collect_params(module, ir, place_to_val, place_id + 1u64, next_val_id),
+                    true -> collect_params(module, prog, ir, place_to_val, place_id + 1u64, next_val_id),
                     _ -> {
-                        let st: |scalar|::ScalarType = map_scalar_type(place.type_id);
+                        let st: |scalar|::ScalarType = map_scalar_type(prog, place.type_id);
                         let pcount: u64 = module.input.param_count;
                         transition st.tag == 0u8 || st.tag == 255u8 || pcount >= |canon|::CANONICAL_MAX_PARAMS || next_val_id >= |psi|::MAX_VALS {
                             true -> 0u64,
@@ -3477,7 +3487,7 @@ public machine canonical_stage03_append_checked(
                                 };
                                 module.input.param_count = pcount + 1u64;
                                 place_to_val[place_id] = next_val_id;
-                                collect_params(module, ir, place_to_val, place_id + 1u64, next_val_id + 1u64)
+                                collect_params(module, prog, ir, place_to_val, place_id + 1u64, next_val_id + 1u64)
                             }
                         }
                     }
@@ -3488,6 +3498,7 @@ public machine canonical_stage03_append_checked(
 
     machine lower_blocks(
         module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
@@ -3500,7 +3511,7 @@ public machine canonical_stage03_append_checked(
         transition {
             id > ir.block_count -> true,
             id >= |psi|::MAX_BLOCKS -> false,
-            !flow.reached[id] -> lower_blocks(module, ir, flow, frame, id + 1),
+            !flow.reached[id] -> lower_blocks(module, prog, ir, flow, frame, id + 1),
             index >= |scalar|::MAX_BLOCKS -> false,
             _ -> {
                 let block: |psi|::Block = ir.blocks[id];
@@ -3516,14 +3527,16 @@ public machine canonical_stage03_append_checked(
                     true -> clear_frame(frame),
                     _ -> {}
                 };
-                let ok: bool = (id == 1 || transfer(module, ir, @flow.inputs[id], frame, true, 0)) && block.first_inst <= |psi|::MAX_INSTS && lower_insts(
+                let ok: bool = (id == 1 || transfer(module, prog, ir, @flow.inputs[id], frame, true, 0)) && block.first_inst <= |psi|::MAX_INSTS
+                    && lower_insts(module, prog, ir, flow, frame, block.first_inst, block.term_inst) && lower_exit(
                     module,
+                    prog,
                     ir,
                     flow,
                     frame,
-                    block.first_inst,
-                    block.term_inst
-                ) && lower_exit(module, ir, flow, frame, flow.terminators[id], @mutable row);
+                    flow.terminators[id],
+                    @mutable row
+                );
                 let params: u64 = module.input.blocks.param_count;
                 let ops: u64 = module.input.op_count;
                 transition ok && params >= row.first_param && ops >= row.first_op {
@@ -3532,7 +3545,7 @@ public machine canonical_stage03_append_checked(
                         row.op_count = ops - row.first_op;
                         module.input.blocks.rows[index] = row;
                         module.input.blocks.count = index + 1;
-                        lower_blocks(module, ir, flow, frame, id + 1)
+                        lower_blocks(module, prog, ir, flow, frame, id + 1)
                     },
                     _ -> false
                 }
@@ -3581,6 +3594,7 @@ public machine canonical_stage03_append_checked(
 
     machine transfer(
         module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         inputs: @BlockInputs,
         frame: @mutable ScalarFrame,
@@ -3594,8 +3608,8 @@ public machine canonical_stage03_append_checked(
         transition {
             slot == 1152 -> true,
             word >= 18 -> false,
-            slot <= 1088 && (slot & 63) == 0 && inputs.words[word] == 0 -> transfer(module, ir, inputs, frame, formals, slot + 64),
-            (inputs.words[word] & (1u64 <<% slot)) == 0 -> transfer(module, ir, inputs, frame, formals, slot + 1),
+            slot <= 1088 && (slot & 63) == 0 && inputs.words[word] == 0 -> transfer(module, prog, ir, inputs, frame, formals, slot + 64),
+            (inputs.words[word] & (1u64 <<% slot)) == 0 -> transfer(module, prog, ir, inputs, frame, formals, slot + 1),
             _ -> {
                 let value: u64 = match slot < 128 {
                     true -> 0,
@@ -3610,7 +3624,7 @@ public machine canonical_stage03_append_checked(
                             true -> ir.places[slot].type_id,
                             _ -> ir.vals[value].type_id
                         };
-                        let st: |scalar|::ScalarType = map_scalar_type(ty);
+                        let st: |scalar|::ScalarType = map_scalar_type(prog, ty);
                         module.input.blocks.params[index] = |scalar|::ScalarValue { id: next, scalar_type: st };
                         module.input.blocks.param_count = index + 1;
                         frame.next_value = next + 1;
@@ -3636,7 +3650,7 @@ public machine canonical_stage03_append_checked(
                     _ -> false
                 };
                 transition ok {
-                    true -> transfer(module, ir, inputs, frame, formals, slot + 1),
+                    true -> transfer(module, prog, ir, inputs, frame, formals, slot + 1),
                     _ -> false
                 }
             }
@@ -3645,6 +3659,7 @@ public machine canonical_stage03_append_checked(
 
     machine lower_exit(
         module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
@@ -3659,25 +3674,25 @@ public machine canonical_stage03_append_checked(
                 transition {
                     term.arg0 == 0 -> {
                         row.exit = |scalar|::ScalarExit::ReturnUnit { edge: edge };
-                        map_scalar_type(ir.ret_type).tag == 255
+                        map_scalar_type(prog, ir.ret_type).tag == 255
                     },
                     term.arg0 >= |psi|::MAX_VALS || frame.values[term.arg0] == 0 -> false,
                     _ -> {
                         row.exit = |scalar|::ScalarExit::Return { edge: edge, value: frame.values[term.arg0] };
-                        |scalar|::same_type(operand_type(ir, term.arg0), map_scalar_type(ir.ret_type))
+                        |scalar|::same_type(operand_type(prog, ir, term.arg0), map_scalar_type(prog, ir.ret_type))
                     }
                 }
             },
             term.op == |psi|::OP_JUMP -> {
-                let jump: |scalar|::ScalarSuccessor = successor(module, ir, flow, frame, term.arg0, edge);
+                let jump: |scalar|::ScalarSuccessor = successor(module, prog, ir, flow, frame, term.arg0, edge);
                 row.exit = |scalar|::ScalarExit::Jump { successor: jump };
                 frame.next_edge = edge + 1;
                 jump.edge != 0
             },
             term.op == |psi|::OP_BRANCH && term.arg0 > 0 && term.arg0 < |psi|::MAX_VALS -> {
                 let condition: u64 = frame.values[term.arg0];
-                let yes: |scalar|::ScalarSuccessor = successor(module, ir, flow, frame, term.arg1, edge);
-                let no: |scalar|::ScalarSuccessor = successor(module, ir, flow, frame, term.imm, edge + 1);
+                let yes: |scalar|::ScalarSuccessor = successor(module, prog, ir, flow, frame, term.arg1, edge);
+                let no: |scalar|::ScalarSuccessor = successor(module, prog, ir, flow, frame, term.imm, edge + 1);
                 row.exit = |scalar|::ScalarExit::Conditional { condition: condition, when_true: yes, when_false: no };
                 frame.next_edge = edge + 2;
                 condition != 0 && yes.edge != 0 && no.edge != 0
@@ -3693,6 +3708,7 @@ public machine canonical_stage03_append_checked(
 
     machine successor(
         module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
@@ -3700,7 +3716,7 @@ public machine canonical_stage03_append_checked(
         edge: u64
     ) -> |scalar|::ScalarSuccessor {
         let start: u64 = module.input.arg_count;
-        let ok: bool = target < |psi|::MAX_BLOCKS && transfer(module, ir, @flow.inputs[target], frame, false, 0);
+        let ok: bool = target < |psi|::MAX_BLOCKS && transfer(module, prog, ir, @flow.inputs[target], frame, false, 0);
         let end: u64 = module.input.arg_count;
         transition ok && end >= start {
             true -> |scalar|::ScalarSuccessor {
@@ -3715,6 +3731,7 @@ public machine canonical_stage03_append_checked(
 
     machine lower_insts(
         module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         flow: @ScalarFlow,
         frame: @mutable ScalarFrame,
@@ -3739,10 +3756,10 @@ public machine canonical_stage03_append_checked(
                         frame.places[ins.dst] = frame.values[ins.arg0];
                         frame.places[ins.dst] != 0
                     },
-                    _ -> lower_op(module, ir, frame, ins, flow.kinds[at])
+                    _ -> lower_op(module, prog, ir, frame, ins, flow.kinds[at])
                 };
                 transition ok {
-                    true -> lower_insts(module, ir, flow, frame, at + 1, end),
+                    true -> lower_insts(module, prog, ir, flow, frame, at + 1, end),
                     _ -> false
                 }
             }
@@ -3751,12 +3768,13 @@ public machine canonical_stage03_append_checked(
 
     machine lower_op(
         module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         frame: @mutable ScalarFrame,
         ins: |psi|::Inst,
         kind: u8
     ) -> bool {
-        let st: |scalar|::ScalarType = map_scalar_type(resolve_inst_type(ir, ins));
+        let st: |scalar|::ScalarType = map_scalar_type(prog, resolve_inst_type(ir, ins));
         mutable row: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
             id: frame.next_op,
             result: |scalar|::ScalarValue {
@@ -3776,7 +3794,7 @@ public machine canonical_stage03_append_checked(
         };
         let supported: bool = match |scalar|::direct_call(kind) {
             true -> fill_call(module, ir, @frame.values, ins, @mutable row),
-            _ -> fill_leaf(ir, @frame.values, ins, @mutable row)
+            _ -> fill_leaf(prog, ir, @frame.values, ins, @mutable row)
         };
         let destination: u64 = match kind == |scalar|::UNIT_CALL {
             true -> 0,
@@ -3855,13 +3873,14 @@ public machine canonical_stage03_append_checked(
     }
 
     machine fill_leaf(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         val_map: @[u64; 1024],
         ins: |psi|::Inst,
         row: @mutable |scalar|::ScalarOperation
     ) -> bool {
-        let left: |scalar|::ScalarType = operand_type(ir, ins.arg0);
-        let right: |scalar|::ScalarType = operand_type(ir, ins.arg1);
+        let left: |scalar|::ScalarType = operand_type(prog, ir, ins.arg0);
+        let right: |scalar|::ScalarType = operand_type(prog, ir, ins.arg1);
         let arity: u8 = |scalar|::leaf_arity(row.kind);
         transition {
             row.kind == 0 -> false,
@@ -3885,11 +3904,12 @@ public machine canonical_stage03_append_checked(
     }
 
     machine operand_type(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         id: u64
     ) -> |scalar|::ScalarType {
         transition id > 0 && id < |psi|::MAX_VALS {
-            true -> map_scalar_type(ir.vals[id].type_id),
+            true -> map_scalar_type(prog, ir.vals[id].type_id),
             _ -> |scalar|::unknown_type()
         }
     }

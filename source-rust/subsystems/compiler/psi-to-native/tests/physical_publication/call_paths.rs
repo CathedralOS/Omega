@@ -6,7 +6,7 @@
 //! with OMEGA_LIBRARY_ROOT set to source/library and the following command.
 //! omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-native/tests/fixtures/physical_publication/positive/call_paths/main.omg
 //! Set OMEGA_CHECKED_CALL_PSI to the new file for an additional replay.
-//! Saved SHA-256 e2861733dd13a401cb7d774a9e68c2987ae7a17a1a80399d8c1a2d8f7e8f6966
+//! Saved SHA-256 e3807a59ba5d3b2c5e844ca98557d8ace20fd34caf182ce02b3f63b0fea6fa2c
 //! The large match keeps the shared leaf out of line. The scalar results
 //! are unused. This checks incoming arguments and local call requirements,
 //! not the computation inside the leaf or machine code decoding.

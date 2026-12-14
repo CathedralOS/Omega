@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -79,29 +78,28 @@ public machine test_checked_schema_record_and_inactive_tails()
     require_true(res.case_count == 0u64);
     require_true(res.retired_case_identity_count == 0u64);
 
-    // Active field 0: u64::MAX identity bitcasts to -1i64 while preserving has_identity/identity.
+    // Active field 0: u64::MAX identity preserves full 64-bit has_identity/identity.
     require_true(out_fields[0u64].key == 11u64);
     require_true(out_fields[0u64].size == 8u64);
     require_true(out_fields[0u64].align == 8u64);
     require_true(out_fields[0u64].has_identity);
     require_true(out_fields[0u64].identity == high_id);
-    require_true(out_fields[0u64].number == -1i64);
     require_true(out_fields[0u64].kind == |s|::FIELD_KIND_NESTED);
     require_true(out_fields[0u64].layout_source == |s|::LAYOUT_SOURCE_EXPLICIT);
 
-    // Active field 1: no identity -> number == -1i64, identity == 0.
+    // Active field 1: no identity -> has_identity == false, identity == 0.
     require_true(out_fields[1u64].key == 22u64);
     require_true(!out_fields[1u64].has_identity);
     require_true(out_fields[1u64].identity == 0u64);
-    require_true(out_fields[1u64].number == -1i64);
     require_true(out_fields[1u64].kind == |s|::FIELD_KIND_REPEATED);
     require_true(out_fields[1u64].layout_source == |s|::LAYOUT_SOURCE_SCALAR);
 
-    // Inactive field tail has alignment 1, size 0, number -1.
+    // Inactive field tail has alignment 1, size 0, and no identity.
     require_true(out_fields[2u64].key == 0u64);
     require_true(out_fields[2u64].size == 0u64);
     require_true(out_fields[2u64].align == 1u64);
-    require_true(out_fields[2u64].number == -1i64);
+    require_true(!out_fields[2u64].has_identity);
+    require_true(out_fields[2u64].identity == 0u64);
     require_true(out_fields[63u64].align == 1u64);
 
     // Top-level retirements routed to field_retirements only; tails zeroed.
@@ -154,7 +152,8 @@ public machine test_checked_schema_sum_mixed_and_capacity_errors()
     require_true(out_case_headers[0u64].payload_field_count == 1u64);
     require_true(out_case_headers[0u64].retired_payload_identity_count == 1u64);
     require_true(out_case_pf[0u64].key == 101u64);
-    require_true(out_case_pf[0u64].number == 5i64);
+    require_true(out_case_pf[0u64].has_identity);
+    require_true(out_case_pf[0u64].identity == 5u64);
     require_true(out_case_pf[1u64].align == 1u64);
     require_true(out_case_ret[0u64] == 13u64);
     require_true(out_case_ret[1u64] == 0u64);
@@ -177,7 +176,8 @@ public machine test_checked_schema_sum_mixed_and_capacity_errors()
     require_true(mixed_res.field_count == 1u64);
     require_true(mixed_res.retired_field_identity_count == 1u64);
     require_true(mixed_res.retired_case_identity_count == 1u64);
-    require_true(out_fields[0u64].number == 42i64);
+    require_true(out_fields[0u64].has_identity);
+    require_true(out_fields[0u64].identity == 42u64);
     require_true(out_field_ret[0u64] == 55u64);
     require_true(out_top_case_ret[0u64] == 55u64);
 

@@ -600,10 +600,12 @@ public machine x64_register_product(
 }
 
 public machine op_is_reg_aware(
+    prog: @|pops|::ProgramArena,
     arch: u8,
     ins: |psi|::Inst
 ) -> bool {
     let op: u8 = ins.op;
+    let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
     transition {
         op == |psi|::OP_FSQRT -> true,
         arch == ARCH_A64 ->
@@ -628,7 +630,7 @@ public machine op_is_reg_aware(
                 22 -> true,
                 23 -> true,
                 24 -> true,
-                25 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                25 -> (is_scalar_gpr_type(bty) || is_scalar_float_type(bty)),
                 26 -> true,
                 27 -> true,
                 28 -> true,
@@ -642,8 +644,8 @@ public machine op_is_reg_aware(
                 47 -> true,
                 57 -> true,
                 58 -> true,
-                59 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
-                60 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                59 -> (is_scalar_gpr_type(bty) || is_scalar_float_type(bty)),
+                60 -> (is_scalar_gpr_type(bty) || is_scalar_float_type(bty)),
                 88 -> true,
                 89 -> true,
                 90 -> true,
@@ -662,7 +664,7 @@ public machine op_is_reg_aware(
                 103 -> true,
                 104 -> true,
                 105 -> true,
-                179 -> |psi|::is_valid_int_bit_op(ins.type_id, ins.imm),
+                179 -> |psi|::is_valid_int_bit_op(bty, ins.imm),
                 _ -> false
             },
         _ ->
@@ -687,7 +689,7 @@ public machine op_is_reg_aware(
                 22 -> true,
                 23 -> true,
                 24 -> true,
-                25 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                25 -> (is_scalar_gpr_type(bty) || is_scalar_float_type(bty)),
                 26 -> (ins.imm == 0),
                 27 -> (ins.imm == 0),
                 28 -> true,
@@ -701,8 +703,8 @@ public machine op_is_reg_aware(
                 47 -> true,
                 57 -> true,
                 58 -> true,
-                59 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
-                60 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)),
+                59 -> (is_scalar_gpr_type(bty) || is_scalar_float_type(bty)),
+                60 -> (is_scalar_gpr_type(bty) || is_scalar_float_type(bty)),
                 88 -> true,
                 89 -> (ins.imm == 0),
                 90 -> (ins.imm == 0),
@@ -721,7 +723,7 @@ public machine op_is_reg_aware(
                 103 -> true,
                 104 -> true,
                 105 -> ((ins.imm & 255) == 59 || (ins.imm & 255) == 149 || (ins.imm & 255) == 150),
-                179 -> |psi|::is_valid_int_bit_op(ins.type_id, ins.imm),
+                179 -> |psi|::is_valid_int_bit_op(bty, ins.imm),
                 _ -> false
             }
     }
@@ -1066,6 +1068,7 @@ public machine detect_fused_cmps(
 
 // Pass 5: Foldable immediate detection (`VF_CONST_IMM` / `VF_FOLDED_ALL`).
 public machine detect_foldable_consts(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     arch: u8,
     val_def: @[u16; 1024],
@@ -1074,10 +1077,11 @@ public machine detect_foldable_consts(
     val_flags: @mutable [u8; 1024]
 ) {
     transition ir.val_count > 0 && mark_const_imms(ir, arch, 1, false, val_def, val_flags) {
-        true -> do_fold_pass(ir, arch, val_def, val_use_count, fold_uses, val_flags),
+        true -> do_fold_pass(prog, ir, arch, val_def, val_use_count, fold_uses, val_flags),
         _ -> {}
     }
     machine do_fold_pass(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         arch: u8,
         val_def: @[u16; 1024],
@@ -1086,7 +1090,7 @@ public machine detect_foldable_consts(
         val_flags: @mutable [u8; 1024]
     ) {
         clr_fu(fold_uses, 1, ir.val_count);
-        count_fold_uses(ir, arch, 1, val_def, val_flags, fold_uses);
+        count_fold_uses(prog, ir, arch, 1, val_def, val_flags, fold_uses);
         finalize_folded(ir, 1, val_use_count, fold_uses, val_flags);
     }
     machine clr_fu(
@@ -1205,6 +1209,7 @@ public machine detect_foldable_consts(
         }
     }
     machine count_fold_uses(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         arch: u8,
         idx: u64,
@@ -1216,11 +1221,12 @@ public machine detect_foldable_consts(
         terminates by 2 * (1024 - idx) + 1
     {
         transition idx <= ir.inst_count && idx < 1024 {
-            true -> step_cfu(ir, arch, idx, val_def, val_flags, fold_uses),
+            true -> step_cfu(prog, ir, arch, idx, val_def, val_flags, fold_uses),
             _ -> {}
         }
     }
     machine step_cfu(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         arch: u8,
         idx: u64,
@@ -1234,14 +1240,15 @@ public machine detect_foldable_consts(
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let ins: |psi|::Inst = ir.insts[idx];
         let _u: bool = match !erased {
-            true -> chk_fold_op(ir, arch, ins, val_def, val_flags, fold_uses),
+            true -> chk_fold_op(prog, ir, arch, ins, val_def, val_flags, fold_uses),
             _ -> true
         };
         transition {
-            _ -> count_fold_uses(ir, arch, idx + 1, val_def, val_flags, fold_uses)
+            _ -> count_fold_uses(prog, ir, arch, idx + 1, val_def, val_flags, fold_uses)
         }
     }
     machine chk_fold_op(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         arch: u8,
         ins: |psi|::Inst,
@@ -1252,16 +1259,20 @@ public machine detect_foldable_consts(
         let op: u8 = ins.op;
         let a0: u64 = ins.arg0;
         let a1: u64 = ins.arg1;
+        let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         let product: bool = arch != ARCH_A64 && x64_register_product(ins);
         let is_rhs_foldable: bool = match arch == ARCH_A64 {
             true -> (op == 4 || op == 5 || op == 33 || op == 34 || (op >= 7 && op <= 10)),
             _ ->
-                ((op == 4 && ins.imm == 0) || (op == 5 && ins.imm == 0) || (op == 33 && ins.type_id != |psi|::TY_U32_WRAP) || (op == 34 && ins.type_id != |psi|::TY_U32_WRAP)
+                ((op == 4 && ins.imm == 0) || (op == 5 && ins.imm == 0) || (op == 33 && bty != |psi|::TY_U32) || (op == 34 && bty != |psi|::TY_U32)
                     || op == 22 || op == 23 || op == 41 || op == 28 || op == 29 || (op >= 7 && op <= 10))
         };
         let is_shift_foldable: bool = (op == 26 || op == 27) && ins.imm == 0 && is_ci_flag(val_flags, a1) && val_cb(ir, val_def, a1) < 64;
-        let is_pow2_divmod: bool = (op == 20 || op == 21) && ins.imm == 0 && !|psi|::is_signed_type(ins.type_id) && is_ci_flag(val_flags, a1)
-            && is_pow2_u64(val_cb(ir, val_def, a1));
+        let is_pow2_divmod: bool = (op == 20 || op == 21) && ins.imm == 0 && !|psi|::is_signed_type(bty) && is_ci_flag(val_flags, a1) && is_pow2_u64(val_cb(
+            ir,
+            val_def,
+            a1
+        ));
         let rhs_hits: bool = ((is_rhs_foldable || product) && is_ci_flag(val_flags, a1)) || is_shift_foldable || is_pow2_divmod;
         let lhs_hits: bool = !rhs_hits && (product || (op >= 7 && op <= 10)) && is_ci_flag(val_flags, a0);
         transition {
@@ -1726,7 +1737,7 @@ public machine type_byte_size(
     prog: @|pops|::ProgramArena,
     ty: u16
 ) -> u64 {
-    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, ty),
         _ -> ty
     };

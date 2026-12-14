@@ -436,8 +436,9 @@ impl Program<'_> {
                         return Err(identity("integer embedding has an unformed application"));
                     }
                     if call.receiver.is_valid()
-                        || call.operational_acknowledgement.acknowledges_suspend
-                        || call.operational_acknowledgement.acknowledges_block
+                        || call
+                            .operational_acknowledgement
+                            .has_waiting_acknowledgement()
                         || !call.evidence_arguments.is_empty()
                     {
                         return Err(violation("integer embedding has an unformed application"));
@@ -489,8 +490,9 @@ impl Program<'_> {
                         ));
                     }
                     if call.receiver.is_valid()
-                        || call.operational_acknowledgement.acknowledges_suspend
-                        || call.operational_acknowledgement.acknowledges_block
+                        || call
+                            .operational_acknowledgement
+                            .has_waiting_acknowledgement()
                         || !call.evidence_arguments.is_empty()
                     {
                         return Err(violation(

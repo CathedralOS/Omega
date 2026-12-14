@@ -1,10 +1,8 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-// 1:1 port of image-emission/src/image/entry_effects.rs and
-// image-emission/src/object_artifact/replay/boundary/result_placement.rs:
+// 1:1 port of image-emission/src/image/entry_effects.rs:
 // - `attach_entry_effects` & `validate_entry_effects` for private functions and physical entry shims
 // - `validate_body_call_target` for x86-64 `rel32` and AArch64 `bl imm26` text relocations
-// - `hosted_read_byte_declaration_is_valid` for structural byte-input result declarations
 
 public const REGION_ORIGIN_OTHER: u32 = 0u32;
 public const REGION_ORIGIN_COMPILER_FUNCTION: u32 = 1u32;
@@ -16,10 +14,6 @@ public const ARCH_X86_64: u32 = 0u32;
 public const ARCH_AARCH64: u32 = 1u32;
 public const ARCH_WASM32: u32 = 2u32;
 public const ARCH_WASM64: u32 = 3u32;
-
-public const FIELD_TYPE_SCALAR_INT: u32 = 0u32;
-public const FIELD_TYPE_BOUNDED_INT: u32 = 1u32;
-public const FIELD_TYPE_OTHER: u32 = 2u32;
 
 public const STATUS_OK: u32 = 0u32;
 public const STATUS_MISSING_PRIVATE_SYMBOL: u32 = 1u32;
@@ -77,28 +71,6 @@ public data PhysicalShimRow [copy] {
     generated_footprint_digest: u64;
     generated_effects_digest: u64;
     stack_switch_bytes_valid: bool;
-}
-
-public data HostedReadByteDecl [copy] {
-    is_sum: bool;
-    case_count: u32;
-    empty_field_count: u32;
-    byte_field_count: u32;
-    decl_identity_present: bool;
-    empty_identity_present: bool;
-    byte_identity_present: bool;
-    field_identity_present: bool;
-    empty_case_id: u32;
-    byte_case_id: u32;
-    empty_identity_id: u32;
-    byte_identity_id: u32;
-    field_erased: bool;
-    field_type_kind: u32;
-    int_is_address: bool;
-    int_is_signed: bool;
-    int_bits: u32;
-    bounds_min: i64;
-    bounds_max: i64;
 }
 
 machine find_compiler_region_exact(
@@ -411,19 +383,4 @@ public machine validate_entry_effects(
             }
         }
     }
-}
-
-public machine hosted_read_byte_declaration_is_valid(
-    decl: HostedReadByteDecl
-) -> bool {
-    let header_ok: bool = decl.is_sum && decl.case_count == 2u32 && decl.empty_field_count == 0u32 && decl.byte_field_count == 1u32 && decl.decl_identity_present
-        && decl.empty_identity_present && decl.byte_identity_present && decl.field_identity_present && decl.empty_case_id < decl.byte_case_id
-        && decl.empty_identity_id != decl.byte_identity_id && !decl.field_erased;
-    let int_ok: bool = !decl.int_is_address && decl.int_is_signed && decl.int_bits == 32u32;
-    let field_ok: bool = match decl.field_type_kind {
-        0u32 -> int_ok,
-        1u32 -> (int_ok && decl.bounds_min <= 0i64 && decl.bounds_max >= 255i64),
-        _ -> false
-    };
-    header_ok && field_ok
 }

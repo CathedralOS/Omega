@@ -41,7 +41,6 @@ public const RES_STRUCTURAL: u8 = 2u8;
 // Builtin boundary realization tags
 public const REAL_METADATA_PORT: u8 = 0u8;
 public const REAL_LINUX_WRITE_LINE: u8 = 1u8;
-public const REAL_HOSTED_READ_BYTE: u8 = 2u8;
 public const REAL_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 public const REAL_DIRECT_PORT_READ_U8: u8 = 4u8;
 public const REAL_UNSUPPORTED: u8 = 5u8;
@@ -104,8 +103,6 @@ public data BuiltinBoundaryCallSpec [copy] {
     all_struct_args_known: bool;
     all_struct_paths_empty: bool;
     linux_literal_matches: bool;
-    hosted_read_sum_valid: bool;
-    hosted_read_tagged_u32_at_zero: bool;
     i32_arg_and_shape_valid: bool;
     direct_port_rax_1byte: bool;
 }
@@ -113,10 +110,9 @@ public data BuiltinBoundaryCallSpec [copy] {
 public machine validate_builtin_boundary_call(
     spec: @BuiltinBoundaryCallSpec
 ) -> u8 {
-    // Result-kind envelope check: only HostedReadByte returns Structural,
-    // only DirectPortReadU8 returns Scalar, all others must return Unit.
-    let envelope_ok: bool = (spec.realization == REAL_HOSTED_READ_BYTE && spec.result_kind == RES_STRUCTURAL) || (spec.realization == REAL_DIRECT_PORT_READ_U8
-        && spec.result_kind == RES_SCALAR) || spec.result_kind == RES_UNIT;
+    // Result-kind envelope check: only DirectPortReadU8 returns Scalar,
+    // all others must return Unit.
+    let envelope_ok: bool = (spec.realization == REAL_DIRECT_PORT_READ_U8 && spec.result_kind == RES_SCALAR) || spec.result_kind == RES_UNIT;
     match !envelope_ok || spec.result_kind != spec.decl_result_kind {
         true -> ERR_REALIZATION_MISMATCH,
         _ ->
@@ -132,13 +128,6 @@ public machine validate_builtin_boundary_call(
                             && spec.linux_literal_matches) {
                         true -> ERR_OK,
                         _ -> ERR_LINUX_WRITE_LINE_INVALID
-                    },
-                2u8 ->
-                    match (spec.supports_target && spec.hosted_read_sum_valid && spec.hosted_read_tagged_u32_at_zero && spec.scalar_arg_count == 0u64
-                            && spec.struct_arg_count == 0u64 && spec.decl_scalar_param_count == 0u64 && spec.decl_struct_param_count == 0u64 && spec.claim_source_count == 0u64
-                            && spec.receipt_count == 0u64) {
-                        true -> ERR_OK,
-                        _ -> ERR_REALIZATION_MISMATCH
                     },
                 3u8 ->
                     match (spec.supports_target && spec.scalar_arg_count == 1u64 && spec.decl_scalar_param_count == 1u64 && spec.decl_struct_param_count == 0u64

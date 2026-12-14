@@ -16,7 +16,6 @@ const TY_ARRAY: u16 = 6;
 const TY_BORROW: u16 = 7;
 const TY_BORROW_MUT: u16 = 8;
 const TY_SLICE: u16 = 10;
-const TY_U32_WRAP: u16 = 11;
 const TY_BORROW_WRITE: u16 = 18;
 const TY_DATA_BASE: u16 = 10000;
 const TY_DATA_SPAN: u16 = |program_arena|::MAX_DECLS as u16;
@@ -609,7 +608,7 @@ public machine eval_int_bit_op(
     bit_operation: u64,
     raw_value: u64
 ) -> u64 {
-    let is_32_bit: bool = type_id == TY_U32 || type_id == TY_U32_WRAP;
+    let is_32_bit: bool = type_id == TY_U32;
     let word32: u32 = (raw_value & 4294967295u64) as u32;
     let bit_width: u64 = match is_32_bit {
         true -> 32,

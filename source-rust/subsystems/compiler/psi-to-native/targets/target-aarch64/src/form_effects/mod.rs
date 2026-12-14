@@ -21,8 +21,6 @@ pub(crate) struct FormEffectUnits {
     pub reg_access_write_clobbers: Box<[RegisterUnitId]>,
     pub hosted_exit_linux_clobbers: Box<[RegisterUnitId]>,
     pub hosted_exit_macos_clobbers: Box<[RegisterUnitId]>,
-    pub hosted_read_linux_clobbers: Box<[RegisterUnitId]>,
-    pub hosted_read_macos_clobbers: Box<[RegisterUnitId]>,
     pub hosted_write_linux_clobbers: Box<[RegisterUnitId]>,
     pub hosted_write_macos_clobbers: Box<[RegisterUnitId]>,
     pub atomic_retry_clobbers: Box<[RegisterUnitId]>,
@@ -69,8 +67,6 @@ pub(crate) fn cached_units() -> &'static FormEffectUnits {
             reg_access_write_clobbers: sorted_units_for(&["x9", "x10", "x11", "x15"]),
             hosted_exit_linux_clobbers: sorted_units_for(&["x0", "x8", "nzcv"]),
             hosted_exit_macos_clobbers: sorted_units_for(&["x0", "x16", "nzcv"]),
-            hosted_read_linux_clobbers: sorted_units_for(&["x0", "x1", "x2", "x8", "x9", "nzcv"]),
-            hosted_read_macos_clobbers: sorted_units_for(&["x0", "x1", "x2", "x16", "x9", "nzcv"]),
             hosted_write_linux_clobbers: sorted_units_for(&["x0", "x1", "x2", "x8", "nzcv"]),
             hosted_write_macos_clobbers: sorted_units_for(&["x0", "x1", "x2", "x16", "nzcv"]),
             atomic_retry_clobbers: sorted_units_for(&["x16", "x17"]),
@@ -114,8 +110,6 @@ pub mod float_result_policy;
 pub mod floating_control;
 #[path = "hosted/hosted_exit_process.rs"]
 pub mod hosted_exit_process;
-#[path = "hosted/hosted_read_byte.rs"]
-pub mod hosted_read_byte;
 #[path = "hosted/hosted_write_byte.rs"]
 pub mod hosted_write_byte;
 #[path = "arithmetic/ieee_float_arithmetic.rs"]

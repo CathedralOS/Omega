@@ -409,7 +409,7 @@ public machine type_to_wasm_val(
         ty == |psi|::TY_F32 -> |tp|::WASM_VAL_F32,
         ty == |psi|::TY_F64 -> |tp|::WASM_VAL_F64,
         |psi|::is_simd_type(ty) -> |tp|::WASM_VAL_V128,
-        ty == |psi|::TY_I64 || ty == |psi|::TY_U64 || ty == |psi|::TY_U64_WRAP -> |tp|::WASM_VAL_I64,
+        ty == |psi|::TY_I64 || ty == |psi|::TY_U64 -> |tp|::WASM_VAL_I64,
         ty == |psi|::TY_ADDRESS || |psi|::is_ptr_type(ty) || |psi|::is_borrow_type(ty) ->
             match is_m64 {
                 true -> |tp|::WASM_VAL_I64,
@@ -440,8 +440,8 @@ public machine type_int_bits(
         ty == |psi|::TY_BOOL -> 1u32,
         ty == |psi|::TY_I8 || ty == |psi|::TY_U8 -> 8u32,
         ty == |psi|::TY_I16 || ty == |psi|::TY_U16 -> 16u32,
-        ty == |psi|::TY_I32 || ty == |psi|::TY_U32 || ty == |psi|::TY_U32_WRAP -> 32u32,
-        ty == |psi|::TY_I64 || ty == |psi|::TY_U64 || ty == |psi|::TY_U64_WRAP -> 64u32,
+        ty == |psi|::TY_I32 || ty == |psi|::TY_U32 -> 32u32,
+        ty == |psi|::TY_I64 || ty == |psi|::TY_U64 -> 64u32,
         ty == |psi|::TY_ADDRESS ->
             match is_m64 {
                 true -> 64u32,
@@ -2543,7 +2543,7 @@ public machine emit_int_bit_op(
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
 ) -> bool {
-    let is_64: bool = ctx.dst_sty == |psi|::TY_U64 || ctx.dst_sty == |psi|::TY_U64_WRAP;
+    let is_64: bool = ctx.dst_sty == |psi|::TY_U64;
     let want_wty: u8 = match is_64 {
         true -> 126u8,
         _ -> 127u8

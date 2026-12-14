@@ -1663,7 +1663,10 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         let sdiv_pos = analyzed
             .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
             .unwrap();
-        assert_eq!((sdiv_pos.other, sdiv_pos.shift, sdiv_pos.is_divide), (v_nonneg, 3, true));
+        assert_eq!(
+            (sdiv_pos.other, sdiv_pos.shift, sdiv_pos.is_divide),
+            (v_nonneg, 3, true)
+        );
         assert!(sdiv_pos.folded_constant.is_some());
         assert!(analyzed.is_folded_constant(&func.blocks[0].instructions[0]));
 
@@ -1691,7 +1694,10 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         let wdiv32 = analyzed
             .power_of_two_multiply_or_divide(&func.blocks[0].instructions[9])
             .unwrap();
-        assert_eq!((wdiv32.other, wdiv32.shift, wdiv32.is_divide), (v_nonneg32, 2, true));
+        assert_eq!(
+            (wdiv32.other, wdiv32.shift, wdiv32.is_divide),
+            (v_nonneg32, 2, true)
+        );
         assert!(wdiv32.folded_constant.is_some());
 
         let wrem32 = analyzed
@@ -1750,11 +1756,13 @@ fn succ(
         target: BlockId::new(target).unwrap(),
         bindings: bindings
             .into_iter()
-            .map(|(parameter, argument)| operation_operands::values::ValueBinding {
-                parameter,
-                argument,
-                scalar_type: i64_type().into(),
-            })
+            .map(
+                |(parameter, argument)| operation_operands::values::ValueBinding {
+                    parameter,
+                    argument,
+                    scalar_type: i64_type().into(),
+                },
+            )
             .collect(),
         structural_bindings: Vec::new(),
         work: Vec::new(),
@@ -1778,12 +1786,14 @@ fn function_with_blocks(
     let parameters = param_specs
         .into_iter()
         .enumerate()
-        .map(|(index, (value, scalar_type))| legalized_operations::LegalizedScalarParameter {
-            value,
-            scalar_type,
-            definition_site: ValueDefinitionSite::FunctionParameter(index as u32),
-            placement: call_plan.parameters[index].clone(),
-        })
+        .map(
+            |(index, (value, scalar_type))| legalized_operations::LegalizedScalarParameter {
+                value,
+                scalar_type,
+                definition_site: ValueDefinitionSite::FunctionParameter(index as u32),
+                placement: call_plan.parameters[index].clone(),
+            },
+        )
         .collect();
     LegalizedScalarFunction {
         machine: MachineId::new(1).unwrap(),
@@ -2063,7 +2073,10 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     let div_pos = analyzed
         .power_of_two_multiply_or_divide(&func.blocks[0].instructions[3])
         .unwrap();
-    assert_eq!((div_pos.other, div_pos.shift, div_pos.is_divide), (v_masked, 3, true));
+    assert_eq!(
+        (div_pos.other, div_pos.shift, div_pos.is_divide),
+        (v_masked, 3, true)
+    );
 
     let rem_pos = analyzed
         .power_of_two_remainder(&func.blocks[0].instructions[5])
@@ -2961,7 +2974,15 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     }
     let required = crate::instruction_selection::selection::value_transport::required_values(
         &func,
-        &[v_x, v_cond_ge0, v_cond_le255, v_then_lt0, v_then_gt255, v_else_lt0, v_join_lt0],
+        &[
+            v_x,
+            v_cond_ge0,
+            v_cond_le255,
+            v_then_lt0,
+            v_then_gt255,
+            v_else_lt0,
+            v_join_lt0,
+        ],
     );
     let caps = ImmediateCapabilities {
         architecture: target::Architecture::Aarch64,

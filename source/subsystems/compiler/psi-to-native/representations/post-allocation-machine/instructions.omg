@@ -8,14 +8,13 @@ use operands.omg as op;
 // MachineAlternativeChoiceRule tags.
 public const CHOICE_RULE_UNIQUE_APPLICABLE_IN_CATALOG_ORDER_V1: u8 = 0u8;
 
-// PhysicalAddressOperation tags (24 variants matching instructions.rs).
+// PhysicalAddressOperation tags (23 variants matching instructions.rs).
 public const ADDR_NONE: u8 = 0u8;
 public const ADDR_ACCESSOR_SCALAR_ACCESS: u8 = 1u8;
 public const ADDR_SAVE_FLOATING_CONTROL: u8 = 2u8;
 public const ADDR_RESTORE_FLOATING_CONTROL: u8 = 3u8;
 public const ADDR_LOAD_PACKED: u8 = 4u8;
 public const ADDR_STORE_PACKED: u8 = 5u8;
-public const ADDR_HOSTED_READ_BYTE: u8 = 6u8;
 public const ADDR_HOSTED_WRITE_BYTE_I32: u8 = 7u8;
 public const ADDR_STORE: u8 = 8u8;
 public const ADDR_ADDRESS_OFFSET: u8 = 9u8;

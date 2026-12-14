@@ -41,8 +41,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -1023,10 +1022,6 @@ public machine test_unsupported_scalar_boundary_calls(
     require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(
         |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
         |signature_preparation|::BUILTIN_LINUX_WRITE_LINE
-    ));
-    require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(
-        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
-        |signature_preparation|::BUILTIN_HOSTED_READ_BYTE
     ));
     require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(2u8, 0u8));
     require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(|signature_preparation|::REALIZATION_FAMILY_BUILTIN, 99u8));

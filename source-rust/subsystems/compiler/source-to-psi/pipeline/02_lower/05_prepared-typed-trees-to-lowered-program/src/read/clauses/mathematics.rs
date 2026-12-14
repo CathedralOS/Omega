@@ -623,8 +623,9 @@ impl<'t> Program<'t> {
             call.authored_call_selection,
             call.authored_call_binding,
         )?;
-        if call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+        if call
+            .operational_acknowledgement
+            .has_waiting_acknowledgement()
         {
             return Err(crate::reject(
                 id,
@@ -2253,7 +2254,8 @@ mod address_context_tests {
             target: "within".into(),
             ..Default::default()
         };
-        blocking_call.operational_acknowledgement.acknowledges_block = true;
+        blocking_call.operational_acknowledgement.block_modality =
+            language_core::OperationalModality::May;
         assert_eq!(
             program
                 .applied_definition(id, &scope, &blocking_call)

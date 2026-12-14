@@ -6,7 +6,7 @@ negative twin test groups validating Milestone 20 (100M LOC Scaling &
 Self-Hosting Architecture):
   1. Extent-backed growable slab & linear conservation (grant, 2× grow, release, leak & double-free refusal).
   2. >4096 tokens (`TokenStreamView` 5,000 tokens + grow) & >512 decls (`ProgramView` 550 decls + widened `u32` buckets).
-  3. `.psi` Section 6 Package Interface Summary round-trip, ABI mismatch refusal & M14–M19 backward compatibility.
+  3. `.psi` Section 6 Package Interface Summary round-trip, ABI mismatch refusal & strict-EOF plain module decoding.
   4. Zero-re-lexing cross-package import (`import_summary_into_program_view`) & topological `OutputView` linker.
   5. Dynamic >64 KiB `.text` (80 KiB) + `.rdata` PE64 & ELF64 emission + Win64 4 KiB `__chkstk` stack-probe prologue.
   6. Multi-package `build.omg` `Source::Path`/`Source::Bundled` parser + deterministic Kahn DAG & cycle refusal.
@@ -1029,10 +1029,10 @@ machine g3_psi_sec6_summary(
     let dec_bad_abi: bool = |psi_wire|::load_psi_interface_summary(@mutable buf, 65536, 111111111u64, @mutable m_dec, @mutable sum_out);
     let neg_abi: bool = !dec_bad_abi && !sum_out.ok && sum_out.err_code == |psi_wire|::PSI_ERR_SUMMARY_ABI;
 
-    // Negative twin B: M14–M19 plain decoder still rejects trailing Section 6 bytes (strict backward compat)
+    // Negative twin B: plain decoder rejects trailing Section 6 bytes (strict EOF enforcement)
     let plain_reject: bool = !|psi_wire|::decode_psi_module(@mutable buf, 65536, @mutable m_dec) && m_dec.err_code == |psi_wire|::PSI_ERR_TRAILING;
 
-    // Positive compat: plain encode_psi_module decodes cleanly via decode_psi_module
+    // Positive: plain encode_psi_module decodes cleanly via decode_psi_module
     let plain_ok: bool = |psi_wire|::encode_psi_module(prog, @m, @mutable buf) && |psi_wire|::decode_psi_module(@mutable buf, 65536, @mutable m_dec);
 
     pos_ok && neg_abi && plain_reject && plain_ok

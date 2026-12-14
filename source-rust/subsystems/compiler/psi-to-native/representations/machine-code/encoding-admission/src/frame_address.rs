@@ -21,8 +21,8 @@ and required frame alignment for an instruction's `PhysicalAddressOperation`:
 - Incoming stack parameters resolve above the committed frame extent plus any
   caller-activation return address.
 - Hosted runtime windows (`SaveFloatingControl`, `RestoreFloatingControl`,
-  `HostedWriteByteI32`, `HostedReadByte`) enforce exact slot class, width, and
-  alignment contracts (`hosted_window_displacement`).
+  `HostedWriteByteI32`) enforce exact boundary slot class, width, and alignment
+  contracts (`hosted_window_displacement`).
 
 During replay, `validate_address` checks the frame-space equation directly
 without invoking `resolve`.
@@ -363,36 +363,19 @@ fn frame_displacement(
         .ok_or(Error::ArtifactMismatch)
 }
 
-#[derive(Clone, Copy)]
-enum HostedWindowClass {
-    Boundary,   // Hosted runtime boundary storage (floating control and written bytes).
-    Structural, // Read-only structural home.
-}
-
-impl HostedWindowClass {
-    fn admits(self, slot: LocalStorageSlotId) -> bool {
-        matches!(
-            (self, slot),
-            (Self::Boundary, LocalStorageSlotId::Boundary { .. })
-                | (Self::Structural, LocalStorageSlotId::Structural { .. })
-        )
-    }
-}
-
 fn hosted_window_displacement(
     function: &PostAllocationMachineFunction,
     geometry: Option<&FunctionTargetFrameLayout>,
     symbolic: Address,
 ) -> Result<i64, Error> {
-    let (slot, class, width, alignment) = match symbolic {
+    let (slot, width, alignment) = match symbolic {
         Address::SaveFloatingControl { slot } | Address::RestoreFloatingControl { slot } => {
-            (slot, HostedWindowClass::Boundary, 8_u32, 8_u16)
+            (slot, 8_u32, 8_u16)
         }
-        Address::HostedWriteByteI32 { slot } => (slot, HostedWindowClass::Boundary, 1, 1),
-        Address::HostedReadByte { slot } => (slot, HostedWindowClass::Structural, 8, 4),
+        Address::HostedWriteByteI32 { slot } => (slot, 1, 1),
         _ => return Err(Error::ArtifactMismatch),
     };
-    if !class.admits(slot) {
+    if !matches!(slot, LocalStorageSlotId::Boundary { .. }) {
         return Err(Error::ArtifactMismatch);
     }
     let (geometry, start, size, limit, source) = local_slot_region(function, geometry, slot)?;
@@ -460,7 +443,6 @@ fn needs_frame_geometry(symbolic: Address) -> bool {
             | Address::SaveFloatingControl { .. }
             | Address::RestoreFloatingControl { .. }
             | Address::HostedWriteByteI32 { .. }
-            | Address::HostedReadByte { .. }
     )
 }
 
@@ -519,8 +501,7 @@ pub fn resolve_with_geometry(
         }
         Address::SaveFloatingControl { .. }
         | Address::RestoreFloatingControl { .. }
-        | Address::HostedWriteByteI32 { .. }
-        | Address::HostedReadByte { .. } => {
+        | Address::HostedWriteByteI32 { .. } => {
             hosted_window_displacement(function, geometry, symbolic)?
         }
         Address::Load8Indexed { .. } | Address::LoadScaledIndex { .. } => 0,
@@ -694,8 +675,7 @@ pub fn validate_address_with_geometry(
         }
         Address::SaveFloatingControl { .. }
         | Address::RestoreFloatingControl { .. }
-        | Address::HostedWriteByteI32 { .. }
-        | Address::HostedReadByte { .. } => {
+        | Address::HostedWriteByteI32 { .. } => {
             validate_hosted_window(&candidate, function, geometry, symbolic)
         }
         Address::AccessorScalarAccess {
@@ -979,76 +959,6 @@ mod tests {
         candidate: ResolvedPhysicalAddress,
     ) {
         assert!(validate_address(function, frame, instruction, Some(candidate)).is_err());
-    }
-
-    #[test]
-    fn read_byte_result_requires_structural_identity_and_exact_eight_byte_home() {
-        let (mut function, mut frame, mut instruction) = fixture();
-        let slot = function.local_storage_slots[0].id;
-        function.local_storage_slots[0].byte_size = 8;
-        function.local_storage_slots[0].alignment = 4;
-        frame.functions[0].local_storage_slots[0].size_bytes = 8;
-        frame.functions[0].local_storage_slots[0].alignment_bytes = 4;
-        instruction.address = Some(Box::new(Address::HostedReadByte { slot }));
-        let resolved = resolve(&function, Some(&frame), &instruction)
-            .unwrap()
-            .unwrap();
-        validate_address(&function, Some(&frame), &instruction, Some(resolved)).unwrap();
-        for mutation in 0..8 {
-            let mut changed_function = function.clone();
-            let mut changed_frame = frame.clone();
-            let mut changed_instruction = instruction.clone();
-            let mut candidate = resolved;
-            match mutation {
-                0 => candidate.displacement = 4,
-                1 => {
-                    let wrong_slot = LocalStorageSlotId::Boundary {
-                        operation: OperationId::new(3).unwrap(),
-                    };
-                    changed_function.local_storage_slots[0].id = wrong_slot;
-                    changed_frame.functions[0].local_storage_slots[0].id = wrong_slot;
-                    changed_instruction.address =
-                        Some(Box::new(Address::HostedReadByte { slot: wrong_slot }));
-                    candidate.symbolic = changed_instruction.address().unwrap();
-                }
-                2 => {
-                    changed_function.local_storage_slots[0].byte_size = 4;
-                    changed_frame.functions[0].local_storage_slots[0].size_bytes = 4;
-                }
-                3 => {
-                    changed_function.local_storage_slots[0].alignment = 8;
-                    changed_frame.functions[0].local_storage_slots[0].alignment_bytes = 8;
-                }
-                4 => changed_frame.functions[0].frame_size_bytes = 7,
-                5 => changed_frame.functions[0].local_storage_slots[0].frame_offset_bytes = 1,
-                6 => changed_function
-                    .local_storage_slots
-                    .push(function.local_storage_slots[0].clone()),
-                _ => {
-                    changed_frame.functions[0].local_storage_slots[0].id =
-                        LocalStorageSlotId::Structural {
-                            operation: OperationId::new(3).unwrap(),
-                            place: PlaceId::new(7).unwrap(),
-                        }
-                }
-            }
-            if mutation != 0 {
-                assert!(
-                    resolve(
-                        &changed_function,
-                        Some(&changed_frame),
-                        &changed_instruction
-                    )
-                    .is_err()
-                );
-            }
-            assert_rejected(
-                &changed_function,
-                Some(&changed_frame),
-                &changed_instruction,
-                candidate,
-            );
-        }
     }
 
     #[test]

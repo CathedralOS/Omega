@@ -21,8 +21,6 @@ const DARWIN: HostedKernel = HostedKernel {
     carry_reports_failure: true,
 };
 
-pub const DARWIN_READ: u32 = DARWIN_UNIX_CLASS | 3;
-
 pub fn hosted_kernel(target: NativeTarget) -> Option<HostedKernel> {
     if target == NativeTarget::linux_x64() {
         Some(LINUX)
@@ -40,5 +38,3 @@ pub fn hosted_syscall_target(target: NativeTarget) -> bool {
 pub fn hosted_exit_syscall_number(target: NativeTarget) -> Option<u32> {
     hosted_kernel(target).map(|kernel| kernel.exit)
 }
-
-pub const DARWIN_READ_BYTE_LEAF_BYTES: usize = 67;

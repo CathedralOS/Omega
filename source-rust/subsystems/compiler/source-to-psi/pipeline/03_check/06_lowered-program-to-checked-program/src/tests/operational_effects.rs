@@ -1035,7 +1035,7 @@ fn canonical_roundtrip_keeps_bounds_and_source_acknowledgements() {
         decoded.machines[0]
             .call_formations
             .iter()
-            .any(|row| row.acknowledgement.acknowledges_block)
+            .any(|row| row.acknowledgement.block_modality.is_possible())
     );
 }
 

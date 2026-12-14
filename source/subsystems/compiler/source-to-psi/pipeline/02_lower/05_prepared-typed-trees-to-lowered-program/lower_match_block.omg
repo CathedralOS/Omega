@@ -2897,7 +2897,7 @@ public machine lower_block_expr(
             transition {
                 cond.val_id > 0 && cond.type_id == |psi|::TY_BOOL && cond.next_tok < 4090 ->
                     do_bool_mb(src, prog, mono, prov, ts, cur, cond, pos, base, expected_ty, ir),
-                cond.val_id > 0 && |lcor|::is_int_type(cond.type_id) && cond.next_tok < 4090 && |lcor|::tok_kind(ts, cond.next_tok) == |lex|::TOK_LBRACE ->
+                cond.val_id > 0 && |lcor|::is_int_type_p(prog, cond.type_id) && cond.next_tok < 4090 && |lcor|::tok_kind(ts, cond.next_tok) == |lex|::TOK_LBRACE ->
                     do_int_mb(src, prog, mono, prov, ts, cur, cond.next_tok + 1, cond.val_id, cond.type_id, pos, base, expected_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 177, pos)
             }

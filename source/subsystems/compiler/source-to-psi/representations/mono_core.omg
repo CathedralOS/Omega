@@ -1783,8 +1783,6 @@ public machine resolve_scalar_or_width(
     let t_addr: [u8; 7] = "address";
     let t_f32: [u8; 3] = "f32";
     let t_f64: [u8; 3] = "f64";
-    let t_u32w: [u8; 15] = "u32 in Wrapping";
-    let t_u64w: [u8; 15] = "u64 in Wrapping";
     let pt: u16 = match_proof_type_mono(src, s, l);
     transition {
         span_eq_lit(src, s, l, @t_bool[..]) -> ResolvedType {
@@ -1848,20 +1846,6 @@ public machine resolve_scalar_or_width(
             },
         pt != 0 -> ResolvedType {
                 type_id: pt,
-                elem_type: 0,
-                array_len: 0,
-                copy_kind: |arena|::COPY_COPY,
-                ok: true
-            },
-        span_eq_lit(src, s, l, @t_u32w[..]) -> ResolvedType {
-                type_id: |psi|::TY_U32_WRAP,
-                elem_type: 0,
-                array_len: 0,
-                copy_kind: |arena|::COPY_COPY,
-                ok: true
-            },
-        span_eq_lit(src, s, l, @t_u64w[..]) -> ResolvedType {
-                type_id: |psi|::TY_U64_WRAP,
                 elem_type: 0,
                 array_len: 0,
                 copy_kind: |arena|::COPY_COPY,

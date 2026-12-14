@@ -4786,7 +4786,7 @@ machine sub_hi(
 
 public machine lower_address_of_place_call(
     src: @[u8],
-    prog: @|pops|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ts: @|lex|::TokenStream,
     arg_i: u64,
     pos: u64,
@@ -4869,7 +4869,7 @@ public machine lower_address_of_place_call(
     }
     machine do_ao_idx(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         ts: @|lex|::TokenStream,
         id_i: u64,
         has_at: bool,
@@ -4893,7 +4893,7 @@ public machine lower_address_of_place_call(
         }
     }
     machine finish_ao_idx(
-        prog: @|pops|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         pid: u64,
         idx_v: u64,
         next_i: u64,
@@ -4941,8 +4941,9 @@ public machine lower_address_of_place_call(
                 }
             }
         };
-        let sum_v: u64 = match u_base > 0 && off_v > 0 {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_ADD_WRAP, |psi|::TY_U64_WRAP, u_base, off_v, 0, pos, ir),
+        let wrap_u64: u16 = |psi|::intern_qual_type(prog, |psi|::TY_U64, |arena|::DOM_MASK_WRAPPING, 0);
+        let sum_v: u64 = match u_base > 0 && off_v > 0 && wrap_u64 != |psi|::TY_NONE {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_ADD_WRAP, wrap_u64, u_base, off_v, 0, pos, ir),
             _ -> 0
         };
         let stripped_v: u64 = match sum_v > 0 {

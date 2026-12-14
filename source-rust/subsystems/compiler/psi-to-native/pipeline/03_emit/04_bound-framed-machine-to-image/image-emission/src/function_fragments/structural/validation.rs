@@ -1,7 +1,7 @@
 use super::{
     Error, MachineId, ObjectBoundarySettlement, ObjectEmissionInput, ObjectFunction,
     SemanticCodeAttribution, SemanticCodeSite, StructuralSourceLocation, attribution,
-    boundary_settlements, byte_input, byte_output, fragment, placed_text_offset, process_exit,
+    boundary_settlements, byte_output, fragment, placed_text_offset, process_exit,
     semantic_code_site, source,
 };
 use calling_conventions::{IndirectPointerLocation, ValueLocation, ValuePlacement};
@@ -183,14 +183,6 @@ pub(in crate::function_fragments) fn validate_settlements(
                 &located.settlement
             else {
                 match located.settlement {
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte {
-                        ..
-                    } => {
-                        let frame = frames
-                            .get_or_insert_with(|| source::frame_index(source))
-                            .unique(placed.machine, "shared frame has no unique function geometry")?;
-                        byte_input::validate(source, placed.machine, frame, located, actual)?
-                    }
                     selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => {
                         process_exit::validate(source, placed.machine, located, actual)?
                     }
@@ -363,7 +355,6 @@ pub(in crate::function_fragments) fn validate_settlement_attributions(
         let expected_byte_count = if matches!(
             located.settlement,
             selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 { .. }
-                | selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte { .. }
                 | selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. }
         ) {
             fragment

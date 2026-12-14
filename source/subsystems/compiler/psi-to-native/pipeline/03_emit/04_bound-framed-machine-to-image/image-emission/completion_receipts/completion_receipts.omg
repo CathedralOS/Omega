@@ -19,12 +19,10 @@ public const EXEC_OTHER: u32 = 4u32;
 public const BUILTIN_NONE: u32 = 0u32;
 public const BUILTIN_HOSTED_EXIT_PROCESS_I32: u32 = 1u32;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u32 = 2u32;
-public const BUILTIN_HOSTED_READ_BYTE: u32 = 3u32;
 
 public const REALIZATION_OTHER: u32 = 0u32;
 public const REALIZATION_HOSTED_EXIT_PROCESS_I32: u32 = 1u32;
 public const REALIZATION_HOSTED_WRITE_BYTE_I32: u32 = 2u32;
-public const REALIZATION_HOSTED_READ_BYTE: u32 = 3u32;
 
 public const MAX_PATH_SEGMENTS: u64 = 4u64;
 public const MAX_CONTENT_PROJECTIONS: u64 = 4u64;
@@ -103,11 +101,11 @@ public machine execution_realization_pair_is_exact(
             match execution_kind == EXEC_COMPILER_BUILTIN {
                 true ->
                     (builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 && realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32) || (builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32
-                        && realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32) || (builtin_kind == BUILTIN_HOSTED_READ_BYTE && realization_kind == REALIZATION_HOSTED_READ_BYTE),
+                        && realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32),
                 false ->
                     match execution_kind == EXEC_NATIVE_BINDING {
                         true -> false,
-                        false -> !(realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32 || realization_kind == REALIZATION_HOSTED_READ_BYTE)
+                        false -> realization_kind != REALIZATION_HOSTED_EXIT_PROCESS_I32
                     }
             }
     }

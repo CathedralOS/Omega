@@ -39,8 +39,6 @@ public data InvocationSite [copy] {
 
 public data CallAcknowledgement [copy] {
     origin: u8;
-    acknowledges_suspend: bool;
-    acknowledges_block: bool;
     suspend_modality: u8;
     block_modality: u8;
     suspension_position: bool;
@@ -79,28 +77,14 @@ public machine call_acknowledgement_generated(
 ) -> CallAcknowledgement {
     CallAcknowledgement {
         origin: ORIGIN_COMPILER_GENERATED,
-        acknowledges_suspend: true,
-        acknowledges_block: true,
         suspend_modality: MODALITY_MAY,
         block_modality: MODALITY_MAY,
         suspension_position: true
     }
 }
 
-public machine effective_suspend_modality(
-    ack: CallAcknowledgement
-) -> u8 {
-    transition ack.suspend_modality == MODALITY_NEVER && ack.acknowledges_suspend {
-        true -> MODALITY_MAY,
-        false -> ack.suspend_modality
-    }
-}
-
-public machine effective_block_modality(
-    ack: CallAcknowledgement
-) -> u8 {
-    transition ack.block_modality == MODALITY_NEVER && ack.acknowledges_block {
-        true -> MODALITY_MAY,
-        false -> ack.block_modality
-    }
+public machine call_acknowledgement_has_waiting(
+    acknowledgement: CallAcknowledgement
+) -> bool {
+    acknowledgement.suspend_modality != MODALITY_NEVER || acknowledgement.block_modality != MODALITY_NEVER
 }

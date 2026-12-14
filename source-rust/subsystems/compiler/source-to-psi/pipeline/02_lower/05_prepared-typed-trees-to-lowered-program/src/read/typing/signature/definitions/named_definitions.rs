@@ -494,8 +494,9 @@ impl Converter<'_, '_> {
                     && call.runtime_call.is_none()
                     && !call.requirement_application.is_valid()
                     && !call.build_selection.is_valid()
-                    && !call.operational_acknowledgement.acknowledges_block
-                    && !call.operational_acknowledgement.acknowledges_suspend =>
+                    && !call
+                        .operational_acknowledgement
+                        .has_waiting_acknowledgement() =>
             {
                 (call.target_symbol, Some(call))
             }

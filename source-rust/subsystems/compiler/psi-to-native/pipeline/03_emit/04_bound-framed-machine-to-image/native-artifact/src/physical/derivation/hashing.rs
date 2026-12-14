@@ -234,7 +234,6 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::ProgramImageRetainedSuffixStart => 251,
         CompilerBuiltinExecution::ProgramStorageEntry => 252,
         CompilerBuiltinExecution::HostedExitProcessI32 => 1,
-        CompilerBuiltinExecution::HostedReadByte => 2,
         CompilerBuiltinExecution::HostedWriteByteI32 => 3,
         CompilerBuiltinExecution::WasmMemoryGrow => 241,
         CompilerBuiltinExecution::WasmAtomicWait32 => 242,
@@ -316,7 +315,6 @@ fn hash_boundary_realization(
         BoundaryRealization::LinuxWriteLine(_) => digest.byte(3),
         BoundaryRealization::ClaimCompletionOnly(_) => digest.byte(4),
         BoundaryRealization::HostedExitProcessI32(_) => digest.byte(5),
-        BoundaryRealization::HostedReadByte(_) => digest.byte(6),
         BoundaryRealization::HostedWriteByteI32(_) => digest.byte(7),
         BoundaryRealization::NearestIeeeFloatArithmetic(realization) => {
             digest.byte(8);

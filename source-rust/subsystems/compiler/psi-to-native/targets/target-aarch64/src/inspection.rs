@@ -47,60 +47,6 @@ fn decode_address_iter<I: Iterator<Item = u32>>(
     (count != 0).then_some(offset)
 }
 
-pub fn decode_aarch64_selected_hosted_read_byte(target: NativeTarget, bytes: &[u8]) -> Option<u32> {
-    let words = words(bytes)?;
-    let reach = words
-        .iter()
-        .take_while(|word| *word & 0xff80_001f == 0x9100_0001)
-        .count();
-    let address = &words[..reach];
-    let payload = u32::try_from(decode_address_words(address, 1, 31)?).ok()?;
-    if !payload.is_multiple_of(4) || payload < 4 {
-        return None;
-    }
-    let reach = u32::try_from(reach).ok()?;
-    let (calls, readdress): (&[u32], bool) = if target == NativeTarget::linux_arm64() {
-        (
-            &[
-                0xd280_0000,
-                0xd280_0022,
-                0xd280_07e8,
-                0xd400_0001,
-                0xb400_00e0,
-                0xf100_041f,
-                0x5400_0081,
-                0x5280_0029,
-            ],
-            false,
-        )
-    } else if target == NativeTarget::macos_arm64() {
-        (
-            &[
-                0xd280_0000,
-                0xd280_0022,
-                0xd280_0070,
-                0xd400_1001,
-                0x5400_0002 | ((7 + reach) << 5),
-                0xb400_0000 | ((7 + reach) << 5),
-                0xf100_041f,
-                0x5400_0001 | ((4 + reach) << 5),
-                0x5280_0029,
-            ],
-            true,
-        )
-    } else {
-        return None;
-    };
-    let mut expected = address.to_vec();
-    expected.extend([0xb81f_c03f, 0xb900_003f]);
-    expected.extend_from_slice(calls);
-    if readdress {
-        expected.extend_from_slice(address);
-    }
-    expected.extend([0xb81f_c029, 0x1400_0002, 0xd420_0000]);
-    (words == expected).then_some(payload - 4)
-}
-
 pub fn selected_system_call_effects(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,

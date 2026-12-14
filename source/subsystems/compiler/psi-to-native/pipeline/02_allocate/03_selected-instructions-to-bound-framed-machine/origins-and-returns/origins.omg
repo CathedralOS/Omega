@@ -20,7 +20,6 @@ public const ACCESS_DEF: u64 = 1u64;
 public const ACCESS_USE_DEF: u64 = 2u64;
 
 public const INST_OTHER: u64 = 0u64;
-public const INST_HOSTED_READ_BYTE: u64 = 1u64;
 public const INST_HOSTED_WRITE_BYTE_I32: u64 = 2u64;
 public const INST_HOSTED_EXIT_PROCESS_I32: u64 = 3u64;
 public const INST_IMAGE_ADDRESS: u64 = 4u64;
@@ -30,7 +29,6 @@ public const INST_INDIRECT_CALL: u64 = 6u64;
 public const TERM_OTHER: u64 = 0u64;
 public const TERM_HOSTED_EXIT_PROCESS: u64 = 1u64;
 
-public const SETTLEMENT_HOSTED_READ_BYTE: u64 = 0u64;
 public const SETTLEMENT_HOSTED_WRITE_BYTE_I32: u64 = 1u64;
 public const SETTLEMENT_HOSTED_EXIT_PROCESS_I32: u64 = 2u64;
 public const SETTLEMENT_CLAIM_COMPLETION: u64 = 3u64;
@@ -748,31 +746,6 @@ public machine empty_captured_settlement(
     }
 }
 
-public machine hosted_read_byte_declaration_is_valid(
-    decl: StructuralDeclSpec
-) -> bool {
-    match decl.is_sum && decl.case_count == 2u64 {
-        false -> false,
-        true -> {
-            let valid_ids: bool = decl.empty_field_count == 0u64 && decl.byte_field_count == 1u64 && decl.decl_identity != ABSENT_U64 && decl.empty_identity != ABSENT_U64
-                && decl.byte_identity != ABSENT_U64 && decl.byte_field_identity != ABSENT_U64 && decl.empty_case_id < decl.byte_case_id && decl.empty_identity != decl.byte_identity
-                && !decl.byte_field_erased;
-            match valid_ids {
-                false -> false,
-                true ->
-                    match decl.byte_field_kind == FIELD_SIGNED_I32_SCALAR {
-                        true -> true,
-                        false ->
-                            match decl.byte_field_kind == FIELD_SIGNED_I32_BOUNDED {
-                                true -> decl.bounded_min <= 0i64 && decl.bounded_max >= 255i64,
-                                false -> false
-                            }
-                    }
-            }
-        }
-    }
-}
-
 data UniqueSearchResult [copy] {
     status: u64;
     index: u64;
@@ -948,175 +921,112 @@ machine capture_boundary_settlements_step(
                             },
                         true -> {
                             let inst: SelectedInstRecord = instructions[resolved_index];
-                            match loc.kind == SETTLEMENT_HOSTED_READ_BYTE {
+                            match loc.kind == SETTLEMENT_HOSTED_WRITE_BYTE_I32 {
                                 true -> {
-                                    let inst_ok: bool = !is_term_pos && inst.kind == INST_HOSTED_READ_BYTE && inst.slot_primary == loc.operation
-                                        && inst.slot_secondary == loc.place && inst.operand_count == 0u64 && last_slice_eq(
-                                        prov_ops,
-                                        inst.prov_op_start,
-                                        inst.prov_op_count,
-                                        loc.operation
-                                    ) && inst.prov_val_count == 0u64;
-                                    match inst_ok {
-                                        false -> BoundaryCaptureResult { error_code: ERR_READ_RESULT_CUSTODY, count: settlement_index },
-                                        true ->
-                                            match has_structural_contract {
-                                                false -> BoundaryCaptureResult { error_code: ERR_READ_DECL_CUSTODY, count: settlement_index },
-                                                true -> {
-                                                    let decl_res: UniqueSearchResult = find_unique_struct_decl_step(
-                                                        structural_decls,
-                                                        structural_decl_count,
-                                                        0u64,
-                                                        loc.structural_type,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    match decl_res.status != ERR_OK {
-                                                        true -> BoundaryCaptureResult { error_code: ERR_READ_DECL_CUSTODY, count: settlement_index },
-                                                        false -> {
-                                                            let decl: StructuralDeclSpec = structural_decls[decl_res.index];
-                                                            match hosted_read_byte_declaration_is_valid(decl) {
-                                                                false -> BoundaryCaptureResult { error_code: ERR_READ_DECL_CUSTODY, count: settlement_index },
-                                                                true -> {
-                                                                    out[settlement_index] = CapturedBoundarySettlement {
-                                                                        block_id: loc.block_id,
-                                                                        anchor_inst_id: inst.id,
-                                                                        kind: loc.kind,
-                                                                        has_read_decl: true,
-                                                                        read_decl_type_id: decl.type_id
-                                                                    };
-                                                                    capture_boundary_settlements_step(
-                                                                        blocks,
-                                                                        block_count,
-                                                                        instructions,
-                                                                        prov_ops,
-                                                                        prov_vals,
-                                                                        prov_edges,
-                                                                        has_structural_contract,
-                                                                        structural_decls,
-                                                                        structural_decl_count,
-                                                                        settlements,
-                                                                        settlement_count,
-                                                                        settlement_index + 1u64,
-                                                                        out
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                    let write_ok: bool = !is_term_pos && inst.kind == INST_HOSTED_WRITE_BYTE_I32 && inst.slot_primary == loc.operation
+                                        && inst.operand_count == 1u64 && last_slice_eq(prov_ops, inst.prov_op_start, inst.prov_op_count, loc.operation)
+                                        && single_slice_eq(prov_vals, inst.prov_val_start, inst.prov_val_count, loc.source_value);
+                                    match write_ok {
+                                        false -> BoundaryCaptureResult {
+                                                error_code: ERR_WRITE_SOURCE_SUBSTITUTION,
+                                                count: settlement_index
+                                            },
+                                        true -> {
+                                            out[settlement_index] = CapturedBoundarySettlement {
+                                                block_id: loc.block_id,
+                                                anchor_inst_id: inst.id,
+                                                kind: loc.kind,
+                                                has_read_decl: false,
+                                                read_decl_type_id: 0u64
+                                            };
+                                            capture_boundary_settlements_step(
+                                                blocks,
+                                                block_count,
+                                                instructions,
+                                                prov_ops,
+                                                prov_vals,
+                                                prov_edges,
+                                                has_structural_contract,
+                                                structural_decls,
+                                                structural_decl_count,
+                                                settlements,
+                                                settlement_count,
+                                                settlement_index + 1u64,
+                                                out
+                                            )
+                                        }
                                     }
                                 },
                                 false ->
-                                    match loc.kind == SETTLEMENT_HOSTED_WRITE_BYTE_I32 {
+                                    match loc.kind == SETTLEMENT_HOSTED_EXIT_PROCESS_I32 {
                                         true -> {
-                                            let write_ok: bool = !is_term_pos && inst.kind == INST_HOSTED_WRITE_BYTE_I32 && inst.slot_primary == loc.operation
-                                                && inst.operand_count == 1u64 && last_slice_eq(prov_ops, inst.prov_op_start, inst.prov_op_count, loc.operation)
-                                                && single_slice_eq(prov_vals, inst.prov_val_start, inst.prov_val_count, loc.source_value);
-                                            match write_ok {
-                                                false -> BoundaryCaptureResult {
-                                                        error_code: ERR_WRITE_SOURCE_SUBSTITUTION,
-                                                        count: settlement_index
-                                                    },
+                                            match blk.terminator_kind == TERM_HOSTED_EXIT_PROCESS {
+                                                false -> BoundaryCaptureResult { error_code: ERR_EXIT_TERMINAL, count: settlement_index },
                                                 true -> {
-                                                    out[settlement_index] = CapturedBoundarySettlement {
-                                                        block_id: loc.block_id,
-                                                        anchor_inst_id: inst.id,
-                                                        kind: loc.kind,
-                                                        has_read_decl: false,
-                                                        read_decl_type_id: 0u64
-                                                    };
-                                                    capture_boundary_settlements_step(
-                                                        blocks,
-                                                        block_count,
-                                                        instructions,
-                                                        prov_ops,
-                                                        prov_vals,
+                                                    let exit_ok: bool = is_term_pos && loc.edge == blk.completion_edge && inst.kind == INST_HOSTED_EXIT_PROCESS_I32
+                                                        && inst.operand_count == 1u64 && last_slice_eq(
                                                         prov_edges,
-                                                        has_structural_contract,
-                                                        structural_decls,
-                                                        structural_decl_count,
-                                                        settlements,
-                                                        settlement_count,
-                                                        settlement_index + 1u64,
-                                                        out
-                                                    )
+                                                        inst.prov_edge_start,
+                                                        inst.prov_edge_count,
+                                                        loc.edge
+                                                    ) && single_slice_eq(prov_vals, inst.prov_val_start, inst.prov_val_count, loc.source_value);
+                                                    match exit_ok {
+                                                        false -> BoundaryCaptureResult {
+                                                                error_code: ERR_EXIT_SOURCE_SUBSTITUTION,
+                                                                count: settlement_index
+                                                            },
+                                                        true -> {
+                                                            out[settlement_index] = CapturedBoundarySettlement {
+                                                                block_id: loc.block_id,
+                                                                anchor_inst_id: inst.id,
+                                                                kind: loc.kind,
+                                                                has_read_decl: false,
+                                                                read_decl_type_id: 0u64
+                                                            };
+                                                            capture_boundary_settlements_step(
+                                                                blocks,
+                                                                block_count,
+                                                                instructions,
+                                                                prov_ops,
+                                                                prov_vals,
+                                                                prov_edges,
+                                                                has_structural_contract,
+                                                                structural_decls,
+                                                                structural_decl_count,
+                                                                settlements,
+                                                                settlement_count,
+                                                                settlement_index + 1u64,
+                                                                out
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         },
-                                        false ->
-                                            match loc.kind == SETTLEMENT_HOSTED_EXIT_PROCESS_I32 {
-                                                true -> {
-                                                    match blk.terminator_kind == TERM_HOSTED_EXIT_PROCESS {
-                                                        false -> BoundaryCaptureResult { error_code: ERR_EXIT_TERMINAL, count: settlement_index },
-                                                        true -> {
-                                                            let exit_ok: bool = is_term_pos && loc.edge == blk.completion_edge && inst.kind == INST_HOSTED_EXIT_PROCESS_I32
-                                                                && inst.operand_count == 1u64 && last_slice_eq(
-                                                                prov_edges,
-                                                                inst.prov_edge_start,
-                                                                inst.prov_edge_count,
-                                                                loc.edge
-                                                            ) && single_slice_eq(prov_vals, inst.prov_val_start, inst.prov_val_count, loc.source_value);
-                                                            match exit_ok {
-                                                                false ->
-                                                                    BoundaryCaptureResult {
-                                                                        error_code: ERR_EXIT_SOURCE_SUBSTITUTION,
-                                                                        count: settlement_index
-                                                                    },
-                                                                true -> {
-                                                                    out[settlement_index] = CapturedBoundarySettlement {
-                                                                        block_id: loc.block_id,
-                                                                        anchor_inst_id: inst.id,
-                                                                        kind: loc.kind,
-                                                                        has_read_decl: false,
-                                                                        read_decl_type_id: 0u64
-                                                                    };
-                                                                    capture_boundary_settlements_step(
-                                                                        blocks,
-                                                                        block_count,
-                                                                        instructions,
-                                                                        prov_ops,
-                                                                        prov_vals,
-                                                                        prov_edges,
-                                                                        has_structural_contract,
-                                                                        structural_decls,
-                                                                        structural_decl_count,
-                                                                        settlements,
-                                                                        settlement_count,
-                                                                        settlement_index + 1u64,
-                                                                        out
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    out[settlement_index] = CapturedBoundarySettlement {
-                                                        block_id: loc.block_id,
-                                                        anchor_inst_id: inst.id,
-                                                        kind: loc.kind,
-                                                        has_read_decl: false,
-                                                        read_decl_type_id: 0u64
-                                                    };
-                                                    capture_boundary_settlements_step(
-                                                        blocks,
-                                                        block_count,
-                                                        instructions,
-                                                        prov_ops,
-                                                        prov_vals,
-                                                        prov_edges,
-                                                        has_structural_contract,
-                                                        structural_decls,
-                                                        structural_decl_count,
-                                                        settlements,
-                                                        settlement_count,
-                                                        settlement_index + 1u64,
-                                                        out
-                                                    )
-                                                }
-                                            }
+                                        false -> {
+                                            out[settlement_index] = CapturedBoundarySettlement {
+                                                block_id: loc.block_id,
+                                                anchor_inst_id: inst.id,
+                                                kind: loc.kind,
+                                                has_read_decl: false,
+                                                read_decl_type_id: 0u64
+                                            };
+                                            capture_boundary_settlements_step(
+                                                blocks,
+                                                block_count,
+                                                instructions,
+                                                prov_ops,
+                                                prov_vals,
+                                                prov_edges,
+                                                has_structural_contract,
+                                                structural_decls,
+                                                structural_decl_count,
+                                                settlements,
+                                                settlement_count,
+                                                settlement_index + 1u64,
+                                                out
+                                            )
+                                        }
                                     }
                             }
                         }

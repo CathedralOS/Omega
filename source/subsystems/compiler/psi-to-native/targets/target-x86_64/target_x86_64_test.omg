@@ -492,75 +492,6 @@ machine test_inspection_decoders(
     ];
     let wb: |insp|::WriteByteMachineDecode = |insp|::decode_x86_64_selected_hosted_write_byte_i32(|tp|::target_linux_x64(), @wb_lin[..]);
     assert_true(wb.some && wb.register.index == 0u8 && wb.displacement == 16u32);
-
-    // Hosted read_byte Linux (home = 32, payload = 36).
-    let rb_lin: [u8; 62] = [
-        49u8,
-        192u8,
-        137u8,
-        132u8,
-        36u8,
-        32u8,
-        0u8,
-        0u8,
-        0u8,
-        137u8,
-        132u8,
-        36u8,
-        36u8,
-        0u8,
-        0u8,
-        0u8,
-        49u8,
-        255u8,
-        72u8,
-        141u8,
-        180u8,
-        36u8,
-        36u8,
-        0u8,
-        0u8,
-        0u8,
-        186u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        49u8,
-        192u8,
-        15u8,
-        5u8,
-        72u8,
-        131u8,
-        248u8,
-        0u8,
-        116u8,
-        21u8,
-        72u8,
-        131u8,
-        248u8,
-        1u8,
-        117u8,
-        13u8,
-        199u8,
-        132u8,
-        36u8,
-        32u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        235u8,
-        2u8,
-        15u8,
-        11u8
-    ];
-    let rb: |insp|::OptU32 = |insp|::decode_x86_64_selected_hosted_read_byte(|tp|::target_linux_x64(), @rb_lin[..]);
-    assert_true(rb.some && rb.value == 32u32);
-    assert_true(!|insp|::decode_x86_64_selected_hosted_read_byte(|tp|::target_windows_x64(), @rb_lin[..]).some);
 }
 
 machine test_physical_model_and_preservation_storage(
@@ -775,8 +706,6 @@ machine test_form_effects(
     let pw: |fe|::FormSummary = |fe|::port_write_form_summary();
     assert_true(pw.size.minimum_bytes == 27u16 && pw.clobbers_rax);
 
-    assert_true(|fe|::hosted_read_form_summary(lin).size.minimum_bytes == 62u16);
-    assert_true(|fe|::hosted_read_form_summary(mac).size.minimum_bytes == 67u16);
     assert_true(|fe|::hosted_write_form_summary(lin).size.minimum_bytes == 40u16);
     assert_true(|fe|::hosted_write_form_summary(mac).size.minimum_bytes == 42u16);
     assert_true(|fe|::hosted_exit_form_summary().size.minimum_bytes == 12u16);

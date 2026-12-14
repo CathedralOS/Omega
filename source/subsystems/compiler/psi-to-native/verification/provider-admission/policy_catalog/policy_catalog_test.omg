@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,7 +26,6 @@ public machine test_intrinsic_classification_and_policy_rows()
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_STATIC_INT_HELPER) == |pc|::CLASS_NONE);
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_EXIT) == |pc|::CLASS_PROCESS_TERMINATION);
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_WRITE) == |pc|::CLASS_PROCESS_OUTPUT);
-    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_READ) == |pc|::CLASS_PROCESS_INPUT);
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_ASM_INT_MASK) == |pc|::CLASS_INTERRUPT_CONTROL);
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_ASM_PRIVILEGE_EXIT) == (|pc|::CLASS_MACHINE_CONTROL | |pc|::CLASS_INTERRUPT_CONTROL));
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_ASM_PORT_IO) == |pc|::CLASS_PORT_IO);

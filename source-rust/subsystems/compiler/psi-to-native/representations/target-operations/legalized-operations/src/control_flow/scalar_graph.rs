@@ -418,7 +418,6 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
             | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
             | LegalizedScalarInstructionKind::ReleaseReference { .. }
-            | LegalizedScalarInstructionKind::HostedReadByte { .. }
             | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
             | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
             | LegalizedScalarInstructionKind::BoundarySettlement(_) => {}
@@ -1048,11 +1047,6 @@ pub enum LegalizedScalarInstructionKind {
         place: terminal_psi::StructuralPlaceDeclaration,
         structural_type: terminal_psi::StructuralTypeDeclaration,
     },
-    HostedReadByte {
-        boundary: semantic_vocabulary::BoundaryMachineId,
-        result: terminal_psi::StructuralOperationResult,
-        layout: calling_conventions::ConventionalSumLayout,
-    },
     WriteOnlyPrimitiveStore {
         destination: operation_operands::structural_stores::StructuralScalarStoreDestination,
         path: Vec<terminal_psi::StructuralPathSegment>,
@@ -1312,7 +1306,6 @@ impl LegalizedScalarInstructionKind {
             | Self::ElementViewFixedArray { result, .. }
             | Self::EstablishPrimitiveLocal { result, .. }
             | Self::StructuralLeafCopy { result, .. }
-            | Self::HostedReadByte { result, .. }
             | Self::IeeeFloatClassify { result, .. }
             | Self::ByteSequenceSubslice { result, .. }
             | Self::EstablishElementView { result, .. }

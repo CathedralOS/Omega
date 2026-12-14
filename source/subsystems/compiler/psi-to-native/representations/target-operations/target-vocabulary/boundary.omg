@@ -99,7 +99,6 @@ public const BEXEC_NATIVE_BINDING: u8 = 2u8;
 // CompilerBuiltinExecution kinds (subset relevant to external_execution & dispatch).
 public const BUILTIN_FIXED_ACTIVATION: u8 = 0u8;
 public const BUILTIN_HOSTED_EXIT_PROCESS_I32: u8 = 1u8;
-public const BUILTIN_HOSTED_READ_BYTE: u8 = 2u8;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 public const BUILTIN_NEAREST_IEEE_FLOAT: u8 = 4u8;
 public const BUILTIN_OTHER: u8 = 5u8;
@@ -894,13 +893,6 @@ public machine hosted_exit_process_supports_target(
     target: |tp|::NativeTarget
 ) -> bool {
     |tp|::hosted_intrinsic_bundle_from_native_target(target) != |tp|::BUNDLE_NONE
-}
-
-// Mirrors `HostedReadByteRealization::supports_target` (permanently retired).
-public machine hosted_read_byte_supports_target(
-    _target: |tp|::NativeTarget
-) -> bool {
-    false
 }
 
 // Mirrors `HostedWriteByteI32Realization::supports_target`.

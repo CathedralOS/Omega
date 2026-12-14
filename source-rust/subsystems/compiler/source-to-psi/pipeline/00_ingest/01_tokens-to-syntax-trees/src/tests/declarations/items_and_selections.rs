@@ -234,16 +234,6 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
         let acknowledgement = call.operational_acknowledgement;
         assert_eq!(acknowledgement.suspend_modality, suspend, "{target}");
         assert_eq!(acknowledgement.block_modality, block, "{target}");
-        assert_eq!(
-            acknowledgement.acknowledges_suspend,
-            suspend.is_possible(),
-            "{target}"
-        );
-        assert_eq!(
-            acknowledgement.acknowledges_block,
-            block.is_possible(),
-            "{target}"
-        );
         assert_eq!(call.evidence_arguments[0].as_str(&parsed), "proof");
     }
 }

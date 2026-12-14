@@ -8,10 +8,9 @@ use crate::NativeSelectedProviderPlanDigest;
 pub(crate) use crate::OptimizedBoundaryOccurrence;
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::physical::derivation::hashing::{
-    hash_boundary_settlement_record, hash_boundary_structural_result, hash_call_site_owner,
-    hash_internal_scalar_argument_source, hash_normalized_foreign_mechanism,
-    hash_port_effect_record, hash_provider_execution_record, hash_structural_argument,
-    hash_structural_parameter_declaration, hash_target,
+    hash_boundary_settlement_record, hash_call_site_owner, hash_internal_scalar_argument_source,
+    hash_normalized_foreign_mechanism, hash_port_effect_record, hash_provider_execution_record,
+    hash_structural_argument, hash_structural_parameter_declaration, hash_target,
 };
 use crate::{BoundaryInternalCallCustody, CompilerBuiltinResult, CompilerBuiltinScalarArgument};
 use machine_code::PortEffectRecord;
@@ -32,9 +31,6 @@ pub(crate) fn hosted_builtin_settlement_identity(
         CompilerBuiltinResult::Unit => {
             b"omega.d41-boundary-trait-settlement.blake3.v1\0".as_slice()
         }
-        CompilerBuiltinResult::Structural(_) => {
-            b"omega.d41-boundary-trait-settlement.blake3.v3\0".as_slice()
-        }
     });
     digest.raw(&occurrence.identity().bytes());
     digest.bytes(requirement_identity.as_bytes());
@@ -44,11 +40,6 @@ pub(crate) fn hosted_builtin_settlement_identity(
     digest.raw(&identity_tags);
     if let Some(scalar_argument) = scalar_argument {
         hash_builtin_scalar_argument(&mut digest, scalar_argument)?;
-    }
-    if let CompilerBuiltinResult::Structural(result) = result {
-        hash_boundary_structural_result(&mut digest, result).map_err(
-            |_| "hosted builtin settlement result declaration cannot be encoded canonically",
-        )?;
     }
     Ok(digest.finish())
 }

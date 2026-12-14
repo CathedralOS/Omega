@@ -98,7 +98,6 @@ public const INSN_JUMP: u32 = 9u32;
 public const INSN_LOAD64: u32 = 700u32;
 public const INSN_HOSTED_WRITE_BYTE: u32 = 704u32;
 public const INSN_HOSTED_EXIT_PROCESS: u32 = 715u32;
-public const INSN_HOSTED_READ_BYTE: u32 = 717u32;
 public const INSN_LOAD_PACKED: u32 = 734u32;
 public const INSN_STORE_PACKED: u32 = 735u32;
 public const INSN_CRASH: u32 = 780u32;
@@ -576,8 +575,7 @@ public machine append_system_v_mixed_unit_call_rows(
                 op_pool[base + gpr_index] = fixed_op(gpr_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, sysv_gpr_view(gpr_index));
                 write_gprs(op_pool, base, gpr_index + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -596,8 +594,7 @@ public machine append_system_v_mixed_unit_call_rows(
                 op_pool[base + xmm_index] = fixed_op((op_base + xmm_index) as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, xmm_view(xmm_index));
                 write_xmms(op_pool, base, op_base, xmm_index + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -926,12 +923,10 @@ public machine derive_call_row_with_result_defs(
                             early_clobber: extra1.early_clobber
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -955,8 +950,7 @@ public machine derive_call_row_with_result_defs(
                 op_pool[dst_base + operand_index] = op_pool[src_base + operand_index];
                 copy_ops(op_pool, src_base, dst_base, operand_index + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1155,8 +1149,7 @@ public machine derive_indirect_aggregate_call_row(
                     _ -> emit_rotated(op_pool, src_base, dst_base, n, skip, operand_index + 1u64, out_index)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1258,8 +1251,7 @@ public machine append_linux_system_call_rows(
             true -> {
                 op_pool[base + argc] = fixed_op(argc as u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, |pm|::VIEW_RAX);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1277,8 +1269,7 @@ public machine append_linux_system_call_rows(
                 op_pool[base + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, syscall_arg_view(arg_index));
                 write_args(op_pool, base, arg_index + 1u64, argc)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

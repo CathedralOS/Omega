@@ -555,10 +555,11 @@ public machine lower_path_call(
                 _ -> lower_console_read_call(src, prog, ts, arg_i, pos, base, result, ir)
             }
         },
-        8 -> lower_squash_op(src, ts, arg_i, |psi|::OP_SQUASH_INTRO, |psi|::TY_SQUASH, pos, base, ir),
+        8 -> lower_squash_op(src, prog, ts, arg_i, |psi|::OP_SQUASH_INTRO, |psi|::TY_SQUASH, pos, base, ir),
         9 ->
             lower_squash_op(
                 src,
+                prog,
                 ts,
                 arg_i,
                 |psi|::OP_SQUASH_ELIM,
@@ -592,7 +593,7 @@ public machine lower_path_call(
         15 -> lower_int_from_float_call(src, prog, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         _ ->
             match akind > 0 {
-                true -> |llfp|::lower_atomic_path_call(src, ts, akind, arg_i, pos, base, expected_ty, ir),
+                true -> |llfp|::lower_atomic_path_call(src, prog, ts, akind, arg_i, pos, base, expected_ty, ir),
                 _ -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir)
             }
     }
@@ -902,7 +903,7 @@ public machine lower_path_call(
         {
             transition arg_i < 4093 && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arg_i + 1) == |lex|::TOK_DOT {
                 true -> |lcst|::lower_field_read(src, prog, ts, arg_i, base, |psi|::TY_NONE, ir),
-                _ -> |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_NONE, ir)
+                _ -> |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, |psi|::TY_NONE, ir)
             }
         }
         machine lower_fs_1(
@@ -997,7 +998,7 @@ public machine lower_path_call(
             };
             let ok_c2: bool = a1.val_id > 0 && a1.next_tok < 4094 && |lcor|::tok_kind(ts, a1.next_tok) == |lex|::TOK_COMMA;
             let mid: |lcor|::ExprResult = match ok_c2 && has_maxlen {
-                true -> |llfp|::lower_arg_expr(src, ts, a1.next_tok + 1, base, |psi|::TY_NONE, ir),
+                true -> |llfp|::lower_arg_expr(src, prog, ts, a1.next_tok + 1, base, |psi|::TY_NONE, ir),
                 _ -> |lcor|::ExprResult {
                         val_id: a1.val_id,
                         type_id: a1.type_id,
@@ -1014,6 +1015,7 @@ public machine lower_path_call(
                 true ->
                     |llfp|::lower_arg_expr(
                         src,
+                        prog,
                         ts,
                         match has_lp {
                             true -> off_i + 1,
@@ -1172,6 +1174,7 @@ public machine lower_path_call(
     }
     machine lower_squash_op(
         src: @[u8],
+        prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
         arg_i: u64,
         op: u8,
@@ -1182,7 +1185,7 @@ public machine lower_path_call(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_NONE, ir);
+        let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, |psi|::TY_NONE, ir);
         let ok_rp: bool = a.val_id > 0 && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
         let vid: u64 = match ok_rp {
             true -> |lcor|::emit_val_inst_local(op, out_ty, a.val_id, 0, 0, pos, ir),
@@ -1258,7 +1261,7 @@ public machine lower_path_call(
         transition {
             is_acc_tr -> |lcal|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, 0, 0, op_s, op_l, pos, base, expected_ty, ir),
             tgt.kind == 1 -> do_call1(src, prog, mono, prov, ts, arg_i, tgt, pos, base, expected_ty, ir),
-            tgt.kind == 2 && arg_i < |lex|::TOK_CAP -> |llfp|::lower_io_call(src, ts, arg_i, tgt.callee_id, pos, base, expected_ty, ir),
+            tgt.kind == 2 && arg_i < |lex|::TOK_CAP -> |llfp|::lower_io_call(src, prog, ts, arg_i, tgt.callee_id, pos, base, expected_ty, ir),
             _ ->
                 |lcor|::err_expr_d(
                     ir,

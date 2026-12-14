@@ -120,8 +120,8 @@ public machine pratt_reduce_frame(
         let is_m: bool = |psi|::is_math_num_type(f.ty) || |psi|::is_math_num_type(st.type_id);
         let is_flt_or_simd: bool = |psi|::is_float_type_p(prog, f.ty) || |psi|::is_float_type_p(prog, st.type_id) || |psi|::is_simd_type(f.ty)
             || |psi|::is_simd_type(st.type_id);
-        let l_q: bool = |psi|::is_qual_type(f.ty) || f.ty == |psi|::TY_U32_WRAP || f.ty == |psi|::TY_U64_WRAP;
-        let r_q: bool = |psi|::is_qual_type(st.type_id) || st.type_id == |psi|::TY_U32_WRAP || st.type_id == |psi|::TY_U64_WRAP;
+        let l_q: bool = |psi|::is_qual_type(f.ty);
+        let r_q: bool = |psi|::is_qual_type(st.type_id);
         let is_log: bool = f.op == |psi|::OP_LOG_AND || f.op == |psi|::OP_LOG_OR;
         let address_result: u16 = match !is_suf {
             true -> address_arithmetic_result(f.op, f.ty, st.type_id),

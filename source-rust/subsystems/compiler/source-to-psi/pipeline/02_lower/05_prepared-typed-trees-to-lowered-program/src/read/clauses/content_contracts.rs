@@ -406,8 +406,9 @@ impl Program<'_> {
             || call.build_selection.is_valid()
             || call.exact_coercion_target.is_valid()
             || call.requirement_application.is_valid()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
         {
             return Err(crate::publication::identity(
                 id,

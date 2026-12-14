@@ -11,8 +11,7 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -30,87 +29,6 @@ machine write_u32_le(
     buf[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
     buf[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
     buf[offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
-}
-
-machine valid_read_byte_decl(
-) -> |brb|::ReadByteDeclaration {
-    |brb|::ReadByteDeclaration {
-        is_sum: true,
-        case_count: 2u64,
-        declaration_identity: 1u32,
-        empty_case_id: 1u32,
-        empty_case_identity: 2u32,
-        empty_field_count: 0u64,
-        byte_case_id: 2u32,
-        byte_case_identity: 3u32,
-        byte_field_count: 1u64,
-        byte_field_identity: 4u32,
-        byte_field_is_erased: false,
-        byte_field_kind: |brb|::FIELD_KIND_BOUNDED_INTEGER,
-        integer_is_address: false,
-        integer_is_signed: true,
-        integer_has_known_bits: true,
-        integer_bits: 32u32,
-        bound_min: 0i64,
-        bound_max: 255i64
-    }
-}
-
-public machine test_hosted_read_byte_declaration_validation()
-    satisfies BoundaryResultAndBytesTests::run
-    crashes? Trap
-{
-    let valid_bounded: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    require_true(|brb|::hosted_read_byte_declaration_is_valid(@valid_bounded));
-
-    // Scalar i32 is also accepted.
-    mutable valid_scalar: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    valid_scalar.byte_field_kind = |brb|::FIELD_KIND_SCALAR_INTEGER;
-    require_true(|brb|::hosted_read_byte_declaration_is_valid(@valid_scalar));
-
-    // Parameterized integer width (unknown bits) is rejected.
-    mutable param_width: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    param_width.byte_field_kind = |brb|::FIELD_KIND_SCALAR_INTEGER;
-    param_width.integer_has_known_bits = false;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@param_width));
-
-    // All 8 non-canonical mutations from `result_placement/tests.rs` are rejected.
-    mutable m0: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m0.declaration_identity = 0u32;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m0));
-
-    mutable m1: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m1.empty_case_identity = 0u32;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m1));
-
-    mutable m2: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m2.byte_case_identity = 0u32;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m2));
-
-    mutable m3: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m3.byte_field_identity = 0u32;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m3));
-
-    mutable m4: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m4.byte_case_id = m4.empty_case_id;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m4));
-
-    mutable m5: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m5.empty_case_id = 3u32;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m5));
-
-    mutable m6: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m6.byte_case_identity = m6.empty_case_identity;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m6));
-
-    mutable m7: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    m7.byte_field_is_erased = true;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m7));
-
-    // Narrower bounded integer (0..=127) is rejected.
-    mutable narrow_bounds: |brb|::ReadByteDeclaration = valid_read_byte_decl();
-    narrow_bounds.bound_max = 127i64;
-    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@narrow_bounds));
 }
 
 public machine test_linux_write_line_custody_x86_64_and_aarch64()

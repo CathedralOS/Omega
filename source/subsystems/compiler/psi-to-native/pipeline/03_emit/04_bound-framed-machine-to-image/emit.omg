@@ -242,7 +242,7 @@ machine emit_make_case(
         requires vb <= 16777216, base <= 33554432, eff_off > 0, eff_off <= 33554432, k < 128, vid < |psi|::MAX_VALS
     {
         let ty: u16 = ir.vals[vid].type_id;
-        let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+        let bty: u16 = match ty > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, ty),
             _ -> ty
         };
@@ -552,7 +552,7 @@ machine emit_param_setup_plan(
         let preg: u8 = plan.place_reg[pid];
         let is_fp: bool = (plan.place_flags[pid] & |ra|::PF_FLOAT) != 0;
         let in_r: u8 = |ra|::abi_arg_reg(plan.arch, rk);
-        let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE || p.type_id == |psi|::TY_U32_WRAP || p.type_id == |psi|::TY_U64_WRAP {
+        let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, p.type_id),
             _ -> p.type_id
         };
@@ -616,7 +616,7 @@ machine emit_param_setup_plan(
     {
         let p: |psi|::Place = ir.places[pid];
         let is_er: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || |psi|::is_erased_type(prog, p.type_id);
-        let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE || p.type_id == |psi|::TY_U32_WRAP || p.type_id == |psi|::TY_U64_WRAP {
+        let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, p.type_id),
             _ -> p.type_id
         };
@@ -1454,8 +1454,7 @@ machine emit_bit_not_plan(
 ) -> bool {
     let dr: u8 = |ra|::get_val_reg(plan, dst_v);
     let w: u64 = |psi|::int_bit_width(ty);
-    let needs_mask: bool = ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U32_WRAP || (w >= 1 && w < 64 && w != 8
-        && w != 16 && w != 32);
+    let needs_mask: bool = ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || (w >= 1 && w < 64 && w != 8 && w != 16 && w != 32);
     mutable buf: [u8; 8];
     transition needs_mask {
         true -> {
@@ -1497,7 +1496,7 @@ machine emit_int_bit_op_plan(
     ty: u16,
     bop: u64
 ) -> bool {
-    let is_64: bool = ty == |psi|::TY_U64 || ty == |psi|::TY_U64_WRAP;
+    let is_64: bool = ty == |psi|::TY_U64;
     transition |psi|::is_valid_int_bit_op(ty, bop) {
         true -> do_emit(ir, plan, out, vb, dst_v, a0, is_64, bop),
         _ -> false
@@ -2027,7 +2026,7 @@ machine emit_return_plan(
     sret_save_off: u64,
     cs_base_off: u64
 ) -> bool {
-    let rty: u16 = match ir.ret_type > |psi|::TY_QUAL_BASE || ir.ret_type == |psi|::TY_U32_WRAP || ir.ret_type == |psi|::TY_U64_WRAP {
+    let rty: u16 = match ir.ret_type > |psi|::TY_QUAL_BASE {
         true -> |psi|::strip_domains(prog, ir.ret_type),
         _ -> ir.ret_type
     };
@@ -4181,7 +4180,7 @@ public machine emit_x64_with_ready_plan(
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
         let vb: u64 = |xops|::val_base(ir);
-        let bty: u16 = match ins.type_id > |psi|::TY_QUAL_BASE || ins.type_id == |psi|::TY_U32_WRAP || ins.type_id == |psi|::TY_U64_WRAP {
+        let bty: u16 = match ins.type_id > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, ins.type_id),
             _ -> ins.type_id
         };
@@ -4297,8 +4296,8 @@ public machine emit_x64_with_ready_plan(
                 30 -> emit_log_not_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_LOG_NOT
                 31 -> |xops|::emit_deref_field_read(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_FIELD_READ
                 32 -> emit_deref_field_write(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_FIELD_WRITE
-                33 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, ins.type_id == |psi|::TY_U32_WRAP), // OP_ADD_WRAP
-                34 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, ins.type_id == |psi|::TY_U32_WRAP), // OP_SUB_WRAP
+                33 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, bty == |psi|::TY_U32), // OP_ADD_WRAP
+                34 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, bty == |psi|::TY_U32), // OP_SUB_WRAP
                 35 -> |xops|::emit_slice_len(ir, out, plan, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
                 36 -> |xpln|::emit_slice_read(prog, ir, out, plan, vb, ins, bty), // OP_SLICE_READ
                 37 -> |xops|::emit_make_slice(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE

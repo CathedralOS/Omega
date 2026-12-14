@@ -8,11 +8,11 @@ use super::{
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBoundarySettlementPayload,
-    SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstructionKind, SelectedMemoryAccessRole, SelectedStructuralTransport,
-    SelectedTerminator, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_successors,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedCaseDispatchSource,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionKind,
+    SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedTerminator,
+    SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
+    terminator_successors,
 };
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerValue, ScalarType};
 
@@ -1272,23 +1272,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
             }
         };
 
-    // Slots named in boundary settlements (e.g. HostedReadByte) or foreign-call
-    // result homes are observable and must never have stores elided.
-    for settlement in &function.boundary_settlements {
-        if let SelectedBoundarySettlementPayload::HostedReadByte {
-            operation, result, ..
-        } = &settlement.settlement
-        {
-            let slot = LocalStorageSlotId::Structural {
-                operation: *operation,
-                place: result.place,
-            };
-            if let Some(idx) = slot_index(&candidate_slots, slot) {
-                escaped[idx] = true;
-                never_elide[idx] = true;
-            }
-        }
-    }
+    // Slots named in foreign-call result homes are observable and must never
+    // have stores elided.
     for record in &function.normalized_foreign_calls {
         if let Some((operation, result)) = record
             .call

@@ -365,8 +365,6 @@ pub(crate) fn apply_unary_prefix(
             if !syntax_trees.expressions.set_call_acknowledgement(
                 expression,
                 language_core::CallOperationalAcknowledgement {
-                    acknowledges_suspend: suspend.is_possible(),
-                    acknowledges_block: block.is_possible(),
                     suspend_modality: suspend,
                     block_modality: block,
                     ..Default::default()

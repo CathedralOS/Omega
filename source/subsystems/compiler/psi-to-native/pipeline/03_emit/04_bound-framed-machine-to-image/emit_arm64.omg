@@ -1770,40 +1770,40 @@ machine emit_a64_inst(
     transition inst.op {
         0 -> true, // OP_NOP (psi_opt eliminated)
         1 -> emit_const(plan, pc, inst, out), // OP_CONST_INT
-        2 -> emit_read(ir, plan, pc, inst, out), // OP_READ
+        2 -> emit_read(prog, ir, plan, pc, inst, out), // OP_READ
         3 ->
             // Array values hold an address. The scalar zero initializer
             // has no source address and clears the destination's full span.
             match inst.type_id == |psi|::TY_ARRAY && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_VALS && ir.vals[inst.arg0].type_id == |psi|::TY_ARRAY {
                 true -> |a64o|::emit_array_write(prog, ir, plan, pc, inst, out),
-                _ -> emit_store(ir, plan, pc, inst, out)
+                _ -> emit_store(prog, ir, plan, pc, inst, out)
             }, // OP_STORE
         4 ->
             match inst.imm == 0 {
-                true -> emit_bin(ir, plan, pc, inst, 1, out),
+                true -> emit_bin(prog, ir, plan, pc, inst, 1, out),
                 _ -> emit_policy_arith_a64(prog, ir, plan, pc, inst, 1, out)
             }, // OP_ADD_TRAP
         5 ->
             match inst.imm == 0 {
-                true -> emit_bin(ir, plan, pc, inst, 2, out),
+                true -> emit_bin(prog, ir, plan, pc, inst, 2, out),
                 _ -> emit_policy_arith_a64(prog, ir, plan, pc, inst, 2, out)
             }, // OP_SUB_TRAP
-        33 -> emit_bin(ir, plan, pc, inst, 1, out), // OP_ADD_WRAP
-        34 -> emit_bin(ir, plan, pc, inst, 2, out), // OP_SUB_WRAP
+        33 -> emit_bin(prog, ir, plan, pc, inst, 1, out), // OP_ADD_WRAP
+        34 -> emit_bin(prog, ir, plan, pc, inst, 2, out), // OP_SUB_WRAP
         19 ->
             match inst.imm == 0 {
-                true -> emit_bin(ir, plan, pc, inst, 3, out),
+                true -> emit_bin(prog, ir, plan, pc, inst, 3, out),
                 _ -> emit_policy_arith_a64(prog, ir, plan, pc, inst, 3, out)
             }, // OP_MUL_TRAP
-        20 -> emit_bin(ir, plan, pc, inst, 4, out), // OP_DIV_TRAP
+        20 -> emit_bin(prog, ir, plan, pc, inst, 4, out), // OP_DIV_TRAP
         21 -> emit_mod(prog, ir, plan, pc, inst, out), // OP_MOD_TRAP
-        22 -> emit_bin(ir, plan, pc, inst, 5, out), // OP_BIT_AND
-        23 -> emit_bin(ir, plan, pc, inst, 6, out), // OP_BIT_OR
-        28 -> emit_bin(ir, plan, pc, inst, 5, out), // OP_LOG_AND
-        29 -> emit_bin(ir, plan, pc, inst, 6, out), // OP_LOG_OR
-        41 -> emit_bin(ir, plan, pc, inst, 7, out), // OP_BIT_XOR
-        26 -> emit_bin(ir, plan, pc, inst, 8, out), // OP_SHL
-        27 -> emit_bin(ir, plan, pc, inst, 9, out), // OP_SHR
+        22 -> emit_bin(prog, ir, plan, pc, inst, 5, out), // OP_BIT_AND
+        23 -> emit_bin(prog, ir, plan, pc, inst, 6, out), // OP_BIT_OR
+        28 -> emit_bin(prog, ir, plan, pc, inst, 5, out), // OP_LOG_AND
+        29 -> emit_bin(prog, ir, plan, pc, inst, 6, out), // OP_LOG_OR
+        41 -> emit_bin(prog, ir, plan, pc, inst, 7, out), // OP_BIT_XOR
+        26 -> emit_bin(prog, ir, plan, pc, inst, 8, out), // OP_SHL
+        27 -> emit_bin(prog, ir, plan, pc, inst, 9, out), // OP_SHR
         39 -> emit_un(ir, plan, pc, inst, 1, out), // OP_NEG_TRAP
         40 -> emit_un(ir, plan, pc, inst, 2, out), // OP_BIT_NOT
         30 -> emit_log_not(ir, plan, pc, inst, out), // OP_LOG_NOT
@@ -1818,7 +1818,7 @@ machine emit_a64_inst(
                 plan,
                 pc,
                 inst,
-                match |psi|::is_signed_type(inst.type_id) {
+                match |psi|::is_signed_type(|psi|::strip_domains(prog, inst.type_id)) {
                     true -> COND_LT,
                     _ -> COND_LO
                 },
@@ -1830,7 +1830,7 @@ machine emit_a64_inst(
                 plan,
                 pc,
                 inst,
-                match |psi|::is_signed_type(inst.type_id) {
+                match |psi|::is_signed_type(|psi|::strip_domains(prog, inst.type_id)) {
                     true -> COND_LE,
                     _ -> COND_LS
                 },
@@ -1862,7 +1862,7 @@ machine emit_a64_inst(
         46 -> |a64o|::emit_case_payload_a64(prog, ir, plan, pc, inst, out), // OP_CASE_PAYLOAD
         51 ->
             match inst.arg1 == |psi|::FIELD_WHOLE {
-                true -> emit_read(ir, plan, pc, inst, out),
+                true -> emit_read(prog, ir, plan, pc, inst, out),
                 _ -> emit_field_read_a64(prog, ir, plan, pc, inst, out)
             }, // OP_MOVE
         52 -> emit_borrow_address(ir, plan, pc, inst, out),
@@ -1877,9 +1877,9 @@ machine emit_a64_inst(
         75 -> emit_atomic_rmw_a64(prog, ir, plan, pc, inst, out), // OP_ATOMIC_RMW
         76 -> emit_atomic_fence_a64(inst.imm & 255, out), // OP_ATOMIC_FENCE
         77 -> emit_cast(ir, plan, pc, inst, out), // OP_NATIVE_BORROW_AT
-        78 -> emit_read(ir, plan, pc, inst, out), // OP_NATIVE_UPGRADE_MUT
-        79 -> emit_read(ir, plan, pc, inst, out), // OP_EXTENT_SPLIT
-        80 -> emit_read(ir, plan, pc, inst, out), // OP_EXTENT_MERGE
+        78 -> emit_read(prog, ir, plan, pc, inst, out), // OP_NATIVE_UPGRADE_MUT
+        79 -> emit_read(prog, ir, plan, pc, inst, out), // OP_EXTENT_SPLIT
+        80 -> emit_read(prog, ir, plan, pc, inst, out), // OP_EXTENT_MERGE
         81 -> |a64o|::emit_recast_a64(ir, plan, pc, inst, out), // OP_RECAST
         82 -> |a64o|::emit_byte_view_est_a64(prog, ir, plan, pc, inst, out), // OP_BYTE_VIEW_EST
         83 -> |a64o|::emit_wire_load_a64(prog, ir, plan, pc, inst, out), // OP_WIRE_LOAD
@@ -1932,7 +1932,7 @@ machine emit_a64_inst(
         150 -> emit_m18_foreign_a64(inst.arg1, out), // OP_FOREIGN_CALL (FPCR envelope on DLL, omitted on svc #0)
         156 -> emit_word(out, 3573751935u32), // OP_ASM_HALT: WFI (0xD503207F)
         177 -> |a64s|::emit_byte_obs_a64(ir, plan, pc, inst, out), // OP_BYTE_OBS
-        179 -> emit_int_bit_op_a64(ir, plan, pc, inst, out), // OP_INT_BIT_OP
+        179 -> emit_int_bit_op_a64(prog, ir, plan, pc, inst, out), // OP_INT_BIT_OP
         _ -> true
     }
     machine load_slice_hdr_a64(
@@ -2314,7 +2314,7 @@ machine emit_a64_inst(
         prog: @|pops|::ProgramArena,
         ty: u16
     ) -> u16 {
-        match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+        match ty > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, ty),
             _ -> ty
         }
@@ -2699,6 +2699,7 @@ machine emit_a64_inst(
         }
     }
     machine emit_read(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
@@ -2707,17 +2708,18 @@ machine emit_a64_inst(
     ) -> bool {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let pr: u8 = |ra|::get_place_reg(plan, inst.arg0);
-        let is_vec: bool = |psi|::is_simd_type(inst.type_id);
-        let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
-        let is_f64: bool = inst.type_id != |psi|::TY_F32;
+        let bty: u16 = |psi|::strip_domains(prog, inst.type_id);
+        let is_vec: bool = |psi|::is_simd_type(bty);
+        let is_fp: bool = |ra|::is_scalar_float_type(bty);
+        let is_f64: bool = bty != |psi|::TY_F32;
         let poff: u32 = |enc|::a64_place_off(ir, inst.arg0);
-        let rty: u16 = match ir.frame_bytes > 0 && !|psi|::is_borrow_type(inst.type_id) && inst.type_id != |psi|::TY_SLICE && inst.type_id != |psi|::TY_ARRAY
-                && !|psi|::is_data_type(inst.type_id) && !|psi|::is_layout_storage_type(inst.type_id) {
-            true -> inst.type_id,
+        let rty: u16 = match ir.frame_bytes > 0 && !|psi|::is_borrow_type(bty) && bty != |psi|::TY_SLICE && bty != |psi|::TY_ARRAY && !|psi|::is_data_type(bty)
+                && !|psi|::is_layout_storage_type(bty) {
+            true -> bty,
             _ -> |psi|::TY_U64
         };
         transition {
-            inst.type_id == |psi|::TY_ARRAY ->
+            bty == |psi|::TY_ARRAY ->
                 (pr == |ra|::REG_NONE && |enc|::a64_add_reg_off(REG_X16, REG_SP, poff as u64, out) && |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out)),
             is_vec && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> |enc|::a64_mov_v16b(dr as u32, pr as u32, out),
             is_vec && dr != |ra|::REG_NONE -> |enc|::a64_ldr_q_sp(dr as u32, poff, out),
@@ -2809,6 +2811,7 @@ machine emit_a64_inst(
         }
     }
     machine emit_store(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
@@ -2817,13 +2820,14 @@ machine emit_a64_inst(
     ) -> bool {
         let pr: u8 = |ra|::get_place_reg(plan, inst.dst);
         let sr: u8 = |ra|::get_val_reg(plan, inst.arg0);
-        let is_vec: bool = |psi|::is_simd_type(inst.type_id);
-        let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
-        let is_f64: bool = inst.type_id != |psi|::TY_F32;
+        let bty: u16 = |psi|::strip_domains(prog, inst.type_id);
+        let is_vec: bool = |psi|::is_simd_type(bty);
+        let is_fp: bool = |ra|::is_scalar_float_type(bty);
+        let is_f64: bool = bty != |psi|::TY_F32;
         let poff: u32 = |enc|::a64_place_off(ir, inst.dst);
-        let wty: u16 = match ir.frame_bytes > 0 && !|psi|::is_borrow_type(inst.type_id) && inst.type_id != |psi|::TY_SLICE && inst.type_id != |psi|::TY_ARRAY
-                && !|psi|::is_data_type(inst.type_id) && !|psi|::is_layout_storage_type(inst.type_id) {
-            true -> inst.type_id,
+        let wty: u16 = match ir.frame_bytes > 0 && !|psi|::is_borrow_type(bty) && bty != |psi|::TY_SLICE && bty != |psi|::TY_ARRAY && !|psi|::is_data_type(bty)
+                && !|psi|::is_layout_storage_type(bty) {
+            true -> bty,
             _ -> |psi|::TY_U64
         };
         transition {
@@ -2840,6 +2844,7 @@ machine emit_a64_inst(
         }
     }
     machine emit_bin(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
@@ -2847,6 +2852,7 @@ machine emit_a64_inst(
         kind: u8,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
+        let bty: u16 = |psi|::strip_domains(prog, inst.type_id);
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
         let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
@@ -2865,7 +2871,7 @@ machine emit_a64_inst(
         let imm_ok: bool = (kind == 1 || kind == 2) && |ra|::is_const_imm(plan, inst.arg1);
         let sh_bits: u64 = |ra|::val_const_bits(ir, plan, inst.arg1);
         let sh_imm_ok: bool = (kind == 8 || kind == 9) && inst.imm == 0 && |ra|::is_const_imm(plan, inst.arg1) && sh_bits < 64;
-        let div_k: u32 = match kind == 4 && inst.imm == 0 && !|psi|::is_signed_type(inst.type_id) && |ra|::is_const_imm(plan, inst.arg1) {
+        let div_k: u32 = match kind == 4 && inst.imm == 0 && !|psi|::is_signed_type(bty) && |ra|::is_const_imm(plan, inst.arg1) {
             true -> |ra|::pow2_log2_u64(sh_bits),
             _ -> 64
         };
@@ -2882,11 +2888,11 @@ machine emit_a64_inst(
                 ),
             _ ->
                 match sh_imm_ok {
-                    true -> emit_sh_imm(inst.type_id, kind, rd, rn, (sh_bits & 63) as u32, out),
+                    true -> emit_sh_imm(bty, kind, rd, rn, (sh_bits & 63) as u32, out),
                     _ ->
                         match div_k < 64 {
                             true -> emit_udiv_pow2(rd, rn, div_k, out),
-                            _ -> do_bin_rr(ir, plan, pc, inst, kind, rd, rn, r1, out)
+                            _ -> do_bin_rr(bty, ir, plan, pc, inst, kind, rd, rn, r1, out)
                         }
                 }
         };
@@ -2924,6 +2930,7 @@ machine emit_a64_inst(
         }
 
         machine do_bin_rr(
+            bty: u16,
             ir: @|psi|::TerminalMachine,
             plan: @|ra|::RegAllocPlan,
             pc: u64,
@@ -2947,7 +2954,7 @@ machine emit_a64_inst(
                 2 -> enc_sub_reg(rd, rn, rm),
                 3 -> |enc|::enc_mul(rd, rn, rm),
                 4 ->
-                    match |psi|::is_signed_type(inst.type_id) {
+                    match |psi|::is_signed_type(bty) {
                         true -> |enc|::enc_sdiv(rd, rn, rm),
                         _ -> enc_udiv(rd, rn, rm)
                     },
@@ -2956,7 +2963,7 @@ machine emit_a64_inst(
                 7 -> |enc|::enc_eor(rd, rn, rm),
                 8 -> |enc|::enc_lsl(rd, rn, rm),
                 _ ->
-                    match |psi|::is_signed_type(inst.type_id) {
+                    match |psi|::is_signed_type(bty) {
                         true -> |enc|::enc_asr(rd, rn, rm),
                         _ -> |enc|::enc_lsr(rd, rn, rm)
                     }
@@ -2991,13 +2998,14 @@ machine emit_a64_inst(
             true -> true,
             _ -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out)
         };
-        let mod_k: u32 = match prog.remainder_mask && inst.imm == 0 && !|psi|::is_signed_type(inst.type_id) && |ra|::is_const_imm(plan, inst.arg1) {
+        let bty: u16 = |psi|::strip_domains(prog, inst.type_id);
+        let mod_k: u32 = match prog.remainder_mask && inst.imm == 0 && !|psi|::is_signed_type(bty) && |ra|::is_const_imm(plan, inst.arg1) {
             true -> |ra|::pow2_log2_u64(|ra|::val_const_bits(ir, plan, inst.arg1)),
             _ -> 64
         };
         let ok_q: bool = ok0 && match mod_k < 64 {
             true -> emit_umod_pow2(rd, rn, mod_k, out),
-            _ -> do_mod_div(ir, plan, pc, inst, rd, rn, r1, rm, out)
+            _ -> do_mod_div(bty, ir, plan, pc, inst, rd, rn, r1, rm, out)
         };
         ok_q && match dr != |ra|::REG_NONE {
             true -> true,
@@ -3017,6 +3025,7 @@ machine emit_a64_inst(
         }
 
         machine do_mod_div(
+            bty: u16,
             ir: @|psi|::TerminalMachine,
             plan: @|ra|::RegAllocPlan,
             pc: u64,
@@ -3031,7 +3040,7 @@ machine emit_a64_inst(
                 true -> true,
                 _ -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out)
             };
-            let dw: u32 = match |psi|::is_signed_type(inst.type_id) {
+            let dw: u32 = match |psi|::is_signed_type(bty) {
                 true -> |enc|::enc_sdiv(REG_X16, rn, rm),
                 _ -> enc_udiv(REG_X16, rn, rm)
             };
@@ -3040,7 +3049,7 @@ machine emit_a64_inst(
                     (
                         emit_word(out, |enc|::enc_mov_reg(REG_X9, REG_X16)) && emit_word(
                             out,
-                            match |psi|::is_signed_type(inst.type_id) {
+                            match |psi|::is_signed_type(bty) {
                                 true -> |enc|::enc_sdiv(REG_X16, REG_X9, rm),
                                 _ -> enc_udiv(REG_X16, REG_X9, rm)
                             }
@@ -3092,14 +3101,16 @@ machine emit_a64_inst(
         }
     }
     machine emit_int_bit_op_a64(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        let is_64: bool = inst.type_id == |psi|::TY_U64 || inst.type_id == |psi|::TY_U64_WRAP;
-        transition |psi|::is_valid_int_bit_op(inst.type_id, inst.imm) {
+        let bty: u16 = |psi|::strip_domains(prog, inst.type_id);
+        let is_64: bool = bty == |psi|::TY_U64;
+        transition |psi|::is_valid_int_bit_op(bty, inst.imm) {
             true -> do_a64(ir, plan, pc, inst, is_64, out),
             _ -> false
         }
@@ -3362,7 +3373,7 @@ machine emit_a64_inst(
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
-        let bty: u16 = match inst.type_id > |psi|::TY_QUAL_BASE || inst.type_id == |psi|::TY_U32_WRAP || inst.type_id == |psi|::TY_U64_WRAP {
+        let bty: u16 = match inst.type_id > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, inst.type_id),
             _ -> inst.type_id
         };
@@ -5003,7 +5014,7 @@ public machine emit_arm64_with_ready_plan(
             true -> 0,
             _ -> frame_bytes
         };
-        transition ok_pro && setup_params(ir, plan, out) {
+        transition ok_pro && setup_params(prog, ir, plan, out) {
             true -> walk_blocks(prog, ir, plan, cs_base, abi, 1, out),
             _ -> fail_e(out)
         }
@@ -5057,16 +5068,18 @@ public machine emit_arm64_with_ready_plan(
         }
     }
     machine setup_params(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
         mutable pc: |enc|::A64ParCopy;
         pc.count = 0;
-        let ok_s: bool = spill_params(ir, plan, 1, 0, 0, @mutable pc, out);
+        let ok_s: bool = spill_params(prog, ir, plan, 1, 0, 0, @mutable pc, out);
         ok_s && emit_parallel_copy_gpr_a64(@mutable pc, out)
     }
     machine spill_params(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pid: u64,
@@ -5079,11 +5092,12 @@ public machine emit_arm64_with_ready_plan(
         terminates by ((128u64 - pid) * 2u64 + 1u64)
     {
         transition pid <= ir.place_count && pid < 128 && arg_idx < 64 && vec_idx < 64 {
-            true -> step_sp(ir, plan, pid, arg_idx, vec_idx, pc, out),
+            true -> step_sp(prog, ir, plan, pid, arg_idx, vec_idx, pc, out),
             _ -> true
         }
     }
     machine step_sp(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pid: u64,
@@ -5116,7 +5130,7 @@ public machine emit_arm64_with_ready_plan(
                     true -> emit_word(out, |enc|::enc_fmov_x_to_d(preg as u32, arg_idx as u32)),
                     _ -> add_gp(pc, preg, arg_idx as u8)
                 },
-            _ -> spill_one(ir, pid, arg_idx, out)
+            _ -> spill_one(prog, ir, pid, arg_idx, out)
         };
         let next_arg: u64 = match is_p && !is_vec {
             true -> arg_idx + 1,
@@ -5127,7 +5141,7 @@ public machine emit_arm64_with_ready_plan(
             _ -> vec_idx
         };
         transition ok {
-            true -> spill_params(ir, plan, pid + 1, next_arg, next_vec, pc, out),
+            true -> spill_params(prog, ir, plan, pid + 1, next_arg, next_vec, pc, out),
             _ -> false
         }
     }
@@ -5158,6 +5172,7 @@ public machine emit_arm64_with_ready_plan(
         true
     }
     machine spill_one(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         pid: u64,
         arg_idx: u64,
@@ -5166,7 +5181,7 @@ public machine emit_arm64_with_ready_plan(
         requires pid < 128, arg_idx < 64
     {
         let poff: u64 = |enc|::a64_place_off(ir, pid) as u64;
-        let pty: u16 = ir.places[pid].type_id;
+        let pty: u16 = |psi|::strip_domains(prog, ir.places[pid].type_id);
         let wty: u16 = match ir.frame_bytes > 0 && !|psi|::is_borrow_type(pty) && pty != |psi|::TY_SLICE && pty != |psi|::TY_ARRAY && !|psi|::is_data_type(pty)
                 && !|psi|::is_layout_storage_type(pty) {
             true -> pty,
@@ -5267,9 +5282,9 @@ public machine emit_arm64_with_ready_plan(
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let is_st: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_i, |ra|::ARCH_A64, false);
         let is_sib: bool = !erased && !is_st && is_sibling_tail_a64(prog, ir, plan, idx, end_i);
-        let is_madd: bool = !erased && !is_st && !is_sib && idx < 1023 && |a64o|::is_madd_pair_a64(ir, plan, idx, end_i);
-        let is_shalu: bool = !erased && !is_st && !is_sib && !is_madd && idx < 1023 && |a64o|::is_shifted_alu_pair_a64(ir, plan, idx, end_i);
-        let field: |a64o|::Arm64Field = |a64o|::select_arm64_field(ir, plan, idx, end_i);
+        let is_madd: bool = !erased && !is_st && !is_sib && idx < 1023 && |a64o|::is_madd_pair_a64(prog, ir, plan, idx, end_i);
+        let is_shalu: bool = !erased && !is_st && !is_sib && !is_madd && idx < 1023 && |a64o|::is_shifted_alu_pair_a64(prog, ir, plan, idx, end_i);
+        let field: |a64o|::Arm64Field = |a64o|::select_arm64_field(prog, ir, plan, idx, end_i);
         let consumed: u64 = field.count;
         let ok: bool = match {
             erased -> true,

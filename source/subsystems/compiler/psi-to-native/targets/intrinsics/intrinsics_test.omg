@@ -72,7 +72,8 @@ public machine test_retired_tag_and_identity_encodings(
     crashes? Trap
 {
     mutable out: [u8; 80];
-    // Tag 16 is retired; StaticInterrupt uses 17 and EmptyRunRelease uses 18.
+    // Tags 6 and 16 are retired; StaticInterrupt uses 17 and EmptyRunRelease uses 18.
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_6, 0u8, @mutable out[..]).ok);
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_16, 0u8, @mutable out[..]).ok);
     let r_int: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 2u8, @mutable out[..]);
     require_true(r_int.ok && r_int.len == 8u64 && out[0u64] == 17u8 && out[1u64] == 2u8 && out[7u64] == 0u8);

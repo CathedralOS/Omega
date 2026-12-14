@@ -1041,10 +1041,6 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
         .is_err()
     });
 
-    let sslot = LocalStorageSlotId::Structural {
-        operation: OperationId::new(1).unwrap(),
-        place: PlaceId::new(1).unwrap(),
-    };
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
         let ex = hosted_exit_process::encode_aarch64_selected_hosted_exit_process_form(
             target,
@@ -1061,27 +1057,6 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
                 Kind::HostedExitProcessI32,
                 key(Fam::HostedExitProcessI32),
                 &vs(p, &["x1"]),
-                b,
-            )
-            .is_err()
-        });
-        let rd = hosted_read_byte::encode_aarch64_selected_hosted_read_byte_form(
-            target,
-            p,
-            Kind::HostedReadByte { slot: sslot },
-            key(Fam::HostedReadByte),
-            &[],
-            16,
-        )
-        .unwrap();
-        reject_every_bit_flip(rd.bytes(), "hosted_read", |b| {
-            hosted_read_byte::validate_aarch64_selected_hosted_read_byte_form(
-                target,
-                p,
-                Kind::HostedReadByte { slot: sslot },
-                key(Fam::HostedReadByte),
-                &[],
-                16,
                 b,
             )
             .is_err()

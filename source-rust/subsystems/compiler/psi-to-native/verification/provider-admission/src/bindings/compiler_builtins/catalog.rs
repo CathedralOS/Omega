@@ -13,7 +13,7 @@ use target_vocabulary::CompilerBuiltinExecution;
 
 /// ```compile_fail
 /// let forged = provider_admission::SettledCompilerBuiltin(
-///     target_vocabulary::CompilerBuiltinExecution::HostedReadByte,
+///     target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
 /// );
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,9 +122,6 @@ fn compiler_builtin_execution(
                 }
             },
         }),
-        CompilerIntrinsicExecutionIdentity::HostedReadByte => {
-            Some(CompilerBuiltinExecution::HostedReadByte)
-        }
         numeric @ (CompilerIntrinsicExecutionIdentity::BuiltinFunction(_)
         | CompilerIntrinsicExecutionIdentity::PrimitiveFloatBinary { .. }
         | CompilerIntrinsicExecutionIdentity::PrimitiveIntegerComparison { .. }
@@ -181,21 +178,5 @@ mod integer_width_tests {
                 "non-catalog identity {non_catalog:?} must not settle"
             );
         }
-        // Retired byte-read intrinsic has no supported target realization.
-        assert!(
-            !target_vocabulary::HostedReadByteRealization::supports_target(
-                target::TargetProfile::LinuxX64.native_target()
-            )
-        );
-        assert!(
-            !target_vocabulary::HostedReadByteRealization::supports_target(
-                target::TargetProfile::MacosArm64.native_target()
-            )
-        );
-        assert!(
-            !target_vocabulary::HostedReadByteRealization::supports_target(
-                target::TargetProfile::WindowsX64.native_target()
-            )
-        );
     }
 }

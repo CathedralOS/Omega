@@ -760,22 +760,10 @@ pub(crate) fn project(
         Operation::BoundarySettlement {
             boundary,
             execution,
-            result: boundary_result,
             realization,
             runtime_scalar_arguments,
             ..
         } => match realization {
-            target_operations::BoundaryRealization::HostedReadByte(_) => {
-                let target_operations::TargetBoundaryResult::Structural(home) = boundary_result
-                else {
-                    return Err(Error::custody());
-                };
-                Kind::HostedReadByte {
-                    boundary: *boundary,
-                    result: result(home)?,
-                    layout: sum(home)?,
-                }
-            }
             target_operations::BoundaryRealization::HostedWriteByteI32(_) => {
                 let [argument] = runtime_scalar_arguments.as_slice() else {
                     return Err(Error::custody());

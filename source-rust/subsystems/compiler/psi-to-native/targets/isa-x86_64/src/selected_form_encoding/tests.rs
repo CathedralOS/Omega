@@ -1015,10 +1015,6 @@ fn branches_memory_installed_and_hosted_forms_round_trip() {
         place,
     });
     let boundary = LocalStorageSlotId::Boundary { operation: op };
-    let structural = LocalStorageSlotId::Structural {
-        operation: op,
-        place,
-    };
 
     let jmp = encode_x86_64_selected_jump_form(
         p,
@@ -1207,34 +1203,6 @@ fn branches_memory_installed_and_hosted_forms_round_trip() {
             )
             .unwrap(),
             exit
-        );
-        let read = hosted_read_byte::encode_x86_64_selected_hosted_read_byte_form(
-            target,
-            p,
-            Kind::HostedReadByte { slot: structural },
-            Key {
-                family: Family::HostedReadByte,
-                variant: 0,
-            },
-            &[],
-            16,
-        )
-        .unwrap();
-        assert_eq!(
-            hosted_read_byte::validate_x86_64_selected_hosted_read_byte_form(
-                target,
-                p,
-                Kind::HostedReadByte { slot: structural },
-                Key {
-                    family: Family::HostedReadByte,
-                    variant: 0
-                },
-                &[],
-                16,
-                read.bytes()
-            )
-            .unwrap(),
-            read
         );
         let write = encode_x86_64_selected_hosted_write_byte_form(
             target,

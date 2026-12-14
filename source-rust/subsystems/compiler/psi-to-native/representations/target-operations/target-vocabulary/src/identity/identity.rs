@@ -35,12 +35,12 @@ use calling_conventions::ConventionalSumLayout;
 use operation_evidence::provenance::PsiProvenance;
 use operation_evidence::provenance::WorkSettlement;
 use operation_operands::values::ValueBinding;
-use semantic_vocabulary::{BoundaryMachineId, IntegerType, IntegerValue, OperationId};
+use semantic_vocabulary::{IntegerType, IntegerValue};
 use structural_types::{
     encode_entry_claim, encode_structural_parameter, encode_structural_type,
     encode_target_structural_parameter,
 };
-use terminal_psi::{StructuralAccess, StructuralOperationResult, TerminalAccessViewInput};
+use terminal_psi::{StructuralAccess, TerminalAccessViewInput};
 
 /// Bind the catalog's access views, placement lifecycles and placed formals
 /// by their canonical Terminal encodings, the same bytes the sealed module
@@ -214,28 +214,6 @@ pub fn encode_integer_type(bytes: &mut Vec<u8>, integer: IntegerType) {
     // Raw plan fingerprints preserve scoped symbolic metadata; only the
     // published owner's catalog can establish an executable scalar carrier.
     integer.write_width_identity(|part| bytes.extend_from_slice(part));
-}
-
-pub fn encode_hosted_read_byte_identity(
-    bytes: &mut Vec<u8>,
-    operation: OperationId,
-    boundary: BoundaryMachineId,
-    result: &StructuralOperationResult,
-    layout: &ConventionalSumLayout,
-) {
-    crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
-    encode_read_byte_payload(bytes, boundary, result, layout);
-}
-
-pub fn encode_read_byte_payload(
-    bytes: &mut Vec<u8>,
-    boundary: BoundaryMachineId,
-    result: &StructuralOperationResult,
-    layout: &ConventionalSumLayout,
-) {
-    crate::codec_bytes::push_encoded(bytes, boundary.get().to_le_bytes());
-    structural::encode_operation_result(bytes, result);
-    encode_layout(bytes, layout);
 }
 
 pub fn encode_layout(bytes: &mut Vec<u8>, layout: &ConventionalSumLayout) {

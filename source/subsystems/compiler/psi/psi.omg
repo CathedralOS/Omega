@@ -58,8 +58,7 @@ public const TY_BORROW: u16 = 7; // Shared borrow `@T`.
 public const TY_BORROW_MUT: u16 = 8; // Mutable borrow `@mutable T`.
 public const TY_U16: u16 = 9; // Unsigned 16-bit integer.
 public const TY_SLICE: u16 = 10; // Borrowed slice `@[u8]`.
-public const TY_U32_WRAP: u16 = 11; // `u32 in Wrapping`.
-public const TY_U64_WRAP: u16 = 12; // `u64 in Wrapping`.
+// Slots 11..=12 reserved (wrapping scalars use TY_QUAL_BASE + slot).
 public const TY_I8: u16 = 13; // Signed 8-bit integer.
 public const TY_I16: u16 = 14; // Signed 16-bit integer.
 public const TY_I32: u16 = 15; // Signed 32-bit integer.
@@ -202,10 +201,8 @@ public machine int_bit_width(
         9 -> 16,
         14 -> 16,
         4 -> 32,
-        11 -> 32,
         15 -> 32,
         5 -> 64,
-        12 -> 64,
         16 -> 64,
         _ -> width_other(type_id)
     }
@@ -565,8 +562,6 @@ public machine strip_domains(
     type_id: u16
 ) -> u16 {
     transition {
-        type_id == TY_U32_WRAP -> TY_U32,
-        type_id == TY_U64_WRAP -> TY_U64,
         type_id > TY_QUAL_BASE && type_id < TY_QUAL_BASE + TY_QUAL_SPAN -> read_base_type(program, (type_id - TY_QUAL_BASE) as u64),
         _ -> type_id
     }
@@ -585,7 +580,6 @@ public machine type_domain_mask(
     type_id: u16
 ) -> u64 {
     transition {
-        type_id == TY_U32_WRAP || type_id == TY_U64_WRAP -> |program_arena|::DOM_MASK_WRAPPING,
         type_id > TY_QUAL_BASE && type_id < TY_QUAL_BASE + TY_QUAL_SPAN -> read_domain_mask(program, (type_id - TY_QUAL_BASE) as u64),
         _ -> 0
     }
@@ -748,7 +742,6 @@ public machine has_orphaned_child(
 }
 
 // Intern a normalized domain-qualified TypeId (base_type must be unqualified).
-// Preserves TY_U32_WRAP / TY_U64_WRAP for backward compatibility.
 public machine intern_qual_type(
     program: @mutable |program_ops|::ProgramArena,
     base_type: u16,
@@ -789,8 +782,6 @@ public machine lookup_qual_type(
 ) -> u16 {
     transition {
         domain_mask == 0 -> base_type,
-        base_type == TY_U32 && domain_mask == |program_arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
-        base_type == TY_U64 && domain_mask == |program_arena|::DOM_MASK_WRAPPING -> TY_U64_WRAP,
         _ -> scan_qual_types(program, base_type, domain_mask, 1)
     }
     machine scan_qual_types(
@@ -1695,8 +1686,8 @@ public machine is_valid_int_bit_op(
     ty: u16,
     imm: u64
 ) -> bool {
-    let is_64: bool = ty == TY_U64 || ty == TY_U64_WRAP;
-    let is_32: bool = ty == TY_U32 || ty == TY_U32_WRAP;
+    let is_64: bool = ty == TY_U64;
+    let is_32: bool = ty == TY_U32;
     let kind: u64 = imm & 255;
     let sh: u64 = imm >> 8;
     let width: u64 = match is_64 {
@@ -3152,8 +3143,7 @@ public machine push_inst(
         requires place_id < MAX_PLACES
     {
         let is_plain_scalar: bool = type_id == TY_BOOL || type_id == TY_U8 || type_id == TY_U16 || type_id == TY_U32 || type_id == TY_U64 || type_id == TY_I8
-            || type_id == TY_I16 || type_id == TY_I32 || type_id == TY_I64 || type_id == TY_U32_WRAP || type_id == TY_U64_WRAP || type_id == TY_F32
-            || type_id == TY_F64;
+            || type_id == TY_I16 || type_id == TY_I32 || type_id == TY_I64 || type_id == TY_F32 || type_id == TY_F64;
         let can_forward: bool = body.erased_mode == 0 && value_id > 0 && value_id < 512 && is_plain_scalar && body.places[place_id].kind == PLACE_LOCAL
             && body.places[place_id].mutable_flag == 0 && body.places[place_id].type_id == type_id && (body.place_flags[place_id] & PLACE_ERASED) == 0
             && body.cur_blk > 0 && body.cur_blk < 512;

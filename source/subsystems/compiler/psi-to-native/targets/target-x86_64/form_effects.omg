@@ -39,7 +39,6 @@ public const MEM_WRITE_POINTER: u8 = 2u8;
 public const MEM_WRITE_FIXED_POINTER: u8 = 3u8;
 public const MEM_WRITE_FRAME_STORAGE: u8 = 4u8;
 public const MEM_HOSTED_WRITE_BYTE: u8 = 6u8;
-public const MEM_HOSTED_READ_BYTE: u8 = 8u8;
 public const MEM_READ_FRAME_STORAGE: u8 = 10u8;
 public const MEM_ATOMIC_POINTER: u8 = 11u8;
 public const MEM_TEMPORARY_STACK: u8 = 12u8;
@@ -56,7 +55,6 @@ public const TRAP_NEVER: u8 = 0u8;
 public const TRAP_MAY_ARCHITECTURAL_FAULT: u8 = 1u8;
 public const TRAP_HOSTED_WRITE_FAILURE: u8 = 2u8;
 public const TRAP_HOSTED_EXIT_RETURNED: u8 = 3u8;
-public const TRAP_HOSTED_READ_FAILURE: u8 = 4u8;
 public const TRAP_EXPLICIT_CRASH: u8 = 5u8;
 public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
 
@@ -64,7 +62,6 @@ public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
 public const CTRL_FALL_THROUGH: u8 = 0u8;
 public const CTRL_HOSTED_WRITE_RETURN_OR_TRAP: u8 = 6u8;
 public const CTRL_HOSTED_EXIT_OR_TRAP: u8 = 7u8;
-public const CTRL_HOSTED_READ_RETURN_OR_TRAP: u8 = 8u8;
 public const CTRL_CRASH: u8 = 9u8;
 public const CTRL_FALL_THROUGH_OR_TRAP: u8 = 10u8;
 public const CTRL_PRIVILEGED_STOP: u8 = 11u8;
@@ -929,15 +926,6 @@ public machine port_write_form_summary(
     }
 }
 
-public machine hosted_read_byte_leaf_bytes(
-    target: |tp|::NativeTarget
-) -> u16 {
-    match |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
-        true -> |hk|::DARWIN_READ_BYTE_LEAF_BYTES as u16,
-        _ -> 62u16
-    }
-}
-
 public machine hosted_write_byte_leaf_bytes(
     target: |tp|::NativeTarget
 ) -> u16 {
@@ -960,24 +948,6 @@ public machine hosted_exit_form_summary(
         write_count: 0u8,
         temp_stack_bytes: 0u16,
         stack_pointer_view: 0u16,
-        clobbers_flags: true,
-        clobbers_rax: true
-    }
-}
-
-public machine hosted_read_form_summary(
-    target: |tp|::NativeTarget
-) -> FormSummary {
-    FormSummary {
-        memory: MEM_HOSTED_READ_BYTE,
-        trap: TRAP_HOSTED_READ_FAILURE,
-        barrier: BARRIER_EXTERNAL_EFFECT,
-        control: CTRL_HOSTED_READ_RETURN_OR_TRAP,
-        size: size_exact(hosted_read_byte_leaf_bytes(target)),
-        read_count: 0u8,
-        write_count: 0u8,
-        temp_stack_bytes: 0u16,
-        stack_pointer_view: |pm|::VIEW_RSP,
         clobbers_flags: true,
         clobbers_rax: true
     }

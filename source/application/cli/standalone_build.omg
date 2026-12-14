@@ -3047,7 +3047,6 @@ public machine pol_std_excl_mask_for_ref(
     use_idx: u64,
     ns: u64,
     nl: u64,
-    prog: @|pops|::ProgramArena,
     in_prog: bool
 ) -> u64
     terminates?
@@ -3055,7 +3054,7 @@ public machine pol_std_excl_mask_for_ref(
     let m: u64 = |sa_cor|::std_mask_for_name(bsrc, ns, nl);
     transition m == 0 {
         true -> 0,
-        _ -> check_file(bsrc, cfg, al0, use_idx, ns, nl, prog, in_prog, m)
+        _ -> check_file(bsrc, cfg, al0, use_idx, ns, nl, in_prog, m)
     }
     machine check_file(
         bsrc: @[u8],
@@ -3064,16 +3063,19 @@ public machine pol_std_excl_mask_for_ref(
         use_idx: u64,
         ns: u64,
         nl: u64,
-        prog: @|pops|::ProgramArena,
         in_prog: bool,
         m: u64
     ) -> u64
         terminates?
     {
-        let inline_test_legacy: bool = al0 == 0 && cfg.imports.count == 0 && (prog.file_count == 0 || (prog.file_count == 1 && prog.files[1].path_len == 0));
         let sys_vis_ok: bool = in_prog || cfg.imports.count == 0 || cfg.has_system_dep;
-        let ok: bool = std_ref_file_ok_a(bsrc, cfg, al0, use_idx, inline_test_legacy, m) || std_ref_file_ok_b(bsrc, cfg, al0, use_idx, m) || (sys_vis_ok
-            && std_ref_file_ok_sys(bsrc, cfg, al0, use_idx, m));
+        let ok: bool = std_ref_file_ok_a(bsrc, cfg, al0, use_idx, m) || std_ref_file_ok_b(bsrc, cfg, al0, use_idx, m) || (sys_vis_ok && std_ref_file_ok_sys(
+            bsrc,
+            cfg,
+            al0,
+            use_idx,
+            m
+        ));
         match ok {
             true -> |sa_cor|::std_excl_mask_for_name(bsrc, ns, nl),
             _ -> 0
@@ -3084,7 +3086,6 @@ public machine pol_std_excl_mask_for_ref(
         cfg: @|sa_cor|::BuildConfig,
         al0: u64,
         use_idx: u64,
-        legacy: bool,
         m: u64
     ) -> bool
         terminates?
@@ -3093,10 +3094,9 @@ public machine pol_std_excl_mask_for_ref(
         let m_pa: u64 = (1u64 << (|sa_cor|::STD_BIT_STDIN as u64)) | (1u64 << (|sa_cor|::STD_BIT_STDOUT as u64)) | (1u64 << (|sa_cor|::STD_BIT_STDERR as u64)) | (1u64 << (|sa_cor|::STD_BIT_PROC_ARGS as u64));
         let m_fs: u64 = (1u64 << (|sa_cor|::STD_BIT_FS_READ as u64)) | (1u64 << (|sa_cor|::STD_BIT_FS_WRITE as u64)) | (1u64 << (|sa_cor|::STD_BIT_FS_META_Q as u64)) | (1u64 << (|sa_cor|::STD_BIT_FS_META_M as u64)) | (1u64 << (|sa_cor|::STD_BIT_DIR_ENUM as u64)) | (1u64 << (|sa_cor|::STD_BIT_FS_NS_M as u64));
         match {
-            (m & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> (legacy || pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "process_exit.omg")),
-            (m & m_un) != 0 -> (legacy || pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "unsafe.omg")),
-            (m & (1u64 << (|sa_cor|::STD_BIT_NATIVE_LOAD as u64))) != 0 ->
-                (legacy || pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "native_execution_authority.omg")),
+            (m & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "process_exit.omg"),
+            (m & m_un) != 0 -> pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "unsafe.omg"),
+            (m & (1u64 << (|sa_cor|::STD_BIT_NATIVE_LOAD as u64))) != 0 -> pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "native_execution_authority.omg"),
             (m & m_pa) != 0 -> pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "process_authority.omg"),
             (m & m_fs) != 0 -> pol_std_bnd_core_matches(bsrc, cfg, al0, use_idx, "filesystem_authority.omg"),
             _ -> false

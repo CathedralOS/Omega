@@ -279,7 +279,6 @@ public machine test_builtin_routing_and_priority_dispatch_table()
     crashes? Trap
 {
     // Builtin realization routing.
-    require_true(|hid|::route_builtin_realization(|hid|::REALIZATION_HOSTED_READ_BYTE, true).route == |hid|::BUILTIN_ROUTE_ERR_RETIRED_READ_BYTE);
     let write_line: |hid|::BuiltinRoutingResult = |hid|::route_builtin_realization(|hid|::REALIZATION_LINUX_WRITE_LINE, true);
     require_true(write_line.route == |hid|::BUILTIN_ROUTE_BUFFERED_OUTPUT && write_line.output_kind == |hid|::OUTPUT_KIND_LINE);
     let write_byte: |hid|::BuiltinRoutingResult = |hid|::route_builtin_realization(|hid|::REALIZATION_HOSTED_WRITE_BYTE_I32, true);

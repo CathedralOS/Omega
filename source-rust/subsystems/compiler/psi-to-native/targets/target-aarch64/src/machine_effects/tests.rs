@@ -476,13 +476,12 @@ fn semantic_validator_rejects_invented_alias_or_size_semantics() {
 #[test]
 fn selected_keys_declare_the_supported_aarch64_pairs() {
     let constraints = constraints();
-    for (target, darwin, return_i64, return_unit, read, exit, write) in [
+    for (target, darwin, return_i64, return_unit, exit, write) in [
         (
             NativeTarget::linux_arm64(),
             false,
             AARCH64_AAPCS64_RETURN,
             AARCH64_AAPCS64_RETURN_UNIT,
-            crate::AARCH64_HOSTED_READ_BYTE,
             crate::AARCH64_HOSTED_EXIT_PROCESS_I32,
             crate::AARCH64_HOSTED_WRITE_BYTE_I32,
         ),
@@ -491,7 +490,6 @@ fn selected_keys_declare_the_supported_aarch64_pairs() {
             true,
             AARCH64_DARWIN_RETURN,
             AARCH64_DARWIN_RETURN_UNIT,
-            crate::AARCH64_DARWIN_HOSTED_READ_BYTE,
             crate::AARCH64_DARWIN_HOSTED_EXIT_PROCESS_I32,
             crate::AARCH64_DARWIN_HOSTED_WRITE_BYTE_I32,
         ),
@@ -501,7 +499,6 @@ fn selected_keys_declare_the_supported_aarch64_pairs() {
             .selected_keys;
         assert_eq!(keys.return_i64, return_i64);
         assert_eq!(keys.return_unit, return_unit);
-        assert_eq!(keys.hosted_read_byte, Some(read));
         assert_eq!(keys.hosted_exit_process_i32, Some(exit));
         assert_eq!(keys.hosted_write_byte_i32, Some(write));
         for form in selected_instructions::IeeeFloatArithmeticForm::ALL {
@@ -572,7 +569,6 @@ fn windows_arm64_keeps_x18_reserved_and_declares_no_system_calls() {
     assert_eq!(windows.return_i64, AARCH64_DARWIN_RETURN);
     assert_eq!(windows.call_scalar, darwin.call_scalar);
     assert_eq!(windows.call_aggregate, darwin.call_aggregate);
-    assert_eq!(windows.hosted_read_byte, None);
     assert_eq!(windows.hosted_exit_process_i32, None);
     assert_eq!(windows.hosted_write_byte_i32, None);
 }
@@ -603,7 +599,6 @@ fn hosted_rows_follow_the_declared_target_not_the_format_shape() {
             .selected_keys;
         assert_eq!(keys.return_i64, return_i64);
         assert!(keys.hosted_write_byte_i32.is_none());
-        assert!(keys.hosted_read_byte.is_none());
         assert!(keys.hosted_exit_process_i32.is_none());
     }
 }

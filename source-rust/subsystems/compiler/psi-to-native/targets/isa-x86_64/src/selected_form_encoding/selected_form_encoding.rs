@@ -13,7 +13,7 @@ mod system;
 pub(crate) use calls::system_call;
 use calls::{normalized_foreign_call, scalar_call, table_call};
 use control::{branch_forms, jump};
-pub(crate) use hosted::{hosted_exit_process, hosted_read_byte, hosted_write_byte};
+pub(crate) use hosted::{hosted_exit_process, hosted_write_byte};
 pub(crate) use system::register_access;
 use system::{atomic, installed_interrupt, memory_fence, port_write};
 

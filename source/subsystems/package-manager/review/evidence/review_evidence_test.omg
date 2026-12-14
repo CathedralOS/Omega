@@ -1887,6 +1887,11 @@ public machine test_intrinsic_execution_recovery_vocabulary(
     assert_true(res0.status == |rri|::REC_OK && res0.execution.tag == |rri|::INTRINSIC_EMPTY_RUN_RELEASE);
     assert_true(|rri|::reader_finish(@r0) == |rri|::REC_OK);
 
+    // Retired tag 6 is rejected with REC_ERR_INVALID_TAG.
+    let b_ret6: [u8; 1] = [6u8];
+    mutable r_ret6: |rri|::PolicyRecoveryReader = |rri|::reader_init(1u64, lim).reader;
+    assert_true(|rri|::decode_intrinsic_execution(@mutable r_ret6, @b_ret6[..], 10u16).status == |rri|::REC_ERR_INVALID_TAG);
+
     // StaticInterrupt(ArrivalFrame = 4) -> [17, 4]; invalid code 5 -> REC_ERR_INVALID_TAG.
     let b_si_ok: [u8; 2] = [17u8, 4u8];
     mutable r1: |rri|::PolicyRecoveryReader = |rri|::reader_init(2u64, lim).reader;

@@ -104,8 +104,7 @@ pub use register_model::AARCH64_SHIFT_I64;
 pub use register_model::{
     AARCH64_ATOMIC_COMPARE_EXCHANGE, AARCH64_ATOMIC_COMPARE_EXCHANGE_ONCE, AARCH64_ATOMIC_FENCE,
     AARCH64_ATOMIC_LOAD, AARCH64_ATOMIC_STORE, AARCH64_ATOMIC_UPDATE, AARCH64_BITS_TO_FLOAT32,
-    AARCH64_BITS_TO_FLOAT64, AARCH64_CRASH, AARCH64_DARWIN_HOSTED_READ_BYTE,
-    AARCH64_FLOAT32_TO_BITS, AARCH64_FLOAT64_TO_BITS, AARCH64_HOSTED_READ_BYTE,
+    AARCH64_BITS_TO_FLOAT64, AARCH64_CRASH, AARCH64_FLOAT32_TO_BITS, AARCH64_FLOAT64_TO_BITS,
     AARCH64_MEMORY_FENCE,
 };
 pub use register_model::{
@@ -178,10 +177,6 @@ pub(crate) use register_model::{
     canonical_aarch64_physical_register_model_identity,
 };
 pub use selected_form_encoding::cpu_features::{PROBE_CALL_OFFSET, encode_cpu_probe};
-pub use selected_form_encoding::hosted_read_byte::{
-    decode_aarch64_selected_hosted_read_byte, encode_aarch64_selected_hosted_read_byte_form,
-    validate_aarch64_selected_hosted_read_byte_form,
-};
 pub use selected_form_encoding::hosted_write_byte::{
     aarch64_hosted_write_byte_i32_byte_count, decode_aarch64_selected_hosted_write_byte_i32,
 };
@@ -233,9 +228,6 @@ pub use selected_form_encoding::hosted_exit_process::{
 };
 
 pub use hosted_sequences::encode_linux_write_line_literal;
-pub(crate) use hosted_sequences::{
-    encode_linux_read_byte_to_stack, encode_macos_read_byte_to_stack,
-};
 pub use register_model::aarch64_indirect_aggregate_call_keys;
 pub use register_model::{aarch64_float_scalar_call_keys, aarch64_float_scalar_return_keys};
 pub use register_model::{

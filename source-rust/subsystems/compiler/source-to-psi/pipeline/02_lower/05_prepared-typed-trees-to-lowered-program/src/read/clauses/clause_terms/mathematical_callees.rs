@@ -53,8 +53,9 @@ impl Program<'_> {
         {
             return Ok(None);
         }
-        if call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
+        if call
+            .operational_acknowledgement
+            .has_waiting_acknowledgement()
         {
             return Err(crate::reject(
                 id,
@@ -261,9 +262,8 @@ mod tests {
             target_symbol: machine_symbol,
             ..Default::default()
         };
-        suspend_call
-            .operational_acknowledgement
-            .acknowledges_suspend = true;
+        suspend_call.operational_acknowledgement.suspend_modality =
+            language_core::OperationalModality::May;
         let suspend_expr = typed
             .expression_table
             .insert(ExpressionNode::Call(Box::new(suspend_call.clone())));

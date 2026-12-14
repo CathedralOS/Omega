@@ -83,8 +83,6 @@ pub mod float_result_policy;
 pub mod floating_control;
 #[path = "hosted/hosted_exit_process.rs"]
 pub mod hosted_exit_process;
-#[path = "hosted/hosted_read_byte.rs"]
-pub mod hosted_read_byte;
 #[path = "hosted/hosted_write_byte.rs"]
 pub mod hosted_write_byte;
 #[path = "arithmetic/ieee_float_arithmetic.rs"]

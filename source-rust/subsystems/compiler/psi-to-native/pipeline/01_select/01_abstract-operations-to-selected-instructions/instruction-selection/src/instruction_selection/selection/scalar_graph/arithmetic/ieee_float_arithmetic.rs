@@ -922,7 +922,6 @@ fn function_clobbers_all_xmm(source: &LegalizedScalarFunction) -> bool {
                 instruction.kind,
                 LegalizedScalarInstructionKind::Call(_)
                     | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
-                    | LegalizedScalarInstructionKind::HostedReadByte { .. }
                     | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
                     | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
                     | LegalizedScalarInstructionKind::RegisterAccess { .. }

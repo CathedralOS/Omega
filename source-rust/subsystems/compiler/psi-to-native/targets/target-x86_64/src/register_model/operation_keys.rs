@@ -41,8 +41,6 @@ pub const X86_64_IEEE_FLOAT_TERNARY: Key = Key::instruction(787);
 
 pub const X86_64_HOSTED_EXIT_PROCESS_I32: Key = Key::instruction(715);
 
-pub const X86_64_HOSTED_READ_BYTE: Key = Key::instruction(717);
-
 pub const X86_64_HOSTED_WRITE_BYTE_I32: Key = Key::instruction(704);
 
 pub const X86_64_LOAD64: Key = Key::instruction(700);
@@ -501,7 +499,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 446] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 445] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -878,7 +876,6 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 446] = [
     X86_64_BITS_TO_FLOAT64,
     X86_64_LOAD32,
     X86_64_HOSTED_EXIT_PROCESS_I32,
-    X86_64_HOSTED_READ_BYTE,
     X86_64_LOAD8,
     X86_64_LOAD16,
     X86_64_MATERIALIZE_BOOLEAN,

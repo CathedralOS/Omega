@@ -662,7 +662,6 @@ fn build_instruction(
             form,
             contract,
         }),
-        Kind::HostedReadByte { slot } => Some(Address::HostedReadByte { slot }),
         Kind::HostedWriteByteI32 { slot } => Some(Address::HostedWriteByteI32 { slot }),
         Kind::SaveFloatingControl { slot } => Some(Address::SaveFloatingControl { slot }),
         Kind::RestoreFloatingControl { slot } => Some(Address::RestoreFloatingControl { slot }),

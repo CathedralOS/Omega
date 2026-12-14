@@ -29,12 +29,10 @@ public const ROUTE_ORDINARY: u8 = 5u8;
 // Hosted channels mirrored from row_encoding::HostedChannel.
 public const HOSTED_NONE: u8 = 0u8;
 public const HOSTED_WRITE_BYTE_I32: u8 = 1u8;
-public const HOSTED_READ_BYTE: u8 = 2u8;
 public const HOSTED_EXIT_PROCESS_I32: u8 = 3u8;
 
 // Selected instruction kind families routed by route_of.
 public const KIND_FRAME_OR_MEMORY: u8 = 0u8;
-public const KIND_HOSTED_READ_BYTE: u8 = 1u8;
 public const KIND_HOSTED_WRITE_BYTE: u8 = 2u8;
 public const KIND_INTERNAL_CALL: u8 = 3u8;
 public const KIND_FOREIGN_CALL: u8 = 4u8;
@@ -134,31 +132,27 @@ public machine route_of_kind(
     match kind == KIND_FRAME_OR_MEMORY {
         true -> RowRouteInfo { route: ROUTE_RESOLVED_ADDRESS, channel: HOSTED_NONE },
         _ ->
-            match kind == KIND_HOSTED_READ_BYTE {
-                true -> RowRouteInfo { route: ROUTE_RESOLVED_ADDRESS, channel: HOSTED_READ_BYTE },
+            match kind == KIND_HOSTED_WRITE_BYTE {
+                true -> RowRouteInfo {
+                        route: ROUTE_RESOLVED_ADDRESS,
+                        channel: HOSTED_WRITE_BYTE_I32
+                    },
                 _ ->
-                    match kind == KIND_HOSTED_WRITE_BYTE {
-                        true -> RowRouteInfo {
-                                route: ROUTE_RESOLVED_ADDRESS,
-                                channel: HOSTED_WRITE_BYTE_I32
-                            },
+                    match kind == KIND_INTERNAL_CALL {
+                        true -> RowRouteInfo { route: ROUTE_INTERNAL_CALL, channel: HOSTED_NONE },
                         _ ->
-                            match kind == KIND_INTERNAL_CALL {
-                                true -> RowRouteInfo { route: ROUTE_INTERNAL_CALL, channel: HOSTED_NONE },
+                            match kind == KIND_FOREIGN_CALL {
+                                true -> RowRouteInfo { route: ROUTE_FOREIGN_CALL, channel: HOSTED_NONE },
                                 _ ->
-                                    match kind == KIND_FOREIGN_CALL {
-                                        true -> RowRouteInfo { route: ROUTE_FOREIGN_CALL, channel: HOSTED_NONE },
+                                    match kind == KIND_IMAGE_ADDRESS {
+                                        true -> RowRouteInfo { route: ROUTE_BYTE_LITERAL_ADDRESS, channel: HOSTED_NONE },
                                         _ ->
-                                            match kind == KIND_IMAGE_ADDRESS {
-                                                true -> RowRouteInfo { route: ROUTE_BYTE_LITERAL_ADDRESS, channel: HOSTED_NONE },
+                                            match kind == KIND_CONTROL_BRANCH {
+                                                true -> RowRouteInfo { route: ROUTE_DEFERRED_CONTROL, channel: HOSTED_NONE },
                                                 _ ->
-                                                    match kind == KIND_CONTROL_BRANCH {
-                                                        true -> RowRouteInfo { route: ROUTE_DEFERRED_CONTROL, channel: HOSTED_NONE },
-                                                        _ ->
-                                                            match kind == KIND_HOSTED_EXIT_PROCESS {
-                                                                true -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_EXIT_PROCESS_I32 },
-                                                                _ -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_NONE }
-                                                            }
+                                                    match kind == KIND_HOSTED_EXIT_PROCESS {
+                                                        true -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_EXIT_PROCESS_I32 },
+                                                        _ -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_NONE }
                                                     }
                                             }
                                     }

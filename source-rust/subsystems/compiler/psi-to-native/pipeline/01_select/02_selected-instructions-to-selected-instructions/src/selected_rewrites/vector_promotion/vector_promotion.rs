@@ -3191,7 +3191,6 @@ fn needs_vzeroupper_before_inst(kind: &SelectedInstructionKind) -> bool {
         | SelectedInstructionKind::InvokeNoNormal { target }
         | SelectedInstructionKind::TailCall { target } => target.machine().is_none(),
         SelectedInstructionKind::NormalizedForeignCall { .. }
-        | SelectedInstructionKind::HostedReadByte { .. }
         | SelectedInstructionKind::HostedWriteByteI32 { .. } => true,
         _ => false,
     }

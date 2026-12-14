@@ -575,8 +575,7 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             | Semantic::TailCall
             | Semantic::CallAggregate
             | Semantic::NormalizedForeignCall => MachineBarrier::Call,
-            Semantic::HostedReadByte
-            | Semantic::SaveFloatingControl
+            Semantic::SaveFloatingControl
             | Semantic::RestoreFloatingControl
             | Semantic::HostedWriteByteI32
             | Semantic::HostedExitProcessI32
@@ -828,7 +827,6 @@ fn selected_keys_declare_the_supported_x86_64_pairs() {
             hosted,
             "hosted write byte is declared only for the exact Linux and Intel macOS targets"
         );
-        assert_eq!(keys.hosted_read_byte.is_some(), hosted);
         assert_eq!(keys.hosted_exit_process_i32.is_some(), hosted);
     }
 }
@@ -865,7 +863,6 @@ fn hosted_rows_follow_the_declared_target_not_the_format_shape() {
         .selected_keys;
     assert_eq!(keys.return_i64, X86_64_SYSTEM_V_RETURN);
     assert!(keys.hosted_write_byte_i32.is_none());
-    assert!(keys.hosted_read_byte.is_none());
     assert!(keys.hosted_exit_process_i32.is_none());
 }
 

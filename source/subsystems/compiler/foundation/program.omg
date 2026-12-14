@@ -4851,7 +4851,6 @@ public const TYF_NEVER: u8 = |ptab|::TYF_NEVER;
 public const TYF_NO_PADDING: u8 = |ptab|::TYF_NO_PADDING;
 public const TYF_SIGNED: u8 = |ptab|::TYF_SIGNED;
 public const TYF_UNIT: u8 = |ptab|::TYF_UNIT;
-public const TYF_WRAP: u8 = |ptab|::TYF_WRAP;
 public const TYF_WRITE: u8 = |ptab|::TYF_WRITE;
 public const TYK_ACCESSOR: u8 = |ptab|::TYK_ACCESSOR;
 public const TYK_ARRAY: u8 = |ptab|::TYK_ARRAY;

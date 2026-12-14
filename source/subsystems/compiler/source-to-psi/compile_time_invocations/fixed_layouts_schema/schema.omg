@@ -55,7 +55,6 @@ public data CheckedSchemaField [copy] {
     align: u64;
     has_identity: bool;
     identity: u64;
-    number: i64;
     kind: u8;
     layout_source: u8;
 }
@@ -112,7 +111,6 @@ public machine placeholder_schema_field(
         align: 1u64,
         has_identity: false,
         identity: 0u64,
-        number: -1i64,
         kind: FIELD_KIND_SCALAR,
         layout_source: LAYOUT_SOURCE_DEFAULT
     }
@@ -129,29 +127,9 @@ public machine placeholder_schema_case_header(
     }
 }
 
-// Convert u64 identity to signed i64 with two's-complement bit preservation,
-// matching Rust `identity as i64` in `fixed_layouts/schema.rs`.
-machine u64_bits_to_i64(
-    v: u64
-) -> i64 {
-    let hi_bit: u64 = 9223372036854775808u64;
-    match v < hi_bit {
-        true -> v as i64,
-        false -> {
-            let low: u64 = v - hi_bit;
-            let low_signed: i64 = low as i64;
-            (-9223372036854775807i64 - 1i64) +% low_signed
-        }
-    }
-}
-
 public machine encode_schema_field(
     entry: InputSchemaField
 ) -> CheckedSchemaField {
-    let num: i64 = match entry.has_identity {
-        true -> u64_bits_to_i64(entry.identity),
-        false -> -1i64
-    };
     let kind: u8 = match entry.kind {
         1u8 -> FIELD_KIND_NESTED,
         2u8 -> FIELD_KIND_REPEATED,
@@ -171,7 +149,6 @@ public machine encode_schema_field(
             true -> entry.identity,
             false -> 0u64
         },
-        number: num,
         kind: kind,
         layout_source: src
     }
@@ -388,7 +365,7 @@ machine fill_cases_loop(
 
 // Mirrors `fixed_layouts/schema.rs::argument`:
 // Validates field/case/retirement capacities, fills complete active prefixes + valid
-// inactive array tails (alignment 1, number -1 for fields; 0 for retirements), and
+// inactive array tails (alignment 1, absent identity for fields; 0 for retirements), and
 // routes top-level retirements to the declaration's member scope(s).
 public machine build_checked_schema(
     fields: @[InputSchemaField],

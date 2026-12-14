@@ -1,5 +1,6 @@
 // Pass 3 branch-condition fact tightening.
 use {compiler_psi}/psi.omg;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_relations.omg as crel;
@@ -7,18 +8,19 @@ use pipeline/03_check/06_lowered-program-to-checked-program/check_ownership.omg 
 use pipeline/03_check/06_lowered-program-to-checked-program/check_crash_guards.omg as cguard;
 
 public machine tighten_branch(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cond_v: u64,
     is_true: bool,
     cs: @mutable |cst|::CheckState
 ) {
-    let c1: u64 = step(ir, cond_v, is_true, cs);
-    step_chain(ir, c1, is_true, 0, cs);
+    let c1: u64 = step(prog, ir, cond_v, is_true, cs);
+    step_chain(prog, ir, c1, is_true, 0, cs);
     // Second pass for coupled facts in `A && B` where an earlier conjunct (e.g. `left > 0`) enables a later one (`value + left == 60`).
     match is_true && c1 > 0 {
         true -> {
-            let r1: u64 = step(ir, cond_v, true, cs);
-            step_chain(ir, r1, true, 0, cs);
+            let r1: u64 = step(prog, ir, cond_v, true, cs);
+            step_chain(prog, ir, r1, true, 0, cs);
         },
         _ -> {}
     };
@@ -27,7 +29,7 @@ public machine tighten_branch(
         _ -> {}
     };
     match cs.blk_dead == 0 && ir.block_count >= 1 {
-        true -> apply_entry_or_assumes(ir, cs),
+        true -> apply_entry_or_assumes(prog, ir, cs),
         _ -> {}
     };
 
@@ -35,6 +37,7 @@ public machine tighten_branch(
     // whenever one disjunct is now provably false and all referenced places are unmodified since
     // entry, tighten the surviving disjunct.
     machine apply_entry_or_assumes(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) {
@@ -49,10 +52,11 @@ public machine tighten_branch(
             _ -> ir.inst_count
         };
         match b1_first <= |psi|::MAX_INSTS {
-            true -> walk_eoa(ir, b1_first, b1_end, cs),
+            true -> walk_eoa(prog, ir, b1_first, b1_end, cs),
             _ -> {}
         };
         machine walk_eoa(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             k: u64,
             end_k: u64,
@@ -66,15 +70,16 @@ public machine tighten_branch(
                     let ins: |psi|::Inst = ir.insts[k];
                     let is_a: bool = ins.op == |psi|::OP_ASSUME && (ir.inst_flags[k] & |psi|::INST_ERASED) != 0 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS;
                     match is_a {
-                        true -> try_or_assume(ir, ins.arg0, cs),
+                        true -> try_or_assume(prog, ir, ins.arg0, cs),
                         _ -> {}
                     };
-                    walk_eoa(ir, k + 1, end_k, cs)
+                    walk_eoa(prog, ir, k + 1, end_k, cs)
                 },
                 _ -> {}
             }
         }
         machine try_or_assume(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             av: u64,
             cs: @mutable |cst|::CheckState
@@ -83,8 +88,9 @@ public machine tighten_branch(
         {
             mutable awl: [u64; 16];
             awl[0] = av;
-            run_awl(ir, @mutable awl, 1, 0, cs);
+            run_awl(prog, ir, @mutable awl, 1, 0, cs);
             machine run_awl(
+                prog: @|pops|::ProgramArena,
                 ir: @|psi|::TerminalMachine,
                 awl: @mutable [u64; 16],
                 cnt: u64,
@@ -112,25 +118,26 @@ public machine tighten_branch(
                                         transition c1 < 16 {
                                             true -> {
                                                 awl[c1] = ins.arg1;
-                                                run_awl(ir, awl, c1 + 1, steps + 1, cs)
+                                                run_awl(prog, ir, awl, c1 + 1, steps + 1, cs)
                                             },
-                                            _ -> run_awl(ir, awl, c1, steps + 1, cs)
+                                            _ -> run_awl(prog, ir, awl, c1, steps + 1, cs)
                                         }
                                     },
                                     ins.op == |psi|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
-                                        eval_or_disjuncts(ir, ins.arg0, ins.arg1, cs);
-                                        run_awl(ir, awl, ncnt, steps + 1, cs)
+                                        eval_or_disjuncts(prog, ir, ins.arg0, ins.arg1, cs);
+                                        run_awl(prog, ir, awl, ncnt, steps + 1, cs)
                                     },
-                                    _ -> run_awl(ir, awl, ncnt, steps + 1, cs)
+                                    _ -> run_awl(prog, ir, awl, ncnt, steps + 1, cs)
                                 }
                             },
-                            _ -> run_awl(ir, awl, ncnt, steps + 1, cs)
+                            _ -> run_awl(prog, ir, awl, ncnt, steps + 1, cs)
                         }
                     },
                     _ -> {}
                 }
             }
             machine eval_or_disjuncts(
+                prog: @|pops|::ProgramArena,
                 ir: @|psi|::TerminalMachine,
                 a0: u64,
                 b0: u64,
@@ -142,7 +149,7 @@ public machine tighten_branch(
                 stk[1] = b0;
                 let dcnt: u64 = flatten_or(ir, @mutable stk, 2, @mutable disj, 0, 0);
                 match dcnt > 0 {
-                    true -> scan_disj(ir, @disj, dcnt, 0, 0, 0, cs),
+                    true -> scan_disj(prog, ir, @disj, dcnt, 0, 0, 0, cs),
                     _ -> {}
                 }
                 machine flatten_or(
@@ -185,6 +192,7 @@ public machine tighten_branch(
                     }
                 }
                 machine scan_disj(
+                    prog: @|pops|::ProgramArena,
                     ir: @|psi|::TerminalMachine,
                     disj: @[u64; 16],
                     dcnt: u64,
@@ -210,8 +218,8 @@ public machine tighten_branch(
                             };
                             transition {
                                 !intact -> {},
-                                ev == 1 -> scan_disj(ir, disj, dcnt, i + 1, live_cnt, surv, cs),
-                                _ -> scan_disj(ir, disj, dcnt, i + 1, next_live, dv, cs)
+                                ev == 1 -> scan_disj(prog, ir, disj, dcnt, i + 1, live_cnt, surv, cs),
+                                _ -> scan_disj(prog, ir, disj, dcnt, i + 1, next_live, dv, cs)
                             }
                         },
                         _ ->
@@ -219,7 +227,7 @@ public machine tighten_branch(
                                 live_cnt == 0 -> {
                                     cs.blk_dead = 1;
                                 },
-                                live_cnt == 1 && surv > 0 && surv < |psi|::MAX_VALS -> apply_flat_wl(ir, surv, true, cs),
+                                live_cnt == 1 && surv > 0 && surv < |psi|::MAX_VALS -> apply_flat_wl(prog, ir, surv, true, cs),
                                 _ -> {}
                             }
                     }
@@ -749,6 +757,7 @@ public machine tighten_branch(
     }
 
     machine step_chain(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
@@ -760,25 +769,27 @@ public machine tighten_branch(
     {
         transition cv > 0 && depth < 16 {
             true -> {
-                let nxt: u64 = step(ir, cv, is_t, cs);
-                step_chain(ir, nxt, is_t, depth + 1, cs)
+                let nxt: u64 = step(prog, ir, cv, is_t, cs);
+                step_chain(prog, ir, nxt, is_t, depth + 1, cs)
             },
             _ -> {}
         }
     }
 
     machine step(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64 {
         transition cv > 0 && cv < 1024 {
-            true -> check_static(ir, cv, is_t, cs),
+            true -> check_static(prog, ir, cv, is_t, cs),
             _ -> 0
         }
     }
     machine check_static(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
@@ -790,10 +801,11 @@ public machine tighten_branch(
         let dead_f: bool = !is_t && cs.val_known[cv] == 1 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1;
         transition dead_t || dead_f {
             true -> mark_dead(cs),
-            _ -> narrow_self_and_def(ir, cv, is_t, cs)
+            _ -> narrow_self_and_def(prog, ir, cv, is_t, cs)
         }
     }
     machine narrow_self_and_def(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
@@ -816,7 +828,7 @@ public machine tighten_branch(
             },
             _ -> {}
         };
-        load_def(ir, cv, is_t, cs)
+        load_def(prog, ir, cv, is_t, cs)
     }
     machine mark_dead(
         cs: @mutable |cst|::CheckState
@@ -825,6 +837,7 @@ public machine tighten_branch(
         0
     }
     machine load_def(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
@@ -834,11 +847,12 @@ public machine tighten_branch(
     {
         let di: u64 = ir.vals[cv].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
-            true -> inspect_cmp(ir, di, is_t, cs),
+            true -> inspect_cmp(prog, ir, di, is_t, cs),
             _ -> 0
         }
     }
     machine inspect_cmp(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         di: u64,
         is_t: bool,
@@ -858,8 +872,8 @@ public machine tighten_branch(
                 establish_finite_val(ir, ins.arg0, cs),
             ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
-            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
-            is_t && ins.op == |psi|::OP_LOG_AND -> tighten_and(ir, ins.arg0, ins.arg1, cs),
+            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(prog, ir, ins.arg0, !is_t, cs),
+            is_t && ins.op == |psi|::OP_LOG_AND -> tighten_and(prog, ir, ins.arg0, ins.arg1, cs),
             ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                 let sc_r: u64 = tighten_read_side_effects(ir, di, ins.arg0, is_t, cs);
                 let sl: u64 = |cint|::place_slot(ir, ins.arg0);
@@ -873,16 +887,16 @@ public machine tighten_branch(
                 };
                 transition {
                     sc_r > 0 -> sc_r,
-                    next_di > 0 && next_di < di -> inspect_cmp(ir, next_di, is_t, cs),
+                    next_di > 0 && next_di < di -> inspect_cmp(prog, ir, next_di, is_t, cs),
                     _ -> 0
                 }
             },
             is_t && ins.op == |psi|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
-                tighten_or_true(ir, ins.arg0, ins.arg1, cs),
+                tighten_or_true(prog, ir, ins.arg0, ins.arg1, cs),
             !is_t && ins.op == |psi|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
-                tighten_or_false(ir, ins.arg0, ins.arg1, cs),
+                tighten_or_false(prog, ir, ins.arg0, ins.arg1, cs),
             !is_t && ins.op == |psi|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
-                tighten_and_false(ir, ins.arg0, ins.arg1, cs),
+                tighten_and_false(prog, ir, ins.arg0, ins.arg1, cs),
             ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
         }
@@ -2011,6 +2025,7 @@ public machine tighten_branch(
         }
     }
     machine record_or_cg(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cond_v: u64,
         payload_v: u64,
@@ -2020,10 +2035,11 @@ public machine tighten_branch(
     {
         let di: u64 = ir.vals[cond_v].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
-            true -> chk_oc(ir, ir.insts[di], payload_v, cs),
+            true -> chk_oc(prog, ir, ir.insts[di], payload_v, cs),
             _ -> {}
         }
         machine chk_oc(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             ins: |psi|::Inst,
             payload_v: u64,
@@ -2035,7 +2051,7 @@ public machine tighten_branch(
                 ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                     let sl: u64 = |cint|::place_slot(ir, ins.arg0);
                     match sl > 0 && sl < |psi|::MAX_PLACES {
-                        true -> |crel|::record_cmp_cg(ir, sl as u8, 1, payload_v, cs),
+                        true -> |crel|::record_cmp_cg(prog, ir, sl as u8, 1, payload_v, cs),
                         _ -> {}
                     };
                 },
@@ -2046,7 +2062,7 @@ public machine tighten_branch(
                         _ -> 0
                     };
                     match sl > 0 && sl < |psi|::MAX_PLACES {
-                        true -> |crel|::record_cmp_cg(ir, sl as u8, 0, payload_v, cs),
+                        true -> |crel|::record_cmp_cg(prog, ir, sl as u8, 0, payload_v, cs),
                         _ -> {}
                     };
                 },
@@ -2055,6 +2071,7 @@ public machine tighten_branch(
         }
     }
     machine tighten_or_true(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
@@ -2070,13 +2087,14 @@ public machine tighten_branch(
             _ -> {
                 let db: |crel|::DisjBound = join_disj_bound(ir, cs, extract_disj_bound(ir, cs, a, 0), extract_disj_bound(ir, cs, b, 0));
                 apply_disj_bound(ir, db, cs);
-                record_or_cg(ir, a, b, cs);
-                record_or_cg(ir, b, a, cs);
+                record_or_cg(prog, ir, a, b, cs);
+                record_or_cg(prog, ir, b, a, cs);
                 0
             }
         }
     }
     machine tighten_or_false(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
@@ -2084,10 +2102,11 @@ public machine tighten_branch(
     ) -> u64
         requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
     {
-        _ = tighten_leaf_dir(ir, b, false, cs);
+        _ = tighten_leaf_dir(prog, ir, b, false, cs);
         a
     }
     machine tighten_and_false(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
@@ -2099,12 +2118,13 @@ public machine tighten_branch(
         let b_true: bool = cs.val_known[b] == 1 && cs.val_lo[b] == 1 && cs.val_hi[b] == 1;
         transition {
             a_true && b_true -> mark_dead(cs),
-            a_true -> tighten_leaf_dir(ir, b, false, cs),
-            b_true -> tighten_leaf_dir(ir, a, false, cs),
+            a_true -> tighten_leaf_dir(prog, ir, b, false, cs),
+            b_true -> tighten_leaf_dir(prog, ir, a, false, cs),
             _ -> 0
         }
     }
     machine tighten_leaf_dir(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
@@ -2114,11 +2134,12 @@ public machine tighten_branch(
     {
         let di: u64 = ir.vals[cv].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
-            true -> do_ld(ir, di, is_t, cs),
+            true -> do_ld(prog, ir, di, is_t, cs),
             _ -> 0
         }
     }
     machine do_ld(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         di: u64,
         is_t: bool,
@@ -2128,12 +2149,12 @@ public machine tighten_branch(
     {
         let ins: |psi|::Inst = ir.insts[di];
         transition {
-            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
+            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(prog, ir, ins.arg0, !is_t, cs),
             (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> {
-                apply_flat_wl(ir, ins.dst, is_t, cs);
+                apply_flat_wl(prog, ir, ins.dst, is_t, cs);
                 0
             },
-            ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> follow_ld_read(ir, di, ins.arg0, is_t, cs),
+            ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> follow_ld_read(prog, ir, di, ins.arg0, is_t, cs),
             ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
             ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
@@ -2141,6 +2162,7 @@ public machine tighten_branch(
         }
     }
     machine follow_ld_read(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         di: u64,
         pid: u64,
@@ -2169,11 +2191,12 @@ public machine tighten_branch(
             _ -> 0
         };
         transition pv > 0 && pv < 1024 {
-            true -> follow_ld_pv(ir, di, pv, is_t, cs),
+            true -> follow_ld_pv(prog, ir, di, pv, is_t, cs),
             _ -> 0
         }
     }
     machine follow_ld_pv(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         di: u64,
         pv: u64,
@@ -2184,11 +2207,12 @@ public machine tighten_branch(
     {
         let pdi: u64 = ir.vals[pv].def_inst;
         transition pdi > 0 && pdi < di && pdi < 1024 {
-            true -> do_ld_pv(ir, pdi, is_t, cs),
+            true -> do_ld_pv(prog, ir, pdi, is_t, cs),
             _ -> 0
         }
     }
     machine do_ld_pv(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         pdi: u64,
         is_t: bool,
@@ -2198,11 +2222,11 @@ public machine tighten_branch(
     {
         let ins: |psi|::Inst = ir.insts[pdi];
         transition {
-            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
-            is_t && ins.op == |psi|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, true, cs),
-            !is_t && ins.op == |psi|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, false, cs),
+            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(prog, ir, ins.arg0, !is_t, cs),
+            is_t && ins.op == |psi|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> tighten_sc_flat(prog, ir, pdi, ins.arg0, true, cs),
+            !is_t && ins.op == |psi|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> tighten_sc_flat(prog, ir, pdi, ins.arg0, false, cs),
             (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> {
-                apply_flat_wl(ir, ins.dst, is_t, cs);
+                apply_flat_wl(prog, ir, ins.dst, is_t, cs);
                 0
             },
             ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
@@ -2212,6 +2236,7 @@ public machine tighten_branch(
         }
     }
     machine apply_flat_wl(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         root_v: u64,
         is_t: bool,
@@ -2227,8 +2252,9 @@ public machine tighten_branch(
             _ -> 0
         };
         wl[0] = (rv << 1) | rbit;
-        run_fwl(ir, @mutable wl, 1, 0, cs)
+        run_fwl(prog, ir, @mutable wl, 1, 0, cs)
         machine run_fwl(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             wl: @mutable [u64; 32],
             cnt: u64,
@@ -2250,16 +2276,17 @@ public machine tighten_branch(
                     };
                     transition di > 0 && di < |psi|::MAX_INSTS {
                         true -> {
-                            let next_cnt: u64 = step_fwl(ir, is_t, wl, ncnt, di, ir.insts[di], cs);
-                            run_fwl(ir, wl, next_cnt, steps + 1, cs)
+                            let next_cnt: u64 = step_fwl(prog, ir, is_t, wl, ncnt, di, ir.insts[di], cs);
+                            run_fwl(prog, ir, wl, next_cnt, steps + 1, cs)
                         },
-                        _ -> run_fwl(ir, wl, ncnt, steps + 1, cs)
+                        _ -> run_fwl(prog, ir, wl, ncnt, steps + 1, cs)
                     }
                 },
                 _ -> {}
             }
         }
         machine step_fwl(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             is_t: bool,
             wl: @mutable [u64; 32],
@@ -2293,8 +2320,8 @@ public machine tighten_branch(
                         _ -> {
                             let db: |crel|::DisjBound = join_disj_bound(ir, cs, extract_disj_bound(ir, cs, a, 0), extract_disj_bound(ir, cs, b, 0));
                             apply_disj_bound(ir, db, cs);
-                            record_or_cg(ir, a, b, cs);
-                            record_or_cg(ir, b, a, cs);
+                            record_or_cg(prog, ir, a, b, cs);
+                            record_or_cg(prog, ir, b, a, cs);
                             ncnt
                         }
                     }
@@ -2507,6 +2534,7 @@ public machine tighten_branch(
     }
     // Multi-level short-circuit `&&` (is_t=true) / `||` (is_t=false) reader for bool locals.
     machine tighten_sc_flat(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         di: u64,
         res_p: u64,
@@ -2517,12 +2545,13 @@ public machine tighten_branch(
     {
         let vid: u64 = ir.insts[di].dst;
         match vid > 0 && vid < |psi|::MAX_VALS {
-            true -> apply_flat_wl(ir, vid, is_t, cs),
+            true -> apply_flat_wl(prog, ir, vid, is_t, cs),
             _ -> {}
         };
         0
     }
     machine invert_not(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         inner_v: u64,
         is_t: bool,
@@ -2555,11 +2584,12 @@ public machine tighten_branch(
         };
         let di: u64 = ir.vals[inner_v].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
-            true -> not_apply(ir, di, is_t, cs),
+            true -> not_apply(prog, ir, di, is_t, cs),
             _ -> 0
         }
     }
     machine not_apply(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         di: u64,
         is_t: bool,
@@ -2570,7 +2600,7 @@ public machine tighten_branch(
         let ins: |psi|::Inst = ir.insts[di];
         transition {
             (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> {
-                apply_flat_wl(ir, ins.dst, is_t, cs);
+                apply_flat_wl(prog, ir, ins.dst, is_t, cs);
                 0
             },
             ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
@@ -2593,25 +2623,28 @@ public machine tighten_branch(
         0
     }
     machine tighten_and(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         lhs_v: u64,
         rhs_v: u64,
         cs: @mutable |cst|::CheckState
     ) -> u64 {
-        tighten_leaf(ir, rhs_v, cs);
+        tighten_leaf(prog, ir, rhs_v, cs);
         lhs_v
     }
     machine tighten_leaf(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         cs: @mutable |cst|::CheckState
     ) {
         transition cv > 0 && cv < 1024 {
-            true -> leaf_def(ir, cv, cs),
+            true -> leaf_def(prog, ir, cv, cs),
             _ -> {}
         }
     }
     machine leaf_def(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
         cs: @mutable |cst|::CheckState
@@ -2620,11 +2653,12 @@ public machine tighten_branch(
     {
         let di: u64 = ir.vals[cv].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
-            true -> leaf_apply(ir, di, cs),
+            true -> leaf_apply(prog, ir, di, cs),
             _ -> {}
         }
     }
     machine leaf_apply(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         di: u64,
         cs: @mutable |cst|::CheckState
@@ -2634,11 +2668,12 @@ public machine tighten_branch(
         let ins: |psi|::Inst = ir.insts[di];
         transition {
             ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> {
-                _ = invert_not(ir, ins.arg0, false, cs);
+                _ = invert_not(prog, ir, ins.arg0, false, cs);
             },
-            (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> apply_flat_wl(ir, ins.dst, true, cs),
+            (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS ->
+                apply_flat_wl(prog, ir, ins.dst, true, cs),
             ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
-                _ = follow_ld_read(ir, di, ins.arg0, true, cs);
+                _ = follow_ld_read(prog, ir, di, ins.arg0, true, cs);
             },
             ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
                 _ = tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, true, cs);

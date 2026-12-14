@@ -303,8 +303,6 @@ pub use control_flow::{
     SaturatingOperation, TrappingForm, TrappingOperation,
 };
 
-mod validation;
-
 #[cfg(test)]
 mod tests;
 

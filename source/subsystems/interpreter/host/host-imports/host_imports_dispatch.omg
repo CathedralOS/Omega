@@ -41,7 +41,6 @@ public const SELECTION_EXTERNAL_COMPLETION: u8 = 2u8;
 // Realization kinds (`BoundarySettlementRealization` / `BoundaryRealization`).
 public const REALIZATION_COMPONENT_FOREIGN: u8 = 0u8;
 public const REALIZATION_ACCESSOR_SCALAR_ACCESS: u8 = 1u8;
-public const REALIZATION_HOSTED_READ_BYTE: u8 = 2u8;
 public const REALIZATION_LINUX_WRITE_LINE: u8 = 3u8;
 public const REALIZATION_HOSTED_WRITE_BYTE_I32: u8 = 4u8;
 public const REALIZATION_NEAREST_IEEE_FLOAT: u8 = 5u8;
@@ -76,7 +75,6 @@ public const BUILTIN_ROUTE_BUFFERED_OUTPUT: u8 = 0u8;
 public const BUILTIN_ROUTE_NUMERIC_IMPORT: u8 = 1u8;
 public const BUILTIN_ROUTE_WASM_INTRINSIC: u8 = 2u8;
 public const BUILTIN_ROUTE_FOREIGN_DISPATCH: u8 = 3u8;
-public const BUILTIN_ROUTE_ERR_RETIRED_READ_BYTE: u8 = 4u8;
 public const BUILTIN_ROUTE_ERR_MISSING_DEMANDED_IMPORT: u8 = 5u8;
 public const BUILTIN_ROUTE_ERR_UNSUPPORTED_REALIZATION: u8 = 6u8;
 
@@ -610,10 +608,6 @@ public machine route_builtin_realization(
     has_demanded_import: bool
 ) -> BuiltinRoutingResult {
     match realization_kind {
-        2u8 -> BuiltinRoutingResult {
-                route: BUILTIN_ROUTE_ERR_RETIRED_READ_BYTE,
-                output_kind: OUTPUT_KIND_NONE
-            }, // REALIZATION_HOSTED_READ_BYTE
         3u8 -> BuiltinRoutingResult {
                 route: BUILTIN_ROUTE_BUFFERED_OUTPUT,
                 output_kind: OUTPUT_KIND_LINE

@@ -22,10 +22,8 @@ pub(crate) fn retain(
         }
         language_core::CallOperationalAcknowledgementOrigin::Source => CallAcknowledgement {
             origin: CallOrigin::Authored,
-            acknowledges_suspend: acknowledgement.acknowledges_suspend,
-            acknowledges_block: acknowledgement.acknowledges_block,
-            suspend_modality: acknowledgement.effective_suspend_modality(),
-            block_modality: acknowledgement.effective_block_modality(),
+            suspend_modality: acknowledgement.suspend_modality,
+            block_modality: acknowledgement.block_modality,
             suspension_position,
         },
     });
@@ -182,7 +180,7 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
 fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
     if value.call_context.is_some_and(|context| {
         context.origin == CallOrigin::Authored
-            && context.acknowledges_suspend
+            && context.suspend_modality.is_possible()
             && !context.suspension_position
     }) {
         return Err(crate::reject(machine, value.source,

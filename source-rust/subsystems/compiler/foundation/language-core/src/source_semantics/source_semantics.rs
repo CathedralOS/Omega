@@ -300,29 +300,14 @@ impl OperationalModality {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
 pub struct CallOperationalAcknowledgement {
     pub origin: CallOperationalAcknowledgementOrigin,
-    pub acknowledges_suspend: bool,
-    pub acknowledges_block: bool,
     pub suspend_modality: OperationalModality,
     pub block_modality: OperationalModality,
 }
 
 impl CallOperationalAcknowledgement {
-    /// Effective suspension acknowledgement modality, staying backward-compatible
-    /// with callers that only set `acknowledges_suspend`.
-    pub const fn effective_suspend_modality(self) -> OperationalModality {
-        match self.suspend_modality {
-            OperationalModality::Never if self.acknowledges_suspend => OperationalModality::May,
-            other => other,
-        }
-    }
-
-    /// Effective blocking acknowledgement modality, staying backward-compatible
-    /// with callers that only set `acknowledges_block`.
-    pub const fn effective_block_modality(self) -> OperationalModality {
-        match self.block_modality {
-            OperationalModality::Never if self.acknowledges_block => OperationalModality::May,
-            other => other,
-        }
+    /// Returns whether either waiting axis carries an acknowledgement.
+    pub const fn has_waiting_acknowledgement(self) -> bool {
+        self.suspend_modality.is_possible() || self.block_modality.is_possible()
     }
 
     /// Acknowledgements cover the actual envelope's independent waiting axes
@@ -332,15 +317,15 @@ impl CallOperationalAcknowledgement {
         suspends: OperationalModality,
         blocks: OperationalModality,
     ) -> Result<(), &'static str> {
-        let ack_suspend = self.effective_suspend_modality();
-        let ack_block = self.effective_block_modality();
-        let suspend_ok = suspends.satisfies(ack_suspend);
-        let block_ok = blocks.satisfies(ack_block);
+        let acknowledged_suspend = self.suspend_modality;
+        let acknowledged_block = self.block_modality;
+        let suspend_ok = suspends.satisfies(acknowledged_suspend);
+        let block_ok = blocks.satisfies(acknowledged_block);
         match (!suspend_ok, !block_ok) {
             (true, true) => Err(
                 "call that may suspend and block needs matching `suspends`/`blocks` acknowledgements",
             ),
-            (true, false) => match (suspends, ack_suspend) {
+            (true, false) => match (suspends, acknowledged_suspend) {
                 (
                     OperationalModality::Never | OperationalModality::May,
                     OperationalModality::Must,
@@ -349,7 +334,7 @@ impl CallOperationalAcknowledgement {
                 ),
                 _ => Err("call that may suspend needs a `suspends?` or `suspends` acknowledgement"),
             },
-            (false, true) => match (blocks, ack_block) {
+            (false, true) => match (blocks, acknowledged_block) {
                 (
                     OperationalModality::Never | OperationalModality::May,
                     OperationalModality::Must,
@@ -358,20 +343,6 @@ impl CallOperationalAcknowledgement {
                 ),
                 _ => Err("call that may block needs a `blocks?` or `blocks` acknowledgement"),
             },
-            (false, false) => Ok(()),
-        }
-    }
-
-    /// Acknowledgements cover the actual envelope's independent waiting axes.
-    /// Extra markers grant no effect, carry or execution permission.
-    pub fn require_envelope(self, suspends: bool, blocks: bool) -> Result<(), &'static str> {
-        match (
-            suspends && !self.acknowledges_suspend && !self.suspend_modality.is_possible(),
-            blocks && !self.acknowledges_block && !self.block_modality.is_possible(),
-        ) {
-            (true, true) => Err("call that may suspend and block needs both acknowledgements"),
-            (true, false) => Err("call that may suspend needs a suspend acknowledgement"),
-            (false, true) => Err("call that may block needs a block acknowledgement"),
             (false, false) => Ok(()),
         }
     }

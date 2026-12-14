@@ -9,8 +9,8 @@ declarations do not acquire provider authority or require a second roster.
 `classify_compiler_intrinsic` assigns each intrinsic's host-authority classes:
 CLI/STI require `InterruptControl`; general flags restoration, static interrupt
 installation and privileged register/descriptor operations require `MachineControl`.
-Port I/O builtins require `PortIo`, hosted exit/write/
-read builtins require `ProcessTermination`/`ProcessOutput`/`ProcessInput`, and
+Port I/O builtins require `PortIo`, hosted exit/write
+builtins require `ProcessTermination`/`ProcessOutput`, and
 storage, lifecycle, address-observation, caller-RAM accessor, and arithmetic
 intrinsics exercise no host authority class.
 */
@@ -28,7 +28,7 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 use super::UnclassifiedTerminalMechanism;
 
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 72;
+    let mut count = 71;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -53,7 +53,6 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
     );
     mechanisms.push(CompilerIntrinsicExecutionIdentity::HostedExitProcessI32);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::HostedWriteByteI32);
-    mechanisms.push(CompilerIntrinsicExecutionIdentity::HostedReadByte);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmMemoryGrow);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicWait32);
@@ -184,9 +183,6 @@ pub(super) fn classify_compiler_intrinsic(
         CompilerIntrinsicExecutionIdentity::HostedWriteByteI32 => {
             disposition([TerminalAuthorityClass::ProcessOutput])
         }
-        CompilerIntrinsicExecutionIdentity::HostedReadByte => {
-            disposition([TerminalAuthorityClass::ProcessInput])
-        }
         CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
         | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
@@ -212,7 +208,6 @@ pub(super) fn is_committed_policy_mechanism(mechanism: CompilerIntrinsicExecutio
         CompilerIntrinsicExecutionIdentity::StaticInterrupt(_)
         | CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
         | CompilerIntrinsicExecutionIdentity::HostedWriteByteI32
-        | CompilerIntrinsicExecutionIdentity::HostedReadByte
         | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
         | CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
         | CompilerIntrinsicExecutionIdentity::WasmAtomicWait32

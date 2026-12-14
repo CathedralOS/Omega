@@ -122,13 +122,6 @@ machine test_offsets_fpcr_and_hosted_sequences(
     assert_true(r_max.ok && r_max.next_len == (|io|::MAX_FPCR_SEQUENCE_BYTES as u64));
     assert_true(!|fc|::encode_save_fpcr_to_sp_displacement(4u32, @mutable bufs.buf_a[..]).ok);
 
-    // Linux & macOS read-byte syscall leaves.
-    let lr: |io|::AppendBytesResult = |hs|::encode_linux_read_byte_to_stack(16u32, 20u32, @mutable bufs.buf_a[..]);
-    assert_true(lr.ok && lr.next_len == 56u64 && word_at(@bufs.buf_a[0u64..56u64], 52u64) == 3558866944u32);
-    let mr: |io|::AppendBytesResult = |hs|::encode_macos_read_byte_to_stack(16u32, 20u32, @mutable bufs.buf_b[..]);
-    assert_true(mr.ok && mr.next_len == 64u64 && word_at(@bufs.buf_b[0u64..64u64], 60u64) == 3558866944u32);
-    assert_true(!|hs|::encode_linux_read_byte_to_stack(2u32, 6u32, @mutable bufs.buf_a[..]).ok);
-
     // Linux write_line literal cross-checked against target_aarch64::write_line::decode.
     let lit: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
     let wle: |hs|::WriteLineEncoded = |hs|::encode_linux_write_line_literal(@lit[..], @mutable bufs.buf_a[..]);

@@ -1,4 +1,3 @@
-mod byte_input;
 mod byte_output;
 mod process_exit;
 mod validation;
@@ -165,14 +164,6 @@ pub(super) fn settlements(
                 &located.settlement
             else {
                 result.push(match located.settlement {
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte {
-                        ..
-                    } => {
-                        let frame = frames
-                            .get_or_insert_with(|| source::frame_index(source))
-                            .unique(placed.machine, "shared frame has no unique function geometry")?;
-                        byte_input::settlement(source, placed.machine, frame, located)?
-                    }
                     selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => {
                         process_exit::settlement(source, placed.machine, located)?
                     }

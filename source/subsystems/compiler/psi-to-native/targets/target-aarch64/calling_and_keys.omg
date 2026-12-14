@@ -15,7 +15,7 @@ public const ABI_AAPCS64: u8 = 1u8;
 public const ABI_DARWIN: u8 = 2u8;
 
 // Total required AArch64 base register constraints (`operation_keys.rs`).
-public const AARCH64_REQUIRED_CONSTRAINT_COUNT: u64 = 421u64;
+public const AARCH64_REQUIRED_CONSTRAINT_COUNT: u64 = 419u64;
 
 // Canonical AArch64 register unit IDs for clobber filtering.
 const UNIT_X0: u16 = 0u16;
@@ -122,8 +122,6 @@ public const INSN_TRAPPING_SHIFT: u32 = 69u32;
 public const INSN_TRAPPING_CONVERT: u32 = 70u32;
 public const INSN_HOSTED_EXIT_LINUX: u32 = 715u32;
 public const INSN_DARWIN_HOSTED_EXIT: u32 = 716u32;
-public const INSN_HOSTED_READ_LINUX: u32 = 717u32;
-public const INSN_DARWIN_HOSTED_READ: u32 = 718u32;
 public const INSN_HOSTED_WRITE_LINUX: u32 = 14u32;
 public const INSN_DARWIN_HOSTED_WRITE: u32 = 17u32;
 public const INSN_CRASH: u32 = 780u32;
@@ -199,20 +197,6 @@ public machine aarch64_reserves_platform_register(
     target: |tp|::NativeTarget
 ) -> bool {
     aarch64_selected_abi(target) == ABI_DARWIN
-}
-
-public machine aarch64_hosted_read_byte_key(
-    target: |tp|::NativeTarget
-) -> OptKey {
-    transition |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
-        true -> OptKey { some: true, key: key_insn(INSN_HOSTED_READ_LINUX) },
-        _ -> {
-            match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
-                true -> OptKey { some: true, key: key_insn(INSN_DARWIN_HOSTED_READ) },
-                _ -> OptKey { some: false, key: key_insn(0u32) }
-            }
-        }
-    }
 }
 
 public machine aarch64_hosted_exit_process_key(
@@ -740,8 +724,7 @@ public machine append_bank_unit_call_rows(
                 op_pool[base + gpr_index] = fixed_op(gpr_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(gpr_index as u8));
                 write_x_ops(op_pool, base, gpr_index + 1u64, count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -769,8 +752,7 @@ public machine append_bank_unit_call_rows(
                 op_pool[base + vec_index] = fixed_op((op_base + vec_index) as u16, |cc|::OP_ACCESS_USE, cls, vid);
                 write_v_ops(op_pool, base, op_base, vec_index + 1u64, count, is_vector128)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1134,8 +1116,7 @@ public machine append_linux_system_call_rows(
                 op_pool[base + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(arg_index as u8));
                 write_args(op_pool, base, arg_index + 1u64, argc)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

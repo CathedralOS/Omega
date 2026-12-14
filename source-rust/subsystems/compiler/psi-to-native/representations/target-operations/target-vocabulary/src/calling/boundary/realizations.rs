@@ -31,20 +31,6 @@ impl HostedExitProcessI32Realization {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct HostedReadByteRealization;
-
-impl HostedReadByteRealization {
-    pub fn supports_target(_target: target::NativeTarget) -> bool {
-        // Retired intrinsic with no input-error case; both provider checks and
-        // lowering refuse it instead of trapping on I/O errors.
-        false
-    }
-}
-
-#[cfg(test)]
-mod hosted_read_retirement_tests;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HostedWriteByteI32Realization;
 
 impl HostedWriteByteI32Realization {
@@ -900,7 +886,6 @@ pub enum BoundaryRealization {
     DirectPortReadU8(DirectPortReadU8Realization),
     LinuxWriteLine(LinuxWriteLineRealization),
     HostedExitProcessI32(HostedExitProcessI32Realization),
-    HostedReadByte(HostedReadByteRealization),
     HostedWriteByteI32(HostedWriteByteI32Realization),
     ClaimCompletionOnly(ClaimCompletionOnlyRealization),
     NearestIeeeFloatArithmetic(NearestIeeeFloatArithmeticRealization),
@@ -919,7 +904,6 @@ boundary_realization_conversion!(
 boundary_realization_conversion!(MetadataOnlyPort, MetadataOnlyPortRealization);
 boundary_realization_conversion!(DirectPortReadU8, DirectPortReadU8Realization);
 boundary_realization_conversion!(HostedExitProcessI32, HostedExitProcessI32Realization);
-boundary_realization_conversion!(HostedReadByte, HostedReadByteRealization);
 boundary_realization_conversion!(HostedWriteByteI32, HostedWriteByteI32Realization);
 boundary_realization_conversion!(LinuxWriteLine, LinuxWriteLineRealization);
 boundary_realization_conversion!(ClaimCompletionOnly, ClaimCompletionOnlyRealization);

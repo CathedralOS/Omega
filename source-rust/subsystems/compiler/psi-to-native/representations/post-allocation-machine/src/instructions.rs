@@ -84,9 +84,6 @@ pub enum PhysicalAddressOperation {
         byte_offset: u32,
         width: selected_instructions::PackedByteWidth,
     },
-    HostedReadByte {
-        slot: selected_instructions::LocalStorageSlotId,
-    },
     HostedWriteByteI32 {
         slot: selected_instructions::LocalStorageSlotId,
     },

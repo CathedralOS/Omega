@@ -42,7 +42,7 @@ intrinsic_tags! {
     PrimitiveFloatBinary(Execution::PrimitiveFloatBinary { .. }) = 3 => "primitive_float_binary",
     HostedExitProcessI32(Execution::HostedExitProcessI32) = 4 => "hosted_exit_process_i32",
     HostedWriteByteI32(Execution::HostedWriteByteI32) = 5 => "hosted_write_byte_i32",
-    HostedReadByte(Execution::HostedReadByte) = 6 => "hosted_read_byte",
+    // Tag 6 is retired and remains unassigned/rejected.
     PrimitiveIntegerComparison(Execution::PrimitiveIntegerComparison { .. }) = 7 => "primitive_integer_comparison",
     AccessorScalarAccess(Execution::AccessorScalarAccess { .. }) = 8 => "accessor_scalar_access",
     ProgramImageRetainedSuffixStart(Execution::ProgramImageRetainedSuffixStart) = 9 => "program_image_retained_suffix_start",

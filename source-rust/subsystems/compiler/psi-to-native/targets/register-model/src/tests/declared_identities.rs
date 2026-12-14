@@ -547,7 +547,6 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         store64: Some(instruction_key(31)),
         frame_address: Some(instruction_key(32)),
         byte_literal_image_address: None,
-        hosted_read_byte: None,
         hosted_write_byte_i32: None,
         save_floating_control: None,
         restore_floating_control: None,
@@ -718,7 +717,6 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
             row.load_packed = keys.store_packed;
             row.store_packed = keys.load_packed;
         }),
-        identity_with(&|row| row.hosted_read_byte = Some(keys.materialize_i64)),
         identity_with(&|row| row.store = None),
         identity_with(&|row| row.address_offset = None),
         identity_with(&|row| row.call_unit = Vec::new()),

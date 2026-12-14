@@ -719,9 +719,8 @@ machine build_entry(value: u32) -> u32 blocks? { ACK Probe::read(value) }
         let mut changed = 0;
         for machine in &mut missing_audit.module.machines {
             for formation in &mut machine.call_formations {
-                if formation.acknowledgement.acknowledges_block {
+                if formation.acknowledgement.block_modality.is_possible() {
                     changed += 1;
-                    formation.acknowledgement.acknowledges_block = false;
                     formation.acknowledgement.block_modality =
                         language_core::OperationalModality::Never;
                 }

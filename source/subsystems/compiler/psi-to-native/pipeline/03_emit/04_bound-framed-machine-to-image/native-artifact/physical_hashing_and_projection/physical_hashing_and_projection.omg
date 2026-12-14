@@ -475,7 +475,6 @@ public machine require_originals_roster(
 
 // CompilerBuiltinExecution tags
 public const BUILTIN_HOSTED_EXIT_I32: u8 = 1u8;
-public const BUILTIN_HOSTED_READ_BYTE: u8 = 2u8;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 public const BUILTIN_EMPTY_RUN_RELEASE: u8 = 249u8;
 public const BUILTIN_ACCESSOR_SCALAR_ACCESS: u8 = 250u8;

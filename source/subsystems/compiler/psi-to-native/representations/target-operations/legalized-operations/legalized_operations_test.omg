@@ -612,58 +612,6 @@ public machine test_validation_blocks_and_producers()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
 {
-    let i8_a4: |callv|::AbiValueShape = |callv|::AbiValueShape {
-        class: |callv|::VCLASS_INTEGER,
-        byte_size: 8u32,
-        alignment: 4u16
-    };
-    let i4_a4: |callv|::AbiValueShape = |callv|::AbiValueShape {
-        class: |callv|::VCLASS_INTEGER,
-        byte_size: 4u32,
-        alignment: 4u16
-    };
-    let good_read: |val|::HostedReadByteShape = |val|::HostedReadByteShape {
-        is_hosted_read_byte: true,
-        has_scalar_result: false,
-        ownership_is_empty_claim_completion: true,
-        result_multiplicity: |rg|::MULT_AFFINE,
-        qualification_count: 0u32,
-        projected_qualification_count: 0u32,
-        claim_count: 0u32,
-        layout_shape: i8_a4,
-        tag_byte_offset: 0u32,
-        tag_shape: i4_a4,
-        common_field_count: 0u32,
-        payload_byte_offset: 4u32,
-        case_count: 2u32,
-        case0_field_count: 0u32,
-        case1_field_count: 1u32,
-        case1_field0_shape: i4_a4,
-        case1_field0_byte_offset: 4u32
-    };
-    require_true(|val|::has_valid_hosted_read_byte_shape(good_read));
-
-    let bad_read: |val|::HostedReadByteShape = |val|::HostedReadByteShape {
-        is_hosted_read_byte: true,
-        has_scalar_result: false,
-        ownership_is_empty_claim_completion: true,
-        result_multiplicity: |rg|::MULT_LINEAR,
-        qualification_count: 0u32,
-        projected_qualification_count: 0u32,
-        claim_count: 0u32,
-        layout_shape: i8_a4,
-        tag_byte_offset: 0u32,
-        tag_shape: i4_a4,
-        common_field_count: 0u32,
-        payload_byte_offset: 4u32,
-        case_count: 2u32,
-        case0_field_count: 0u32,
-        case1_field_count: 1u32,
-        case1_field0_shape: i4_a4,
-        case1_field0_byte_offset: 4u32
-    };
-    require_true(!|val|::has_valid_hosted_read_byte_shape(bad_read));
-
     // O(1) dense 1-based BlockId lookup + sparse binary-search fallback.
     let blocks: [|val|::LegalizedBlockRow; 3] = [
         |val|::LegalizedBlockRow { block_id: 1u64, instruction_count: 3u64 },

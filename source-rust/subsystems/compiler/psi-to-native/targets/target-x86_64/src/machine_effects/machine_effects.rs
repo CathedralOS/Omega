@@ -182,11 +182,6 @@ pub fn x86_64_machine_effect_catalog(
                         X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch
                     });
                 }
-                if semantic == Semantic::HostedReadByte {
-                    return Ok(crate::form_effects::hosted_read_byte::declaration(
-                        target, constraint,
-                    ));
-                }
                 if matches!(
                     semantic,
                     Semantic::SaveFloatingControl | Semantic::RestoreFloatingControl
@@ -989,7 +984,6 @@ fn encoded_effects(
         | Semantic::CallAggregate
         | Semantic::NormalizedForeignCall
         | Semantic::HostedExitProcessI32
-        | Semantic::HostedReadByte
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
@@ -1431,7 +1425,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::CallAggregate
         | Semantic::NormalizedForeignCall
         | Semantic::HostedExitProcessI32
-        | Semantic::HostedReadByte
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32

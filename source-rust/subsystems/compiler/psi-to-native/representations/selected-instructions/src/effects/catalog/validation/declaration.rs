@@ -21,9 +21,7 @@ pub(super) fn validate_declaration_header(
     let expected_barrier = if has_policy_trap(semantic)
         || matches!(
             semantic,
-            MachineSemanticKind::HostedReadByte
-                | MachineSemanticKind::HostedWriteByteI32
-                | MachineSemanticKind::HostedExitProcessI32
+            MachineSemanticKind::HostedWriteByteI32 | MachineSemanticKind::HostedExitProcessI32
         )
         || touches_external_state(semantic)
     {
@@ -350,7 +348,6 @@ pub(super) fn validate_declaration_header(
         MachineSemanticKind::LoadEncodedScalar => crate::MachineMemoryEffect::ReadEncodedScalarV1,
         MachineSemanticKind::StoreEncodedScalar => crate::MachineMemoryEffect::WriteEncodedScalarV1,
         MachineSemanticKind::CompareByteSequences => CompareByteSequencesV1,
-        MachineSemanticKind::HostedReadByte => crate::MachineMemoryEffect::HostedReadByteV1,
         MachineSemanticKind::HostedWriteByteI32 => crate::MachineMemoryEffect::HostedWriteByteV1,
         MachineSemanticKind::Load8
         | MachineSemanticKind::Load16
@@ -443,7 +440,6 @@ pub(super) fn validate_declaration_header(
         MachineSemanticKind::PrivilegedCrash => MayArchitecturalFaultV1,
         semantic if has_policy_trap(semantic) => crate::MachineTrapBehavior::TrappingIntegerV1,
         MachineSemanticKind::HostedExitProcessI32 => HostedExitReturnedV1,
-        MachineSemanticKind::HostedReadByte => crate::MachineTrapBehavior::HostedReadFailureV1,
         MachineSemanticKind::HostedWriteByteI32 => crate::MachineTrapBehavior::HostedWriteFailureV1,
         MachineSemanticKind::PackedAddI16x8
         | MachineSemanticKind::PackedSubI16x8

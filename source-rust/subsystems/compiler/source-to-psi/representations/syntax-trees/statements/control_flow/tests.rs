@@ -25,7 +25,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         machine_arguments: Box::default(),
         evidence_arguments: Box::default(),
         operational_acknowledgement: language_core::CallOperationalAcknowledgement {
-            acknowledges_block: true,
+            block_modality: language_core::OperationalModality::May,
             ..Default::default()
         },
     })));
@@ -56,6 +56,15 @@ fn statement_table_stores_transition_payloads_as_handles() {
     assert_eq!(retained, call);
     let call = expressions.call(retained);
     assert_eq!(expressions.expression_handles(call.arguments), values);
-    assert!(call.operational_acknowledgement.acknowledges_block);
-    assert!(!call.operational_acknowledgement.acknowledges_suspend);
+    assert!(
+        call.operational_acknowledgement
+            .block_modality
+            .is_possible()
+    );
+    assert!(
+        !call
+            .operational_acknowledgement
+            .suspend_modality
+            .is_possible()
+    );
 }

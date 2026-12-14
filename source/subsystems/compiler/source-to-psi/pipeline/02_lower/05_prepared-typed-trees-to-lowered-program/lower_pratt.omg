@@ -47,16 +47,17 @@ public machine lower_call(
     let kw_ao: [u8; 10] = "address_of";
     let io_id: u64 = |lcor|::match_io_builtin(src, pos, len);
     transition {
-        |lcor|::span_eq(src, pos, len, @kw_emb[..]) -> lower_embed_call(src, ts, i + 2, pos, base, ir),
-        |lcor|::span_eq(src, pos, len, @kw_spl[..]) -> lower_extent_split_call(src, ts, i + 2, pos, base, expected_ty, ir),
+        |lcor|::span_eq(src, pos, len, @kw_emb[..]) -> lower_embed_call(src, prog, ts, i + 2, pos, base, ir),
+        |lcor|::span_eq(src, pos, len, @kw_spl[..]) -> lower_extent_split_call(src, prog, ts, i + 2, pos, base, expected_ty, ir),
         |lcor|::span_eq(src, pos, len, @kw_mrg[..]) -> lower_extent_merge_call(src, ts, i + 2, pos, base, expected_ty, ir),
         |lcor|::span_eq(src, pos, len, @kw_al[..]) -> |llfp|::lower_align_of_val_call(src, ts, i + 2, pos, base, ir),
         |lcor|::span_eq(src, pos, len, @kw_ao[..]) -> |lidx|::lower_address_of_place_call(src, prog, ts, i + 2, pos, base, ir),
-        io_id > 0 -> |llfp|::lower_io_call(src, ts, i + 2, io_id, pos, base, expected_ty, ir),
+        io_id > 0 -> |llfp|::lower_io_call(src, prog, ts, i + 2, io_id, pos, base, expected_ty, ir),
         _ -> lower_user_call(src, prog, mono, prov, ts, i, pos, len, base, expected_ty, ir)
     }
     machine lower_extent_split_call(
         src: @[u8],
+        prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
         arg_i: u64,
         pos: u64,
@@ -67,11 +68,12 @@ public machine lower_call(
         terminates?
     {
         transition arg_i < 4092 && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, arg_i + 1) == |lex|::TOK_COMMA {
-            true -> do_spl(src, ts, arg_i, pos, base, expected_ty, ir),
+            true -> do_spl(src, prog, ts, arg_i, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 149, pos)
         }
         machine do_spl(
             src: @[u8],
+            prog: @|pops|::ProgramArena,
             ts: @|lex|::TokenStream,
             arg_i: u64,
             pos: u64,
@@ -83,7 +85,7 @@ public machine lower_call(
             terminates?
         {
             let pid: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, arg_i, base), |lcor|::tok_len(ts, arg_i));
-            let k_res: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i + 2, base, |psi|::TY_U64, ir);
+            let k_res: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i + 2, base, |psi|::TY_U64, ir);
             let ok_rp: bool = pid > 0 && pid < |psi|::MAX_PLACES && k_res.val_id > 0 && k_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, k_res.next_tok) == |lex|::TOK_RPAREN;
             transition ok_rp {
                 true -> emit_spl(pid, k_res.val_id, k_res.next_tok + 1, pos, expected_ty, ir),
@@ -178,6 +180,7 @@ public machine lower_call(
     }
     machine lower_embed_call(
         src: @[u8],
+        prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
         arg_i: u64,
         pos: u64,
@@ -186,7 +189,7 @@ public machine lower_call(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_NONE, ir);
+        let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, |psi|::TY_NONE, ir);
         let ok_rp: bool = a.val_id > 0 && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
         let vid: u64 = match ok_rp {
             true -> |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, a.val_id, 0, 0, pos, ir),
@@ -914,7 +917,7 @@ public machine lower_byte_obs_word_call(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let off: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, off_i, base, |psi|::TY_U64, ir);
+        let off: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, off_i, base, |psi|::TY_U64, ir);
         let off_ok: bool = off.val_id > 0 && |psi|::strip_domains(prog, off.type_id) == |psi|::TY_U64 && off.next_tok < |lex|::TOK_LAST;
         transition {
             off_ok && !is_store && |lcor|::tok_kind(ts, off.next_tok) == |lex|::TOK_RPAREN ->
@@ -960,7 +963,7 @@ public machine lower_byte_obs_word_call(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let val: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, val_i, base, word_ty, ir);
+        let val: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, val_i, base, word_ty, ir);
         let ok_ty: bool = expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_UNIT;
         let ok_v: bool = ok_ty && val.val_id > 0 && |psi|::strip_domains(prog, val.type_id) == word_ty && val.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
             ts,
@@ -1559,10 +1562,11 @@ public machine lower_qualified_atom(
         };
         transition nb_op == 3 {
             true -> do_upgrade(src, ts, arg_i, is_sl_targ, elem_ty, pos, base, ir),
-            _ -> do_borrow_at(src, ts, arg_i, nb_op, elem_ty, pos, base, ir)
+            _ -> do_borrow_at(src, prog, ts, arg_i, nb_op, elem_ty, pos, base, ir)
         }
         machine do_borrow_at(
             src: @[u8],
+            prog: @|pops|::ProgramArena,
             ts: @|lex|::TokenStream,
             arg_i: u64,
             nb_op: u8,
@@ -1573,7 +1577,7 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_ADDRESS, ir);
+            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, |psi|::TY_ADDRESS, ir);
             let ok_rp: bool = a.val_id > 0 && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
             let bty: u16 = match nb_op == 2 {
                 true -> |psi|::TY_BORROW_MUT,
@@ -2826,10 +2830,10 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let a0: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_NONE, ir);
+            let a0: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, |psi|::TY_NONE, ir);
             let has_c: bool = a0.val_id > 0 && a0.next_tok < 4093 && |lcor|::tok_kind(ts, a0.next_tok) == |lex|::TOK_COMMA;
             let a1: |lcor|::ExprResult = match has_c {
-                true -> |llfp|::lower_arg_expr(src, ts, a0.next_tok + 1, base, |psi|::TY_NONE, ir),
+                true -> |llfp|::lower_arg_expr(src, prog, ts, a0.next_tok + 1, base, |psi|::TY_NONE, ir),
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
             };
             let ok_rp: bool = a1.val_id > 0 && a1.next_tok < 4095 && |lcor|::tok_kind(ts, a1.next_tok) == |lex|::TOK_RPAREN;
@@ -2894,7 +2898,7 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let a0: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_NONE, ir);
+            let a0: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, |psi|::TY_NONE, ir);
             let ok_rp: bool = a0.val_id > 0 && a0.next_tok < 4095 && |lcor|::tok_kind(ts, a0.next_tok) == |lex|::TOK_RPAREN;
             let eff_ty: u16 = match exp_ty != |psi|::TY_NONE {
                 true -> exp_ty,
@@ -3099,7 +3103,7 @@ public machine lower_qualified_atom(
         {
             transition operand < 4094 && |lcor|::tok_kind(ts, operand) == |lex|::TOK_PIPE {
                 true -> |lcal|::lower_nested_arg_call(src, prog, mono, prov, ts, operand, |lcor|::tok_abs_start(ts, operand, base), base, expected, ir),
-                _ -> |llfp|::lower_arg_expr(src, ts, operand, base, expected, ir)
+                _ -> |llfp|::lower_arg_expr(src, prog, ts, operand, base, expected, ir)
             }
         }
         machine do_from_bits(
@@ -3149,7 +3153,7 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_NONE, ir);
+            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, |psi|::TY_NONE, ir);
             let bty: u16 = |psi|::strip_domains(prog, a.type_id);
             let ok_rp: bool = a.val_id > 0 && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN && |psi|::is_float_type(bty);
             let vid: u64 = match ok_rp {
@@ -3181,15 +3185,15 @@ public machine lower_qualified_atom(
                 true -> |psi|::strip_domains(prog, expected_ty),
                 _ -> |psi|::TY_NONE
             };
-            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, f_exp, ir);
+            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, f_exp, ir);
             let has_c1: bool = a.val_id > 0 && a.next_tok < 4093 && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_COMMA;
             let b: |lcor|::ExprResult = match has_c1 {
-                true -> |llfp|::lower_arg_expr(src, ts, a.next_tok + 1, base, a.type_id, ir),
+                true -> |llfp|::lower_arg_expr(src, prog, ts, a.next_tok + 1, base, a.type_id, ir),
                 _ -> |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
             };
             let has_c2: bool = b.val_id > 0 && b.next_tok < 4093 && |lcor|::tok_kind(ts, b.next_tok) == |lex|::TOK_COMMA;
             let c: |lcor|::ExprResult = match has_c2 {
-                true -> |llfp|::lower_arg_expr(src, ts, b.next_tok + 1, base, a.type_id, ir),
+                true -> |llfp|::lower_arg_expr(src, prog, ts, b.next_tok + 1, base, a.type_id, ir),
                 _ -> |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
             };
             let ok_rp: bool = c.val_id > 0 && c.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, c.next_tok) == |lex|::TOK_RPAREN;
@@ -3256,7 +3260,7 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, ty, ir);
+            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, arg_i, base, ty, ir);
             let bty: u16 = |psi|::strip_domains(prog, a.type_id);
             let ok_rp: bool = a.val_id > 0 && bty == ty && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
             let vid: u64 = match ok_rp {
@@ -6398,8 +6402,12 @@ public machine start_expression(
     let is_end1: bool = k1 == |lex|::TOK_SEMI || k1 == |lex|::TOK_COMMA || k1 == |lex|::TOK_RPAREN || k1 == |lex|::TOK_RBRACE || k1 == |lex|::TOK_RBRACKET
         || k1 == |lex|::TOK_ARROW;
     let is_lit0: bool = k0 == |lex|::TOK_INT || k0 == |lex|::TOK_FLOAT || k0 == |lex|::TOK_TRUE || k0 == |lex|::TOK_FALSE;
-    let is_var0: bool = is_end1 && k0 == |lex|::TOK_IDENT && prog.domain_count <= 3 && !|psi|::is_qual_type(expected_ty) && expected_ty != |psi|::TY_U32_WRAP
-        && expected_ty != |psi|::TY_U64_WRAP && |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i)) > 0;
+    let is_var0: bool = is_end1 && k0 == |lex|::TOK_IDENT && prog.domain_count <= 3 && !|psi|::is_qual_type(expected_ty) && |lcor|::lookup_place(
+        src,
+        ir,
+        |lcor|::tok_abs_start(ts, i, base),
+        |lcor|::tok_len(ts, i)
+    ) > 0;
     let k5: u16 = match i < 4088 {
         true -> |lcor|::tok_kind(ts, i + 5),
         _ -> |lex|::TOK_EOF
@@ -6411,7 +6419,7 @@ public machine start_expression(
         i + 3
     ) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && is_end5;
     transition {
-        (is_lit0 && is_end1) || is_var0 -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir),
+        (is_lit0 && is_end1 && !|psi|::is_qual_type(expected_ty)) || is_var0 -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir),
         is_qconst0 -> lower_qualified_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
         _ -> {
             |cursor|::start(@mutable expr.cursor);

@@ -72,7 +72,7 @@ machine array_observation(
 {
     transition before > 1 && before < |psi|::MAX_INSTS && owner > 0 && owner < |psi|::MAX_PLACES && body.places[owner].kind == |psi|::PLACE_LOCAL
             && body.places[owner].type_id == |psi|::TY_ARRAY && body.places[owner].elem_type == ty && element < body.places[owner].field_count
-            && |cint|::is_interval_int_ty(ty) {
+            && |cint|::is_interval_int_ty(|psi|::strip_domains(prog, ty)) {
         true -> {
             let instruction: |psi|::Inst = body.insts[before - 1];
             let operation: u8 = instruction.op;
@@ -85,7 +85,7 @@ machine array_observation(
                 fixed && instruction.dst == owner && index < |psi|::MAX_VALS && cs.val_lo[index] == element && instruction.type_id == ty -> instruction.arg1,
                 operation == |psi|::OP_BRANCH || operation == |psi|::OP_JUMP || operation == |psi|::OP_DEREF_WRITE || operation == |psi|::OP_DEREF_FIELD_WRITE || operation == |psi|::OP_SLICE_WRITE || (operation == |psi|::OP_INDEX_WRITE && !fixed) ->
                     0,
-                (operation == |psi|::OP_FIELD_WRITE && instruction.dst == owner && instruction.arg1 != element && instruction.type_id == ty) || (fixed && instruction.dst == owner && index < |psi|::MAX_VALS && cs.val_lo[index] != element && instruction.type_id == ty) || (operation == |psi|::OP_CALL && call > 0 && call < |arena|::MAX_DECLS && (prog.write_frames.frame_flags[call] & |arena|::WFRAMEF_PUBLISHED) != 0 && disjoint_writes(body, instruction, owner, prog.write_frames.param_write_mask[call], 0)) || (operation != |psi|::OP_CALL && |cint|::is_non_mutating_for_place(body, instruction, owner)) ->
+                (operation == |psi|::OP_FIELD_WRITE && instruction.dst == owner && instruction.arg1 != element && instruction.type_id == ty) || (fixed && instruction.dst == owner && index < |psi|::MAX_VALS && cs.val_lo[index] != element && instruction.type_id == ty) || (operation == |psi|::OP_CALL && call > 0 && call < |arena|::MAX_DECLS && (prog.write_frames.frame_flags[call] & |arena|::WFRAMEF_PUBLISHED) != 0 && disjoint_writes(prog, body, instruction, owner, prog.write_frames.param_write_mask[call], 0)) || (operation != |psi|::OP_CALL && |cint|::is_non_mutating_for_place(body, instruction, owner)) ->
                     array_observation(prog, body, before - 1, owner, element, ty, cs),
                 _ -> 0
             }
@@ -93,6 +93,7 @@ machine array_observation(
         _ -> 0
     }
     machine disjoint_writes(
+        prog: @|pops|::ProgramArena,
         body: @|psi|::TerminalMachine,
         call: |psi|::Inst,
         owner: u64,
@@ -112,8 +113,8 @@ machine array_observation(
                     _ -> 0
                 };
                 transition (mask & (1u64 << (argument + 1))) == 0 || (place > 0 && place < |psi|::MAX_PLACES && place != owner && body.places[place].kind == |psi|::PLACE_LOCAL
-                        && |cint|::is_interval_int_ty(body.places[place].type_id)) {
-                    true -> disjoint_writes(body, call, owner, mask, argument + 1),
+                        && |cint|::is_interval_int_ty(|psi|::strip_domains(prog, body.places[place].type_id))) {
+                    true -> disjoint_writes(prog, body, call, owner, mask, argument + 1),
                     _ -> false
                 }
             },
@@ -662,7 +663,7 @@ public machine check_move_inst(
             true -> transfer_loan(dst, pid, plid, cs),
             _ -> {}
         };
-        let bty: u16 = match ins.type_id > |psi|::TY_QUAL_BASE || ins.type_id == |psi|::TY_U32_WRAP || ins.type_id == |psi|::TY_U64_WRAP {
+        let bty: u16 = match ins.type_id > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, ins.type_id),
             _ -> ins.type_id
         };
@@ -1421,8 +1422,8 @@ public machine check_store_inst(
             },
             _ -> {}
         };
-        |crel|::record_cmp_cg(ir, slot as u8, 0, vid, cs);
-        |crel|::record_match_nz_cg(ir, slot as u8, vid, cs);
+        |crel|::record_cmp_cg(prog, ir, slot as u8, 0, vid, cs);
+        |crel|::record_match_nz_cg(prog, ir, slot as u8, vid, cs);
         let is_ext_res: bool = cs.extent_res_val == vid && p.field_count == 2 && slot < 127;
         let is_large_zii: bool = !decomposed && |psi|::is_data_type(bty) && (p.field_count > 16 || (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) != 0)
             && sdi > 0 && sdi < |psi|::MAX_INSTS && ir.insts[sdi].op == |psi|::OP_CONST_INT && ir.insts[sdi].imm == 0 && ir.insts[sdi].arg0 == 0;
@@ -2225,7 +2226,7 @@ public machine check_field_read_inst(
                 let ok: bool = copy_bounds(prog, ins, idx, dst, slot, cs);
                 match {
                     ok && cs.work_scratch.dfr_seen_mask[pid] == ~0u64 -> |crel|::tighten_from_prior_index_reads(ir, idx, dst, pid, ins.imm, ins.type_id, cs),
-                    ok && idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 && ir.places[pid].mutable_flag == 0 && ir.places[pid].name_len == 0 && |cint|::is_interval_int_ty(ins.type_id) ->
+                    ok && idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 && ir.places[pid].mutable_flag == 0 && ir.places[pid].name_len == 0 && |cint|::is_interval_int_ty(|psi|::strip_domains(prog, ins.type_id)) ->
                         recover_result_element(ir, idx, pid, dst, ins.imm, ins.type_id, cs),
                     _ -> {}
                 };
@@ -5676,7 +5677,7 @@ public machine check_deref_move_field_inst(
                 cs.place_rest_mask[pid] = cs.place_rest_mask[pid] | mask;
             }
         };
-        |cint|::set_val_bounds(dst, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs)
+        |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, ty), |cint|::carrier_max_sm_p(prog, ty), cs)
     }
 }
 

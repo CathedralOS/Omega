@@ -667,19 +667,6 @@ pub(super) fn validate_encoded_effects(
     {
         return Err(());
     }
-    if declaration.semantic == MachineSemanticKind::HostedReadByte
-        && (declaration.memory != crate::MachineMemoryEffect::HostedReadByteV1
-            || declaration.trap != crate::MachineTrapBehavior::HostedReadFailureV1
-            || !matches!(
-                encoded.memory,
-                MachineEncodedMemoryEffect::HostedReadByteV1 { .. }
-            )
-            || encoded.trap != MachineEncodedTrapBehavior::HostedReadFailureV1
-            || encoded.stack != MachineEncodedStackEffect::UnchangedV1
-            || encoded.control != MachineEncodedControlEffect::HostedReadReturnOrTrapV1)
-    {
-        return Err(());
-    }
     if declaration.semantic == MachineSemanticKind::HostedWriteByteI32
         && (declaration.memory != crate::MachineMemoryEffect::HostedWriteByteV1
             || declaration.trap != crate::MachineTrapBehavior::HostedWriteFailureV1
@@ -827,8 +814,7 @@ pub(super) fn validate_encoded_effects(
         }
         MachineEncodedControlEffect::FallThroughOrTrapV1
         | MachineEncodedControlEffect::FallThroughOrStopV1 => MachineBarrier::ExternalEffect,
-        MachineEncodedControlEffect::HostedReadReturnOrTrapV1
-        | MachineEncodedControlEffect::HostedExitOrTrapV1
+        MachineEncodedControlEffect::HostedExitOrTrapV1
         | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1 => MachineBarrier::ExternalEffect,
         MachineEncodedControlEffect::FallThroughV1
             if touches_external_state(declaration.semantic) =>

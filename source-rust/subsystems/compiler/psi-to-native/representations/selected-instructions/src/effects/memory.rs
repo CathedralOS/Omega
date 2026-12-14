@@ -72,7 +72,7 @@ memory_effects! {
     5 => ReadIndexedPointerV1 { pointer_operand: u16, index_operand: u16, byte_count: u16 },
     6 => HostedWriteByteV1 { stack_pointer: RegisterViewId },
     7 => WritePointerV1 { pointer_operand: u16 },
-    8 => HostedReadByteV1 { stack_pointer: RegisterViewId },
+    // Tag 8 is retired (former hosted byte-read effect) and remains unassigned.
     30 => PackedBinary16BytesV1 {
         left_pointer_operand: u16,
         right_pointer_operand: u16,
@@ -244,11 +244,6 @@ mod tests {
             (
                 MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 1 },
                 7,
-                3,
-            ),
-            (
-                MachineEncodedMemoryEffect::HostedReadByteV1 { stack_pointer: sp },
-                8,
                 3,
             ),
             (
@@ -494,7 +489,7 @@ mod tests {
             ),
         ];
 
-        assert_eq!(cases.len(), 39);
+        assert_eq!(cases.len(), 38);
         let mut seen = [false; 39];
         for &(effect, expected_tag, expected_len) in cases {
             let mut sink = RecordingSink {
@@ -514,6 +509,10 @@ mod tests {
                 assert_eq!(sink.bytes, vec![22, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
             }
         }
-        assert!(seen.into_iter().all(|v| v));
+        assert!(
+            seen.into_iter()
+                .enumerate()
+                .all(|(tag, was_seen)| was_seen == (tag != 8))
+        );
     }
 }

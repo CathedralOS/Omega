@@ -110,8 +110,7 @@ pub(crate) fn encode_compiler_intrinsic_execution(
         | PackageReviewCompilerIntrinsicExecution::ProgramStorageEntry
         | PackageReviewCompilerIntrinsicExecution::ProgramImageRetainedSuffixStart
         | PackageReviewCompilerIntrinsicExecution::HostedExitProcessI32
-        | PackageReviewCompilerIntrinsicExecution::HostedWriteByteI32
-        | PackageReviewCompilerIntrinsicExecution::HostedReadByte => {}
+        | PackageReviewCompilerIntrinsicExecution::HostedWriteByteI32 => {}
         PackageReviewCompilerIntrinsicExecution::StaticInterrupt(operation) => {
             encoder.field("operation", |encoder| {
                 use language_core::static_interrupts::StaticInterruptOperation;

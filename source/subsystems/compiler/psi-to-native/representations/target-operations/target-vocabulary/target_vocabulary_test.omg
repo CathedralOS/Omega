@@ -810,14 +810,12 @@ public machine test_boundary_execution_and_realizations()
     require_true(ao64.valid && ao64.byte_size == 16u32 && ao64.alignment == 8u16 && ao64.payload_byte_offset == 8u32);
     require_true(!|bnd|::conventional_atomic_once_layout(addr_desc, true).valid);
 
-    // Hosted intrinsic target support + retired HostedReadByte.
+    // Hosted intrinsic target support.
     let linux_x64: |tp|::NativeTarget = |tp|::target_linux_x64();
     let linux_arm64: |tp|::NativeTarget = |tp|::target_linux_arm64();
     let wasm32: |tp|::NativeTarget = |tp|::target_wasm32_wasi();
     require_true(|bnd|::hosted_exit_process_supports_target(linux_x64));
     require_true(|bnd|::hosted_write_byte_supports_target(linux_arm64));
-    require_true(!|bnd|::hosted_read_byte_supports_target(linux_x64));
-    require_true(!|bnd|::hosted_read_byte_supports_target(linux_arm64));
     require_true(!|bnd|::hosted_exit_process_supports_target(wasm32));
 
     // NearestIeeeFloatRealization target matrix.

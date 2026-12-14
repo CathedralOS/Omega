@@ -22,7 +22,7 @@ fn legacy_semantic_markers_are_refused_before_payload_interpretation() {
     // None may enter the combined grammar, regardless of payload.
     for legacy in [
         250u16, 251, 252, 256, 260, 261, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274,
-        275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290,
+        275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 323, 324,
     ] {
         for payload in [&[][..], &[0xff, 0xff, 0xff][..]] {
             let mut bytes = MAGIC.to_vec();

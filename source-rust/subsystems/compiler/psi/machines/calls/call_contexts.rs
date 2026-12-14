@@ -45,8 +45,6 @@ pub enum CallOrigin {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CallAcknowledgement {
     pub origin: CallOrigin,
-    pub acknowledges_suspend: bool,
-    pub acknowledges_block: bool,
     pub suspend_modality: language_core::OperationalModality,
     pub block_modality: language_core::OperationalModality,
     /// The original call occupies a position in which suspension is legal.
@@ -60,30 +58,15 @@ impl CallAcknowledgement {
     pub const fn generated() -> Self {
         Self {
             origin: CallOrigin::CompilerGenerated,
-            acknowledges_suspend: true,
-            acknowledges_block: true,
             suspend_modality: language_core::OperationalModality::May,
             block_modality: language_core::OperationalModality::May,
             suspension_position: true,
         }
     }
 
-    pub const fn effective_suspend_modality(self) -> language_core::OperationalModality {
-        match self.suspend_modality {
-            language_core::OperationalModality::Never if self.acknowledges_suspend => {
-                language_core::OperationalModality::May
-            }
-            other => other,
-        }
-    }
-
-    pub const fn effective_block_modality(self) -> language_core::OperationalModality {
-        match self.block_modality {
-            language_core::OperationalModality::Never if self.acknowledges_block => {
-                language_core::OperationalModality::May
-            }
-            other => other,
-        }
+    /// Returns whether either waiting axis carries an acknowledgement.
+    pub const fn has_waiting_acknowledgement(self) -> bool {
+        self.suspend_modality.is_possible() || self.block_modality.is_possible()
     }
 }
 

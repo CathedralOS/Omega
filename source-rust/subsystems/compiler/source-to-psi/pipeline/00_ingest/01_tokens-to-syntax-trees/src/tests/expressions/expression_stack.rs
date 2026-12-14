@@ -337,8 +337,6 @@ fn iterative_prefixes_preserve_borrows_literal_folding_and_call_acknowledgements
     let ExpressionNode::Call(call) = parsed.expressions.expression(root) else {
         panic!("call");
     };
-    assert!(call.operational_acknowledgement.acknowledges_suspend);
-    assert!(call.operational_acknowledgement.acknowledges_block);
     assert_eq!(
         call.operational_acknowledgement.suspend_modality,
         language_core::OperationalModality::Must
@@ -424,16 +422,6 @@ fn call_site_acknowledgements_parse_may_and_must_modalities_and_reject_singular_
         );
         assert_eq!(
             call.operational_acknowledgement.block_modality, expected_block,
-            "{expr}",
-        );
-        assert_eq!(
-            call.operational_acknowledgement.acknowledges_suspend,
-            expected_suspend.is_possible(),
-            "{expr}",
-        );
-        assert_eq!(
-            call.operational_acknowledgement.acknowledges_block,
-            expected_block.is_possible(),
             "{expr}",
         );
     }

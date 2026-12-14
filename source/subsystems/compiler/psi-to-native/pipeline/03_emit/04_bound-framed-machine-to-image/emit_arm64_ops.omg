@@ -313,6 +313,7 @@ machine no_field(
 }
 
 public machine select_arm64_field(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     first: u64,
@@ -326,7 +327,7 @@ public machine select_arm64_field(
         _ -> first
     };
     transition (operation == |psi|::OP_SHR || operation == |psi|::OP_CONST_INT) && mask < 1023 && mask + 1 < end && mask + 1 <= ir.inst_count {
-        true -> check_mask(ir, plan, first, mask, mask + 1),
+        true -> check_mask(prog, ir, plan, first, mask, mask + 1),
         _ -> no_field()
     }
     machine single_use(
@@ -337,6 +338,7 @@ public machine select_arm64_field(
         value > 0 && value < 1024 && plan.val_use_count[value] == 1 && (plan.val_last_use[value] as u64) == consumer
     }
     machine check_mask(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         first: u64,
@@ -354,17 +356,19 @@ public machine select_arm64_field(
             _ -> 0
         };
         let valid: bool = (flags & |psi|::INST_ERASED) == 0 && constant.op == |psi|::OP_CONST_INT && projection.op == |psi|::OP_BIT_AND && a64_word_pair(
+            prog,
             constant.type_id,
             projection.type_id
         ) && single_use(plan, constant.dst, consumer) && input != constant.dst && input > 0 && input <= ir.val_count && constant.dst <= ir.val_count
             && projection.dst > 0 && projection.dst <= ir.val_count && projection.dst < 1024;
         transition valid && input < 1024 {
             // A low mask plus one is a power of two. The helper returns 64 for all other inputs, including wrapped zero.
-            true -> check_field(ir, plan, first, mask, consumer, input, |ra|::pow2_log2_u64(constant.imm +% 1u64)),
+            true -> check_field(prog, ir, plan, first, mask, consumer, input, |ra|::pow2_log2_u64(constant.imm +% 1u64)),
             _ -> no_field()
         }
     }
     machine check_field(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         first: u64,
@@ -382,7 +386,7 @@ public machine select_arm64_field(
             _ -> a64_const_shift_imm64(ir, shift.arg1)
         };
         transition {
-            width == 0 || width >= 64 || !a64_word_pair(ir.vals[input].type_id, projection.type_id) -> no_field(),
+            width == 0 || width >= 64 || !a64_word_pair(prog, ir.vals[input].type_id, projection.type_id) -> no_field(),
             first == mask -> Arm64Field {
                     count: 2,
                     source: input,
@@ -390,7 +394,7 @@ public machine select_arm64_field(
                     shift: 0,
                     width: width
                 },
-            shift.op == |psi|::OP_SHR && shift.dst == input && single_use(plan, input, consumer) && (shift.imm == 0 || shift.imm == |psi|::ARITH_WRAP) && a64_word_pair(shift.type_id, projection.type_id) && shift.arg0 > 0 && shift.arg0 <= ir.val_count && shift.arg0 < 1024 && ir.vals[shift.arg0].type_id == shift.type_id && distance > 0 && distance <= 63 && distance + (width as u64) <= 64 ->
+            shift.op == |psi|::OP_SHR && shift.dst == input && single_use(plan, input, consumer) && (shift.imm == 0 || shift.imm == |psi|::ARITH_WRAP) && a64_word_pair(prog, shift.type_id, projection.type_id) && shift.arg0 > 0 && shift.arg0 <= ir.val_count && shift.arg0 < 1024 && ir.vals[shift.arg0].type_id == shift.type_id && distance > 0 && distance <= 63 && distance + (width as u64) <= 64 ->
                 Arm64Field {
                     count: 3,
                     source: shift.arg0,
@@ -1004,16 +1008,18 @@ public machine emit_align_of_loc_a64(
 // --- AArch64 Single-Use Multiply-Add / Multiply-Subtract Fusion (`madd` / `msub`) ---
 
 public machine is_madd_pair_a64(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     idx: u64,
     end_i: u64
 ) -> bool {
     transition idx < 1023 && idx + 1 < end_i && idx + 1 < 1024 {
-        true -> check_pair(ir, plan, idx, idx + 1),
+        true -> check_pair(prog, ir, plan, idx, idx + 1),
         _ -> false
     }
     machine check_pair(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         i0: u64,
@@ -1028,8 +1034,8 @@ public machine is_madd_pair_a64(
         // checked before emission. Narrow, saturating and trapping operations
         // must retain their own normalization or failure point.
         let product_policy: bool = m.imm == |psi|::ARITH_EXACT || m.imm == |psi|::ARITH_WRAP;
-        let mul_ok: bool = !erased1 && m.op == |psi|::OP_MUL_TRAP && product_policy && a64_word_pair(m.type_id, a.type_id) && m.dst > 0 && m.dst < 1024
-            && m.arg0 > 0 && m.arg0 < 1024 && m.arg1 > 0 && m.arg1 < 1024;
+        let mul_ok: bool = !erased1 && m.op == |psi|::OP_MUL_TRAP && product_policy && a64_word_pair(prog, m.type_id, a.type_id) && m.dst > 0
+            && m.dst < 1024 && m.arg0 > 0 && m.arg0 < 1024 && m.arg1 > 0 && m.arg1 < 1024;
         transition mul_ok {
             true -> check_use(plan, m.dst, m.arg0, m.arg1, a, i1),
             _ -> false
@@ -1145,15 +1151,17 @@ machine a64_fused_alu_kind(
 machine a64_is_64_int_ty(
     ty: u16
 ) -> bool {
-    ty == |psi|::TY_U64 || ty == |psi|::TY_U64_WRAP || ty == |psi|::TY_I64
+    ty == |psi|::TY_U64 || ty == |psi|::TY_I64
 }
 
 machine a64_word_pair(
+    prog: @|pops|::ProgramArena,
     producer: u16,
     consumer: u16
 ) -> bool {
-    a64_is_64_int_ty(producer) && a64_is_64_int_ty(consumer) && (producer == consumer || (producer == |psi|::TY_U64 && consumer == |psi|::TY_U64_WRAP)
-        || (producer == |psi|::TY_U64_WRAP && consumer == |psi|::TY_U64))
+    let prod_base: u16 = |psi|::strip_domains(prog, producer);
+    let cons_base: u16 = |psi|::strip_domains(prog, consumer);
+    a64_is_64_int_ty(prod_base) && prod_base == cons_base
 }
 
 machine a64_const_shift_imm64(
@@ -1197,16 +1205,18 @@ machine a64_const_shift_imm64(
 // Rejects non-commutative `shift - other`, multi-use shifts, out-of-range shifts, narrow types,
 // and saturating/trapping shift or add/sub policies.
 public machine is_shifted_alu_pair_a64(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     idx: u64,
     end_i: u64
 ) -> bool {
     transition idx < 1023 && idx + 1 < end_i && idx + 1 < 1024 {
-        true -> check_pair(ir, plan, idx, idx + 1),
+        true -> check_pair(prog, ir, plan, idx, idx + 1),
         _ -> false
     }
     machine check_pair(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         i0: u64,
@@ -1219,7 +1229,7 @@ public machine is_shifted_alu_pair_a64(
         let a: |psi|::Inst = ir.insts[i1];
         let sh_pol_ok: bool = s.imm == 0 || s.imm == |psi|::ARITH_WRAP;
         let sh_op_ok: bool = (s.op == |psi|::OP_SHL || s.op == |psi|::OP_SHR) && sh_pol_ok;
-        let ty_match: bool = a64_word_pair(s.type_id, a.type_id);
+        let ty_match: bool = a64_word_pair(prog, s.type_id, a.type_id);
         let sh_ok: bool = !erased1 && sh_op_ok && ty_match && s.dst > 0 && s.dst < 1024 && s.arg0 > 0 && s.arg0 < 1024 && s.arg1 > 0 && s.arg1 < 1024;
         transition sh_ok && s.dst < 1024 && s.arg0 < 1024 {
             true -> check_use(ir, plan, s, a, s.dst, s.arg0, i1),

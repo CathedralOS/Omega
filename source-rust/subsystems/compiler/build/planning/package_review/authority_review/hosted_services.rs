@@ -66,10 +66,6 @@ pub(in crate::planning::package_review) fn nominations(
                     Intrinsic::HostedExitProcessI32,
                     TerminalAuthorityClass::ProcessTermination,
                 ),
-                (Role::ConsoleIo, "read_byte") => (
-                    Intrinsic::HostedReadByte,
-                    TerminalAuthorityClass::ProcessInput,
-                ),
                 (Role::ConsoleIo, "write_byte") => (
                     Intrinsic::HostedWriteByteI32,
                     TerminalAuthorityClass::ProcessOutput,

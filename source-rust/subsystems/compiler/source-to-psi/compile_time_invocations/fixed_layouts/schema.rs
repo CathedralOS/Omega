@@ -51,7 +51,6 @@ fn field(field: Option<&PlanLaidSchemaField>) -> Value {
     let size = field.map_or(0, |field| field.byte_size);
     let align = field.map_or(1, |field| field.byte_alignment);
     let identity = field.and_then(|field| field.identity);
-    let number = identity.map_or(-1, |identity| identity as i64);
     let kind = match field.map(|field| field.kind) {
         None | Some(PlanLaidSchemaFieldKind::Scalar) => "Scalar",
         Some(PlanLaidSchemaFieldKind::Nested) => "Nested",
@@ -69,7 +68,6 @@ fn field(field: Option<&PlanLaidSchemaField>) -> Value {
             ("size", count(size)),
             ("align", count(align)),
             ("identity", optional_identity(identity)),
-            ("number", Value::Int(number)),
             ("kind", case(kind)),
             ("layout_source", case(source)),
         ],

@@ -128,11 +128,6 @@ pub fn aarch64_machine_effect_catalog(
                         Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch
                     });
                 }
-                if semantic == MachineSemanticKind::HostedReadByte {
-                    return Ok(crate::form_effects::hosted_read_byte::declaration(
-                        target, constraint,
-                    ));
-                }
                 if matches!(
                     semantic,
                     MachineSemanticKind::SaveFloatingControl
@@ -2010,7 +2005,6 @@ fn encoded_effects(
             effects
         }
         S::HostedExitProcessI32
-        | S::HostedReadByte
         | S::SaveFloatingControl
         | S::RestoreFloatingControl
         | S::HostedWriteByteI32
@@ -2476,7 +2470,6 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         },
         MachineSemanticKind::ImageAddress => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::HostedExitProcessI32
-        | MachineSemanticKind::HostedReadByte
         | MachineSemanticKind::SaveFloatingControl
         | MachineSemanticKind::RestoreFloatingControl
         | MachineSemanticKind::HostedWriteByteI32

@@ -5033,7 +5033,7 @@ machine lower_code_layout_field(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let iv: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, idx_i, base, |psi|::TY_U64, ir);
+        let iv: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, prog, ts, idx_i, base, |psi|::TY_U64, ir);
         let rb: u64 = iv.next_tok;
         let ok_f: bool = iv.val_id > 0 && rb > idx_i && rb < 4091 && |lcor|::tok_kind(ts, rb) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, rb + 1) == |lex|::TOK_DOT
             && |lcor|::tok_kind(ts, rb + 2) == |lex|::TOK_IDENT;
@@ -5883,7 +5883,7 @@ machine lower_field_read_mode(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let res0: |lcor|::ExprResult = |llfp|::lower_atomic_member(src, ts, base, pid, fp, deref, carrier, ir);
+        let res0: |lcor|::ExprResult = |llfp|::lower_atomic_member(src, prog, ts, base, pid, fp, deref, carrier, ir);
         let res: |lcor|::ExprResult = emit_atomic_rmw_checks_for_res(src, prog, res0, pos, ir);
         transition res.val_id == 0 || expected == |psi|::TY_NONE || expected == res.type_id {
             true -> res,
@@ -8138,7 +8138,7 @@ public machine lower_indirect_val_call(
             is_at -> lower_borrow_expr(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
             is_fld -> lower_field_read_ex(src, prog, ts, cur, base, |psi|::TY_NONE, false, ir),
             is_arr -> |lidx|::lower_index_read(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
-            _ -> |llfp|::lower_arg_expr(src, ts, cur, base, expected, ir)
+            _ -> |llfp|::lower_arg_expr(src, prog, ts, cur, base, expected, ir)
         };
         let ca: u64 = match ar.val_id > 0 {
             true -> |psi|::push_call_arg(ir, ar.val_id, pos),

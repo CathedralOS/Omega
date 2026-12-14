@@ -655,8 +655,6 @@ public const ACK_ORIGIN_COMPILER_SYNTHESIZED: u8 = 1u8;
 
 public data CallOperationalAcknowledgement [copy] {
     origin: u8;
-    acknowledges_suspend: bool;
-    acknowledges_block: bool;
     suspend_modality: u8;
     block_modality: u8;
 }
@@ -667,33 +665,17 @@ public machine ack_default(
 {
     CallOperationalAcknowledgement {
         origin: ACK_ORIGIN_SOURCE,
-        acknowledges_suspend: false,
-        acknowledges_block: false,
         suspend_modality: MODALITY_NEVER,
         block_modality: MODALITY_NEVER
     }
 }
 
-public machine ack_effective_suspend_modality(
-    ack: CallOperationalAcknowledgement
-) -> u8
+public machine ack_has_waiting_acknowledgement(
+    acknowledgement: CallOperationalAcknowledgement
+) -> bool
     reaches none
 {
-    transition ack.suspend_modality == MODALITY_NEVER && ack.acknowledges_suspend {
-        true -> MODALITY_MAY,
-        _ -> ack.suspend_modality
-    }
-}
-
-public machine ack_effective_block_modality(
-    ack: CallOperationalAcknowledgement
-) -> u8
-    reaches none
-{
-    transition ack.block_modality == MODALITY_NEVER && ack.acknowledges_block {
-        true -> MODALITY_MAY,
-        _ -> ack.block_modality
-    }
+    modality_is_possible(acknowledgement.suspend_modality) || modality_is_possible(acknowledgement.block_modality)
 }
 
 // 0 = OK, 1 = both mismatch, 2 = bare suspends on non-must, 3 = needs suspend,
@@ -706,39 +688,22 @@ public const ACK_CHECK_BARE_BLOCK_REQUIRES_MUST: u8 = 4u8;
 public const ACK_CHECK_NEED_BLOCK: u8 = 5u8;
 
 public machine ack_require_modalities(
-    ack: CallOperationalAcknowledgement,
+    acknowledgement: CallOperationalAcknowledgement,
     suspends: u8,
     blocks: u8
 ) -> u8
     reaches none
 {
-    let ack_s: u8 = ack_effective_suspend_modality(ack);
-    let ack_b: u8 = ack_effective_block_modality(ack);
-    let s_ok: bool = modality_satisfies(suspends, ack_s);
-    let b_ok: bool = modality_satisfies(blocks, ack_b);
+    let acknowledged_suspend: u8 = acknowledgement.suspend_modality;
+    let acknowledged_block: u8 = acknowledgement.block_modality;
+    let suspend_ok: bool = modality_satisfies(suspends, acknowledged_suspend);
+    let block_ok: bool = modality_satisfies(blocks, acknowledged_block);
     transition {
-        !s_ok && !b_ok -> ACK_CHECK_NEED_BOTH,
-        !s_ok && ack_s == MODALITY_MUST && suspends != MODALITY_MUST -> ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST,
-        !s_ok -> ACK_CHECK_NEED_SUSPEND,
-        !b_ok && ack_b == MODALITY_MUST && blocks != MODALITY_MUST -> ACK_CHECK_BARE_BLOCK_REQUIRES_MUST,
-        !b_ok -> ACK_CHECK_NEED_BLOCK,
-        _ -> ACK_CHECK_OK
-    }
-}
-
-public machine ack_require_envelope(
-    ack: CallOperationalAcknowledgement,
-    suspends: bool,
-    blocks: bool
-) -> u8
-    reaches none
-{
-    let need_s: bool = suspends && !ack.acknowledges_suspend && !modality_is_possible(ack.suspend_modality);
-    let need_b: bool = blocks && !ack.acknowledges_block && !modality_is_possible(ack.block_modality);
-    transition {
-        need_s && need_b -> ACK_CHECK_NEED_BOTH,
-        need_s -> ACK_CHECK_NEED_SUSPEND,
-        need_b -> ACK_CHECK_NEED_BLOCK,
+        !suspend_ok && !block_ok -> ACK_CHECK_NEED_BOTH,
+        !suspend_ok && acknowledged_suspend == MODALITY_MUST && suspends != MODALITY_MUST -> ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST,
+        !suspend_ok -> ACK_CHECK_NEED_SUSPEND,
+        !block_ok && acknowledged_block == MODALITY_MUST && blocks != MODALITY_MUST -> ACK_CHECK_BARE_BLOCK_REQUIRES_MUST,
+        !block_ok -> ACK_CHECK_NEED_BLOCK,
         _ -> ACK_CHECK_OK
     }
 }
@@ -895,8 +860,7 @@ public machine write_place_label(
         terminates by src.length - idx
     {
         transition idx >= src.length {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 dst[base + idx] = src[idx];
                 copy_bytes(src, dst, base, idx + 1u64)

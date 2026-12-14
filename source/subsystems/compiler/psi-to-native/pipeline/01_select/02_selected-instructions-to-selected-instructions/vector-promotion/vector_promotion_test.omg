@@ -127,7 +127,7 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     require_true(!|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
     require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
     require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_NORMALIZED_FOREIGN_CALL, |vz|::CALL_TARGET_NONE));
-    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_HOSTED_READ_BYTE, |vz|::CALL_TARGET_NONE));
+    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_HOSTED_WRITE_BYTE_I32, |vz|::CALL_TARGET_NONE));
     require_true(|vz|::is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
     let target_hit: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_AGGREGATE, |vz|::CALL_TARGET_DIRECT_MACHINE, 42u32);
     let target_miss: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_AGGREGATE, |vz|::CALL_TARGET_INDIRECT_CALLABLE, 42u32);

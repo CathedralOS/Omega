@@ -308,8 +308,6 @@ wire_enum! {
 wire_record! {
     CallAcknowledgementRow: CallAcknowledgement {
         origin: CallOriginRow,
-        acknowledges_suspend: Flag,
-        acknowledges_block: Flag,
         suspend_modality: OperationalModalityRow,
         block_modality: OperationalModalityRow,
         suspension_position: Flag,

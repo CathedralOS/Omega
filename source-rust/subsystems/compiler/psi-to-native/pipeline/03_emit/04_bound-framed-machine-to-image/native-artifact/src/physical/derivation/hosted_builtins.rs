@@ -31,12 +31,10 @@ use target::NativeTarget;
 use target_vocabulary::BoundaryRealization;
 use target_vocabulary::CompilerBuiltinExecution;
 use target_vocabulary::HostedExitProcessI32Realization;
-use target_vocabulary::HostedReadByteRealization;
 use target_vocabulary::HostedWriteByteI32Realization;
 use target_vocabulary::MachineRegister;
 
 enum HostedScalarArgumentForm {
-    Absent,
     Immediate {
         scalar: fn() -> ScalarType,
         destination: fn(Architecture) -> Option<MachineRegister>,
@@ -46,17 +44,11 @@ enum HostedScalarArgumentForm {
     },
 }
 
-enum HostedResultForm {
-    Unit,
-    ReadByte,
-}
-
 pub(crate) struct HostedBuiltinSettlement {
     execution: CompilerBuiltinExecution,
     realization: BoundaryRealization,
     supports_target: fn(NativeTarget) -> bool,
     scalar_forms: &'static [HostedScalarArgumentForm],
-    result: HostedResultForm,
     identity_tags: [u8; 2],
 }
 
@@ -74,7 +66,6 @@ const HOSTED_BUILTIN_SETTLEMENTS: &[HostedBuiltinSettlement] = &[
                 source: Some(selected_process_exit_i32_source),
             },
         ],
-        result: HostedResultForm::Unit,
         identity_tags: [1, 1],
     },
     HostedBuiltinSettlement {
@@ -82,16 +73,7 @@ const HOSTED_BUILTIN_SETTLEMENTS: &[HostedBuiltinSettlement] = &[
         realization: BoundaryRealization::HostedWriteByteI32(HostedWriteByteI32Realization),
         supports_target: HostedWriteByteI32Realization::supports_target,
         scalar_forms: &[HostedScalarArgumentForm::RuntimeScalar { source: None }],
-        result: HostedResultForm::Unit,
         identity_tags: [2, 2],
-    },
-    HostedBuiltinSettlement {
-        execution: CompilerBuiltinExecution::HostedReadByte,
-        realization: BoundaryRealization::HostedReadByte(HostedReadByteRealization),
-        supports_target: HostedReadByteRealization::supports_target,
-        scalar_forms: &[HostedScalarArgumentForm::Absent],
-        result: HostedResultForm::ReadByte,
-        identity_tags: [3, 3],
     },
 ];
 
@@ -104,7 +86,6 @@ pub(crate) fn hosted_builtin_settlement(
     let builtin = match execution {
         CompilerBuiltinExecution::HostedExitProcessI32 => &HOSTED_BUILTIN_SETTLEMENTS[0],
         CompilerBuiltinExecution::HostedWriteByteI32 => &HOSTED_BUILTIN_SETTLEMENTS[1],
-        CompilerBuiltinExecution::HostedReadByte => &HOSTED_BUILTIN_SETTLEMENTS[2],
         _ => return None,
     };
     (builtin.realization == settlement.realization).then_some(builtin)
@@ -132,68 +113,6 @@ fn selected_process_exit_i32_source(source: &InternalUnitScalarArgumentSourceRec
     )
 }
 
-struct ReadByteResult {
-    home: u32,
-    byte_count: usize,
-}
-
-fn read_byte_result(
-    result: &machine_code::BoundaryStructuralResultRecord,
-    occurrence: &OptimizedBoundaryOccurrence,
-    target: NativeTarget,
-) -> Result<Option<ReadByteResult>, &'static str> {
-    if Some(result.defining_operation) != occurrence.operation()
-        || result.layout.discriminant != calling_conventions::SumDiscriminantEncoding::Tagged
-        || !result.layout.has_ordinal_case_tags()
-        || result.layout.tag_byte_offset != 0
-        || result.layout.tag_shape != calling_conventions::ValueShape::integer(4, 4)
-        || result.layout.shape != calling_conventions::ValueShape::integer(8, 4)
-        || result.layout.payload_byte_offset != 4
-        || !result.layout.common_fields.is_empty()
-        || result.layout.cases.len() != 2
-        || !result.layout.cases[0].fields.is_empty()
-        || result.layout.cases[1].fields.as_slice()
-            != [calling_conventions::PackedFieldLayout {
-                shape: calling_conventions::ValueShape::integer(4, 4),
-                byte_offset: 4,
-            }]
-    {
-        return Err("hosted read-byte result custody is incomplete or substituted");
-    }
-    let payload_offset = result
-        .home_byte_offset
-        .checked_add(result.layout.payload_byte_offset)
-        .ok_or("hosted read-byte physical child result home overflow")?;
-    let byte_count = match target.architecture {
-        Architecture::X86_64 => usize::from(
-            target_x86_64::form_effects::hosted_read_byte::leaf_bytes(target),
-        ),
-        Architecture::Aarch64 => {
-            if !result.home_byte_offset.is_multiple_of(4) {
-                return Err(if target == NativeTarget::macos_arm64() {
-                    "macOS read-byte AArch64 encoding is not reproducible"
-                } else {
-                    "Linux read-byte AArch64 encoding is not reproducible"
-                });
-            }
-            let reach = target_aarch64::form_effects::address_word_count(u64::from(payload_offset))
-                as usize;
-            if target == NativeTarget::macos_arm64() {
-                (14 + 2 * reach) * 4
-            } else {
-                (13 + reach) * 4
-            }
-        }
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            return Err("WebAssembly does not support native hosted read-byte lowering");
-        }
-    };
-    Ok(Some(ReadByteResult {
-        home: result.home_byte_offset,
-        byte_count,
-    }))
-}
-
 fn signed_immediate_fits_declared(immediate: IntegerValue, scalar_type: ScalarType) -> bool {
     let (ScalarType::Integer(integer), IntegerValue::Signed(value)) = (scalar_type, immediate)
     else {
@@ -213,11 +132,8 @@ fn bind_scalar_form(
     form: &HostedScalarArgumentForm,
     settlement: &machine_code::BoundarySettlementRecord,
     architecture: Architecture,
-) -> Option<Option<CompilerBuiltinScalarArgument>> {
+) -> Option<CompilerBuiltinScalarArgument> {
     match form {
-        HostedScalarArgumentForm::Absent => (settlement.scalar_arguments.is_empty()
-            && settlement.runtime_scalar_arguments.is_empty())
-        .then_some(None),
         HostedScalarArgumentForm::Immediate {
             scalar,
             destination,
@@ -230,7 +146,7 @@ fn bind_scalar_form(
                     && signed_immediate_fits_declared(argument.immediate, argument.scalar_type)
                     && Some(argument.destination) == destination(architecture) =>
             {
-                Some(Some(CompilerBuiltinScalarArgument::Immediate(*argument)))
+                Some(CompilerBuiltinScalarArgument::Immediate(*argument))
             }
             _ => None,
         },
@@ -238,9 +154,9 @@ fn bind_scalar_form(
             settlement.scalar_arguments.as_slice(),
             settlement.runtime_scalar_arguments.as_slice(),
         ) {
-            ([], [argument]) if source.is_none_or(|source| source(&argument.source)) => Some(Some(
+            ([], [argument]) if source.is_none_or(|source| source(&argument.source)) => Some(
                 CompilerBuiltinScalarArgument::RuntimeScalar(argument.clone()),
-            )),
+            ),
             _ => None,
         },
     }
@@ -277,23 +193,10 @@ pub(super) fn derive_hosted_builtin_child(
     {
         return Err("hosted builtin settlement custody is incomplete or substituted");
     }
-    let (result, expected) = match builtin.result {
-        HostedResultForm::Unit if settlement.native_result.is_unit() => {
-            (CompilerBuiltinResult::Unit, None)
-        }
-        HostedResultForm::Unit => {
-            return Err("hosted builtin settlement changed its declared unit result");
-        }
-        HostedResultForm::ReadByte => {
-            let Some(result) = settlement.native_result.structural() else {
-                return Err("hosted builtin settlement lacks its structural result custody");
-            };
-            (
-                CompilerBuiltinResult::Structural(result.clone()),
-                read_byte_result(result, occurrence, target)?,
-            )
-        }
-    };
+    if !settlement.native_result.is_unit() {
+        return Err("hosted builtin settlement changed its declared unit result");
+    }
+    let result = CompilerBuiltinResult::Unit;
     if settlement.byte_count == 0 {
         return Err("hosted builtin physical child requires a nonempty emitted span");
     }
@@ -304,11 +207,7 @@ pub(super) fn derive_hosted_builtin_child(
         .text_offset
         .checked_add(settlement.code_offset)
         .ok_or("hosted builtin physical child object span overflow")?;
-    if installed.text_offset != expected_object_offset
-        || expected
-            .as_ref()
-            .is_some_and(|expected| expected.byte_count != settlement.byte_count)
-    {
+    if installed.text_offset != expected_object_offset {
         return Err("hosted builtin physical child object span is detached");
     }
     let machine_span = native_byte_span(settlement.code_offset, settlement.byte_count);
@@ -316,25 +215,7 @@ pub(super) fn derive_hosted_builtin_child(
     let machine_bytes = span(function.bytes(object), machine_span)?;
     let object_bytes = span(object.text_bytes(), object_span)?;
     let final_image_bytes = span(image, object_span)?;
-    if machine_bytes != object_bytes
-        || object_bytes != final_image_bytes
-        || expected.is_some_and(|expected| {
-            let home = match target.architecture {
-                Architecture::X86_64 => target_x86_64::inspection::decode_hosted_read_byte_operand(
-                    target,
-                    machine_bytes,
-                ),
-                Architecture::Aarch64 => {
-                    target_aarch64::inspection::decode_aarch64_selected_hosted_read_byte(
-                        target,
-                        machine_bytes,
-                    )
-                }
-                Architecture::Wasm32 | Architecture::Wasm64 => None,
-            };
-            home != Some(expected.home)
-        })
-    {
+    if machine_bytes != object_bytes || object_bytes != final_image_bytes {
         return Err("hosted builtin physical child bytes changed across physical custody");
     }
     let object_end = installed
@@ -351,14 +232,14 @@ pub(super) fn derive_hosted_builtin_child(
         selected_plan_digest,
         target,
         builtin.identity_tags,
-        scalar_argument.as_ref(),
+        Some(&scalar_argument),
         &result,
     )?;
     let role = BoundaryTraitSettlementRole::CompilerBuiltin {
         catalog: NativeCompilerBuiltinCatalogIdentity::HostedV1,
         execution: builtin.execution,
         realization: builtin.realization,
-        scalar_argument,
+        scalar_argument: Some(scalar_argument),
         result,
     };
     let parent =
