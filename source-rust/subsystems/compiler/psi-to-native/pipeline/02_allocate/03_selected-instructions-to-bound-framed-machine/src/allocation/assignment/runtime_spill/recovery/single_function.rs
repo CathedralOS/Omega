@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[cfg(feature = "allocation-research")]
 #[path = "frontier.rs"]
 mod frontier;
 
@@ -193,6 +192,7 @@ pub(crate) fn recover_single_function(
         availability,
         budget,
         None,
+        Default::default(),
     )
 }
 
@@ -212,32 +212,30 @@ pub(super) fn recover_with_callees(
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
     callees: Callees<'_>,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
-    let try_shared =
-        |scope, #[cfg(feature = "allocation-research")] priorities: &[VirtualRegisterId]| {
-            let mut spilled = false;
-            let result = recover_single_function_pass(
-                func_idx,
-                initial_program.clone(),
-                initial_facts.clone(),
-                initial_failure.clone(),
-                pending_pressure.clone(),
-                environment,
-                availability,
-                budget,
-                scope,
-                callees,
-                true,
-                &mut spilled,
-                #[cfg(feature = "allocation-research")]
-                priorities,
-            );
-            (result, spilled)
-        };
-    #[cfg(feature = "allocation-research")]
+    let try_shared = |scope, priorities: &[VirtualRegisterId]| {
+        let mut spilled = false;
+        let result = recover_single_function_pass(
+            func_idx,
+            initial_program.clone(),
+            initial_facts.clone(),
+            initial_failure.clone(),
+            pending_pressure.clone(),
+            environment,
+            availability,
+            budget,
+            scope,
+            callees,
+            true,
+            &mut spilled,
+            priorities,
+        );
+        (result, spilled)
+    };
     let try_shared = |scope| {
         if matches!(scope, RewriteScope::FailedDomain)
-            && let Some(mode) = frontier::Mode::requested()
+            && let Some(mode) = frontier::Mode::selected(search)
         {
             return frontier::compare(
                 mode,
@@ -287,7 +285,6 @@ pub(super) fn recover_with_callees(
                 callees,
                 false,
                 &mut retry_spilled,
-                #[cfg(feature = "allocation-research")]
                 &[],
             )
         }
@@ -388,7 +385,7 @@ fn recover_single_function_pass(
     callees: Callees<'_>,
     allow_shared: bool,
     performed_spill: &mut bool,
-    #[cfg(feature = "allocation-research")] priorities: &[VirtualRegisterId],
+    priorities: &[VirtualRegisterId],
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     #[cfg(feature = "allocation-research")]
     super::trace::event(format_args!(
@@ -454,7 +451,6 @@ fn recover_single_function_pass(
         })
     };
     loop {
-        #[cfg(feature = "allocation-research")]
         if !priorities.is_empty() && recorded.len() >= frontier::MAX_STEPS {
             return Err(RuntimeSpillAllocationError::Homes(failure));
         }
@@ -544,7 +540,6 @@ fn recover_single_function_pass(
                 environment.target().architecture,
             )
         });
-        #[cfg(feature = "allocation-research")]
         if !priorities.is_empty() && roster.priorities.is_empty() {
             roster.priorities.extend_from_slice(priorities);
         }
@@ -1145,7 +1140,6 @@ fn recover_single_function_pass(
             && let Some(domain) = &domain
             && domain.direct_pressure_len() >= 12
         {
-            #[cfg(feature = "allocation-research")]
             if !priorities.is_empty() && recorded.len() >= frontier::MAX_STEPS {
                 return Err(RuntimeSpillAllocationError::Homes(failure));
             }

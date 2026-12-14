@@ -19,7 +19,7 @@ failed_display!(
 
 pub(crate) fn validate(
     current: &AllocationOutput<'_>,
-    recovery: Option<Optimization>,
+    recovery: &[Optimization],
 ) -> Result<(), AllocationPublicationValidationError> {
     validate_recovery_selection(current.selections(), recovery)?;
     validate_history(
@@ -83,13 +83,13 @@ fn validate_history(
 /// allocation-recovery selection: none when nothing is selected.
 fn validate_recovery_selection(
     selections: &OptimizationSelections,
-    recovery: Option<Optimization>,
+    recovery: &[Optimization],
 ) -> Result<(), AllocationPublicationValidationError> {
     use optimization_core::OptimizationExecutionPhase;
     if selections
         .for_phase(OptimizationExecutionPhase::AllocationRecovery)
         .as_slice()
-        != recovery.as_slice()
+        != recovery
     {
         return Err(AllocationPublicationValidationError::SelectionMismatch);
     }

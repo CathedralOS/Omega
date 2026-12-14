@@ -1,5 +1,7 @@
 use {wire}/codec_bytes.omg as cb;
 use candidates.omg as cand;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use frontier.omg as fr;
 use next_use.omg as nu;
 use traffic.omg as tr;
@@ -442,7 +444,15 @@ public machine test_frontier_clique_witness_certify_and_route_choice()
         |fr|::FrontierEdge { lower: 1u32, higher: 2u32 }
     ];
     let failures: [u32; 1] = [0u32];
-    let cert: |fr|::ShortageCertificate = |fr|::certify_shortage(3u64, @domain_rows[..], @views[..], @edges[..], @failures[..], false);
+    let cert: |fr|::ShortageCertificate = |fr|::certify_shortage(
+        |selections|::opt_selections_empty(),
+        3u64,
+        @domain_rows[..],
+        @views[..],
+        @edges[..],
+        @failures[..],
+        false
+    );
     require_true(cert.valid && cert.capacity == 2u64 && cert.member_count == 3u64);
     require_true(cert.obstruction_count == 1u64 && cert.obstruction[0u64] == 0u32);
     require_true(cert.rematerialize_count == 1u64 && cert.rematerialize[0u64] == 2u32);
@@ -452,6 +462,21 @@ public machine test_frontier_clique_witness_certify_and_route_choice()
     let sc_8_1: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 1u64 };
     let sc_0_3: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 0u64, instruction_count: 3u64 };
     let sc_none: |fr|::RouteScore = |fr|::RouteScore { completed: false, bytes: 0u64, instruction_count: 0u64 };
+
+    let graph: [u64; 5] = [6u64, 5u64, 27u64, 20u64, 12u64];
+    let peers: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+    let seeds: [u64; 2] = [0u64, 4u64];
+    mutable covered: |fr|::ShortageCertificate = cert;
+    covered.simultaneous_count = |fr|::cover_shortages(@graph[..], @peers[..], @seeds[..], 2u64, 31u64, @mutable covered.simultaneous[..]);
+    require_true(covered.simultaneous_count == 1u64 && covered.simultaneous[0u64] == 2u32);
+    let names: [u8; 1] = [|catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE];
+    let selected: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@names[..]).selections;
+    let winner: |fr|::RouteChoice = |fr|::choose_selected_frontier(selected, covered, sc_8_2, sc_0_3, sc_0_3, sc_8_1);
+    require_true(winner.attempts == 2u64 && winner.winning_route == |fr|::ROUTE_SIMULTANEOUS);
+    let inactive: |fr|::RouteChoice = |fr|::choose_selected_frontier(|selections|::opt_selections_empty(), covered, sc_8_2, sc_0_3, sc_0_3, sc_8_1);
+    require_true(inactive.attempts == 1u64 && inactive.winning_route == |fr|::ROUTE_ORDINARY);
+    require_true(|fr|::cover_shortages(@graph[..], @peers[..], @seeds[..], 2u64, 27u64, @mutable covered.simultaneous[..]) == 2u64);
+    require_true(|fr|::cover_shortages(@graph[..], @peers[..], @seeds[..], 2u64, 3u64, @mutable covered.simultaneous[..]) == 0u64);
 
     let c_tie: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_8_2, sc_8_2, sc_none);
     require_true(c_tie.winning_route == |fr|::ROUTE_ORDINARY && c_tie.attempts == 3u64);

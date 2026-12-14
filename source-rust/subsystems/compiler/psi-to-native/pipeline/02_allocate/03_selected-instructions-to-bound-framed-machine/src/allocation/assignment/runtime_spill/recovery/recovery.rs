@@ -166,8 +166,9 @@ impl SpillPressureProbe {
 pub(crate) fn recover_with_reuse(
     source: StagedOptimizedAllocationLegality,
     home_reuse: FunctionHomeReuse,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    recover_over(RuntimeSpillSource::Legality(source), home_reuse)
+    recover_over(RuntimeSpillSource::Legality(source), home_reuse, search)
 }
 
 pub(crate) fn recover_after_fixed_view_copies(
@@ -176,6 +177,7 @@ pub(crate) fn recover_after_fixed_view_copies(
     recover_over(
         RuntimeSpillSource::FixedViewCopies(reanalysis),
         FunctionHomeReuse::default(),
+        Default::default(),
     )
 }
 
@@ -185,6 +187,7 @@ pub(crate) fn recover_after_declined_fixed_view_probe(
     recover_over(
         RuntimeSpillSource::DeclinedFixedView(legality),
         FunctionHomeReuse::default(),
+        Default::default(),
     )
 }
 
@@ -194,14 +197,16 @@ pub(crate) fn recover_after_active_resident_rematerialization(
     recover_over(
         RuntimeSpillSource::ActiveResidentRematerialization(pressure),
         FunctionHomeReuse::default(),
+        Default::default(),
     )
 }
 
 pub(crate) fn recover_before_legality(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    recover_before_legality_loop(ranges, availability)
+    recover_before_legality_loop(ranges, availability, search)
 }
 
 fn project_recovery_manifest(

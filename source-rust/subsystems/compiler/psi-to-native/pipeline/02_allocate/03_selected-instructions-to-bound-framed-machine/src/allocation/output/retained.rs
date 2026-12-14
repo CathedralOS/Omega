@@ -8,7 +8,7 @@ pub struct RetainedAllocation {
     body: std::sync::Arc<physical_program::NativeBodyFacts>,
     current: Arc<super::current::CurrentAllocation>,
     requirements: crate::allocation::ValidatedAllocatedCalleeSavedRequirements,
-    recovery: Option<Optimization>,
+    recovery: Box<[Optimization]>,
 }
 
 impl RetainedAllocation {
@@ -72,14 +72,14 @@ impl RetainedAllocation {
     pub fn validate_publication(
         &self,
     ) -> Result<(), crate::allocation::AllocationPublicationValidationError> {
-        crate::allocation::publication_validation::validate(&self.current(), self.recovery)
+        crate::allocation::publication_validation::validate(&self.current(), &self.recovery)
     }
 
     /// Admit the result of the allocation procedure that ran. `recovery`
     /// is the allocation-recovery rule that procedure carried out, if any.
     pub(crate) fn admit(
         staged: StagedAllocation,
-        recovery: Option<Optimization>,
+        recovery: Box<[Optimization]>,
         body: std::sync::Arc<physical_program::NativeBodyFacts>,
     ) -> Result<Self, AllocationAdmissionError> {
         let current = staged.project();

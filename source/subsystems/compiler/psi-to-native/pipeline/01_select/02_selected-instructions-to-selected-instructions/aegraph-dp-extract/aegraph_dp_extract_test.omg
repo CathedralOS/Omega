@@ -1,3 +1,5 @@
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use cost_model.omg as cm;
 use dp_extract.omg as dp;
 use bounded.omg as bd;
@@ -709,6 +711,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
     let prices: [u32; 6] = [5u32, 1u32, 5u32, 1u32, 5u32, 1u32];
 
     let out: |bd|::BoundedOutcome = |bd|::bounded_extract(
+        |selections|::opt_selections_empty(),
         4u64,
         @roots[..],
         @order[..],
@@ -730,6 +733,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
     //    leaves c0 absent and picks the two folded AddImm tiles (5 + 5 + 1 = 11 bytes).
     let expensive_prices: [u32; 6] = [10u32, 1u32, 5u32, 1u32, 5u32, 1u32];
     let out_folded: |bd|::BoundedOutcome = |bd|::bounded_extract(
+        |selections|::opt_selections_empty(),
         4u64,
         @roots[..],
         @order[..],
@@ -834,6 +838,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     let shared_prices: [u32; 6] = [5u32, 1u32, 5u32, 1u32, 5u32, 1u32];
 
     let res_shared: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        |selections|::opt_selections_empty(),
         4u64,
         @topo[..],
         @classes[..],
@@ -846,12 +851,48 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         zen4,
         @mutable bufs.bytes_ws
     );
+    let placement_only: [u8; 1] = [|catalog|::OPT_SELECTED_PLACEMENT_REVISITING];
+    let heuristic: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        |selections|::opt_selections_from_tags(@placement_only[..]).selections,
+        4u64,
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        @can_emit[..],
+        @all_priced[..],
+        @shared_prices[..],
+        @has_const[..],
+        zen4,
+        @mutable bufs.bytes_ws
+    );
+    require_true(heuristic.ok && heuristic.route_kind == |bd|::ROUTE_HEURISTIC);
+    let extended: [u8; 2] = [
+        |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET,
+        |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION
+    ];
+    let larger: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        |selections|::opt_selections_from_tags(@extended[..]).selections,
+        4u64,
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        @can_emit[..],
+        @all_priced[..],
+        @shared_prices[..],
+        @has_const[..],
+        zen4,
+        @mutable bufs.bytes_ws
+    );
+    require_true(larger.ok && larger.route_kind == |bd|::ROUTE_EXACT && larger.winner_bytes == 8u64);
     require_true(res_shared.ok && res_shared.route_kind == |bd|::ROUTE_EXACT && res_shared.winner_bytes == 8u64);
     require_true(bufs.bytes_ws.winner[1u64].best_node == 1u32 && bufs.bytes_ws.winner[2u64].best_node == 3u32);
 
     // Expensive literal (10 bytes): folded AddImm tiles (5 + 5 + 1 = 11 bytes) beat shared (10 + 1 + 1 + 1 = 13 bytes).
     let folded_prices: [u32; 6] = [10u32, 1u32, 5u32, 1u32, 5u32, 1u32];
     let res_folded: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        |selections|::opt_selections_empty(),
         4u64,
         @topo[..],
         @classes[..],
@@ -870,6 +911,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     // 3. Unknown price on any emittable node disables byte objective and reports ROUTE_UNKNOWN_PRICE.
     let partial_priced: [bool; 6] = [true, true, false, true, true, true];
     let res_unknown: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        |selections|::opt_selections_empty(),
         4u64,
         @topo[..],
         @classes[..],

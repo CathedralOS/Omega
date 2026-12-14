@@ -73,9 +73,9 @@ macro_rules! optimization_vocabulary {
         impl Optimization {
             pub const ALL: [Self; $count] = [$(Self::$variant),+];
 
-            const PHASE_MASKS: [u64; 8] = {
-                assert!($count <= 63, "Optimization bitmask fits in u64");
-                let mut masks = [0u64; 8];
+            const PHASE_MASKS: [u128; 8] = {
+                assert!($count <= 127, "Optimization bitmask fits in u128");
+                let mut masks = [0u128; 8];
                 let mut optimization_index = 0;
                 while optimization_index < Self::ALL.len() {
                     let optimization = Self::ALL[optimization_index];
@@ -85,8 +85,8 @@ macro_rules! optimization_vocabulary {
                 masks
             };
 
-            const POST_TERMINAL_MASK: u64 = {
-                let mut mask = 0u64;
+            const POST_TERMINAL_MASK: u128 = {
+                let mut mask = 0u128;
                 let mut optimization_index = 0;
                 while optimization_index < Self::ALL.len() {
                     let optimization = Self::ALL[optimization_index];
@@ -99,8 +99,8 @@ macro_rules! optimization_vocabulary {
             };
 
             #[inline]
-            pub(crate) const fn bit(self) -> u64 {
-                1u64 << (self as u8)
+            pub(crate) const fn bit(self) -> u128 {
+                1u128 << (self as u8)
             }
 
             #[inline]
@@ -112,7 +112,7 @@ macro_rules! optimization_vocabulary {
             }
 
             #[inline]
-            pub(crate) const fn phase_mask(phase: OptimizationExecutionPhase) -> u64 {
+            pub(crate) const fn phase_mask(phase: OptimizationExecutionPhase) -> u128 {
                 Self::PHASE_MASKS[phase as usize]
             }
 
@@ -143,7 +143,7 @@ macro_rules! optimization_vocabulary {
 }
 
 optimization_vocabulary! {
-    60;
+    69;
     ControlFlowCleanup = 1 => Psi,
     SparseConditionalConstantPropagation = 2 => Psi,
     CopyPropagation = 3 => Psi,
@@ -204,6 +204,15 @@ optimization_vocabulary! {
     SelectedPackedVectorPromotion = 58 => SelectedLowering,
     X86ThreadDirectBranches = 59 => FunctionRelativeLayout,
     X86ElideFallthroughJumps = 60 => FunctionRelativeLayout,
+    SelectedReductionReassociation = 61 => SelectedLowering,
+    SelectedPressureAwareScheduling = 62 => SelectedLowering,
+    AdvancedSpillRecovery = 63 => AllocationRecovery,
+    RematerializationAlternatives = 64 => AllocationRecovery,
+    SimultaneousObstructionCoverage = 65 => AllocationRecovery,
+    SelectedBoundedExactExtraction = 66 => SelectedLowering,
+    SelectedPlacementRevisiting = 67 => SelectedLowering,
+    SelectedExtendedSearchBudget = 68 => SelectedLowering,
+    SelectedRegionLookback = 69 => SelectedLowering,
 }
 
 impl From<optimization::PsiOptimization> for Optimization {
@@ -251,8 +260,8 @@ impl<Payload> OptimizationCatalogDescriptor<Payload> {
 
 #[derive(Clone, Eq)]
 pub struct OptimizationSelections {
-    pub(crate) mask: u64, // Bit `1 << (opt as u8)` for each selected optimization.
-    len: u8,              // Active prefix length in `selected` (`0..=Optimization::ALL.len()`).
+    pub(crate) mask: u128, // Bit `1 << (opt as u8)` for each selected optimization.
+    len: u8,               // Active prefix length in `selected` (`0..=Optimization::ALL.len()`).
     selected: [Optimization; Optimization::ALL.len()], // Sorted in declaration order and duplicate-free.
 }
 
@@ -345,7 +354,7 @@ impl OptimizationPhaseSelections {
 }
 
 impl OptimizationSelections {
-    pub(crate) fn from_mask(mask: u64) -> Self {
+    pub(crate) fn from_mask(mask: u128) -> Self {
         let mut result = Self {
             mask,
             ..Self::default()
@@ -366,8 +375,8 @@ impl OptimizationSelections {
     pub fn new(
         selected: impl IntoIterator<Item = Optimization>,
     ) -> Result<Self, DuplicateOptimization> {
-        let mut mask = 0u64;
-        let mut duplicates = 0u64;
+        let mut mask = 0u128;
+        let mut duplicates = 0u128;
         for optimization in selected {
             let bit = optimization.bit();
             if (mask & bit) != 0 {

@@ -1,3 +1,5 @@
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use pressure_order.omg as po;
 use interactions.omg as inter;
 use predicates.omg as pred;
@@ -395,14 +397,60 @@ public machine test_experiment_budget_gating()
         empty_row()
     ];
 
+    let rules: [u8; 2] = [
+        |catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING,
+        |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION
+    ];
+    let selected: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@rules[..]).selections;
+    let budget: |po|::ReductionBudget = |po|::ReductionBudget {
+        remaining_commits: 1u64,
+        remaining_visits: 1000u64,
+        remaining_candidates: 2u64,
+        remaining_checks: 1000u64
+    };
+    let disabled: |po|::ReductionDecision = |po|::apply_selected_reduction(
+        |selections|::opt_selections_empty(),
+        rules[1u64],
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        budget,
+        @mutable candidate[..]
+    );
+    require_true(!disabled.accepted && disabled.next_budget.remaining_visits == 1000u64);
+    let regrouped: |po|::ReductionDecision = |po|::apply_selected_reduction(
+        selected,
+        rules[1u64],
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        budget,
+        @mutable candidate[..]
+    );
+    require_true(regrouped.accepted && |po|::measure_live_pressure_cost(@candidate[..], 11u64, 10u32, 11u64).peak_live == 4u64);
+    mutable reordered: [|po|::SelectedRow; 11];
+    let scheduled: |po|::ReductionDecision = |po|::apply_selected_reduction(
+        selected,
+        rules[0u64],
+        @candidate[..],
+        11u64,
+        10u32,
+        11u64,
+        budget,
+        @mutable reordered[..]
+    );
+    require_true(scheduled.accepted && |po|::measure_live_pressure_cost(@reordered[..], 11u64, 10u32, 11u64).peak_live == 2u64);
+
     // Exhausted visits budget -> rejected.
-    let low_visits: |po|::ExperimentDecision = |po|::evaluate_experiment_candidate(
+    let low_visits: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
         @delayed[..],
         11u64,
         10u32,
         11u64,
         |po|::mode_combined(),
-        |po|::ExperimentBudget {
+        |po|::ReductionBudget {
             remaining_commits: 2u64,
             remaining_visits: 1u64,
             remaining_candidates: 2u64,
@@ -413,13 +461,13 @@ public machine test_experiment_budget_gating()
     require_true(!low_visits.accepted);
 
     // Exhausted checks budget -> rejected.
-    let low_checks: |po|::ExperimentDecision = |po|::evaluate_experiment_candidate(
+    let low_checks: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
         @delayed[..],
         11u64,
         10u32,
         11u64,
         |po|::mode_combined(),
-        |po|::ExperimentBudget {
+        |po|::ReductionBudget {
             remaining_commits: 2u64,
             remaining_visits: 1000u64,
             remaining_candidates: 2u64,
@@ -431,13 +479,13 @@ public machine test_experiment_budget_gating()
 
     // Full budget accepts two consecutive candidates when commit/candidate limits allow 2,
     // and stops when commits reach 0.
-    let first: |po|::ExperimentDecision = |po|::evaluate_experiment_candidate(
+    let first: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
         @delayed[..],
         11u64,
         10u32,
         11u64,
         |po|::mode_combined(),
-        |po|::ExperimentBudget {
+        |po|::ReductionBudget {
             remaining_commits: 1u64,
             remaining_visits: 1000u64,
             remaining_candidates: 2u64,
@@ -447,7 +495,7 @@ public machine test_experiment_budget_gating()
     );
     require_true(first.accepted && first.next_budget.remaining_commits == 0u64);
 
-    let second: |po|::ExperimentDecision = |po|::evaluate_experiment_candidate(
+    let second: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
         @delayed[..],
         11u64,
         10u32,

@@ -29,6 +29,35 @@ fn authoritative_vocabulary_has_contiguous_tags_and_unique_nonempty_names() {
 }
 
 #[test]
+fn rollback_preserves_phase_and_identity_across_the_word_boundary() {
+    use Optimization::*;
+    let low = CopyPropagation;
+    let high = SimultaneousObstructionCoverage;
+    let selected = OptimizationSelections::new([
+        SelectedRegionLookback,
+        high,
+        low,
+        RematerializationAlternatives,
+    ])
+    .unwrap();
+    let remove = OptimizationSelections::new([high, SelectedPlacementRevisiting]).unwrap();
+    let (applied, effective) = selected.partition_subtract(&remove);
+    assert_eq!(applied.as_slice(), &[high]);
+    assert_eq!(
+        effective.as_slice(),
+        &[low, RematerializationAlternatives, SelectedRegionLookback]
+    );
+    let recovery = effective.project_phase(OptimizationExecutionPhase::AllocationRecovery);
+    assert_eq!(
+        recovery.selections().as_slice(),
+        &[RematerializationAlternatives]
+    );
+    assert_eq!(recovery.complete_selection(), effective.identity());
+    assert_ne!(selected.identity(), effective.identity());
+    assert!(OptimizationSelections::new([high, high]).is_err());
+}
+
+#[test]
 fn selections_are_sorted_in_catalog_order() {
     let selections = OptimizationSelections::new([
         Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,

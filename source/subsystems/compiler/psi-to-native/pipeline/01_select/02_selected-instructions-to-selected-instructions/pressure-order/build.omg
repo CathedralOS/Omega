@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use pressure_order_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "pressure_order" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = builder.tests.group::<|test|::PressureOrderTests::run>();
 }

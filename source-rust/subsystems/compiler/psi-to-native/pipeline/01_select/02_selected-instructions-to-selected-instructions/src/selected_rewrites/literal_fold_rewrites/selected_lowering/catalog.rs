@@ -60,7 +60,7 @@ const fn structural_row(
 
 /// Catalog order is execution order: the structural rewrites run first,
 /// inlining before promotion, then the pair rules fold to a fixed point.
-pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEntry; 25] = [
+pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEntry; 31] = [
     structural_row(
         Optimization::SelectedAcyclicCallInlining,
         StructuralRewrite::AcyclicCallInlining,
@@ -68,6 +68,50 @@ pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEnt
     structural_row(
         Optimization::SelectedPackedVectorPromotion,
         StructuralRewrite::PackedVectorPromotion,
+    ),
+    structural_row(
+        Optimization::SelectedBoundedExactExtraction,
+        StructuralRewrite::GraphSearch(crate::aegraph::dp_extract::SearchPolicy {
+            exact: true,
+            revisit: false,
+            extended: false,
+            lookback: false,
+        }),
+    ),
+    structural_row(
+        Optimization::SelectedPlacementRevisiting,
+        StructuralRewrite::GraphSearch(crate::aegraph::dp_extract::SearchPolicy {
+            exact: false,
+            revisit: true,
+            extended: false,
+            lookback: false,
+        }),
+    ),
+    structural_row(
+        Optimization::SelectedExtendedSearchBudget,
+        StructuralRewrite::GraphSearch(crate::aegraph::dp_extract::SearchPolicy {
+            exact: false,
+            revisit: false,
+            extended: true,
+            lookback: false,
+        }),
+    ),
+    structural_row(
+        Optimization::SelectedRegionLookback,
+        StructuralRewrite::GraphSearch(crate::aegraph::dp_extract::SearchPolicy {
+            exact: false,
+            revisit: false,
+            extended: false,
+            lookback: true,
+        }),
+    ),
+    structural_row(
+        Optimization::SelectedReductionReassociation,
+        StructuralRewrite::ReductionReassociation,
+    ),
+    structural_row(
+        Optimization::SelectedPressureAwareScheduling,
+        StructuralRewrite::PressureAwareScheduling,
     ),
     row(
         Optimization::SelectedIncomingU12ExactAddImmediate,

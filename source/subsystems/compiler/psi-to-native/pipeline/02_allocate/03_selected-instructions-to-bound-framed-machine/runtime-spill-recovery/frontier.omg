@@ -2,6 +2,9 @@
 // and select among ordinary, obstruction, and rematerialization recovery routes.
 // Mirrors `runtime_spill/recovery/frontier.rs` 1:1.
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+
 public const FRONTIER_MAX_STEPS: u64 = 8u64;
 public const FRONTIER_MAX_PEERS: u64 = 64u64;
 public const FRONTIER_MAX_REGISTERS: u64 = 2048u64;
@@ -16,6 +19,7 @@ public const MODE_PREDICT: u8 = 3u8;
 public const ROUTE_ORDINARY: u8 = 0u8;
 public const ROUTE_OBSTRUCTION: u8 = 1u8;
 public const ROUTE_REMATERIALIZE: u8 = 2u8;
+public const ROUTE_SIMULTANEOUS: u8 = 3u8;
 
 public data FrontierEdge [copy] {
     lower: u32;
@@ -41,6 +45,8 @@ public data ShortageCertificate [copy] {
     members: [u32; 64];
     obstruction: [u32; 8];
     rematerialize: [u32; 8];
+    simultaneous_count: u64;
+    simultaneous: [u32; 8];
 }
 
 public data RouteScore [copy] {
@@ -52,7 +58,7 @@ public data RouteScore [copy] {
 public data RouteChoice [copy] {
     winning_route: u8;
     attempts: u64;
-    attempted_routes: [u8; 3];
+    attempted_routes: [u8; 4];
 }
 
 machine popcount_u64(
@@ -807,6 +813,205 @@ machine backfill_rematerialize_loop(
     }
 }
 
+// Collect at most one distinct shortage per failed register. Each mask
+// records a clique over the same candidate palette.
+machine member_bits(
+    members: @[u64],
+    count: u64,
+    index: u64,
+    bits: u64
+) -> u64
+    requires index <= count && count <= members.length
+    terminates by count - index
+{
+    transition index < count {
+        true -> {
+            let peer: u64 = members[index];
+            match peer < 64u64 {
+                true -> member_bits(members, count, index + 1u64, bits | (1u64 << peer)),
+                _ -> 0u64
+            }
+        },
+        _ -> bits
+    }
+}
+
+machine contains_shortage(
+    shortages: @[u64],
+    count: u64,
+    bits: u64
+) -> bool
+    requires count <= shortages.length
+    terminates by count
+{
+    transition count > 0u64 {
+        true ->
+            match shortages[count - 1u64] == bits {
+                true -> true,
+                _ -> contains_shortage(shortages, count - 1u64, bits)
+            },
+        _ -> false
+    }
+}
+
+machine collect_shortages(
+    adjacency: @[u64],
+    peer_count: u64,
+    seeds: @[u64],
+    capacity: u64,
+    shortages: @mutable [u64],
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= seeds.length && count <= index && seeds.length <= shortages.length
+    ensures result <= shortages.length
+    terminates by seeds.length - index
+{
+    transition index < seeds.length {
+        true -> {
+            let seed: [u64; 1] = [seeds[index]];
+            mutable members: [u64; 64];
+            let length: u64 = find_shortage_clique(adjacency, peer_count, @seed[..], 1u64, capacity, @mutable members[..]);
+            let bits: u64 = member_bits(@members[..], length, 0u64, 0u64);
+            match bits != 0u64 && !contains_shortage(@shortages[..], count, bits) {
+                true -> {
+                    shortages[count] = bits;
+                    collect_shortages(adjacency, peer_count, seeds, capacity, shortages, index + 1u64, count + 1u64)
+                },
+                _ -> collect_shortages(adjacency, peer_count, seeds, capacity, shortages, index + 1u64, count)
+            }
+        },
+        _ -> count
+    }
+}
+
+machine coverage_score(
+    shortages: @[u64],
+    count: u64,
+    capacity: u64,
+    chosen: u64,
+    bit: u64,
+    score: u64
+) -> u64
+    requires count <= shortages.length
+    terminates by count
+{
+    transition count > 0u64 {
+        true -> {
+            let members: u64 = shortages[count - 1u64];
+            let active: u64 = members ^ (members & chosen);
+            let covered: bool = popcount_u64(active) > capacity && (active & bit) != 0u64;
+            let next: u64 = match covered {
+                true -> score +| 1u64,
+                _ -> score
+            };
+            coverage_score(shortages, count - 1u64, capacity, chosen, bit, next)
+        },
+        _ -> score
+    }
+}
+
+machine best_cover_peer(
+    shortages: @[u64],
+    capacity: u64,
+    eligible: u64,
+    chosen: u64,
+    index: u64,
+    best: u64,
+    score: u64
+) -> u64
+    requires index <= 64u64
+    terminates by 64u64 - index
+{
+    transition index < 64u64 {
+        true -> {
+            let bit: u64 = 1u64 << index;
+            let next: u64 = match (eligible & bit) != 0u64 && (chosen & bit) == 0u64 {
+                true -> coverage_score(shortages, shortages.length, capacity, chosen, bit, 0u64),
+                _ -> 0u64
+            };
+            match next > score {
+                true -> best_cover_peer(shortages, capacity, eligible, chosen, index + 1u64, index, next),
+                _ -> best_cover_peer(shortages, capacity, eligible, chosen, index + 1u64, best, score)
+            }
+        },
+        _ -> best
+    }
+}
+
+machine cover_loop(
+    shortages: @[u64],
+    capacity: u64,
+    eligible: u64,
+    chosen: u64,
+    peers: @[u32],
+    plan: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= 8u64
+    ensures result <= 8u64
+    terminates by 8u64 - count
+{
+    transition coverage_score(shortages, shortages.length, capacity, chosen, FRONTIER_NONE_U64, 0u64) == 0u64 {
+        true -> count,
+        _ -> {
+            let peer: u64 = best_cover_peer(shortages, capacity, eligible, chosen, 0u64, 64u64, 0u64);
+            match count < 8u64 && count < plan.length && peer < peers.length && peer < 64u64 {
+                true -> {
+                    plan[count] = peers[peer];
+                    cover_loop(shortages, capacity, eligible, chosen | (1u64 << peer), peers, plan, count + 1u64)
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+public machine cover_shortages(
+    adjacency: @[u64],
+    peers: @[u32],
+    seeds: @[u64],
+    capacity: u64,
+    eligible: u64,
+    plan: @mutable [u32]
+) -> u64
+    ensures result <= 8u64
+{
+    match seeds.length <= 8u64 && peers.length <= 64u64 {
+        true -> {
+            mutable shortages: [u64; 8];
+            let count: u64 = collect_shortages(adjacency, peers.length, seeds, capacity, @mutable shortages[..], 0u64, 0u64);
+            match count >= 2u64 {
+                true -> cover_loop(@shortages[..count], capacity, eligible, 0u64, peers, plan, 0u64),
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine eligible_mask(
+    indices: @[u64],
+    rows: @[FrontierDomainRow],
+    index: u64,
+    mask: u64
+) -> u64
+    requires index <= indices.length
+    terminates by indices.length - index
+{
+    transition index < indices.length && index < 64u64 {
+        true -> {
+            let row: u64 = indices[index];
+            let next: u64 = match row < rows.length && rows[row].is_eligible {
+                true -> mask | (1u64 << index),
+                _ -> mask
+            };
+            eligible_mask(indices, rows, index + 1u64, next)
+        },
+        _ -> mask
+    }
+}
+
 public machine empty_certificate(
 ) -> ShortageCertificate {
     mutable cert: ShortageCertificate;
@@ -823,6 +1028,7 @@ public machine empty_certificate(
 
 // Mirrors `frontier.rs::certify` 1:1.
 public machine certify_shortage(
+    selected: |selections|::OptimizationSelections,
     register_count: u64,
     domain_rows: @[FrontierDomainRow],
     sorted_views: @[u32],
@@ -892,6 +1098,23 @@ public machine certify_shortage(
                                                         _ -> {
                                                             mutable cert: ShortageCertificate = empty_certificate();
                                                             cert.capacity = palette_len;
+                                                            match |selections|::opt_selections_contains(
+                                                                    selected,
+                                                                    |catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE
+                                                                ) && peer_count <= 64u64 && failures.length <= 8u64 {
+                                                                true -> {
+                                                                    let eligible: u64 = eligible_mask(@peer_row_indices[..peer_count], domain_rows, 0u64, 0u64);
+                                                                    cert.simultaneous_count = cover_shortages(
+                                                                        @adjacency[..],
+                                                                        @peers[..peer_count],
+                                                                        @seeds[..failures.length],
+                                                                        palette_len,
+                                                                        eligible,
+                                                                        @mutable cert.simultaneous[..]
+                                                                    );
+                                                                },
+                                                                _ -> {}
+                                                            };
                                                             cert.member_count = witness_len;
                                                             populate_certificate_members_loop(
                                                                 @witness_peers[..],
@@ -987,53 +1210,111 @@ public machine choose_frontier_route(
                 true -> RouteChoice {
                         winning_route: primary_route,
                         attempts: 1u64,
-                        attempted_routes: [primary_route, 0u8, 0u8]
+                        attempted_routes: [primary_route, 0u8, 0u8, 0u8]
                     },
                 _ -> RouteChoice {
                         winning_route: ROUTE_ORDINARY,
                         attempts: 2u64,
-                        attempted_routes: [primary_route, ROUTE_ORDINARY, 0u8]
+                        attempted_routes: [primary_route, ROUTE_ORDINARY, 0u8, 0u8]
                     }
             }
         },
-        _ ->
-            match !ordinary_score.completed {
-                true -> RouteChoice {
-                        winning_route: ROUTE_ORDINARY,
-                        attempts: 1u64,
-                        attempted_routes: [ROUTE_ORDINARY, 0u8, 0u8]
-                    },
-                _ -> {
-                    mutable winner: u8 = ROUTE_ORDINARY;
-                    mutable best: RouteScore = ordinary_score;
-                    mutable attempts: u64 = 2u64;
-                    mutable routes: [u8; 3] = [ROUTE_ORDINARY, ROUTE_OBSTRUCTION, 0u8];
+        _ -> {
+            let tags: [u8; 2] = [
+                |catalog|::OPT_ADVANCED_SPILL_RECOVERY,
+                |catalog|::OPT_REMATERIALIZATION_ALTERNATIVES
+            ];
+            choose_selected_frontier(
+                |selections|::opt_selections_from_tags(@tags[..]).selections,
+                cert,
+                ordinary_score,
+                obstruction_score,
+                rematerialize_score,
+                ordinary_score
+            )
+        }
+    }
+}
+
+public machine choose_selected_frontier(
+    selected: |selections|::OptimizationSelections,
+    cert: ShortageCertificate,
+    ordinary_score: RouteScore,
+    obstruction_score: RouteScore,
+    rematerialize_score: RouteScore,
+    simultaneous_score: RouteScore
+) -> RouteChoice {
+    mutable choice: RouteChoice = RouteChoice {
+        winning_route: ROUTE_ORDINARY,
+        attempts: 1u64,
+        attempted_routes: [ROUTE_ORDINARY, 0u8, 0u8, 0u8]
+    };
+    match !cert.valid || !ordinary_score.completed || cert.obstruction_count > 8u64 || cert.rematerialize_count > 8u64 || cert.simultaneous_count > 8u64 {
+        true -> choice,
+        _ -> {
+            mutable best: RouteScore = ordinary_score;
+            let obstruction: bool = cert.obstruction_count > 0u64 && |selections|::opt_selections_contains(selected, |catalog|::OPT_ADVANCED_SPILL_RECOVERY);
+            let rematerialize: bool = cert.rematerialize_count > 0u64 && |selections|::opt_selections_contains(
+                selected,
+                |catalog|::OPT_REMATERIALIZATION_ALTERNATIVES
+            ) && !(obstruction && plans_identical(cert));
+            let duplicate: bool = (obstruction && cert.obstruction_count == cert.simultaneous_count && u32_arrays_equal_prefix(
+                @cert.obstruction[..],
+                @cert.simultaneous[..],
+                cert.simultaneous_count,
+                0u64
+            )) || (rematerialize && cert.rematerialize_count == cert.simultaneous_count && u32_arrays_equal_prefix(
+                @cert.rematerialize[..],
+                @cert.simultaneous[..],
+                cert.simultaneous_count,
+                0u64
+            ));
+            let simultaneous: bool = cert.simultaneous_count > 0u64 && !duplicate && |selections|::opt_selections_contains(
+                selected,
+                |catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE
+            );
+            match obstruction && choice.attempts < 4u64 {
+                true -> {
+                    choice.attempted_routes[choice.attempts] = ROUTE_OBSTRUCTION;
+                    choice.attempts = choice.attempts + 1u64;
                     match score_strictly_better(obstruction_score, best) {
                         true -> {
-                            winner = ROUTE_OBSTRUCTION;
+                            choice.winning_route = ROUTE_OBSTRUCTION;
                             best = obstruction_score;
                         },
                         _ -> {}
-                    };
-                    match !same_plan {
+                    }
+                },
+                _ -> {}
+            };
+            match rematerialize && choice.attempts < 4u64 {
+                true -> {
+                    choice.attempted_routes[choice.attempts] = ROUTE_REMATERIALIZE;
+                    choice.attempts = choice.attempts + 1u64;
+                    match score_strictly_better(rematerialize_score, best) {
                         true -> {
-                            routes[2u64] = ROUTE_REMATERIALIZE;
-                            attempts = 3u64;
-                            match score_strictly_better(rematerialize_score, best) {
-                                true -> {
-                                    winner = ROUTE_REMATERIALIZE;
-                                },
-                                _ -> {}
-                            };
+                            choice.winning_route = ROUTE_REMATERIALIZE;
+                            best = rematerialize_score;
                         },
                         _ -> {}
-                    };
-                    RouteChoice {
-                        winning_route: winner,
-                        attempts: attempts,
-                        attempted_routes: routes
                     }
-                }
-            }
+                },
+                _ -> {}
+            };
+            match simultaneous && choice.attempts < 4u64 {
+                true -> {
+                    choice.attempted_routes[choice.attempts] = ROUTE_SIMULTANEOUS;
+                    choice.attempts = choice.attempts + 1u64;
+                    match score_strictly_better(simultaneous_score, best) {
+                        true -> {
+                            choice.winning_route = ROUTE_SIMULTANEOUS;
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            };
+            choice
+        }
     }
 }

@@ -711,7 +711,6 @@ const REMAT_CHEAP_FRAME_ADDRESS: u8 = 4;
 const REMAT_FRAME_ADDRESS: u8 = 5;
 
 pub(super) struct FunctionRoster {
-    #[cfg(feature = "allocation-research")]
     pub(super) priorities: Vec<VirtualRegisterId>,
     function: usize,
     architecture: target::Architecture,
@@ -744,7 +743,6 @@ impl FunctionRoster {
         }
         Self {
             function,
-            #[cfg(feature = "allocation-research")]
             priorities: Vec::new(),
             architecture: target::Architecture::Aarch64,
             entries,
@@ -1112,7 +1110,8 @@ pub(super) fn select_roster_candidate(
     } else {
         roster.priorities.clone()
     };
-    #[cfg(feature = "allocation-research")]
+    #[cfg(not(feature = "allocation-research"))]
+    let priorities = &roster.priorities;
     let mut preferred = None;
     let mut ordinary = None;
     let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
@@ -1144,8 +1143,8 @@ pub(super) fn select_roster_candidate(
                     roster.remat_kind_by_reg.get(reg.0 as usize),
                     roster.is_remat_inadmissible(reg)
                 ));
-                super::trace::consider(&priorities, &mut preferred, reg);
             }
+            consider(priorities.as_slice(), &mut preferred, reg);
             let neutral = SpillCandidateRank {
                 next_use: None,
                 ..key
@@ -1164,9 +1163,9 @@ pub(super) fn select_roster_candidate(
         Some((rank, None)) => Some(rank.register),
         _ => best.map(|(_, register)| register),
     }?;
-    #[cfg(feature = "allocation-research")]
     let selected = {
         let chosen = preferred.map_or(selected, |index| priorities[index]);
+        #[cfg(feature = "allocation-research")]
         super::trace::event(format_args!(
             "choice default={} chosen={}",
             selected.0, chosen.0
@@ -1468,7 +1467,18 @@ fn is_cheap_x86_64_immediate(bits: u64) -> bool {
     bits <= u64::from(u32::MAX) || (bits as i32 as i64 as u64) == bits
 }
 
-#[cfg(feature = "allocation-research")]
+/// The caller offers only active candidates with measured overlap. Keep the
+/// earliest listed one regardless of the allocator's traversal order.
+pub(super) fn consider(
+    priorities: &[VirtualRegisterId],
+    preferred: &mut Option<usize>,
+    candidate: VirtualRegisterId,
+) {
+    if let Some(index) = priorities.iter().position(|&choice| choice == candidate) {
+        *preferred = Some(preferred.map_or(index, |previous| previous.min(index)));
+    }
+}
+
 pub(super) fn cheap_frame(
     body: &selected_instructions::SelectedFunction,
     architecture: target::Architecture,

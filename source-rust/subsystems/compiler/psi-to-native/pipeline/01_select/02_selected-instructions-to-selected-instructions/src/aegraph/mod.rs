@@ -9,7 +9,7 @@
     64-bit scalar expression regions separated by barriers (memory accesses,
     calls, branches, traps, flag-defining/flag-reading ops, multi-def or
     fixed/tied operand instructions, and boundary settlements).
-  - With `region-lookback`, tries folding the preceding region's final pure producer into its consumers
+  - With `SelectedRegionLookback`, tries folding the preceding region's final pure producer into its consumers
     across independent loads and address operations (`visibility.rs`). The
     intervening instructions never enter the graph.
   - Builds a flat-arena acyclic e-graph (`egraph.rs`), seeds Stage-03
@@ -527,7 +527,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
                 true,
             );
-            if cfg!(feature = "region-lookback")
+            if model.search.lookback
                 && !region_has_select
                 && let Some(position) = visibility::foldable_tail(
                     &function.blocks[block_idx].instructions,
@@ -2388,7 +2388,8 @@ fn optimize_pure_region(
             .iter()
             .any(|&(class, _, _)| primary_root_for_class[class.0 as usize].is_none())
     {
-        placement::schedule(
+        placement::schedule_with_policy(
+            model.search,
             &eg,
             &dp,
             &schedule,
@@ -4919,15 +4920,24 @@ mod tests {
             },
         ];
 
-        for load_base in [0, 1] {
+        for (load_base, lookback) in [(0, false), (1, false), (0, true), (1, true)] {
             let mut body = insts.clone();
             body[1].operands[0].virtual_register = VirtualRegisterId(load_base);
             let load = body[1].clone();
             let (mut function, environment, keys, class) =
                 build_single_block_fn(target, 1, 3, body, VirtualRegisterId(3));
-            optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+            let mut model = TargetCostModel::for_architecture(target.architecture);
+            model.search.lookback = lookback;
+            optimize_function_aegraph_with_model(
+                &mut function,
+                &environment,
+                &keys,
+                class,
+                None,
+                &model,
+            );
             let output = &function.blocks[0].instructions;
-            if load_base == 0 && cfg!(feature = "region-lookback") {
+            if load_base == 0 && lookback {
                 assert_eq!(output.len(), 2);
                 assert_eq!(output[0], load);
                 assert_eq!(

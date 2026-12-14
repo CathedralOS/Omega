@@ -30,6 +30,7 @@ fn single_function_program(
 pub(super) fn recover_before_legality(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let source = RuntimeSpillSource::PreLegalityLiveRanges {
         ranges,
@@ -70,6 +71,7 @@ pub(super) fn recover_before_legality(
             initial_facts,
             FunctionHomeReuse::default(),
             recorded,
+            search,
         );
     }
     let environment = source.register_environment();
@@ -153,12 +155,14 @@ pub(super) fn recover_before_legality(
         merged_facts,
         FunctionHomeReuse::default(),
         recorded,
+        search,
     )
 }
 
 pub(super) fn recover_over(
     source: RuntimeSpillSource,
     home_reuse: FunctionHomeReuse,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let (rewrite, initial_facts, recorded, fixed_changed) = {
         let resolved = source.resolve();
@@ -199,7 +203,7 @@ pub(super) fn recover_over(
     if fixed_changed {
         home_reuse.clear_all();
     }
-    recover_over_unsealed(source, rewrite, initial_facts, home_reuse, recorded)
+    recover_over_unsealed(source, rewrite, initial_facts, home_reuse, recorded, search)
 }
 
 fn recover_over_unsealed(
@@ -208,6 +212,7 @@ fn recover_over_unsealed(
     initial_facts: UnsealedRecoveryFacts,
     mut home_reuse: FunctionHomeReuse,
     mut recorded: Vec<PostAllocationSelectedTransformation>,
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let (environment, availability, budget) = {
         let resolved = source.resolve();
@@ -382,6 +387,7 @@ fn recover_over_unsealed(
                             availability,
                             budget,
                             callees,
+                            search,
                         ),
                     )
                 })
@@ -404,6 +410,7 @@ fn recover_over_unsealed(
                             availability,
                             budget,
                             callees,
+                            search,
                         ),
                     )
                 })

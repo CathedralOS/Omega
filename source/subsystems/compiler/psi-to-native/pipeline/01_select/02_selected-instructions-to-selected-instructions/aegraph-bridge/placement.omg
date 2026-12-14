@@ -2,6 +2,9 @@
 // Later destinations of the same class can copy that live result at the end.
 // Mirrors `aegraph/placement.rs` 1:1.
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+
 public const PLACEMENT_SLOTS: u64 = 128u64;
 public const PLACEMENT_BUDGET_INIT: u64 = 256u64;
 public const PLACEMENT_NONE_U32: u32 = 4294967295u32;
@@ -2141,6 +2144,7 @@ machine append_best_order_loop(
 
 // Mirrors `placement.rs::schedule`.
 public machine schedule_placement(
+    selected: |selections|::OptimizationSelections,
     class_count: u64,
     classes: @[PlacementClassSpan],
     nodes: @[PlacementNode],
@@ -2182,7 +2186,13 @@ public machine schedule_placement(
                             match !deps_ok {
                                 true -> fail,
                                 _ -> {
-                                    mutable remaining: u64 = PLACEMENT_BUDGET_INIT;
+                                    mutable remaining: u64 = match |selections|::opt_selections_contains(
+                                            selected,
+                                            |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET
+                                        ) {
+                                        true -> 2048u64,
+                                        false -> PLACEMENT_BUDGET_INIT
+                                    };
                                     mutable best: PlacementPlan;
                                     let init_found: bool = run_placement_search(
                                         pending,
@@ -2218,7 +2228,9 @@ public machine schedule_placement(
                                                 128u64
                                             );
                                             // Pass 2: if a repair introduced a new producer, revisit earlier consumers.
-                                            match changed {
+                                            let revisit: bool = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_PLACEMENT_REVISITING)
+                                                || !|selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION);
+                                            match changed && revisit {
                                                 true -> {
                                                     repair_pass_loop(
                                                         true,

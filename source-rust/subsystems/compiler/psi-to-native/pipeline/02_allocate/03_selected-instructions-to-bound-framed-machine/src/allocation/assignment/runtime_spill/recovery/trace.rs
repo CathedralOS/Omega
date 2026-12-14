@@ -22,17 +22,8 @@ pub(super) fn priorities() -> Vec<VirtualRegisterId> {
         .unwrap_or_default()
 }
 
-/// The caller offers only active candidates with measured overlap. Keep the
-/// earliest listed one regardless of the allocator's traversal order.
-pub(super) fn consider(
-    priorities: &[VirtualRegisterId],
-    preferred: &mut Option<usize>,
-    candidate: VirtualRegisterId,
-) {
-    if let Some(index) = priorities.iter().position(|&choice| choice == candidate) {
-        *preferred = Some(preferred.map_or(index, |previous| previous.min(index)));
-    }
-}
+#[cfg(test)]
+use super::selection::consider;
 
 fn parse_priorities(list: &str) -> Option<Vec<VirtualRegisterId>> {
     let mut priorities = Vec::new();

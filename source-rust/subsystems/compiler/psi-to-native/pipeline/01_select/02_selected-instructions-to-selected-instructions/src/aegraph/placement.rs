@@ -230,7 +230,8 @@ fn live_actions(actions: &[Action]) -> u128 {
 /// Unrooted inputs appear first and emit a copy only when preserved.
 /// Use two 64-bit words per predecessor set. Larger regions keep the fallback.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn schedule(
+pub(super) fn schedule_with_policy(
+    policy: super::dp_extract::SearchPolicy,
     graph: &AeGraph,
     dp: &DpExtraction,
     order: &[EClassId],
@@ -342,7 +343,7 @@ pub(super) fn schedule(
 
     // Spend one shared budget across the original and any cheaper ways
     // to materialize a computed result. A partial order never wins.
-    let mut remaining = 256;
+    let mut remaining = if policy.extended { 2048 } else { 256 };
     let mut place = |actions: &[Action], pending: u128| {
         let mut search = Search {
             architecture,
@@ -371,7 +372,7 @@ pub(super) fn schedule(
     // Revisit earlier consumers even when the last copy has disappeared.
     // Both passes spend the same search budget and require strict savings.
     for revisit in [false, true] {
-        if revisit && !changed {
+        if revisit && (!policy.revisit || !changed) {
             break;
         }
         for index in indices(pending) {
@@ -504,6 +505,30 @@ pub(super) fn schedule(
 mod tests {
     use super::super::{Architecture, TargetCostModel};
     use super::*;
+
+    #[allow(clippy::too_many_arguments)]
+    fn schedule(
+        graph: &AeGraph,
+        dp: &DpExtraction,
+        order: &[EClassId],
+        outputs: &[(VirtualRegisterId, usize)],
+        roots: &[EClassId],
+        architecture: Architecture,
+        price: impl Fn(ENode) -> Option<u32>,
+        input: impl Fn(EClassId, VirtualRegisterId) -> Option<(usize, Option<u64>)>,
+    ) -> Option<Placement> {
+        schedule_with_policy(
+            super::super::dp_extract::SearchPolicy::BASELINE,
+            graph,
+            dp,
+            order,
+            outputs,
+            roots,
+            architecture,
+            price,
+            input,
+        )
+    }
 
     fn placed(
         graph: &AeGraph,
@@ -1327,6 +1352,25 @@ mod tests {
             DpExtraction::solve_legal_roots(&graph, &model, &roots, |_| true, price).unwrap();
         let order = extraction.schedule_roots(&graph, &roots);
         assert!(!order.contains(&shared));
+        let single_pass = schedule_with_policy(
+            super::super::dp_extract::SearchPolicy {
+                revisit: false,
+                ..model.search
+            },
+            &graph,
+            &extraction,
+            &order,
+            &outputs,
+            &roots,
+            model.arch,
+            price,
+            |_, source| Some((cutoffs[source.0 as usize], None)),
+        )
+        .unwrap();
+        assert_ne!(
+            single_pass.replacement(&graph, second),
+            Some(ENode::AddImm(shared, 14854))
+        );
         let plan = schedule(
             &graph,
             &extraction,

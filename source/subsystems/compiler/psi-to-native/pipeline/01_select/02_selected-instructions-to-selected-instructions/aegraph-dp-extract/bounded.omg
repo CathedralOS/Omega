@@ -2,6 +2,8 @@
 // plus single-pivot conditioned retry).
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dp_extract/bounded.rs` 1:1.
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use cost_model.omg as cm;
 use dp_extract.omg as dp;
 
@@ -68,8 +70,8 @@ public data BoundedWorkspace {
     incoming: [Mask128; 128];
     assignment: [u64; 129];
     steps: [EliminationStep; 128];
-    entries_cost: [u64; 4096];
-    entries_pos: [u64; 4096];
+    entries_cost: [u64; 32768];
+    entries_pos: [u64; 32768];
     survivors: [u64; 128];
     selected_has: [bool; 128];
     selected_node: [u32; 128];
@@ -269,11 +271,11 @@ public machine budget_table(
             match rows == 0u64 || states == 0u64 {
                 true -> BOUNDED_OK,
                 _ ->
-                    match rows > 65536u64 || states > 65536u64 || messages > 1024u64 {
+                    match rows > 524288u64 || states > 524288u64 || messages > 1024u64 {
                         true -> BOUNDED_ERR_WORK_LIMIT,
                         _ -> {
                             let row_states: u64 = rows * states;
-                            match row_states > 65536u64 {
+                            match row_states > 524288u64 {
                                 true -> BOUNDED_ERR_WORK_LIMIT,
                                 _ -> budget_charge(budget, row_states * (messages + 1u64))
                             }
@@ -889,7 +891,7 @@ machine eliminate_graph(
                                                 match charge_status != BOUNDED_OK {
                                                     true -> charge_status,
                                                     _ ->
-                                                        match cur_offset > 4096u64 || rows > 4096u64 - cur_offset {
+                                                        match cur_offset > 32768u64 || rows > 32768u64 - cur_offset {
                                                             true -> BOUNDED_ERR_ROW_LIMIT,
                                                             _ -> {
                                                                 let fill_status: u8 = fill_elim_rows(
@@ -1014,6 +1016,7 @@ machine choice_is_dominated(
 // Mirrors `bounded.rs::extract` over pre-validated topological classes, node records,
 // tree DP winners, reachability flags, emit-legality flags, and per-node byte prices.
 public machine bounded_extract(
+    selected: |selections|::OptimizationSelections,
     class_count: u64,
     roots: @[u32],
     order: @[u32],
@@ -1038,7 +1041,10 @@ public machine bounded_extract(
             clear_domains(@mutable ws.domains[..], 129u64, 0u64);
             clear_masks(@mutable ws.links[..], 128u64, 0u64);
             clear_selection(@mutable ws.selected_has[..], @mutable ws.selected_node[..], 128u64, 0u64);
-            mutable budget: BoundedBudget = BoundedBudget { rows: BOUNDED_MAX_ROWS, work: BOUNDED_MAX_WORK };
+            mutable budget: BoundedBudget = match |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET) {
+                true -> BoundedBudget { rows: 32768u64, work: 524288u64 },
+                _ -> BoundedBudget { rows: BOUNDED_MAX_ROWS, work: BOUNDED_MAX_WORK }
+            };
             mutable tiles_left: u64 = BOUNDED_MAX_TILES;
             mutable choices_len: u64 = 0u64;
             mutable required: Mask128 = mask128_zero();
@@ -1875,6 +1881,7 @@ public machine bounded_extract(
     }
 }
 
+public const ROUTE_HEURISTIC: u8 = 6u8;
 public const ROUTE_NONE: u8 = 0u8;
 public const ROUTE_TREE_ONLY: u8 = 1u8;
 public const ROUTE_EXACT: u8 = 2u8;
@@ -2508,6 +2515,7 @@ machine exact_matches_winner_loop(
 
 // Mirrors `dp_extract.rs::solve_roots_for_bytes` 1:1.
 public machine solve_roots_for_bytes(
+    selected: |selections|::OptimizationSelections,
     class_count: u64,
     topo: @[u32],
     classes: @[|dp|::EClassSpan],
@@ -2520,6 +2528,10 @@ public machine solve_roots_for_bytes(
     model: |cm|::TargetCostModel,
     ws: @mutable BytesSolveWorkspace
 ) -> BytesSolveResult {
+    let exact_enabled: bool = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION) || !|selections|::opt_selections_contains(
+        selected,
+        |catalog|::OPT_SELECTED_PLACEMENT_REVISITING
+    );
     let fail: BytesSolveResult = BytesSolveResult {
         ok: false,
         route_kind: ROUTE_NONE,
@@ -2610,9 +2622,10 @@ public machine solve_roots_for_bytes(
                                         winner_cycles: tree_score.cycles
                                     },
                                 _ -> {
-                                    let exact: BoundedOutcome = match use_prices {
+                                    let exact: BoundedOutcome = match use_prices && exact_enabled {
                                         true ->
                                             bounded_extract(
+                                                selected,
                                                 class_count,
                                                 roots,
                                                 topo,
@@ -2881,11 +2894,14 @@ public machine solve_roots_for_bytes(
                                         _ -> {}
                                     };
                                     // Reconcile exact bounded certificate against heuristic winner.
-                                    match !use_prices {
+                                    match !use_prices || !exact_enabled {
                                         true ->
                                             BytesSolveResult {
                                                 ok: true,
-                                                route_kind: ROUTE_UNKNOWN_PRICE,
+                                                route_kind: match use_prices {
+                                                    true -> ROUTE_HEURISTIC,
+                                                    _ -> ROUTE_UNKNOWN_PRICE
+                                                },
                                                 exact_width: 0u8,
                                                 exact_error: 0u8,
                                                 winner_bytes: score.bytes,

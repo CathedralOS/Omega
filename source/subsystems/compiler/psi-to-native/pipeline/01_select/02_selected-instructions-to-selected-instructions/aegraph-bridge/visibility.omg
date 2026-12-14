@@ -2,6 +2,9 @@
 // ownership of intervening loads, addresses, or immediate bitwise operations.
 // Mirrors `src/aegraph/visibility.rs` 1:1.
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+
 public const NONE_VREG: u32 = 4294967295u32;
 
 // Producer instruction kinds eligible for tail folding (total scalar ops only).
@@ -208,6 +211,7 @@ machine check_output_prefix(
 // Mirrors `visibility::foldable_tail`: checks O(1) producer/prefix/clobber
 // guards first before scanning consumer uses and intervening separators.
 public machine foldable_tail(
+    selected: |selections|::OptimizationSelections,
     instructions: @[VisibilityInst],
     previous_end: u64,
     start: u64,
@@ -219,7 +223,8 @@ public machine foldable_tail(
     edge_arguments: @[u8],
     live_after: @[u64]
 ) -> FoldableTailResult {
-    transition previous_end > 0u64 && previous_end < start && start <= instructions.length {
+    transition |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_REGION_LOOKBACK) && previous_end > 0u64 && previous_end < start
+            && start <= instructions.length {
         true -> {
             let position: u64 = previous_end - 1u64;
             let producer: VisibilityInst = instructions[position];

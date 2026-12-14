@@ -3,8 +3,9 @@
 This table copies the rule names from the selection vocabulary and the stage
 catalogs that own each rule; nothing checks it automatically.
 The [optimization contract](../../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion)
-defines selection and promotion. Every rule today is explicit, opt-in and
-experimental.
+defines selection and promotion. All names are experimental. An empty
+selection retains baseline graph extraction and placement. See the
+[native search inventory](../../psi-to-native/optimization_inventory.md).
 There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 
 ## Exact rule inventory
@@ -63,6 +64,16 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `X86ScaledIndexedLoad` | TargetOperations | x86-64 | Experimental | `--disable-optimization X86ScaledIndexedLoad` | Required |
 | `SelectedAcyclicCallInlining` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedAcyclicCallInlining` | Required |
 | `SelectedPackedVectorPromotion` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedPackedVectorPromotion` | Required |
+| `SelectedReductionReassociation` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedReductionReassociation` | Required |
+| `SelectedPressureAwareScheduling` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedPressureAwareScheduling` | Required |
+| `AdvancedSpillRecovery` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization AdvancedSpillRecovery` | Required |
+| `RematerializationAlternatives` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization RematerializationAlternatives` | Required |
+| `SimultaneousObstructionCoverage` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization SimultaneousObstructionCoverage` | Required |
+| `SelectedBoundedExactExtraction` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedBoundedExactExtraction` | Required |
+| `SelectedPlacementRevisiting` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedPlacementRevisiting` | Required |
+| `SelectedExtendedSearchBudget` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedExtendedSearchBudget` | Required |
+| `SelectedRegionLookback` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedRegionLookback` | Required |
+| `X86SelectXorZeroI64Materialization` | PostAllocationMachine | x86-64 | Experimental | `--disable-optimization X86SelectXorZeroI64Materialization` | Required |
 <!-- exact-rule-inventory:end -->
 
 Names and phases come from the source vocabulary; applicability comes from the
@@ -79,13 +90,16 @@ is gone, so review any change against those sources by hand.
   computational integer ranges, including through total widening. Both keep
   the original scalar identities and leave uncertain comparisons in place.
   The native compiler runs no Psi rule.
-- At most one allocation-recovery rule may run before the canonical frame and layout stages.
+- `AdvancedSpillRecovery`, `RematerializationAlternatives` and
+  `SimultaneousObstructionCoverage` can run together. The fixed-view and
+  active-resident recovery procedures each require exclusive selection.
 - The x86-64 layout phase threads direct branches before choosing short conditional
   branch encodings, then elides jumps to the following instruction. Each rule is
   selected independently.
-- The native pipeline rejects selected-lowering rules and retired
-  post-allocation machine rewrites. Remaining selected-lowering catalog
-  entries mean the rule works in isolation, not in native output.
+- Selected lowering runs the supported literal and structural rewrites.
+  Each selection still has to pass the owning stage's composition, target
+  and legality checks. Post-allocation implements the x86-64 XOR zero form.
+  The other eight historical names have no executor.
 - Selecting a Psi rule does not switch to a different native realization route.
 
 An unsupported combination of rules, or a rule for the wrong target, fails

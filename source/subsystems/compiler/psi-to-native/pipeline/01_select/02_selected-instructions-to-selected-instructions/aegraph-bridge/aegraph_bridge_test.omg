@@ -1,6 +1,8 @@
 // Functional tests for AEGraph block-to-region partitioning, register-pressure accounting,
 // external-liveness overlap guard, and virtual-register origin syncing.
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use region_partition.omg as rp;
 use pressure_and_accept.omg as pa;
 use visibility.omg as vis;
@@ -447,7 +449,24 @@ machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazard
     let live_after: [u64; 3] = [0u64, 0u64, 0u64];
 
     // Valid lookback across Load64 separator -> returns position 0.
+    let rules: [u8; 1] = [|catalog|::OPT_SELECTED_REGION_LOOKBACK];
+    let lookback: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@rules[..]).selections;
+    let disabled: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        |selections|::opt_selections_empty(),
+        @block[..],
+        1u64,
+        2u64,
+        @consumers[..],
+        true,
+        @prefix[..],
+        @defs[..],
+        @uses_ok[..],
+        @edge_args[..],
+        @live_after[..]
+    );
+    require_true(!disabled.found);
     let hit: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        lookback,
         @block[..],
         1u64,
         2u64,
@@ -464,6 +483,7 @@ machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazard
     // Extra use outside consumer region (required = 2, matched = 1) -> rejected.
     let uses_shared: [u32; 5] = [1u32, 1u32, 2u32, 1u32, 0u32];
     let miss_shared: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        lookback,
         @block[..],
         1u64,
         2u64,
@@ -496,6 +516,7 @@ machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazard
     };
     let block_haz: [|vis|::VisibilityInst; 3] = [prod, sep_uses_res, cons_add];
     let miss_haz: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        lookback,
         @block_haz[..],
         1u64,
         2u64,
@@ -528,6 +549,7 @@ machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazard
     };
     let bad_prefix: [|vis|::VisibilityInst; 2] = [stale_prod, sep_load];
     let miss_prefix: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        lookback,
         @block[..],
         1u64,
         2u64,
@@ -767,7 +789,12 @@ machine test_placement_reorders_and_breaks_overwrite_cycles(
         |pl|::PlacementOutput { destination_vreg: 3u32, position: 2u64 }
     ];
     let inputs1_early: [|pl|::PlacementInputRecord; 1] = [|pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 0u32, last_use: 0u64, has_literal: false, literal: 0u64 }];
+    let explicit_rules: [u8; 2] = [
+        |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET,
+        |catalog|::OPT_SELECTED_PLACEMENT_REVISITING
+    ];
     let res1a: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_from_tags(@explicit_rules[..]).selections,
         2u64,
         @classes1[..],
         @nodes1[..],
@@ -784,6 +811,7 @@ machine test_placement_reorders_and_breaks_overwrite_cycles(
 
     let inputs1_late: [|pl|::PlacementInputRecord; 1] = [|pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 0u32, last_use: 1u64, has_literal: false, literal: 0u64 }];
     let res1b: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
         2u64,
         @classes1[..],
         @nodes1[..],
@@ -854,6 +882,7 @@ machine test_placement_reorders_and_breaks_overwrite_cycles(
         }
     ];
     let res2_x64: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
         3u64,
         @classes2[..],
         @nodes2[..],
@@ -869,6 +898,7 @@ machine test_placement_reorders_and_breaks_overwrite_cycles(
     require_true(!bufs.placement_ws.deferred[0u64] && bufs.placement_ws.deferred[1u64] && !bufs.placement_ws.deferred[2u64]);
 
     let res2_arm: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
         3u64,
         @classes2[..],
         @nodes2[..],
@@ -940,6 +970,7 @@ machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         }
     ];
     let res1: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
         3u64,
         @classes1[..],
         @nodes1[..],
@@ -995,6 +1026,7 @@ machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         }
     ];
     let res2: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
         2u64,
         @classes2[..],
         @nodes2[..],
@@ -1053,6 +1085,7 @@ machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         }
     ];
     let res3: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
         2u64,
         @classes3[..],
         @nodes3[..],
@@ -1115,6 +1148,7 @@ machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
     ];
     let inputs4: [|pl|::PlacementInputRecord; 1] = [|pl|::PlacementInputRecord { class_index: 0u32, source_vreg: 0u32, last_use: 0u64, has_literal: false, literal: 0u64 }];
     let res4: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
         4u64,
         @classes4[..],
         @nodes4[..],

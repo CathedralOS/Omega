@@ -1,0 +1,125 @@
+// Expected exit: 0.
+// Search overlapping masked byte patterns and retain the actual matching window.
+use {omega}/language/core/types/option.omg;
+
+data PatternByte [copy] { expected: u8; mask: u8; }
+data Found<'input> { position: u64; bytes: @'input [u8]; }
+
+machine matches(bytes: @[u8], pattern: @[PatternByte]) -> bool
+requires bytes.length == pattern.length {
+    transition { _ -> next(bytes, pattern, 0) }
+    machine next(bytes: @[u8], pattern: @[PatternByte], cursor: u64) -> bool
+    requires bytes.length == pattern.length && cursor <= pattern.length
+    terminates by (cursor, pattern.length) -> Nat::BoundedDistance {
+        transition cursor < pattern.length {
+            true -> compare(bytes, pattern, cursor),
+            false -> true
+        }
+    }
+    machine compare(bytes: @[u8], pattern: @[PatternByte], cursor: u64) -> bool
+    requires bytes.length == pattern.length && cursor < pattern.length
+    terminates by (cursor, pattern.length) -> Nat::BoundedDistance {
+        let actual: u8 = bytes[cursor] & pattern[cursor].mask;
+        let expected: u8 = pattern[cursor].expected & pattern[cursor].mask;
+        transition actual == expected {
+            true -> next(bytes, pattern, cursor + 1),
+            false -> false
+        }
+    }
+}
+
+machine find<'input>(bytes: @'input [u8], pattern: @[PatternByte], start: u64)
+    -> |option|::Optional<Found<'input>> {
+    transition start <= bytes.length && pattern.length > 0 {
+        true -> next(bytes, pattern, start),
+        false -> |option|::Optional::None
+    }
+    machine next(bytes: @'input [u8], pattern: @[PatternByte], cursor: u64)
+        -> |option|::Optional<Found<'input>>
+    requires cursor <= bytes.length && pattern.length > 0
+    terminates by (cursor, bytes.length) -> Nat::BoundedDistance {
+        transition cursor < bytes.length && pattern.length <= bytes.length - cursor {
+            true -> compare(bytes, pattern, cursor),
+            false -> |option|::Optional::None
+        }
+    }
+    machine compare(bytes: @'input [u8], pattern: @[PatternByte], cursor: u64)
+        -> |option|::Optional<Found<'input>>
+    requires cursor < bytes.length && pattern.length > 0 && pattern.length <= bytes.length - cursor
+    terminates by (cursor, bytes.length) -> Nat::BoundedDistance {
+        let window: @[u8] = @bytes[cursor..cursor + pattern.length];
+        let found: Found<'input> = Found { position: cursor, bytes: window };
+        transition matches(window, pattern) {
+            true -> |option|::Optional::Some { value: found },
+            false -> next(bytes, pattern, cursor + 1)
+        }
+    }
+}
+
+machine observed<'input>(found: |option|::Optional<Found<'input>>, position: u64, middle: u8) -> bool {
+    transition found {
+        |option|::Optional::Some { value } -> inspect(value, position, middle),
+        |option|::Optional::None -> false
+    }
+    machine inspect(found: Found<'input>, position: u64, middle: u8) -> bool {
+        transition found.bytes.length == 3 {
+            true -> contents(found, position, middle),
+            false -> false
+        }
+    }
+    machine contents(found: Found<'input>, position: u64, middle: u8) -> bool
+    requires found.bytes.length == 3 {
+        found.position == position && found.bytes[0] == 170
+            && found.bytes[1] == middle && found.bytes[2] == 170
+    }
+}
+
+machine absent<'input>(found: |option|::Optional<Found<'input>>) -> bool {
+    transition found { |option|::Optional::Some { value } -> false, |option|::Optional::None -> true }
+}
+
+public trait MaskedSearchTests {
+    machine run() crashes? Trap;
+}
+
+public machine check_windows() satisfies MaskedSearchTests::run crashes? Trap {
+    main();
+}
+
+machine main() crashes? Trap {
+    let bytes: [u8; 9] = [91, 170, 187, 170, 188, 170, 31, 170, 92];
+    let wildcard: [PatternByte; 3] = [
+        PatternByte { expected: 170, mask: 255 },
+        PatternByte { expected: 255, mask: 0 },
+        PatternByte { expected: 170, mask: 255 }
+    ];
+    let nibble: [PatternByte; 3] = [
+        PatternByte { expected: 170, mask: 255 },
+        PatternByte { expected: 191, mask: 240 },
+        PatternByte { expected: 170, mask: 255 }
+    ];
+    let exact: [PatternByte; 3] = [
+        PatternByte { expected: 170, mask: 255 },
+        PatternByte { expected: 188, mask: 255 },
+        PatternByte { expected: 170, mask: 255 }
+    ];
+    let input: @[u8] = @bytes[1..8];
+    let first: bool = observed(find(input, @wildcard[..], 0), 0, 187);
+    let overlapping: bool = observed(find(input, @wildcard[..], 1), 2, 188);
+    let last: bool = observed(find(input, @wildcard[..], 3), 4, 31);
+    let masked: bool = observed(find(input, @nibble[..], 1), 2, 188);
+    let exact_match: bool = observed(find(input, @exact[..], 0), 2, 188);
+    let rejected: bool = absent(find(input, @nibble[..], 3));
+    let exhausted: bool = absent(find(input, @wildcard[..], 5));
+    let empty: bool = absent(find(@input[..0], @wildcard[..], 0));
+    let empty_pattern: bool = absent(find(input, @wildcard[..0], 0));
+    let checks_through_9: bool = first && overlapping && last && masked && exact_match && rejected && exhausted
+        && empty && empty_pattern;
+    let past_end: bool = absent(find(input, @wildcard[..], 8));
+    transition checks_through_9 && past_end && bytes[0] == 91 && bytes[8] == 92 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes? Trap { crash Trap; }
+}

@@ -3052,6 +3052,31 @@ pub(crate) fn normalize_baseline_addressing(
     else {
         return Ok(());
     };
+    // Keep unrelated scalar work identical when selecting search policies.
+    // An explicit graph pass runs once in the structural rewrite catalog.
+    let explicit_graph = selections.as_slice().iter().any(|rule| {
+        matches!(
+            rule,
+            optimization_core::Optimization::SelectedBoundedExactExtraction
+                | optimization_core::Optimization::SelectedPlacementRevisiting
+                | optimization_core::Optimization::SelectedExtendedSearchBudget
+                | optimization_core::Optimization::SelectedRegionLookback
+        )
+    });
+    let normalize_scalar = selections.as_slice().iter().all(|rule| {
+        matches!(
+            rule,
+            optimization_core::Optimization::SelectedReductionReassociation
+                | optimization_core::Optimization::SelectedPressureAwareScheduling
+                | optimization_core::Optimization::AdvancedSpillRecovery
+                | optimization_core::Optimization::RematerializationAlternatives
+                | optimization_core::Optimization::SimultaneousObstructionCoverage
+                | optimization_core::Optimization::SelectedBoundedExactExtraction
+                | optimization_core::Optimization::SelectedPlacementRevisiting
+                | optimization_core::Optimization::SelectedExtendedSearchBudget
+                | optimization_core::Optimization::SelectedRegionLookback
+        )
+    });
     let allow_address_offset_fold =
         !selections.contains(optimization_core::Optimization::SelectedAddressOffsetFold);
     let contracts = std::sync::Arc::clone(&program.plan.contracts);
@@ -3110,7 +3135,7 @@ pub(crate) fn normalize_baseline_addressing(
             prune_dead_metadata(function);
             renumber_function(function);
         }
-        if selections.is_empty() {
+        if normalize_scalar {
             let mut if_converted = false;
             for _ in 0..4 {
                 if !if_convert::if_convert_diamonds(function, environment, &keys, gpr64_class) {
@@ -3133,24 +3158,27 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
-            let strength_reduced =
-                crate::aegraph::optimize_function_aegraph(
+            let strength_reduced = (!explicit_graph
+                && crate::aegraph::optimize_function_aegraph(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
                     proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected),
-                ) | strength_reduce::strength_reduce_constant_multiplies(
+                ))
+                | strength_reduce::strength_reduce_constant_multiplies(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
-                ) | strength_reduce::fuse_shifted_alu_and_adds(
+                )
+                | strength_reduce::fuse_shifted_alu_and_adds(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
-                ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
+                )
+                | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
             if strength_reduced {
                 run_baseline_dce(function);
                 reconcile_memory_accesses_with(function, |_| None, |_| false);

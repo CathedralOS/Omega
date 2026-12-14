@@ -189,9 +189,41 @@ impl IsaCostTable {
     }
 }
 
+/// The implicit scalar normalization and vector paths retain both existing
+/// algorithms. An explicit graph selection can run either one in isolation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SearchPolicy {
+    pub(crate) exact: bool,
+    pub(crate) revisit: bool,
+    pub(crate) extended: bool,
+    pub(crate) lookback: bool,
+}
+
+impl SearchPolicy {
+    pub(crate) const BASELINE: Self = Self {
+        exact: true,
+        revisit: true,
+        extended: false,
+        lookback: cfg!(feature = "region-lookback"),
+    };
+
+    pub(crate) fn resolved(self) -> Self {
+        if !self.exact && !self.revisit {
+            Self {
+                extended: self.extended,
+                lookback: self.lookback,
+                ..Self::BASELINE
+            }
+        } else {
+            self
+        }
+    }
+}
+
 /// Hardware cost model for bottom-up Sethi-Ullman DP extraction.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TargetCostModel {
+    pub(crate) search: SearchPolicy,
     pub(crate) arch: Architecture,
     /// Available general-purpose register budget before spills occur
     /// (defaults: `24` on AArch64, `12` on x86-64).
@@ -212,6 +244,7 @@ impl TargetCostModel {
         let table = IsaCostTable::for_architecture(arch);
         Self {
             arch,
+            search: SearchPolicy::BASELINE,
             target_reg_budget: table.gpr_reg_budget,
             spill_penalty_per_reg: table.gpr_spill_penalty_per_reg,
             target_vec_reg_budget: table.vec_reg_budget,
@@ -396,13 +429,16 @@ impl DpExtraction {
             can_emit,
             price,
             preserves_exact,
-            Some(&mut route),
+            model.search.exact.then_some(&mut route),
         );
         {
             static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *AUDIT.get_or_init(|| {
-                std::env::var_os("OMEGA_DAG_EXTRACTION_AUDIT").is_some_and(|setting| setting == "1")
-            }) {
+            if model.search.exact
+                && *AUDIT.get_or_init(|| {
+                    std::env::var_os("OMEGA_DAG_EXTRACTION_AUDIT")
+                        .is_some_and(|setting| setting == "1")
+                })
+            {
                 match (result.is_some(), route) {
                     (false, _) => eprintln!("DAG rejected {:?} no_legal_plan", model.arch),
                     (true, Err(reason)) => eprintln!(
@@ -419,7 +455,7 @@ impl DpExtraction {
     }
 
     // Tests also run the previous sharing heuristic alone (None) for
-    // differential measurements. Production always requests a result.
+    // differential measurements and explicit placement-only selections.
     #[cfg(test)]
     pub(crate) fn solve_recorded(
         eg: &AeGraph,
@@ -544,9 +580,18 @@ impl DpExtraction {
             }
             return Some(tree);
         }
-        let exact = route
-            .as_ref()
-            .map(|_| bounded::extract(eg, roots, &order, &tree, &reachable, &can_emit, &prices));
+        let exact = route.as_ref().map(|_| {
+            bounded::extract(
+                eg,
+                roots,
+                &order,
+                &tree,
+                &reachable,
+                &can_emit,
+                &prices,
+                model.search.extended,
+            )
+        });
         let proposal = Self::solve_ordered(
             eg,
             model,
@@ -1218,14 +1263,43 @@ mod tests {
             let production =
                 DpExtraction::solve_legal_roots(&graph, &model, &roots, |_| true, price).unwrap();
             assert_eq!(candidate.costs, production.costs);
+            let mut heuristic = model;
+            heuristic.search.exact = false;
+            let ordinary =
+                DpExtraction::solve_legal_roots(&graph, &heuristic, &roots, |_| true, price)
+                    .unwrap();
+            assert_eq!(ordinary.costs, baseline.costs);
+            let mut extended = model;
+            extended.search.extended = true;
+            let mut extended_route = Err("unreported");
+            let larger = DpExtraction::solve_recorded(
+                &graph,
+                &extended,
+                &roots,
+                |_| true,
+                price,
+                Some(&mut extended_route),
+            )
+            .unwrap();
+            if expected == Err("row_limit") {
+                assert_eq!(extended_route, Ok(Some(2)));
+                // The fallback may already attain the minimum. Only the
+                // extended search certifies this particular graph.
+            } else {
+                assert_eq!(extended_route, expected);
+            }
             if expected.is_err() {
                 assert_eq!(candidate.costs, baseline.costs);
-            } else {
-                let schedule = production.schedule_roots(&graph, &roots);
+            }
+            for (result, extraction) in [(expected, &production), (extended_route, &larger)] {
+                if result.is_err() {
+                    continue;
+                }
+                let schedule = extraction.schedule_roots(&graph, &roots);
                 let cost: u32 = schedule
                     .iter()
                     .map(|&class| {
-                        let tile = production.class_cost(&graph, class).unwrap().best_node;
+                        let tile = extraction.class_cost(&graph, class).unwrap().best_node;
                         price(graph.node(tile)).unwrap()
                     })
                     .sum();
