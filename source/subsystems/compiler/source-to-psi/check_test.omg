@@ -8853,6 +8853,14 @@ machine conditional_order_bounds(
     require_true(compile_and_check_mono(counter, ts, prog, mono, ir, cs));
     let sum: @[u8] = "machine add(enabled:bool, total:u64, delta:u64) -> u64 { let room:u64 = 18446744073709551615u64 - total; match enabled && delta > room { true -> 0, false -> match enabled { true -> total + delta, false -> total } } }";
     require_true(compile_and_check_mono(sum, ts, prog, mono, ir, cs));
+    let parity: @[u8] = "machine add(bits:u64, total:u64, delta:u64) -> u64 { let odd:bool = bits % 2u64 == 1u64; let room:u64 = 18446744073709551615u64 - total; match odd && delta > room { true -> 0, false -> match odd { true -> total + delta, false -> total } } }";
+    require_true(compile_and_check_mono(parity, ts, prog, mono, ir, cs));
+    let copied: @[u8] = "machine take(value:bool, left:u64, right:u64) -> u64 { let enabled:bool = value; match enabled && right > left { true -> 0, false -> match enabled { true -> left - right, false -> left } } }";
+    require_true(compile_and_check_mono(copied, ts, prog, mono, ir, cs));
+    let different: @[u8] = "machine take(bits:u64, left:u64, right:u64) -> u64 { let a:bool = bits % 2u64 == 1u64; let b:bool = bits % 3u64 == 1u64; match a && right > left { true -> 0, false -> match b { true -> left - right, false -> left } } }";
+    require_true(!compile_and_check_mono(different, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let replaced: @[u8] = "machine take(bits:u64, left:u64, right:u64) -> u64 { mutable live:bool = bits % 2u64 == 1u64; match live && right > left { true -> 0, false -> { live = true; match live { true -> left - right, false -> left } } } }";
+    require_true(!compile_and_check_mono(replaced, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
     let other: @[u8] = "machine take(limited:bool, other:bool, remaining:u64, cost:u64) -> u64 { match limited && cost > remaining { true -> 0, false -> match other { true -> remaining - cost, false -> remaining } } }";
     require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
     let strict: @[u8] = "machine take(limited:bool, remaining:u64, cost:u64) -> u64 { match limited && cost > remaining { true -> 0, false -> match limited { true -> remaining - cost - 1, false -> remaining } } }";
