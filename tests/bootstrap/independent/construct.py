@@ -286,7 +286,7 @@ def _encode(packages, edges, units, entry_unit, entry_name, paths, build_sources
                       for supplier, path, data in build_sources]
     # This adapter captures inputs for multiple routes. A constructor with a
     # smaller execution profile must receive and reject the actual packet.
-    if len(package_rows) > 64 or len(edge_rows) > 256 or len(unit_rows) + len(build_rows) > 2048:
+    if len(package_rows) > 128 or len(edge_rows) > 256 or len(unit_rows) + len(build_rows) > 2048:
         raise ValueError('source inventory row capacity exceeded')
     if len(buffer) > 0xffffffff:
         raise ValueError('source arena length does not fit a wire word')
