@@ -144,6 +144,47 @@ mod tests {
     use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
 
     #[test]
+    fn exact_arithmetic_requires_explicit_widening() {
+        let byte = IntegerType::new(Unsigned, 8).unwrap();
+        let signed_byte = IntegerType::new(Signed, 8).unwrap();
+        let wide = IntegerType::new(Signed, 16).unwrap();
+        let count = IntegerType::new(Unsigned, 64).unwrap();
+        let address = IntegerType::address(64).unwrap();
+        let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+        for operator in [Add, Subtract] {
+            let arithmetic =
+                IntegerArithmetic::new(IntegerOverflowPolicy::Exact, operator, Some(obligation))
+                    .unwrap();
+            let kind = IntegerBinaryKind::Arithmetic(arithmetic);
+            assert!(kind.is_proof_bearing());
+            assert!(kind.operands_match(byte, byte, byte));
+            assert!(kind.operands_match(wide, wide, wide));
+            assert!(!kind.operands_match(wide, byte, byte));
+            assert!(!kind.operands_match(wide, wide, byte));
+            assert!(!kind.operands_match(wide, byte, wide));
+            assert!(!kind.operands_match(byte, byte, signed_byte));
+            assert!(kind.operands_match(address, address, count));
+            assert_eq!(
+                kind.operands_match(address, count, address),
+                operator == Add
+            );
+            assert_eq!(
+                kind.operands_match(count, address, address),
+                operator == Subtract
+            );
+        }
+        let value = IntegerValue::Unsigned(250);
+        assert_eq!(byte.widen_value_to(byte, value), None);
+        assert_eq!(byte.widen_value_to(signed_byte, value), None);
+        assert_eq!(
+            byte.widen_value_to(wide, value),
+            Some(IntegerValue::Signed(250))
+        );
+        assert_eq!(byte.widen_value_to(count, value), Some(value));
+        assert!(!signed_byte.can_widen_to(count));
+    }
+
+    #[test]
     fn arithmetic_overflow_policies() {
         let minimum = i128::from(i64::MIN);
         let maximum = i128::from(i64::MAX);

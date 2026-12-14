@@ -346,23 +346,10 @@ public machine int_type_admits(
 }
 
 public machine int_can_widen_to(
-    src: IntType,
-    dst: IntType
+    source: IntType,
+    target: IntType
 ) -> bool {
-    transition src.bits >= 1u16 && src.bits <= 64u16 && dst.bits >= 1u16 && dst.bits <= 64u16 {
-        true -> {
-            transition {
-                src.sign == dst.sign -> {
-                    dst.bits >= src.bits
-                },
-                src.sign == SIGN_UNSIGNED && dst.sign == SIGN_SIGNED -> {
-                    dst.bits > src.bits
-                },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
+    source.bits >= 1u16 && source.bits < target.bits && target.bits <= 64u16 && (source.sign == target.sign || (source.sign == SIGN_UNSIGNED && target.sign == SIGN_SIGNED))
 }
 
 public machine int_can_exact_cast_to(
@@ -372,36 +359,40 @@ public machine int_can_exact_cast_to(
     src.bits >= 1u16 && src.bits <= 64u16 && dst.bits >= 1u16 && dst.bits <= 64u16
 }
 
-public machine admits_exact_add_operands(
-    result_ty: IntType,
-    left_ty: IntType,
-    right_ty: IntType
+// IntType describes fixed integers. Rust handles address arithmetic separately.
+machine matching_fixed_operands(
+    result_type: IntType,
+    left: IntType,
+    right: IntType
 ) -> bool {
-    int_can_widen_to(left_ty, result_ty) && int_can_widen_to(right_ty, result_ty)
+    result_type.bits >= 1u16 && result_type.bits <= 64u16 && int_type_eq(left, result_type) && int_type_eq(right, result_type)
+}
+
+public machine admits_exact_add_operands(
+    result_type: IntType,
+    left: IntType,
+    right: IntType
+) -> bool {
+    matching_fixed_operands(result_type, left, right)
 }
 
 public machine admits_exact_subtract_operands(
-    result_ty: IntType,
-    left_ty: IntType,
-    right_ty: IntType
+    result_type: IntType,
+    left: IntType,
+    right: IntType
 ) -> bool {
-    int_can_widen_to(left_ty, result_ty) && int_can_widen_to(right_ty, result_ty)
+    matching_fixed_operands(result_type, left, right)
 }
 
 public machine widen_int_val(
-    src: IntType,
-    dst: IntType,
-    v: IntVal
+    source: IntType,
+    target: IntType,
+    value: IntVal
 ) -> OptIntVal {
-    transition int_can_widen_to(src, dst) && int_type_admits(src, v) {
-        true -> {
-            transition {
-                dst.sign == SIGN_UNSIGNED -> OptIntVal { some: true, val: v },
-                v.is_signed -> OptIntVal { some: true, val: v },
-                v.unsigned_val <= 9223372036854775807u64 -> OptIntVal { some: true, val: int_val_s(v.unsigned_val as i64) },
-                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
-            }
-        },
+    transition {
+        !int_can_widen_to(source, target) || !int_type_admits(source, value) -> OptIntVal { some: false, val: int_val_u(0u64) },
+        source.sign == target.sign -> OptIntVal { some: true, val: value },
+        value.unsigned_val <= 9223372036854775807u64 -> OptIntVal { some: true, val: int_val_s(value.unsigned_val as i64) },
         _ -> OptIntVal { some: false, val: int_val_u(0u64) }
     }
 }
@@ -918,14 +909,13 @@ public machine lower_integer_operation(
                 transition spec.left_idx >= vs.length {
                     true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
                     _ -> {
-                        let s: ScalarSlot = vs[spec.left_idx];
+                        let operand: ScalarSlot = vs[spec.left_idx];
                         transition {
-                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.aux_ty) || !int_can_widen_to(spec.aux_ty, spec.ty) ->
-                                LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
-                            s.kind == VAL_INT_IMM -> {
-                                let w: OptIntVal = widen_int_val(spec.aux_ty, spec.ty, s.imm);
-                                transition w.some {
+                            operand.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            !int_type_eq(operand.ty, spec.aux_ty) -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
+                            operand.kind == VAL_INT_IMM -> {
+                                let widened: OptIntVal = widen_int_val(spec.aux_ty, spec.ty, operand.imm);
+                                transition widened.some {
                                     true ->
                                         ok_write(
                                             vs,
@@ -933,7 +923,7 @@ public machine lower_integer_operation(
                                             ScalarSlot {
                                                 kind: VAL_INT_IMM,
                                                 ty: spec.ty,
-                                                imm: w.val,
+                                                imm: widened.val,
                                                 expr_kind: EXPR_NONE,
                                                 psi_op: spec.psi_op
                                             }
@@ -941,7 +931,7 @@ public machine lower_integer_operation(
                                     _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
                                 }
                             },
-                            _ ->
+                            operand.kind == VAL_INT_RUNTIME && int_can_widen_to(spec.aux_ty, spec.ty) ->
                                 ok_write(
                                     vs,
                                     spec.result_idx,
@@ -952,7 +942,8 @@ public machine lower_integer_operation(
                                         expr_kind: EXPR_WIDEN,
                                         psi_op: spec.psi_op
                                     }
-                                )
+                                ),
+                            _ -> LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false }
                         }
                     }
                 }

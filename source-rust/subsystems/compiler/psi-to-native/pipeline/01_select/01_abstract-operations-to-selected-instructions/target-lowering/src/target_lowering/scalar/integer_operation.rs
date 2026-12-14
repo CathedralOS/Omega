@@ -175,35 +175,32 @@ pub(crate) fn try_lower_integer_operation(
             target_type,
             operand,
         } => {
+            let mismatch = || LoweringError::IntegerOperandTypeMismatch {
+                operation: IntegerOperandMismatchKind::Widen,
+                value: *result,
+            };
             let operand_value = match values.get(operand) {
                 Some(KnownScalar::Integer {
                     scalar_type: operand_type,
                     value,
-                }) if operand_type == *source_type && source_type.can_widen_to(*target_type) => {
-                    value
-                }
-                Some(_) => return Err(LoweringError::IntegerOperandTypeMismatch {
-                    operation: IntegerOperandMismatchKind::Widen,
-                    value: *result,
-                }),
+                }) if operand_type == *source_type => value,
+                Some(_) => return Err(mismatch()),
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
                 KnownInteger::Immediate(value) => KnownInteger::Immediate(
                     source_type
                         .widen_value_to(*target_type, value)
-                        .ok_or(LoweringError::IntegerOperandTypeMismatch {
-                    operation: IntegerOperandMismatchKind::Widen,
-                    value: *result,
-                })?,
+                        .ok_or_else(mismatch)?,
                 ),
-                KnownInteger::Runtime(expression) => {
+                KnownInteger::Runtime(expression) if source_type.can_widen_to(*target_type) => {
                     KnownInteger::Runtime(TargetIntegerExpression::IntegerWiden {
                         psi_operation: *psi_operation,
                         source_type: *source_type,
                         operand: Box::new(expression),
                     })
                 }
+                KnownInteger::Runtime(_) => return Err(mismatch()),
             };
             (*psi_operation, *result, *target_type, value)
         }
