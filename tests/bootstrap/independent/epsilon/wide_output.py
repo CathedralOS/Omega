@@ -22,6 +22,14 @@ def replace_member(source, member, replacement):
     return source.replace(member, replacement)
 
 
+def compact_construction_support(compiler, adapter):
+    """Keep the construction limits and output stack, replacing the rope walker and its representation together."""
+    first = adapter.index(b"(def $byte_walk ")
+    after = adapter.index(b"(def main ()", first)
+    rope = (compiler / "literal-words/rope.gamma").read_bytes()
+    return replace_member(adapter, adapter[first:after], rope + b"\n")
+
+
 def member_sum(data):
     value = 0
     for byte in data:

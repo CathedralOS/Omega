@@ -1,0 +1,63 @@
+; Every rope stores its length first. A singleton stores its byte directly.
+; Longer ropes hold two children, both nonempty. The input adapter reserves
+; an empty left child to distinguish a sealed input from a concatenation.
+(def $dbe () Int
+  (pair 0 0))
+
+(def $dbs ((v Int)) Int
+  (if (lt v 0)
+    (/ 1 0)
+    (if (lt v 256)
+      (pair 1 v)
+      (/ 1 0))))
+
+(def $dbl ((v Int)) Int
+  (first v))
+
+(def $dbc ((l Int) (r Int)) Int
+  (let ((ll Int (first l))
+        (rl Int (first r))
+        (n Int (+ ll rl)))
+    (if (lt n ll)
+      (/ 1 0)
+      (if (eq ll 0) r
+        (if (eq rl 0) l (pair n (pair l r)))))))
+
+; A longer sealed input has an empty left child, which $dbc cannot
+; produce. A one-byte input is an ordinary singleton.
+(def $pbg ((v Int) (i Int)) Int
+  (if (lt i 0)
+    (/ 1 0)
+    (if (lt i (first v))
+      ($pbgi v i)
+      (/ 1 0))))
+
+(def $pbgi ((v Int) (i Int)) Int
+  (if (eq (first v) 1)
+    (second v)
+    (let ((children Int (second v))
+          (left Int (first children))
+          (split Int (first left)))
+      (if (eq split 0)
+        (read i)
+        (if (lt i split)
+          ($pbgi left i)
+          ($pbgi (second children) (- i split)))))))
+
+(def $pbi () Int
+  (let length Int (input)
+    (if (eq length 0) ($dbe)
+      (if (eq length 1) ($dbs (read 0))
+        (pair length (pair ($dbe) 0))))))
+
+(def $byte_walk ((value Int) (count Int) (pending Int)) Int
+  (let length Int (first value)
+    (if (eq length 0)
+      ($byte_finish count pending)
+      (if (eq length 1)
+        (let emitted Int (write (second value)) ($byte_finish count pending))
+        (let ((children Int (second value))
+              (left Int (first children)))
+          (if (eq (first left) 0)
+            (let emitted Int ($byte_input 0 length) ($byte_finish count pending))
+            ($byte_walk left (+ count 1) (pair (second children) pending))))))))

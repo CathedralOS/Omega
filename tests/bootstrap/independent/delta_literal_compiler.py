@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compiled import ROOT, delta_request, execute, gamma_backend_source, pack, pack_delta_compiler, stamp
 from independent.construct import digest
-from independent.epsilon.wide_output import member_sum, replace_member
+from independent.epsilon.wide_output import compact_construction_support, member_sum, replace_member
 from independent.linux_image_compiler import build
 from interpreted.alpha.reference.alpha_ref import observe
 
@@ -18,7 +18,7 @@ from interpreted.alpha.reference.alpha_ref import observe
 DELTA = ROOT / "bootstrap/delta/compiler"
 
 
-def select_source(source, support):
+def select_source(source, support, *, compact_ropes=False):
     member = (DELTA / "implementation/lowering/literals.gamma").read_bytes()
     ordinary = b"(lowering_literal_tree (first decoded) (second decoded))"
     packed = b"(lowering_literal_packed_tree (first decoded) (second decoded))"
@@ -36,16 +36,25 @@ def select_source(source, support):
     tail = (DELTA / "support/construction.gamma").read_bytes()
     if not support.endswith(tail):
         raise ValueError("expected the construction adapter at the end of the canonical support")
-    decoder = (DELTA / "literal-words/support.gamma").read_bytes()
+    adapter = tail
+    if compact_ropes:
+        # The first three bound members stay byte-identical for profile 1.
+        # Profile 2 supplies all byte operations in its final member.
+        adapter = compact_construction_support(DELTA, tail)
+        for member, prior in ((b"0", b"marker"), (b"1", b"runtime")):
+            call = b"(emit_support_member " + member + b" publish " + prior + b")"
+            source = replace_member(source, call, b"(if (eq profile 2) " + prior + b" " + call + b")")
+    final = adapter + (DELTA / "literal-words/support.gamma").read_bytes()
+    trailer = support[:-len(tail)] + final
     table = (DELTA / "implementation/emission/support.gamma").read_bytes()
     selected = table
     for old, new in (
-        (str(len(support)).encode(), str(len(support) + len(decoder)).encode()),
-        (str(len(tail)).encode(), str(len(tail) + len(decoder)).encode()),
-        (member_sum(tail), member_sum(tail + decoder)),
+        (str(len(support)).encode(), str(len(trailer)).encode()),
+        (str(len(tail)).encode(), str(len(final)).encode()),
+        (member_sum(tail), member_sum(final)),
     ):
         selected = replace_member(selected, old, new)
-    return replace_member(source, table, selected), support + decoder
+    return replace_member(source, table, selected), trailer
 
 
 def reframe(packet, stock_support, selected_support):
@@ -81,6 +90,50 @@ def word_spelling_controls(directory, gamma, compiler, support):
     if execute(application, sealed) != (0, decoded + sealed):
         raise ValueError("Gamma changed the byte word or sealed stdin")
     return {"decoded_bytes": len(decoded), "gamma_bytes": len(lowered), "gamma_sha256": digest(lowered)}
+
+
+def rope_controls(directory, gamma, compiler, support):
+    from independent.epsilon.deployment_evaluator import deployment_input_gamma, deployment_input_limit
+
+    # Exercise the two empty identities and a shared input subtree on
+    # either side of a join. Read both through an offset in that tree.
+    source = b"""(def main ((in Bytes)) Bytes
+  (let left Bytes (bytes_concat (bytes_empty) in)
+    (let right Bytes (bytes_concat in (bytes_empty))
+      (let both Bytes (bytes_concat left (bytes_concat "!" right))
+        (if (bytes_length in)
+          (bytes_concat both (bytes_concat
+            (bytes_single (bytes_get both (- (bytes_length in) 1)))
+            (bytes_single (bytes_get both (+ (bytes_length in) 1)))))
+          both)))))"""
+    code, lowered = execute(compiler, delta_request(source, support, profile=2))
+    if code:
+        raise ValueError("construction compiler rejected the rope controls")
+    native = build(directory, gamma, lowered, "rope")
+    wide = build(directory, gamma, deployment_input_gamma(lowered, deployment_input_limit()), "rope-wide")
+    producer = directory / "gamma-to-alpha"
+    code, tape = execute(producer, lowered)
+    if code or not tape:
+        raise ValueError("Gamma did not publish the rope control as Alpha")
+    for payload in (b"", b"\\0", b"\\xff", b"AB", bytes(range(256))):
+        expected = (0, payload + b"!" + payload + payload[-1:] + payload[:1])
+        if (execute(native, payload) != expected or execute(wide, payload) != expected
+                or observe(tape, payload) != expected):
+            raise ValueError(f"rope read or publication differs for {len(payload)} bytes")
+
+    for name, expression in [
+        ("index-end", b"(bytes_single (bytes_get in (bytes_length in)))"),
+        ("bad-octet", b"(bytes_single 256)"),
+    ]:
+        source = b"(def main ((in Bytes)) Bytes " + expression + b")"
+        code, lowered = execute(compiler, delta_request(source, support, profile=2))
+        if code:
+            raise ValueError(f"compiler rejected the runtime control {name}")
+        product = build(directory, gamma, lowered, name)
+        for payload in (b"", b"X", b"XY"):
+            if execute(product, payload) != (249, b""):
+                raise ValueError(f"expected a trap without output for {name}")
+    return digest(tape)
 
 
 def controls(directory, gamma, original, packed, stock_support, selected_support):
@@ -157,7 +210,8 @@ def controls(directory, gamma, original, packed, stock_support, selected_support
                            16 + len(source) + before_tail, 0, 0)
     if (status, observation) != (1, expected):
         raise ValueError("packed compiler did not refuse altered support before checking source")
-    return {"native_literals": cases, "lookup_alpha_sha256": digest(tape),
+    return {"rope_alpha_sha256": rope_controls(directory, gamma, packed, selected_support),
+            "native_literals": cases, "lookup_alpha_sha256": digest(tape),
             "word_spellings": word_spelling_controls(directory, gamma, packed, selected_support)}
 
 
@@ -167,6 +221,7 @@ def main():
     parser.add_argument("output", type=Path, help="fresh directory for executables, sources and receipt")
     parser.add_argument("--request", type=Path, help="reframe and compile this canonical profile-2 DCREQ")
     parser.add_argument("--controls", action="store_true", help="execute matching byte and adjacent refusal controls")
+    parser.add_argument("--compact-ropes", action="store_true", help="use length-tagged byte trees in profile 2")
     args = parser.parse_args()
     directory = args.output.resolve()
     directory.mkdir(parents=True)
@@ -177,13 +232,15 @@ def main():
     reproduced = build(directory, gamma, source, "original-delta")
     if original.read_bytes() != reproduced.read_bytes():
         raise ValueError("seed-built Gamma and the checked source did not reproduce the supplied Delta compiler")
-    selected, trailer = select_source(source, support)
+    selected, trailer = select_source(source, support, compact_ropes=args.compact_ropes)
     (directory / "packed-support.bin").write_bytes(trailer)
     compiler = build(directory, gamma, selected, "packed-delta")
     report = {"gamma_sha256": digest(gamma.read_bytes()), "stock_delta_sha256": digest(original.read_bytes()),
               "stock_source_sha256": digest(source), "packed_source_sha256": digest(selected),
               "packed_delta_sha256": digest(compiler.read_bytes()), "stock_support_sha256": digest(support),
               "packed_support_sha256": digest(trailer)}
+    if args.compact_ropes:
+        report["compact_ropes"] = True
     if args.controls:
         report["controls"] = controls(directory, gamma, original, compiler, support, trailer)
     if args.request:
