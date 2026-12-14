@@ -6,6 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_intervals.omg as cint;
+use {stage06_proof_arithmetic}/bounds_and_images.omg as images;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_relations.omg as crel;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_ownership.omg as cown;
 
@@ -105,6 +106,15 @@ machine difference_endpoint(
     }
 }
 
+// Erasure controls which instructions execute. A declared arithmetic
+// observation still needs a proof that the operation is total on its
+// carrier. Internal proof terms can reason outside the carrier.
+machine internal_proof_term(
+    flags: u8
+) -> bool {
+    (flags & (|psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION)) == |psi|::INST_ERASED
+}
+
 public machine check_add_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -129,7 +139,7 @@ public machine check_add_inst(
     ) -> bool
         requires idx < |psi|::MAX_INSTS, dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
-        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let internal: bool = internal_proof_term(ir.inst_flags[idx]);
         let bty: u16 = match ins.type_id > |psi|::TY_QUAL_BASE || ins.type_id == |psi|::TY_U32_WRAP || ins.type_id == |psi|::TY_U64_WRAP {
             true -> |psi|::strip_domains(prog, ins.type_id),
             _ -> ins.type_id
@@ -177,13 +187,13 @@ public machine check_add_inst(
         let rhi_sb_ok: bool = rhi_raw.ok || sb.ok;
         let rhi_val: |cint|::SmInt = compute_rhi_val(has_sub_lim, rhi_sb_ok, rhi_sb, sub_lim_hi);
         let rhi_ok: bool = rhi_sb_ok || has_sub_lim;
-        let db_add_ok: bool = !erased && !(rlo.ok && rhi_ok && |cint|::sm_le(cmin, rlo.val) && |cint|::sm_le(rhi_val, cmax)) && rlo.ok && |cint|::sm_le(
+        let db_add_ok: bool = !internal && !(rlo.ok && rhi_ok && |cint|::sm_le(cmin, rlo.val) && |cint|::sm_le(rhi_val, cmax)) && rlo.ok && |cint|::sm_le(
             cmin,
             rlo.val
         ) && (cs.rel_count > 0 || cs.rel_le_count > 0) && |crel|::db_prove_add_le(ir, cs, a0, a1, hi0, hi1, cmax);
         let exact_safe: bool = (rlo.ok && rhi_ok && |cint|::sm_le(cmin, rlo.val) && |cint|::sm_le(rhi_val, cmax)) || db_add_ok;
         let eff_rhi: |cint|::SmInt = compute_eff_rhi(db_add_ok, cmax, rhi_val);
-        let in_range: bool = erased || exact_safe;
+        let in_range: bool = internal || exact_safe;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             ins.imm == |psi|::ARITH_WRAP && exact_safe ->
@@ -204,7 +214,7 @@ public machine check_add_inst(
                     has_sub_lim && sub_lim_strict,
                     cs
                 ),
-            ins.imm == |psi|::ARITH_WRAP -> |cint|::set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |psi|::ARITH_WRAP -> record_wrapping_image(ins.op, bty, dst, left_interval, right_interval, cs),
             ins.imm == |psi|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi_ok || db_add_ok, eff_rhi, cs),
             ins.imm == |psi|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi_ok || db_add_ok, eff_rhi, exact_safe, idx, ins.src_tok, cs),
             rlo.ok && (rhi_ok || db_add_ok) && in_range ->
@@ -681,6 +691,59 @@ data IntegerOperandInterval [copy] {
     upper: |cint|::SmInt;
 }
 
+// Cross the compact checker's 64-bit magnitude boundary only when the
+// exact result might wrap. A single overflow window can retain tight bounds.
+// A range spanning the discontinuity must keep the entire carrier.
+machine record_wrapping_image(
+    operation: u8,
+    carrier: u16,
+    dst: u64,
+    left: IntegerOperandInterval,
+    right: IntegerOperandInterval,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    requires dst < |psi|::MAX_VALS
+{
+    let width: u64 = |psi|::int_bit_width(carrier);
+    let spec: |images|::IntegerCarrierSpec = match |psi|::is_signed_type(carrier) {
+        true -> |images|::carrier_signed(width),
+        _ -> |images|::carrier_unsigned(width)
+    };
+    let lhs: |images|::ExactInterval = exact_interval(left);
+    let rhs: |images|::ExactInterval = exact_interval(right);
+    let image: |images|::ExactInterval = match operation {
+        |psi|::OP_ADD_TRAP -> |images|::image_wrapping_add(lhs, rhs, spec),
+        |psi|::OP_SUB_TRAP -> |images|::image_wrapping_sub(lhs, rhs, spec),
+        |psi|::OP_MUL_TRAP -> |images|::image_wrapping_mul(lhs, rhs, spec),
+        _ -> |images|::interval_empty()
+    };
+    transition width > 0 && width <= 64 && image.valid && image.lower.high_word == 0 && image.upper.high_word == 0 {
+        true -> |cint|::set_val_bounds(dst, compact_bound(image.lower), compact_bound(image.upper), cs),
+        _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min(carrier), |cint|::carrier_max_sm(carrier), cs)
+    }
+
+    machine exact_interval(
+        bounds: IntegerOperandInterval
+    ) -> |images|::ExactInterval {
+        |images|::interval_make(
+            |images|::exact_from_u128(bounds.lower.neg != 0, 0, bounds.lower.mag),
+            |images|::exact_from_u128(bounds.upper.neg != 0, 0, bounds.upper.mag)
+        )
+    }
+
+    machine compact_bound(
+        bound: |images|::ExactInteger
+    ) -> |cint|::SmInt {
+        |cint|::sm_make(
+            match bound.negative {
+                true -> 1,
+                _ -> 0
+            },
+            bound.low_word
+        )
+    }
+}
+
 machine checked_operand_interval(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -766,7 +829,7 @@ public machine check_sub_inst(
     ) -> bool
         requires idx < |psi|::MAX_INSTS, dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
-        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let internal: bool = internal_proof_term(ir.inst_flags[idx]);
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
         let cmax: |cint|::SmInt = match bty == |psi|::TY_ADDRESS && ir.addr_bytes == 4 {
@@ -799,11 +862,11 @@ public machine check_sub_inst(
         };
         let rhi: |cint|::SmOpt = |cint|::sm_sub_checked(hi0, lo1);
         let exact_safe: bool = rlo.ok && rhi.ok && |cint|::sm_le(cmin, rlo.val) && |cint|::sm_le(rhi.val, cmax);
-        let in_range: bool = erased || exact_safe;
+        let in_range: bool = internal || exact_safe;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             ins.imm == |psi|::ARITH_WRAP && exact_safe -> commit(ir, dst, a0, a1, lo1, rlo.val, rhi.val, cs),
-            ins.imm == |psi|::ARITH_WRAP -> |cint|::set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |psi|::ARITH_WRAP -> record_wrapping_image(ins.op, bty, dst, left_interval, right_interval, cs),
             ins.imm == |psi|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
             ins.imm == |psi|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
             rlo.ok && rhi.ok && in_range -> commit(ir, dst, a0, a1, lo1, rlo.val, rhi.val, cs),
@@ -3478,7 +3541,7 @@ public machine check_mul_inst(
     ) -> bool
         requires idx < |psi|::MAX_INSTS, dst < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
     {
-        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let internal: bool = internal_proof_term(ir.inst_flags[idx]);
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
@@ -3496,11 +3559,11 @@ public machine check_mul_inst(
         let rlo: |cint|::SmInt = |cint|::sm_min(|cint|::sm_min(p00.val, p01.val), |cint|::sm_min(p10.val, p11.val));
         let rhi: |cint|::SmInt = |cint|::sm_max(|cint|::sm_max(p00.val, p01.val), |cint|::sm_max(p10.val, p11.val));
         let exact_safe: bool = all_ok && |cint|::sm_le(cmin, rlo) && |cint|::sm_le(rhi, cmax);
-        let in_range: bool = erased || exact_safe;
+        let in_range: bool = internal || exact_safe;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             ins.imm == |psi|::ARITH_WRAP && exact_safe -> |cint|::set_val_bounds(dst, rlo, rhi, cs),
-            ins.imm == |psi|::ARITH_WRAP -> |cint|::set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |psi|::ARITH_WRAP -> record_wrapping_image(ins.op, bty, dst, left_interval, right_interval, cs),
             ins.imm == |psi|::ARITH_SAT -> do_sat(dst, cmin, cmax, all_ok, rlo, rhi, cs),
             ins.imm == |psi|::ARITH_TRAP -> do_trap(dst, cmin, cmax, all_ok, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
             all_ok && in_range -> |cint|::set_val_bounds(dst, rlo, rhi, cs),

@@ -772,21 +772,30 @@ machine test_check_general_contracts(
 ) -> bool
     terminates?
 {
-    // Positive: multi-var `requires a + b <= 100` + `ensures result >= a` (callee proof, caller check, and caller use).
-    let pos: [u8; 144] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog) && lower_plain(@pos[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && lower_plain(@pos[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && cs.ok;
+    // The sum must be total before its predicate can establish a bound.
+    let unguarded: @[u8] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b }";
+    let refused: bool = !compile_and_check(unguarded, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
+
+    // Neither operand bound establishes the joint limit of 100.
+    let pos: @[u8] = "machine add_b(a: u8, b: u8) -> u8 requires a <= 150, b <= 100, a + b <= 100 ensures result >= a { a + b } machine caller() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
+    let ok_p: bool = |index|::scan_file(pos, ts, prog) && lower_plain(pos, prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && lower_plain(
+        pos,
+        prog,
+        mono,
+        2,
+        ts,
+        ir
+    ) && |chk|::check_machine(prog, ir, cs) && cs.ok;
 
     // Negative 1: caller violates `requires a + b <= 100` (60 + 50 = 110 > 100) -> CHK_CALL_PRECOND!
-    let neg1: [u8; 124] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { add_b(60, 50) }";
-    let ok_n1: bool = |index|::scan_file(@neg1[..], ts, prog) && lower_plain(@neg1[..], prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+    let neg1: @[u8] = "machine add_b(a: u8, b: u8) -> u8 requires a <= 150, b <= 100, a + b <= 100 ensures result >= a { a + b } machine caller() -> u8 { add_b(60, 50) }";
+    let ok_n1: bool = |index|::scan_file(neg1, ts, prog) && lower_plain(neg1, prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
     // Negative 2: callee violates `ensures result >= 200` -> CHK_POSTCOND!
-    let neg2: [u8; 85] = "machine bad(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= 200 { a + b }";
-    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND;
+    let neg2: @[u8] = "machine bad(a: u8, b: u8) -> u8 requires a <= 150, b <= 100, a + b <= 100 ensures result >= 200 { a + b }";
+    let ok_n2: bool = !compile_and_check(neg2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND;
 
-    ok_p && ok_n1 && ok_n2
+    refused && ok_p && ok_n1 && ok_n2
 }
 
 machine test_check_loop_invariants(
@@ -6487,6 +6496,113 @@ machine check_return_summary_batch(
     prog.decls[3].const_val = 7;
     |chk|::reset_return_summaries(prog, cs);
     require_true(cs.ret_sum_valid[3] == 1 && cs.ret_sum_lo[3] == 1 && cs.ret_sum_hi[3] == 7);
+}
+
+machine check_wrapping_interval_images(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let wrap_sub: @[u8] = "machine verify(x:u8) requires x -% 1u8 == 255u8 {} machine test() { verify(0u8); }";
+    require_true(compile_and_check_mono(wrap_sub, ts, prog, mono, ir, cs));
+    let wrap_mul: @[u8] = "machine verify(x:u8) requires x *% 2u8 == 4u8 {} machine test() { verify(130u8); }";
+    require_true(compile_and_check_mono(wrap_mul, ts, prog, mono, ir, cs));
+    let wrap_wide: @[u8] = "machine verify(x:u64) requires x +% 1u64 == 0u64 {} machine test() { verify(18446744073709551615u64); }";
+    require_true(compile_and_check_mono(wrap_wide, ts, prog, mono, ir, cs));
+    let wrap_window: @[u8] = "machine bump(x:u8) -> u8 requires x >= 250u8 ensures result <= 9u8 { x +% 10u8 }";
+    require_true(compile_and_check_mono(wrap_window, ts, prog, mono, ir, cs));
+    let wrap_split: @[u8] = "machine bump(x:u8) -> u8 requires x >= 245u8 ensures result <= 9u8 { x +% 10u8 }";
+    require_true(!compile_and_check_mono(wrap_split, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let wrap_order: @[u8] = "machine bump(x:u8) -> u8 requires x >= 250u8 ensures result >= x { x +% 10u8 }";
+    require_true(!compile_and_check_mono(wrap_order, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
+machine check_contract_integer_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let shift_guarded: @[u8] = "machine verify(x:u8, n:u64) requires n < 8, x >>| n == 0u8 {}";
+    require_true(compile_and_check_mono(shift_guarded, ts, prog, mono, ir, cs));
+    let shift_unchecked: @[u8] = "machine verify(x:u8, n:u64) requires x >>| n == 0u8 {}";
+    require_true(!compile_and_check_mono(shift_unchecked, ts, prog, mono, ir, cs));
+    let shift_literal: @[u8] = "machine verify(x:u8) requires x <<% 4u64 == 2u8 {}";
+    require_true(!compile_and_check_mono(shift_literal, ts, prog, mono, ir, cs));
+    let shift_group: @[u8] = "machine verify(x:u8, n:u64) requires n < 8, x >>| (n) == 0u8 {}";
+    require_true(compile_and_check_mono(shift_group, ts, prog, mono, ir, cs));
+    let shift_group_literal: @[u8] = "machine verify(x:u8) requires x <<% (4u64) == 2u8 {}";
+    require_true(!compile_and_check_mono(shift_group_literal, ts, prog, mono, ir, cs));
+    let chain_add: @[u8] = "machine verify(x:u8) requires x +% 1u8 + 1u8 == 1u8 {}";
+    require_true(!compile_and_check_mono(chain_add, ts, prog, mono, ir, cs));
+    let chain_add_guard: @[u8] = "machine verify(x:u8) requires x < 254u8, x +% 1u8 + 1u8 == 2u8 {}";
+    require_true(compile_and_check_mono(chain_add_guard, ts, prog, mono, ir, cs));
+    let chain_mul: @[u8] = "machine verify(x:u8) requires (x +% 1u8) * 2u8 == 2u8 {}";
+    require_true(!compile_and_check_mono(chain_mul, ts, prog, mono, ir, cs));
+    let chain_sub: @[u8] = "machine verify(x:u8) requires x +% 1u8 - 1u8 == 1u8 {}";
+    require_true(!compile_and_check_mono(chain_sub, ts, prog, mono, ir, cs));
+    let exact_add: @[u8] = "machine verify(x:u8) requires x + 1u8 > 0u8 {}";
+    require_true(!compile_and_check_mono(exact_add, ts, prog, mono, ir, cs));
+    let exact_ok: @[u8] = "machine verify(x:u8) requires x < 255u8, x + 1u8 > 0u8 {}";
+    require_true(compile_and_check_mono(exact_ok, ts, prog, mono, ir, cs));
+}
+
+machine check_contract_arithmetic_policies(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let ordered: @[u8] = "machine verify(x:u8) requires x +% 2u8 *% 4u8 == 0u8 {} machine test() { verify(248u8); }";
+    require_true(compile_and_check_mono(ordered, ts, prog, mono, ir, cs));
+    let wrap_valid: @[u8] = "machine verify(x:u8) requires x +% 1u8 == 0u8 {} machine test() { verify(255u8); }";
+    require_true(compile_and_check_mono(wrap_valid, ts, prog, mono, ir, cs));
+    let wrap_invalid: @[u8] = "machine verify(x:u8) requires x +% 1u8 == 255u8 {} machine test() { verify(255u8); }";
+    require_true(!compile_and_check_mono(wrap_invalid, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let sat_valid: @[u8] = "machine verify(x:u8) requires x +| 1u8 == 255u8 {} machine test() { verify(255u8); }";
+    require_true(compile_and_check_mono(sat_valid, ts, prog, mono, ir, cs));
+    let sat_invalid: @[u8] = "machine verify(x:u8) requires x +| 1u8 == 0u8 {} machine test() { verify(255u8); }";
+    require_true(!compile_and_check_mono(sat_invalid, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let left: @[u8] = "machine verify(x:u64) requires 1 +% x > 0 {}";
+    require_true(compile_and_check_mono(left, ts, prog, mono, ir, cs));
+    let add_trap: @[u8] = "machine verify(x: u8) requires x +! 1u8 == 1u8 { }";
+    require_true(!compile_and_check_mono(add_trap, ts, prog, mono, ir, cs));
+    let anon: @[u8] = "machine verify() requires 1 +% 1 == 2 {}";
+    require_true(!compile_and_check_mono(anon, ts, prog, mono, ir, cs));
+    let anonymous_rhs: @[u8] = "machine verify(x:u8) requires x == 1 +% 1 {}";
+    require_true(!compile_and_check_mono(anonymous_rhs, ts, prog, mono, ir, cs));
+    let anonymous_first: @[u8] = "machine verify(x:u8) requires 1 +% 1 +% x == 0u8 {}";
+    require_true(!compile_and_check_mono(anonymous_first, ts, prog, mono, ir, cs));
+    let anonymous_inner: @[u8] = "machine verify(x:u8) requires x +% 1 *% 2 == 0u8 {}";
+    require_true(!compile_and_check_mono(anonymous_inner, ts, prog, mono, ir, cs));
+    let grouped: @[u8] = "machine verify(x:u8) requires x == (1 + 2) +% 3 {}";
+    require_true(!compile_and_check_mono(grouped, ts, prog, mono, ir, cs));
+    let grouped_typed: @[u8] = "machine verify(x:u8) requires x == (1u8 + 2) +% 3 {}";
+    require_true(compile_and_check_mono(grouped_typed, ts, prog, mono, ir, cs));
+    let other: @[u8] = "machine verify(x:u8) requires x +% 1u16 == 0u8 {}";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs));
+    let div_zero: @[u8] = "machine verify(x:u8) requires x /% 0u8 == 0u8 {}";
+    require_true(!compile_and_check_mono(div_zero, ts, prog, mono, ir, cs));
+    let shl_wrap: @[u8] = "machine verify(x: u8) requires x <<% 1u8 == 1u8 { }";
+    require_true(compile_and_check_mono(shl_wrap, ts, prog, mono, ir, cs));
+    let shr_sat: @[u8] = "machine verify(x: u8) requires x >>| 1u8 == 1u8 { }";
+    require_true(compile_and_check_mono(shr_sat, ts, prog, mono, ir, cs));
 }
 
 machine check_general_contracts(

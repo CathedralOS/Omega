@@ -484,11 +484,18 @@ public machine lower_contract_arith(
     lower_contract_arith_sub(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, @es, ir)
 }
 
+// A contextual carrier can land a literal without giving the operand an
+// independent type. Keep that distinction until its operator is reduced.
+data ArithmeticOperand [copy] {
+    value: |lcor|::ExprResult;
+    anonymous: bool;
+}
+
 // Only strictly increasing binding powers remain pending. Both contract
 // readers use the expression parser's precedence and reduce ties left to right.
 data PendingArithmetic [copy] {
     count: u64;
-    left: [|lcor|::ExprResult; 8];
+    left: [ArithmeticOperand; 8];
     operator_kind: [u16; 8];
     position: [u64; 8];
 }
@@ -497,43 +504,53 @@ machine reduce_arithmetic(
     prog: @|pops|::ProgramArena,
     ts: @|lex|::SmallTokenStream,
     pending: @mutable PendingArithmetic,
-    left: |lcor|::ExprResult,
-    right: |lcor|::ExprResult,
+    left: ArithmeticOperand,
+    right: ArithmeticOperand,
     operator_kind: u16,
     position: u64,
     ir: @mutable |psi|::TerminalMachine
-) -> |lcor|::ExprResult
+) -> ArithmeticOperand
     terminates?
 {
     let slot: u64 = pending.count;
-    transition slot < 8 && left.val_id > 0 && right.val_id > 0 {
+    transition slot < 8 && left.value.val_id > 0 && right.value.val_id > 0 {
         true -> {
             pending.left[slot] = left;
             pending.operator_kind[slot] = operator_kind;
             pending.position[slot] = position;
             pending.count = slot + 1;
-            let next: u64 = arithmetic_precedence(|lcor|::ctok_kind(ts, right.next_tok));
+            let next: u64 = arithmetic_precedence(|lcor|::ctok_kind(ts, right.value.next_tok));
             reduce(prog, pending, slot, right, next, ir)
         },
-        _ -> |lcor|::err_expr_d(ir, 114, position)
+        _ -> ArithmeticOperand {
+                value: |lcor|::err_expr_d(ir, 114, position),
+                anonymous: false
+            }
     }
     machine reduce(
         prog: @|pops|::ProgramArena,
         pending: @mutable PendingArithmetic,
         slot: u64,
-        right: |lcor|::ExprResult,
+        right: ArithmeticOperand,
         next: u64,
         ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
+    ) -> ArithmeticOperand
         requires slot < 8
         terminates?
     {
         let operation: u16 = pending.operator_kind[slot];
         transition arithmetic_precedence(operation) >= next {
             true -> {
-                let value: |lcor|::ExprResult = emit_arith_op(prog, pending.left[slot], right, operation, pending.position[slot], ir);
+                let left: ArithmeticOperand = pending.left[slot];
+                let anonymous: bool = left.anonymous && right.anonymous;
+                let operator: |lcor|::ArithmeticOperator = |lcor|::arithmetic_operator(operation);
+                let result: |lcor|::ExprResult = match anonymous && operator.policy != |psi|::ARITH_EXACT {
+                    true -> |lcor|::err_expr_d(ir, 114, pending.position[slot]),
+                    _ -> emit_arith_op(prog, left.value, right.value, operator, pending.position[slot], ir)
+                };
+                let value: ArithmeticOperand = ArithmeticOperand { value: result, anonymous: anonymous };
                 pending.count = slot;
-                transition slot > 0 && value.val_id > 0 {
+                transition slot > 0 && result.val_id > 0 {
                     true -> reduce(prog, pending, slot - 1, value, next, ir),
                     _ -> value
                 }
@@ -558,7 +575,7 @@ machine emit_arith_op(
     prog: @|pops|::ProgramArena,
     acc: |lcor|::ExprResult,
     rhs: |lcor|::ExprResult,
-    k: u16,
+    operator: |lcor|::ArithmeticOperator,
     pos: u64,
     ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
@@ -566,49 +583,46 @@ machine emit_arith_op(
 {
     let left: u16 = |psi|::strip_domains(prog, acc.type_id);
     let right: u16 = |psi|::strip_domains(prog, rhs.type_id);
-    let lm: u64 = operand_policy(prog, ir, acc.val_id);
-    let rm: u64 = operand_policy(prog, ir, rhs.val_id);
-    let mask: u64 = lm | rm;
+    let lm: u64 = operand_domains(prog, ir, acc.val_id);
+    let rm: u64 = operand_domains(prog, ir, rhs.val_id);
+    let operation: u8 = operator.operation;
+    let shift: bool = operation == |psi|::OP_SHL || operation == |psi|::OP_SHR;
+    let explicit: bool = operator.policy != |psi|::ARITH_EXACT;
+    let domains: u64 = lm | rm;
+    let mask: u64 = match shift {
+        true -> lm & 7u64,
+        _ -> domains & 7u64
+    };
     let is_m: bool = |psi|::is_math_num_type(left);
-    let is_bit: bool = k == |lex|::TOK_AMP || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET;
-    let op: u8 = match {
-        is_m -> |psi|::OP_MATH_BINOP,
-        k == |lex|::TOK_AMP -> |psi|::OP_BIT_AND,
-        k == |lex|::TOK_PIPE -> |psi|::OP_BIT_OR,
-        k == |lex|::TOK_CARET -> |psi|::OP_BIT_XOR,
-        k == |lex|::TOK_PLUS -> |psi|::OP_ADD_TRAP,
-        k == |lex|::TOK_MINUS -> |psi|::OP_SUB_TRAP,
-        k == |lex|::TOK_STAR -> |psi|::OP_MUL_TRAP,
-        k == |lex|::TOK_PERCENT -> |psi|::OP_MOD_TRAP,
-        _ -> |psi|::OP_DIV_TRAP
+    let is_bit: bool = operation == |psi|::OP_BIT_AND || operation == |psi|::OP_BIT_OR || operation == |psi|::OP_BIT_XOR;
+    let op: u8 = match is_m {
+        true -> |psi|::OP_MATH_BINOP,
+        _ -> operation
     };
     let imm: u64 = match {
         is_m ->
-            match k == |lex|::TOK_PLUS {
-                true -> |psi|::MATH_OP_ADD,
-                _ ->
-                    match k == |lex|::TOK_MINUS {
-                        true -> |psi|::MATH_OP_SUB,
-                        _ ->
-                            match k == |lex|::TOK_STAR {
-                                true -> |psi|::MATH_OP_MUL,
-                                _ ->
-                                    match k == |lex|::TOK_SLASH {
-                                        true -> |psi|::MATH_OP_DIV,
-                                        _ -> 0
-                                    }
-                            }
-                    }
+            match operation {
+                |psi|::OP_ADD_TRAP -> |psi|::MATH_OP_ADD,
+                |psi|::OP_SUB_TRAP -> |psi|::MATH_OP_SUB,
+                |psi|::OP_MUL_TRAP -> |psi|::MATH_OP_MUL,
+                |psi|::OP_DIV_TRAP -> |psi|::MATH_OP_DIV,
+                _ -> 0
             },
+        explicit -> operator.policy,
         is_bit -> 0,
         _ -> |psi|::policy_mode_from_mask(mask)
     };
+    let operands_ok: bool = match {
+        explicit -> domains == 0 && |lcor|::is_int_type(left) && |lcor|::is_int_type(right) && (shift || left == right),
+        shift -> (domains & (~7u64)) == 0 && !|arena|::has_policy_conflict(rm) && |lcor|::is_int_type(left) && |lcor|::is_int_type(right),
+        _ -> left == right && (!is_bit || |psi|::int_bit_width(left) > 0)
+    };
     let out_ty: u16 = match {
-        is_m && k == |lex|::TOK_SLASH -> |psi|::TY_RAT,
+        is_m && operation == |psi|::OP_DIV_TRAP -> |psi|::TY_RAT,
         is_m || mask == 0 -> left,
         _ -> |psi|::lookup_qual_type(prog, left, mask)
     };
-    let vid: u64 = match (!is_bit || |psi|::int_bit_width(left) > 0) && (!is_m || imm > 0) && rhs.val_id > 0 && left == right && out_ty != |psi|::TY_NONE
+    let vid: u64 = match operands_ok && op != 0 && operator.policy != |psi|::ARITH_TRAP && (!is_m || imm > 0) && rhs.val_id > 0 && out_ty != |psi|::TY_NONE
             && !|arena|::has_policy_conflict(mask) {
         true -> |lcor|::emit_val_inst_local(op, out_ty, acc.val_id, rhs.val_id, imm, pos, ir),
         _ -> 0
@@ -622,7 +636,7 @@ machine emit_arith_op(
         _ -> |lcor|::err_expr_d(ir, 114, pos)
     }
 }
-machine operand_policy(
+machine operand_domains(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     value: u64
@@ -630,7 +644,7 @@ machine operand_policy(
     terminates?
 {
     match value > 0 && value < |psi|::MAX_VALS {
-        true -> (|psi|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64),
+        true -> |psi|::type_domain_mask(prog, ir.vals[value].type_id),
         _ -> 0
     }
 }
@@ -638,7 +652,7 @@ machine operand_policy(
 // One frame per open group, bounded by the compact token stream. The
 // operator following a pending value is the token at its next_tok.
 data ArithmeticGroup [copy] {
-    previous: |lcor|::ExprResult;
+    previous: ArithmeticOperand;
     pending: PendingArithmetic;
     literals: u64;
     operand: u64;
@@ -651,12 +665,23 @@ machine arithmetic_group(
     let empty: |lcor|::ExprResult = |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 };
     mutable pending: PendingArithmetic;
     ArithmeticGroup {
-        previous: empty,
+        previous: ArithmeticOperand { value: empty, anonymous: false },
         pending: pending,
         literals: 0,
         operand: 0,
         expected: expected
     }
+}
+
+machine anonymous_integer(
+    src: @[u8],
+    ts: @|lex|::SmallTokenStream,
+    i: u64,
+    base: u64
+) -> bool
+    terminates?
+{
+    i < 128 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_INT && |lex|::parse_int_span(src, |lcor|::ctok_abs_start(ts, i, base), |lcor|::ctok_len(ts, i)).suf_kind == 0
 }
 
 // Unconstrained integer literals take the carrier of their first typed
@@ -669,11 +694,7 @@ machine skip_literal_prefix(
 ) -> u64
     terminates?
 {
-    transition i < 126 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_INT && |lcor|::contract_arithmetic_operator(|lcor|::ctok_kind(ts, i + 1)) && |lex|::parse_int_span(
-            src,
-            |lcor|::ctok_abs_start(ts, i, base),
-            |lcor|::ctok_len(ts, i)
-        ).suf_kind == 0 {
+    transition i < 126 && anonymous_integer(src, ts, i, base) && |lcor|::contract_arithmetic_operator(|lcor|::ctok_kind(ts, i + 1)) {
         true -> skip_literal_prefix(src, ts, i + 2, base),
         _ -> i
     }
@@ -706,14 +727,14 @@ machine reduce_operand(
     prog: @|pops|::ProgramArena,
     ts: @|lex|::SmallTokenStream,
     base: u64,
-    operand: |lcor|::ExprResult,
+    operand: ArithmeticOperand,
     group: @mutable ArithmeticGroup,
     ir: @mutable |psi|::TerminalMachine
-) -> |lcor|::ExprResult
+) -> ArithmeticOperand
     terminates?
 {
-    let previous: |lcor|::ExprResult = group.previous;
-    let value: |lcor|::ExprResult = match previous.val_id > 0 && operand.val_id > 0 {
+    let previous: ArithmeticOperand = group.previous;
+    let value: ArithmeticOperand = match previous.value.val_id > 0 && operand.value.val_id > 0 {
         true ->
             reduce_arithmetic(
                 prog,
@@ -721,8 +742,8 @@ machine reduce_operand(
                 @mutable group.pending,
                 previous,
                 operand,
-                |lcor|::ctok_kind(ts, previous.next_tok),
-                |lcor|::ctok_abs_start(ts, previous.next_tok, base),
+                |lcor|::ctok_kind(ts, previous.value.next_tok),
+                |lcor|::ctok_abs_start(ts, previous.value.next_tok, base),
                 ir
             ),
         _ -> operand
@@ -736,21 +757,22 @@ machine apply_operand(
     prog: @|pops|::ProgramArena,
     ts: @|lex|::SmallTokenStream,
     base: u64,
-    operand: |lcor|::ExprResult,
+    operand: ArithmeticOperand,
     group: @mutable ArithmeticGroup,
     ir: @mutable |psi|::TerminalMachine
-) -> |lcor|::ExprResult
+) -> ArithmeticOperand
     terminates?
 {
     let i: u64 = group.literals;
     transition {
-        operand.val_id == 0 -> operand,
+        operand.value.val_id == 0 -> operand,
         i < group.operand && i < 126 -> {
-            let carrier: u16 = |psi|::strip_domains(prog, operand.type_id);
+            let carrier: u16 = |psi|::strip_domains(prog, operand.value.type_id);
             let literal: |lcor|::ExprResult = |llfp|::lower_leaf_slice(src, @ts.tokens[..], ts.count, i, base, carrier, ir);
-            let result: |lcor|::ExprResult = reduce_operand(prog, ts, base, literal, group, ir);
+            let prefix: ArithmeticOperand = ArithmeticOperand { value: literal, anonymous: true };
+            let result: ArithmeticOperand = reduce_operand(prog, ts, base, prefix, group, ir);
             group.literals = i + 2;
-            transition result.val_id > 0 {
+            transition result.value.val_id > 0 {
                 true -> apply_operand(src, prog, ts, base, operand, group, ir),
                 _ -> result
             }
@@ -797,7 +819,7 @@ public machine lower_arithmetic(
 {
     mutable groups: [ArithmeticGroup; 128];
     groups[0] = arithmetic_group(expected_ty);
-    read(src, prog, ts, atoms, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, @mutable groups, 0, ir)
+    read(src, prog, ts, atoms, i, base, expected_ty, false, subst_did, subst_ca, res_vid, rval_sub, @mutable groups, 0, ir)
 
     machine read(
         src: @[u8],
@@ -807,6 +829,7 @@ public machine lower_arithmetic(
         i: u64,
         base: u64,
         expected: u16,
+        count_operand: bool,
         owner: u64,
         actuals: u64,
         result: u64,
@@ -829,18 +852,26 @@ public machine lower_arithmetic(
             |lcor|::ctok_kind(ts, cur) == |lex|::TOK_LPAREN && depth < 127 -> {
                 groups[depth + 1] = arithmetic_group(expected);
                 let inner: u16 = group_input(ts, cur + 1, 1, expected);
-                read(src, prog, ts, atoms, cur + 1, base, inner, owner, actuals, result, sub, groups, depth + 1, ir)
+                read(src, prog, ts, atoms, cur + 1, base, inner, count_operand, owner, actuals, result, sub, groups, depth + 1, ir)
             },
             _ -> {
                 let cid: u64 = match cur > 0 && cur - 1 < atoms.length {
                     true -> atoms[cur - 1].constant_decl as u64,
                     _ -> 0
                 };
-                let atom: |lcor|::ExprResult = match cid > 0 && cid < |arena|::MAX_DECLS {
-                    true -> |lidx|::emit_bound_constant(src, prog, cur + 1, cid, expected, |lcor|::ctok_abs_start(ts, cur, base), ir),
-                    _ -> lower_contract_atom(src, prog, ts, cur, base, expected, owner, actuals, result, sub, ir)
+                // A count literal receives the shifted carrier. A named
+                // count has its own integer type, even inside parentheses.
+                let input: u16 = match count_operand && |lcor|::ctok_kind(ts, cur) != |lex|::TOK_INT {
+                    true -> |psi|::TY_NONE,
+                    _ -> expected
                 };
-                accept(src, prog, ts, atoms, atom, base, owner, actuals, result, sub, groups, depth, ir)
+                let atom: |lcor|::ExprResult = match cid > 0 && cid < |arena|::MAX_DECLS {
+                    true -> |lidx|::emit_bound_constant(src, prog, cur + 1, cid, input, |lcor|::ctok_abs_start(ts, cur, base), ir),
+                    _ -> lower_contract_atom(src, prog, ts, cur, base, input, owner, actuals, result, sub, ir)
+                };
+                let anonymous: bool = atom.next_tok == cur + 1 && anonymous_integer(src, ts, cur, base);
+                let operand: ArithmeticOperand = ArithmeticOperand { value: atom, anonymous: anonymous };
+                accept(src, prog, ts, atoms, operand, base, owner, actuals, result, sub, groups, depth, ir)
             }
         }
     }
@@ -849,7 +880,7 @@ public machine lower_arithmetic(
         prog: @|pops|::ProgramArena,
         ts: @|lex|::SmallTokenStream,
         atoms: @[|ptab|::RankAtom],
-        atom: |lcor|::ExprResult,
+        atom: ArithmeticOperand,
         base: u64,
         owner: u64,
         actuals: u64,
@@ -862,13 +893,30 @@ public machine lower_arithmetic(
         requires depth < 128
         terminates?
     {
-        let value: |lcor|::ExprResult = apply_operand(src, prog, ts, base, atom, @mutable groups[depth], ir);
+        let reduced: ArithmeticOperand = apply_operand(src, prog, ts, base, atom, @mutable groups[depth], ir);
+        let value: |lcor|::ExprResult = reduced.value;
         let next: u64 = value.next_tok;
         let kind: u16 = |lcor|::ctok_kind(ts, next);
         transition {
             value.val_id == 0 -> value,
             next < 128 && |lcor|::contract_arithmetic_operator(kind) && |lcor|::is_int_type_p(prog, value.type_id) ->
-                read(src, prog, ts, atoms, next + 1, base, |psi|::strip_domains(prog, value.type_id), owner, actuals, result, sub, groups, depth, ir),
+                read(
+                    src,
+                    prog,
+                    ts,
+                    atoms,
+                    next + 1,
+                    base,
+                    |psi|::strip_domains(prog, value.type_id),
+                    |lcor|::shift_operation(kind) != 0,
+                    owner,
+                    actuals,
+                    result,
+                    sub,
+                    groups,
+                    depth,
+                    ir
+                ),
             depth == 0 -> value,
             next < 128 && kind == |lex|::TOK_RPAREN -> {
                 let closed: |lcor|::ExprResult = |lcor|::ExprResult {
@@ -880,7 +928,11 @@ public machine lower_arithmetic(
                     true -> lower_operand_cast(src, prog, ts, closed, groups[depth].expected, owner, base, ir),
                     _ -> closed
                 };
-                accept(src, prog, ts, atoms, cast, base, owner, actuals, result, sub, groups, depth - 1, ir)
+                let outer: ArithmeticOperand = ArithmeticOperand {
+                    value: cast,
+                    anonymous: reduced.anonymous && cast.next_tok == closed.next_tok
+                };
+                accept(src, prog, ts, atoms, outer, base, owner, actuals, result, sub, groups, depth - 1, ir)
             },
             _ -> |lcor|::err_expr_d(ir, 113, |lcor|::ctok_abs_start(ts, next, base))
         }
@@ -2507,7 +2559,7 @@ machine lower_contract_arith_cmp(
         terminates?
     {
         match value > 0 && value < |psi|::MAX_VALS {
-            true -> (|psi|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64) == 0,
+            true -> (operand_domains(prog, ir, value) & 7u64) == 0,
             _ -> false
         }
     }

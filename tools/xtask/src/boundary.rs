@@ -1576,6 +1576,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "compiler_math_kernel",
             "compiler_psi",
             "sync_model",
+            "stage06_proof_arithmetic",
             "omega_bignum",
             "source_admission",
             "source_declarations",
@@ -1730,6 +1731,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations",
         "bundled_declarations",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic",
+        "stage06_proof_arithmetic",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations",
@@ -3520,6 +3525,11 @@ mod tests {
         fs::write(
             source_to_psi.join("build.omg"),
             "let s = Source::Path { location: \"../psi/semantics/sync-model\" };\n",
+        )
+        .unwrap();
+        fs::write(
+            source_to_psi.join("arithmetic.omg"),
+            "use {stage06_proof_arithmetic}/bounds_and_images.omg as images;\n",
         )
         .unwrap();
         let clean = source_subsystem_violations(&dir);
