@@ -14,7 +14,6 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use {omega_source}/lexer.omg as lex;
 use representations/ingest.omg as ing;
-use pipeline/00_ingest/00_source-files-to-tokens/literals/numbers.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as sscan;
 
@@ -327,17 +326,9 @@ machine scan_number(
     requires i < end && end <= src.length
 {
     let bounded: @[u8] = @src[0u64..end];
-    let number: |numbers|::ScannedNumericLiteral = |numbers|::scan_number(bounded, i);
-    transition number.end_offset > i {
-        true ->
-            ok_step(
-                match number.kind == |numbers|::NUM_KIND_FLOAT {
-                    true -> |lex|::TOK_FLOAT,
-                    _ -> |lex|::TOK_INT
-                },
-                i,
-                number.end_offset
-            ),
+    let number: |lex|::NumericSpan = |lex|::scan_number(bounded, i);
+    transition i < number.end_offset && number.end_offset <= end {
+        true -> ok_step(number.kind, i, number.end_offset),
         _ -> fail_step(i)
     }
 }
@@ -495,7 +486,7 @@ machine has_split_radix(
             let candidate: u64 = (pos + 72u64) - (72u64 - lane);
             let split: bool = match candidate < bounded.length {
                 true -> {
-                    let number: |numbers|::ScannedNumericLiteral = |numbers|::scan_number(bounded, candidate);
+                    let number: |lex|::NumericSpan = |lex|::scan_number(bounded, candidate);
                     let offset: u64 = number.end_offset;
                     offset < bounded.length && is_digit(bounded[offset])
                 },

@@ -1,6 +1,3 @@
-// Unit & parity tests for `numbers.omg` and `quoted_bytes.omg`.
-
-use numbers.omg as num;
 use quoted_bytes.omg as qb;
 
 public data LiteralsTestBufs {
@@ -39,47 +36,6 @@ machine require_true(
     {
         crash Trap;
     }
-}
-
-public machine test_numeric_literal_radices_floats_exponents_and_suffixes(
-    bufs: @mutable LiteralsTestBufs
-)
-    satisfies LiteralsTests::run
-    crashes? Trap
-{
-    bufs.decoded.len = 0u64;
-
-    // Binary, octal, hex, decimal with underscores and suffixes
-    let r_bin: |num|::ScannedNumericLiteral = |num|::scan_number("0b1010_01u8", 0u64);
-    require_true(r_bin.kind == |num|::NUM_KIND_INTEGER && r_bin.base == |num|::BASE_BINARY && !r_bin.empty_digits && r_bin.has_suffix && r_bin.end_offset == 11u64);
-
-    let r_oct: |num|::ScannedNumericLiteral = |num|::scan_number("0o755", 0u64);
-    require_true(r_oct.kind == |num|::NUM_KIND_INTEGER && r_oct.base == |num|::BASE_OCTAL && !r_oct.empty_digits && !r_oct.has_suffix && r_oct.end_offset == 5u64);
-
-    let r_hex: |num|::ScannedNumericLiteral = |num|::scan_number("0xFF_0au64", 0u64);
-    require_true(r_hex.kind == |num|::NUM_KIND_INTEGER && r_hex.base == |num|::BASE_HEXADECIMAL && !r_hex.empty_digits && r_hex.has_suffix && r_hex.end_offset == 10u64);
-
-    // Empty radix digits: `0x_` has underscores but zero hex digits
-    let r_empty_hex: |num|::ScannedNumericLiteral = |num|::scan_number("0x_", 0u64);
-    require_true(r_empty_hex.kind == |num|::NUM_KIND_INTEGER && r_empty_hex.base == |num|::BASE_HEXADECIMAL && r_empty_hex.empty_digits && r_empty_hex.end_offset == 3u64);
-
-    // Float vs range (`1..2`) vs method call (`1.abs`)
-    let r_float: |num|::ScannedNumericLiteral = |num|::scan_number("3.14f64", 0u64);
-    require_true(r_float.kind == |num|::NUM_KIND_FLOAT && !r_float.has_exponent && r_float.has_suffix && r_float.end_offset == 7u64);
-
-    let r_range: |num|::ScannedNumericLiteral = |num|::scan_number("1..2", 0u64);
-    require_true(r_range.kind == |num|::NUM_KIND_INTEGER && r_range.base == |num|::BASE_DECIMAL && r_range.end_offset == 1u64);
-
-    let r_method: |num|::ScannedNumericLiteral = |num|::scan_number("1.abs", 0u64);
-    require_true(r_method.kind == |num|::NUM_KIND_INTEGER && r_method.base == |num|::BASE_DECIMAL && r_method.end_offset == 1u64);
-
-    // Leading-dot float `.5e-2`
-    let r_dot_exp: |num|::ScannedNumericLiteral = |num|::scan_number(".5e-2", 0u64);
-    require_true(r_dot_exp.kind == |num|::NUM_KIND_FLOAT && r_dot_exp.has_exponent && !r_dot_exp.empty_exponent && r_dot_exp.end_offset == 5u64);
-
-    // Empty exponent `1e+`
-    let r_empty_exp: |num|::ScannedNumericLiteral = |num|::scan_number("1e+", 0u64);
-    require_true(r_empty_exp.kind == |num|::NUM_KIND_FLOAT && r_empty_exp.has_exponent && r_empty_exp.empty_exponent && r_empty_exp.end_offset == 3u64);
 }
 
 public machine test_quoted_bytes_decoding_and_refusal_spans(
