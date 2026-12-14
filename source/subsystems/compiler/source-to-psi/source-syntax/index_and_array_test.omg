@@ -135,27 +135,38 @@ public machine test_full_utf16_array_has_room_for_its_own_node()
     };
 }
 
-public machine test_two_byte_lookup_tables_share_the_file()
+public machine test_nested_lookup_tables_share_the_pending_list()
     satisfies BracketTests::run
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; 1043];
-    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { [x");
+    // The second table needs 256 pending handles while the enclosing
+    // array still holds the first table. Publish the outer pair last.
+    mutable source: [u8; 1045];
+    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { [[x");
     let left: u64 = write_entries(@mutable source[..], first, 255);
-    let second: u64 = |src|::append_bytes(@mutable source[..], left, "];[x");
+    let second: u64 = |src|::append_bytes(@mutable source[..], left, "],[x");
     let right: u64 = write_entries(@mutable source[..], second, 255);
-    check(|src|::append_bytes(@mutable source[..], right, "] }") == source.length);
+    check(|src|::append_bytes(@mutable source[..], right, "]] }") == source.length);
     check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.count == 514 && file.roots.tables.expressions.handle_count == 512);
+    check(file.roots.tables.expressions.count == 515 && file.roots.tables.expressions.handle_count == 514);
     check(file.roots.tables.expressions.path_count == 512);
     check(file.roots.tables.expressions.expression_handles[255].arena_index == 256);
     check(file.roots.tables.expressions.expression_handles[256].arena_index == 258);
     check(file.roots.tables.expressions.expression_handles[511].arena_index == 513);
+    check(file.roots.tables.expressions.expression_handles[512].arena_index == 257);
+    check(file.roots.tables.expressions.expression_handles[513].arena_index == 514);
     match file.roots.tables.expressions.nodes[513] {
         |values|::ExpressionNode::ArrayLiteral { elements } -> {
             check(elements.count == 256 && elements.start.arena_index == 257);
-            check(file.roots.tables.expressions.spans[513].span.end == source.length - 2);
+            check(file.roots.tables.expressions.spans[513].span.end == source.length - 3);
+        },
+        _ -> check(false)
+    };
+
+    match file.roots.tables.expressions.nodes[514] {
+        |values|::ExpressionNode::ArrayLiteral { elements } -> {
+            check(elements.start.arena_index == 513 && elements.count == 2);
         },
         _ -> check(false)
     };

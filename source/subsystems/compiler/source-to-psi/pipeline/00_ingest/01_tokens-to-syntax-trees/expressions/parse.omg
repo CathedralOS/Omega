@@ -156,7 +156,8 @@ public data ExpressionStack {
     pending_fields: [|values|::TableStructLiteralField; 128];
     field_lists: ExpressionLists;
     frames: [Frame; 128];
-    pending: [|rel|::PageHandle; 256];
+    // A nested list shares this stack with unfinished outer lists.
+    pending: [|rel|::PageHandle; |values|::EXPRESSION_HANDLE_CAPACITY];
     lists: ExpressionLists;
 }
 data ArgumentsPurpose [copy] {
