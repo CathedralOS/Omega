@@ -256,8 +256,16 @@ public machine check_read_inst(
             true -> cs.place_agg_key[pid],
             _ -> cs.place_key[slot]
         };
-        record_bound(ir, dst, cs.place_le_val[slot] as u64, true, cs);
-        record_bound(ir, dst, cs.place_ge_val[slot] as u64, false, cs);
+        // A joined bound in the first field's slot describes that field.
+        // Attaching it to the record lets a later read of a replacement
+        // field inherit the old comparison through the record value.
+        match !is_multi_agg {
+            true -> {
+                record_bound(ir, dst, cs.place_le_val[slot] as u64, true, cs);
+                record_bound(ir, dst, cs.place_ge_val[slot] as u64, false, cs);
+            },
+            _ -> {}
+        };
         let cur_v: u64 = cs.place_val[slot];
         transition {
             cs.place_live[slot] != 1 -> reject_or_empty(prog, ir, ins, idx, dst, pid, cs),
@@ -937,6 +945,10 @@ public machine store_scalar_bounds(
 {
     cs.place_live[slot] = 1;
     cs.place_val[slot] = vid;
+    // A field write can replace the first slot of a joined record.
+    // Whole-place stores recompute both endpoints after this step.
+    cs.place_le_val[slot] = 0;
+    cs.place_ge_val[slot] = 0;
     cs.field_loan_id[slot] = cs.val_loan_id[vid];
     cs.place_lo[slot] = cs.val_lo[vid];
     cs.place_hi[slot] = cs.val_hi[vid];
@@ -1001,6 +1013,8 @@ machine write_record_bounds_ex(
                 transition field < 16 && dst + field < 128 {
                     true -> {
                         let d: u64 = dst + field;
+                        cs.place_le_val[d] = 0;
+                        cs.place_ge_val[d] = 0;
                         let s: u64 = match source > 0 && source < 128 && source + field < 128 {
                             true -> source + field,
                             false -> 0
