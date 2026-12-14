@@ -60,6 +60,13 @@ public machine admit_sealed_bound_form(
     |resolve_views|::route_bound_form(form_kind, sealed_by_binder)
 }
 
+public machine admit_sealed_bound_form_accepted(
+    form_kind: u64,
+    sealed_by_binder: bool
+) -> bool {
+    |resolve_views|::route_bound_form(form_kind, sealed_by_binder).accepted
+}
+
 public machine admit_sealed_encoded_form(
     encoded_kind: u64,
     sealed_by_encoder: bool
