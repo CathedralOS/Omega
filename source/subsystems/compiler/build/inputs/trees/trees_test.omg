@@ -633,3 +633,92 @@ public machine test_memfs_create_dir_and_tail_fastpaths()
     let d_ancestor: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_under_file);
     require_true(d_ancestor.status == |nmt|::MEMFS_ERR_FILE_ANCESTOR);
 }
+
+public machine test_toolchain_tree_identity()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+{
+    // BLAKE3 over the Rust source-tree-v4 framing, including the domain NUL,
+    // 0555 directory mode, two binary octets and the installed catalog.
+    let paths: [u8; 16] = "aa/bpackages.tsv";
+    let payloads: [u8; 6] = [0u8, 255u8, 97u8, 9u8, 97u8, 10u8];
+    let directory: |sot|::TreeEntryRef = |sot|::TreeEntryRef { path_start: 0, path_len: 1, kind: |sot|::ENTRY_DIRECTORY, .. };
+    let binary: |sot|::TreeEntryRef = |sot|::TreeEntryRef {
+        path_start: 1,
+        path_len: 3,
+        kind: |sot|::ENTRY_FILE,
+        executable: true,
+        payload_start: 0,
+        payload_len: 2
+    };
+    let catalog: |sot|::TreeEntryRef = |sot|::TreeEntryRef {
+        path_start: 4,
+        path_len: 12,
+        kind: |sot|::ENTRY_FILE,
+        payload_start: 2,
+        payload_len: 4,
+        ..
+    };
+    mutable entries: [|sot|::TreeEntryRef; 3] = [directory, binary, catalog];
+    let expected: [u8; 32] = [
+        173,
+        153,
+        210,
+        190,
+        132,
+        218,
+        39,
+        174,
+        44,
+        215,
+        86,
+        184,
+        165,
+        88,
+        213,
+        226,
+        196,
+        65,
+        26,
+        53,
+        101,
+        143,
+        83,
+        238,
+        235,
+        62,
+        59,
+        99,
+        70,
+        33,
+        51,
+        79
+    ];
+    let original: |cs|::ToolchainTreeIdentity = |cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]);
+    require_true(original.ok && digests_equal(@original.digest, @expected));
+    entries[1].executable = false;
+    let plain: |cs|::ToolchainTreeIdentity = |cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]);
+    require_true(plain.ok && !digests_equal(@plain.digest, @expected));
+    entries[1] = binary;
+    let changed_catalog: [u8; 6] = [0u8, 255u8, 97u8, 9u8, 98u8, 10u8];
+    let changed: |cs|::ToolchainTreeIdentity = |cs|::toolchain_tree_identity(@entries[..], @paths[..], @changed_catalog[..]);
+    require_true(changed.ok && !digests_equal(@changed.digest, @expected));
+    require_true(!|cs|::toolchain_tree_identity(@entries[1..], @paths[..], @payloads[..]).ok);
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..15], @payloads[..]).ok);
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..5]).ok);
+    let bad_path: [u8; 16] = "aa/.packages.tsv";
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @bad_path[..], @payloads[..]).ok);
+    entries[0].kind = |sot|::ENTRY_FILE;
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
+    entries[0] = directory;
+    entries[0].payload_len = 1;
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
+    entries[0] = directory;
+    entries[2] = binary;
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
+    entries[2] = directory;
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
+    entries[2] = catalog;
+    entries[1].kind = |sot|::ENTRY_SYMLINK;
+    require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
+}

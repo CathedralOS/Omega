@@ -5,6 +5,7 @@
 
 use portable_paths.omg as pp;
 use staged_output_tree.omg as sot;
+use {wire}/digest_encoder.omg as digest;
 
 // SourceSnapshotError codes.
 public const SNAP_OK: u8 = 0u8;
@@ -130,42 +131,128 @@ public machine captured_source_lookup(
             }
         }
     }
+}
 
-    machine check_parents(
-        ents: @[|sot|::TreeEntryRef],
-        pbuf: @[u8],
-        q: @[u8],
-        byte_index: u64
-    ) -> u8
-        requires byte_index <= q.length
-        terminates by q.length - byte_index
-    {
-        transition byte_index < q.length {
-            true -> {
-                transition q[byte_index] == 47u8 {
-                    true -> {
-                        let prefix: @[u8] = q[0u64..byte_index];
-                        let lk: |sot|::LookupResult = |sot|::lookup_entry(ents, pbuf, prefix);
-                        transition lk.found && lk.index < ents.length {
-                            true -> {
-                                let kind: u8 = ents[lk.index].kind;
-                                transition kind == |sot|::ENTRY_DIRECTORY {
-                                    true -> check_parents(ents, pbuf, q, byte_index + 1u64),
-                                    _ -> {
-                                        transition kind == |sot|::ENTRY_SYMLINK {
-                                            true -> SNAP_ERR_SYMLINK_TRAVERSAL,
-                                            _ -> SNAP_ERR_NOT_DIRECTORY
-                                        }
+machine check_parents(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    path: @[u8],
+    byte_index: u64
+) -> u8
+    requires byte_index <= path.length
+    terminates by path.length - byte_index
+{
+    transition byte_index < path.length {
+        true -> {
+            transition path[byte_index] == 47u8 {
+                true -> {
+                    let prefix: @[u8] = path[0u64..byte_index];
+                    let parent: |sot|::LookupResult = |sot|::lookup_entry(entries, paths, prefix);
+                    transition parent.found && parent.index < entries.length {
+                        true -> {
+                            let kind: u8 = entries[parent.index].kind;
+                            transition kind == |sot|::ENTRY_DIRECTORY {
+                                true -> check_parents(entries, paths, path, byte_index + 1u64),
+                                _ -> {
+                                    transition kind == |sot|::ENTRY_SYMLINK {
+                                        true -> SNAP_ERR_SYMLINK_TRAVERSAL,
+                                        _ -> SNAP_ERR_NOT_DIRECTORY
                                     }
                                 }
-                            },
-                            _ -> SNAP_ERR_NOT_FOUND
+                            }
+                        },
+                        _ -> SNAP_ERR_NOT_FOUND
+                    }
+                },
+                _ -> check_parents(entries, paths, path, byte_index + 1u64)
+            }
+        },
+        _ -> SNAP_OK
+    }
+}
+
+// The bundled lineage uses the complete toolchain library's normalized
+// source-tree digest. It includes the catalog and the executable bits, and
+// excludes the installation prefix. Match SourceIdentityHasher in
+// source-rust/subsystems/package-manager/source-acquisition/tree/identity.rs.
+// The installed library contract rejects symlinks, even those inside the tree.
+public data ToolchainTreeIdentity [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+public machine toolchain_tree_identity(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    payloads: @[u8]
+) -> ToolchainTreeIdentity {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable encoder, "omega-source-tree-v4\0");
+    |digest|::dde_u64(@mutable encoder, entries.length);
+    encode(@mutable encoder, entries, paths, payloads, 0, 0, 0)
+
+    machine encode(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        entries: @[|sot|::TreeEntryRef],
+        paths: @[u8],
+        payloads: @[u8],
+        index: u64,
+        previous_start: u64,
+        previous_end: u64
+    ) -> ToolchainTreeIdentity
+        requires index <= entries.length, previous_start <= previous_end, previous_end <= paths.length
+        terminates by entries.length - index
+    {
+        transition index == entries.length {
+            true -> ToolchainTreeIdentity { ok: true, digest: |digest|::dde_finish(encoder) },
+            _ -> {
+                let entry: |sot|::TreeEntryRef = entries[index];
+                let start: u64 = entry.path_start;
+                let length: u64 = entry.path_len;
+                transition start <= paths.length && length <= paths.length - start {
+                    true -> {
+                        let path: @[u8] = paths[start..start + length];
+                        transition |sot|::cmp_bytes(paths[previous_start..previous_end], path) < 0i8 && snapshot_path_is_canonical(path, false)
+                                && check_parents(entries[..index], paths, path, 0) == SNAP_OK && encode_entry(encoder, path, entry, payloads) {
+                            true -> encode(encoder, entries, paths, payloads, index + 1, start, start + length),
+                            _ -> ToolchainTreeIdentity { ok: false, .. }
                         }
                     },
-                    _ -> check_parents(ents, pbuf, q, byte_index + 1u64)
+                    _ -> ToolchainTreeIdentity { ok: false, .. }
                 }
+            }
+        }
+    }
+
+    machine encode_entry(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        path: @[u8],
+        entry: |sot|::TreeEntryRef,
+        payloads: @[u8]
+    ) -> bool {
+        |digest|::dde_raw(encoder, "entry");
+        |digest|::dde_bytes(encoder, path);
+        let start: u64 = entry.payload_start;
+        let length: u64 = entry.payload_len;
+        transition {
+            entry.kind == |sot|::ENTRY_DIRECTORY && length == 0 && !entry.executable -> {
+                |digest|::dde_raw(encoder, "directory");
+                |digest|::dde_u16(encoder, 365u16); // Normalized directory mode 0555.
+                true
             },
-            _ -> SNAP_OK
+            entry.kind == |sot|::ENTRY_FILE && start <= payloads.length && length <= payloads.length - start -> {
+                |digest|::dde_raw(encoder, "file");
+                |digest|::dde_byte(
+                    encoder,
+                    match entry.executable {
+                        true -> 1u8,
+                        _ -> 0u8
+                    }
+                );
+                |digest|::dde_bytes(encoder, payloads[start..start + length]);
+                true
+            },
+            _ -> false
         }
     }
 }
