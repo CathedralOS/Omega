@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import construct
-from replay_hosted_build import missing_import, selected_product_packet
+from replay_hosted_build import check_deployment, missing_import, selected_product_packet
 
 
 class ConstructionInputTests(unittest.TestCase):
@@ -176,6 +176,25 @@ class ConstructionInputTests(unittest.TestCase):
                         (construct.ROOT / supplier['root'] / path).read_bytes()).hexdigest())
                     self.assertTrue((row['supplier'] == requester and path == 'build.omg') or
                                     (supplier['role'] == 1 and path == 'defaults/build.omg'))
+
+    def test_replay_checks_the_encoded_package_and_edge_rows(self):
+        packet, manifest = construct.compiler_input(True)
+        packages, edges = construct.package_graph(False)
+        plan = [('package', name, 'installed/system' if role == 2 else root)
+                for name, root, role in packages if role != 1]
+        plan.extend(('edge', packages[owner][0], alias, packages[target][0])
+                    for owner, target, alias in edges)
+        check_deployment(plan, packet, manifest)
+
+        # Leave the plan, manifest and source arena intact. A packet with
+        # a different requester, supplier or binding must fail on its own.
+        first_edge = 40 + 12 * len(packages)
+        for offset in (8, 12, 40, 44, 48, first_edge, first_edge + 4, first_edge + 8, first_edge + 12):
+            with self.subTest(offset=offset):
+                changed = bytearray(packet)
+                changed[offset] ^= 1
+                with self.assertRaises(ValueError):
+                    check_deployment(plan, changed, manifest)
 
     def test_selected_product_preserves_source_identity_and_remaps_entry(self):
         packet, manifest = construct.compiler_input(True, product_cli=True)
