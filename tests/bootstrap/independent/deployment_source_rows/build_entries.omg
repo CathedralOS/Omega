@@ -7,20 +7,20 @@ use {omega}/language/core/process/process_exit.omg;
 public data PathRow { owner: u32; lo: u32; hi: u32; kind: u32; }
 public data Entries {
     paths: [PathRow; 512];
-    selected: [u32; 128];
-    local: [bool; 128];
+    selected: [u32; 512];
+    local: [bool; 512];
     core: u32;
     cores: u32;
 }
 
 public machine read_packages(entries: @mutable Entries, count: u32, size: u32, index: u32) blocks? terminates?
 reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
-    transition index < count && index < 128u32 {
+    transition index < count && index < 512u32 {
         true -> blocks? read(entries, count, size, index),
         _ -> {}
     }
     machine read(entries: @mutable Entries, count: u32, size: u32, index: u32)
-    requires index < 128u32 blocks? terminates? {
+    requires index < 512u32 blocks? terminates? {
         let lo: u32 = blocks? |stream|::word();
         let hi: u32 = blocks? |stream|::word();
         let role: u32 = blocks? |stream|::word();
@@ -39,12 +39,12 @@ reaches |process|::StandardInput + |process|::StandardError + |process_exit|::Pr
 
 public machine read_selections(entries: @mutable Entries, packages: u32, builds: u32, index: u32) blocks? terminates?
 reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
-    transition index < packages && index < 128u32 {
+    transition index < packages && index < 512u32 {
         true -> blocks? read(entries, packages, builds, index),
         _ -> {}
     }
     machine read(entries: @mutable Entries, packages: u32, builds: u32, index: u32)
-    requires index < 128u32 blocks? terminates? {
+    requires index < 512u32 blocks? terminates? {
         let owner: u32 = blocks? |stream|::word();
         let selected: u32 = blocks? |stream|::word();
         match owner == index && selected < builds {
@@ -137,7 +137,7 @@ public machine mark_local(entries: @mutable Entries, count: u32, index: u32) ter
     machine row(entries: @mutable Entries, count: u32, index: u32)
     requires index < 512u32 terminates? {
         let owner: u32 = entries.paths[index].owner;
-        match entries.paths[index].kind == 1u32 && owner < 128u32 {
+        match entries.paths[index].kind == 1u32 && owner < 512u32 {
             true -> { entries.local[owner] = true; }, _ -> {}
         };
         transition { _ -> mark_local(entries, count, index + 1u32) }
@@ -146,17 +146,17 @@ public machine mark_local(entries: @mutable Entries, count: u32, index: u32) ter
 
 public machine check(entries: @Entries, packages: u32, index: u32) terminates?
 reaches |process|::StandardError + |process_exit|::ProcessExit {
-    transition index < packages && index < 128u32 {
+    transition index < packages && index < 512u32 {
         true -> selection(entries, packages, index),
         _ -> {}
     }
     machine selection(entries: @Entries, packages: u32, index: u32)
-    requires index < 128u32 terminates? {
+    requires index < 512u32 terminates? {
         let file: u32 = entries.selected[index];
         transition file < 512u32 { true -> selected(entries, packages, index, file), _ -> bad() }
     }
     machine selected(entries: @Entries, packages: u32, index: u32, file: u32)
-    requires index < 128u32, file < 512u32 terminates? {
+    requires index < 512u32, file < 512u32 terminates? {
         let row: @PathRow = @entries.paths[file];
         let own: bool = row.kind == 1u32 && row.owner == index;
         let fallback: bool = row.kind == 2u32 && entries.cores == 1u32 && row.owner == entries.core && !entries.local[index];
