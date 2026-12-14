@@ -1,4 +1,7 @@
 // Source-backed ParseError. Keep the spelling in the input until rendering.
+use {stage01_parameters_and_properties}/properties.omg as props;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_tokens}/token_stream.omg as text;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {stage01_data_and_domain_declarations}/imports.omg;
@@ -12,6 +15,8 @@ use {syntax_trees_text}/relocation.omg as spans;
 
 public data DataError [copy] {
     case ReservedSlice;
+    case Property(property_error: |props|::PropertyError);
+    case LinearQuotient;
     case MissingColon(field: |spans|::SyntaxSpan);
     case FieldDefault(field: |spans|::SyntaxSpan);
     case Mixed;
@@ -327,6 +332,51 @@ machine type_message(
     }
 }
 
+machine property_message(
+    source: @[u8],
+    issue: |props|::PropertyError,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition issue {
+        |props|::PropertyError::Unknown { word } -> {
+            let a: u64 = |src|::append_bytes(out, 0, "unknown type property `");
+            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, word));
+            |src|::append_bytes(out, b, "`; declared properties are `copy` and `linear`")
+        },
+        |props|::PropertyError::Duplicate { word } -> {
+            let a: u64 = |src|::append_bytes(out, 0, "duplicate type property `");
+            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, word));
+            |src|::append_bytes(out, b, "`")
+        },
+        |props|::PropertyError::Conflict { previous } -> {
+            let name: @[u8] = match previous == |semantics|::MULTIPLICITY_LINEAR {
+                true -> "linear",
+                false -> "copy"
+            };
+            let a: u64 = |src|::append_bytes(out, 0, "type properties `[copy]` and `[linear]` are mutually exclusive; `");
+            let b: u64 = |src|::append_bytes(out, a, name);
+            |src|::append_bytes(out, b, "` was already declared")
+        },
+        |props|::PropertyError::ZeroInit ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`[zero_init]` was removed; zero-initialization validity is derived automatically from the type's default domain and zero case"
+            ),
+        |props|::PropertyError::Carry ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`carry(...)` is not a valid type property; Omega has no type property for suspension, thread affinity, or address stability"
+            ),
+        |props|::PropertyError::Send ->
+            |src|::append_bytes(out, 0, "type property `[send]` is retired: Omega has no data property or generic bound for suspension or thread affinity"),
+        |props|::PropertyError::Sized -> |src|::append_bytes(out, 0, "type property `sized` is computed from the data shape and cannot be declared")
+    }
+}
+
 machine data_message(
     source: @[u8],
     issue: DataError,
@@ -335,6 +385,9 @@ machine data_message(
     ensures result <= out.length
 {
     transition issue {
+        DataError::Property { property_error } -> property_message(source, property_error, out),
+        DataError::LinearQuotient ->
+            |src|::append_bytes(out, 0, "a quotient data declaration cannot declare linear multiplicity; the initial quotient surface excludes custody"),
         DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
         DataError::Mixed ->
             |src|::append_bytes(

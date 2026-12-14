@@ -1,5 +1,7 @@
 // declarations/data/data.rs. The item parser receives the cursor after
 // the data keyword and returns the first token belonging to the next item.
+use {stage01_parameters_and_properties}/properties.omg as props;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
@@ -54,18 +56,37 @@ public machine parse_data_definition(
         |input|::IdentifierResult::Refused { refusal } -> DataResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+            transition |keywords|::lexeme_equals(word, "Slice") {
+                true -> refused(stream, rest, |expected|::DataError::ReservedSlice),
+                false -> parse_data_header(source, stream, rest, generation, member, is_public, storage)
+            }
+        }
+    }
+}
+
+machine parse_data_header(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    name: |ids|::Identifier,
+    is_public: bool,
+    storage: @mutable DataStorage
+) -> DataResult {
+    transition |props|::parse_property_brackets(source, stream, cursor) {
+        |props|::PropertyResult::Expected { site, code } -> DataResult::Refused { error: |expected|::token(stream, site, code) },
+        |props|::PropertyResult::Refused { site, issue } -> refused(stream, site, |expected|::DataError::Property { property_error: issue }),
+        |props|::PropertyResult::Parsed { properties, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
             transition {
-                |keywords|::lexeme_equals(word, "Slice") -> refused(stream, rest, |expected|::DataError::ReservedSlice),
                 code == EQUAL && |input|::cursor_code(stream, after) == MACHINE -> DataResult::Incomplete,
-                code == EQUAL -> parse_alias(source, stream, after, generation, member, is_public, @mutable storage.types),
+                code == EQUAL -> parse_alias(source, stream, after, generation, name, is_public, properties.multiplicity, @mutable storage.types),
                 code == |input|::PUNCT_LEFT_BRACE -> {
-                    let owner: |decl|::DataDefinition = |decl|::DataDefinition { name: member, is_public: is_public, .. };
+                    let owner: |decl|::DataDefinition = |decl|::DataDefinition { name: name, is_public: is_public, properties: properties, .. };
                     parse_data_members(source, stream, after, generation, owner, storage.count, false, false, storage, |tokens|::COMPACT_MAX_TOKENS)
                 },
-                code == |input|::PUNCT_LEFT_BRACKET || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS || code == |tokens|::KIND_IDENTIFIER ->
-                    DataResult::Incomplete,
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS || code == |tokens|::KIND_IDENTIFIER -> DataResult::Incomplete,
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
                     }
@@ -81,6 +102,7 @@ machine parse_alias(
     generation: u32,
     name: |ids|::Identifier,
     is_public: bool,
+    multiplicity: u8,
     table: @mutable |types|::TypeReferenceTable
 ) -> DataResult {
     transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, table) {
@@ -93,6 +115,10 @@ machine parse_alias(
                     let alias: |decl|::TypeAliasDefinition = |decl|::TypeAliasDefinition {
                         name: name,
                         is_public: is_public,
+                        asserted_multiplicity: match multiplicity == |semantics|::MULTIPLICITY_AFFINE {
+                            true -> |decl|::MultiplicityAssertion::Inherited,
+                            false -> |decl|::MultiplicityAssertion::Asserted { multiplicity: multiplicity }
+                        },
                         authored_expansion: handle,
                         expansion: handle
                     };
@@ -101,7 +127,9 @@ machine parse_alias(
                         rest: |input|::cursor_advance(stream, rest)
                     }
                 },
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT || code == |tokens|::KIND_IDENTIFIER -> DataResult::Incomplete,
+                code == |tokens|::KIND_IDENTIFIER -> DataResult::Incomplete,
+                multiplicity == |semantics|::MULTIPLICITY_LINEAR -> refused(stream, rest, |expected|::DataError::LinearQuotient),
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> DataResult::Incomplete,
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT)
                     }
