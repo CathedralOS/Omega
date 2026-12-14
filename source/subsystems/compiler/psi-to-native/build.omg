@@ -65,5 +65,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target-aarch64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-x86_64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/layout" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/register-environment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/runtime-abi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/x86_64-encoding" }));
     _ = builder.tests.group::<|ptn_test|::PsiToNativeTests::run>();
 }

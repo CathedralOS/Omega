@@ -1,0 +1,35 @@
+use psi_to_native_representations.omg as repr_mod;
+
+public trait PsiToNativeRepresentationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_psi_to_native_representations_envelope()
+    satisfies PsiToNativeRepresentationsTests::run
+    crashes? Trap
+{
+    let ok_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::validate_psi_to_native_representations_envelope(8u16);
+    require_ok(ok_res.status == |repr_mod|::REPR_OK);
+    require_ok(ok_res.alignment_valid);
+    require_ok(ok_res.checked_subpackages == 56u64);
+    require_ok(|repr_mod|::psi_to_native_representations_ready());
+
+    // Negative twin: non-power-of-two alignment (3) must be refused.
+    let bad_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::validate_psi_to_native_representations_envelope(3u16);
+    require_ok(bad_res.status == |repr_mod|::REPR_ERR_ALIGN);
+    require_ok(!bad_res.alignment_valid);
+}
