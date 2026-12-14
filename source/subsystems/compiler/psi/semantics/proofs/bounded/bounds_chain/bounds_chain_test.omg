@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -180,6 +179,105 @@ public machine test_chain_step_propagation()
         127i64
     );
     assert_true(shr_neg.valid && shr_neg.val == -3i64);
+
+    // Large values compute exact bounds instead of clamping to 0; overflow and invalid shifts fail closed.
+    let add_lg: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 2000000i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_ADD,
+            arg: 1i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        (-9223372036854775807i64 - 1i64),
+        9223372036854775807i64
+    );
+    assert_true(add_lg.valid && add_lg.val == 2000001i64);
+
+    let add_ov: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 9223372036854775807i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_ADD,
+            arg: 1i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        (-9223372036854775807i64 - 1i64),
+        9223372036854775807i64
+    );
+    assert_true(!add_ov.valid);
+
+    let mul_ov: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 9223372036854775807i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_MUL,
+            arg: 2i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        (-9223372036854775807i64 - 1i64),
+        9223372036854775807i64
+    );
+    assert_true(!mul_ov.valid);
+
+    let bitor_lg: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 2000000i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_BIT_OR,
+            arg: 1i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        false,
+        0i64,
+        9223372036854775807i64
+    );
+    assert_true(bitor_lg.valid && bitor_lg.val == 2097151i64);
+
+    let shl_bad: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 5i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_SHL,
+            arg: 63i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        (-9223372036854775807i64 - 1i64),
+        9223372036854775807i64
+    );
+    assert_true(!shl_bad.valid);
+
+    let shr_bad: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 5i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_SHR,
+            arg: -1i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        (-9223372036854775807i64 - 1i64),
+        9223372036854775807i64
+    );
+    assert_true(!shr_bad.valid);
+
+    let sub_min: |bc|::ChainStep = |bc|::ChainStep {
+        op: |bc|::OP_SUB,
+        arg: (-9223372036854775807i64 - 1i64),
+        is_sub: false,
+        no_wrap_proven: false
+    };
+    assert_true(|bc|::relative_translation_route(true, sub_min, sub_min, 1u64) == |bc|::REL_REJECTED);
 }
 
 public machine test_tail_conclusion_classification()

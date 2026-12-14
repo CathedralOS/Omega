@@ -33,44 +33,98 @@ public data ShiftPlan [copy] {
 }
 
 public data FourCornerMul [copy] {
+    valid: bool;
     min_val: i64;
     max_val: i64;
     unique_corners: u64;
 }
 
-machine clamp_mul_i64(
+data CheckedI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
+) -> CheckedI64 {
+    transition b >= 0i64 {
         true -> {
-            a * b
+            transition a <= 9223372036854775807i64 - b {
+                true -> CheckedI64 { ok: true, value: a + b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
         },
-        false -> 0i64
+        false -> {
+            transition a >= (-9223372036854775807i64 - 1i64) - b {
+                true -> CheckedI64 { ok: true, value: a + b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
+        }
     }
 }
 
-machine clamp_add_i64(
+machine checked_sub_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+) -> CheckedI64 {
+    transition b >= 0i64 {
         true -> {
-            a + b
+            transition a >= (-9223372036854775807i64 - 1i64) + b {
+                true -> CheckedI64 { ok: true, value: a - b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
         },
-        false -> 0i64
+        false -> {
+            transition a <= 9223372036854775807i64 + b {
+                true -> CheckedI64 { ok: true, value: a - b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
+        }
     }
 }
 
-machine clamp_sub_i64(
+machine checked_neg_i64(
+    a: i64
+) -> CheckedI64 {
+    transition a >(-9223372036854775807i64 - 1i64) {
+        true -> CheckedI64 { ok: true, value: 0i64 - a },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine checked_mul_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
-        true -> {
-            a - b
-        },
-        false -> 0i64
+) -> CheckedI64 {
+    transition a == 0i64 || b == 0i64 {
+        true -> CheckedI64 { ok: true, value: 0i64 },
+        false -> {
+            transition a == 1i64 {
+                true -> CheckedI64 { ok: true, value: b },
+                false -> {
+                    transition b == 1i64 {
+                        true -> CheckedI64 { ok: true, value: a },
+                        false -> {
+                            transition a == -1i64 {
+                                true -> checked_neg_i64(b),
+                                false -> {
+                                    transition b == -1i64 {
+                                        true -> checked_neg_i64(a),
+                                        false -> {
+                                            transition a >= -3037000499i64 && a <= 3037000499i64 && b >= -3037000499i64 && b <= 3037000499i64 {
+                                                true -> CheckedI64 { ok: true, value: a * b },
+                                                false -> CheckedI64 { ok: false, value: 0i64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -170,16 +224,37 @@ public machine eval_four_corner_mul(
     right_lo: i64,
     right_hi: i64
 ) -> FourCornerMul {
-    let p0: i64 = clamp_mul_i64(left_lo, right_lo);
-    let p1: i64 = clamp_mul_i64(left_lo, right_hi);
-    let p2: i64 = clamp_mul_i64(left_hi, right_lo);
-    let p3: i64 = clamp_mul_i64(left_hi, right_hi);
-    let min_v: i64 = min_i64(min_i64(p0, p1), min_i64(p2, p3));
-    let max_v: i64 = max_i64(max_i64(p0, p1), max_i64(p2, p3));
-    let l_same: bool = left_lo == left_hi;
-    let r_same: bool = right_lo == right_hi;
-    let unique: u64 = select_u64(l_same && r_same, 1u64, select_u64(l_same || r_same, 2u64, 4u64));
-    FourCornerMul { min_val: min_v, max_val: max_v, unique_corners: unique }
+    let invalid: FourCornerMul = FourCornerMul {
+        valid: false,
+        min_val: 0i64,
+        max_val: 0i64,
+        unique_corners: 0u64
+    };
+    transition left_lo > left_hi || right_lo > right_hi {
+        true -> invalid,
+        false -> {
+            let p0: CheckedI64 = checked_mul_i64(left_lo, right_lo);
+            let p1: CheckedI64 = checked_mul_i64(left_lo, right_hi);
+            let p2: CheckedI64 = checked_mul_i64(left_hi, right_lo);
+            let p3: CheckedI64 = checked_mul_i64(left_hi, right_hi);
+            transition !p0.ok || !p1.ok || !p2.ok || !p3.ok {
+                true -> invalid,
+                false -> {
+                    let min_v: i64 = min_i64(min_i64(p0.value, p1.value), min_i64(p2.value, p3.value));
+                    let max_v: i64 = max_i64(max_i64(p0.value, p1.value), max_i64(p2.value, p3.value));
+                    let l_same: bool = left_lo == left_hi;
+                    let r_same: bool = right_lo == right_hi;
+                    let unique: u64 = select_u64(l_same && r_same, 1u64, select_u64(l_same || r_same, 2u64, 4u64));
+                    FourCornerMul {
+                        valid: true,
+                        min_val: min_v,
+                        max_val: max_v,
+                        unique_corners: unique
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine direct_mul_goal_admissible(
@@ -190,24 +265,34 @@ public machine direct_mul_goal_admissible(
     corners: FourCornerMul,
     goal_val: i64
 ) -> bool {
-    transition policy == MUL_POLICY_WRAPPING {
-        true -> {
-            let ext: i64 = select_i64(lower, corners.min_val, corners.max_val);
-            corners.min_val >= lo && corners.max_val <= hi && ext == goal_val
-        },
+    transition !corners.valid || lo > hi {
+        true -> false,
         false -> {
-            transition policy == MUL_POLICY_SATURATING {
+            transition policy == MUL_POLICY_WRAPPING {
                 true -> {
                     let ext: i64 = select_i64(lower, corners.min_val, corners.max_val);
-                    clamp_range_i64(lo, hi, ext) == goal_val
+                    corners.min_val >= lo && corners.max_val <= hi && ext == goal_val
                 },
                 false -> {
-                    transition lower {
+                    transition policy == MUL_POLICY_SATURATING {
                         true -> {
-                            goal_val <= corners.min_val
+                            let ext: i64 = select_i64(lower, corners.min_val, corners.max_val);
+                            clamp_range_i64(lo, hi, ext) == goal_val
                         },
                         false -> {
-                            corners.max_val <= goal_val
+                            transition policy == MUL_POLICY_EXACT {
+                                true -> {
+                                    transition lower {
+                                        true -> {
+                                            goal_val <= corners.min_val
+                                        },
+                                        false -> {
+                                            corners.max_val <= goal_val
+                                        }
+                                    }
+                                },
+                                false -> false
+                            }
                         }
                     }
                 }
@@ -226,7 +311,7 @@ public machine classify_direct_quotient_bound(
 ) -> u64 {
     let right_pos: bool = right_lo > 0i64;
     let right_neg: bool = right_hi < 0i64;
-    transition !right_pos && !right_neg {
+    transition (!right_pos && !right_neg) || left_lo > left_hi || right_lo > right_hi {
         true -> QUOT_REJECTED,
         false -> {
             transition right_pos {
@@ -235,26 +320,36 @@ public machine classify_direct_quotient_bound(
                         true -> {
                             transition c_val < 0i64 {
                                 true -> {
-                                    let prod: i64 = clamp_mul_i64(c_val, right_hi);
-                                    select_u64(left_hi <= prod, QUOT_POS_UPPER, QUOT_REJECTED)
+                                    let prod: CheckedI64 = checked_mul_i64(c_val, right_hi);
+                                    select_u64(prod.ok && left_hi <= prod.value, QUOT_POS_UPPER, QUOT_REJECTED)
                                 },
                                 false -> {
-                                    let c1: i64 = clamp_add_i64(c_val, 1i64);
-                                    let prod: i64 = clamp_mul_i64(c1, right_lo);
-                                    select_u64(left_hi < prod, QUOT_POS_UPPER_STRICT, QUOT_REJECTED)
+                                    let c1: CheckedI64 = checked_add_i64(c_val, 1i64);
+                                    transition c1.ok {
+                                        true -> {
+                                            let prod: CheckedI64 = checked_mul_i64(c1.value, right_lo);
+                                            select_u64(prod.ok && left_hi < prod.value, QUOT_POS_UPPER_STRICT, QUOT_REJECTED)
+                                        },
+                                        false -> QUOT_REJECTED
+                                    }
                                 }
                             }
                         },
                         false -> {
                             transition c_val > 0i64 {
                                 true -> {
-                                    let prod: i64 = clamp_mul_i64(c_val, right_hi);
-                                    select_u64(prod <= left_lo, QUOT_POS_LOWER, QUOT_REJECTED)
+                                    let prod: CheckedI64 = checked_mul_i64(c_val, right_hi);
+                                    select_u64(prod.ok && prod.value <= left_lo, QUOT_POS_LOWER, QUOT_REJECTED)
                                 },
                                 false -> {
-                                    let cm1: i64 = clamp_sub_i64(c_val, 1i64);
-                                    let prod: i64 = clamp_mul_i64(cm1, right_lo);
-                                    select_u64(prod < left_lo, QUOT_POS_LOWER_STRICT, QUOT_REJECTED)
+                                    let cm1: CheckedI64 = checked_sub_i64(c_val, 1i64);
+                                    transition cm1.ok {
+                                        true -> {
+                                            let prod: CheckedI64 = checked_mul_i64(cm1.value, right_lo);
+                                            select_u64(prod.ok && prod.value < left_lo, QUOT_POS_LOWER_STRICT, QUOT_REJECTED)
+                                        },
+                                        false -> QUOT_REJECTED
+                                    }
                                 }
                             }
                         }
@@ -265,26 +360,36 @@ public machine classify_direct_quotient_bound(
                         true -> {
                             transition c_val < 0i64 {
                                 true -> {
-                                    let prod: i64 = clamp_mul_i64(c_val, right_lo);
-                                    select_u64(prod <= left_lo, QUOT_NEG_UPPER, QUOT_REJECTED)
+                                    let prod: CheckedI64 = checked_mul_i64(c_val, right_lo);
+                                    select_u64(prod.ok && prod.value <= left_lo, QUOT_NEG_UPPER, QUOT_REJECTED)
                                 },
                                 false -> {
-                                    let c1: i64 = clamp_add_i64(c_val, 1i64);
-                                    let prod: i64 = clamp_mul_i64(c1, right_hi);
-                                    select_u64(prod < left_lo, QUOT_NEG_UPPER_STRICT, QUOT_REJECTED)
+                                    let c1: CheckedI64 = checked_add_i64(c_val, 1i64);
+                                    transition c1.ok {
+                                        true -> {
+                                            let prod: CheckedI64 = checked_mul_i64(c1.value, right_hi);
+                                            select_u64(prod.ok && prod.value < left_lo, QUOT_NEG_UPPER_STRICT, QUOT_REJECTED)
+                                        },
+                                        false -> QUOT_REJECTED
+                                    }
                                 }
                             }
                         },
                         false -> {
                             transition c_val > 0i64 {
                                 true -> {
-                                    let prod: i64 = clamp_mul_i64(c_val, right_lo);
-                                    select_u64(left_hi <= prod, QUOT_NEG_LOWER, QUOT_REJECTED)
+                                    let prod: CheckedI64 = checked_mul_i64(c_val, right_lo);
+                                    select_u64(prod.ok && left_hi <= prod.value, QUOT_NEG_LOWER, QUOT_REJECTED)
                                 },
                                 false -> {
-                                    let cm1: i64 = clamp_sub_i64(c_val, 1i64);
-                                    let prod: i64 = clamp_mul_i64(cm1, right_hi);
-                                    select_u64(left_hi < prod, QUOT_NEG_LOWER_STRICT, QUOT_REJECTED)
+                                    let cm1: CheckedI64 = checked_sub_i64(c_val, 1i64);
+                                    transition cm1.ok {
+                                        true -> {
+                                            let prod: CheckedI64 = checked_mul_i64(cm1.value, right_hi);
+                                            select_u64(prod.ok && left_hi < prod.value, QUOT_NEG_LOWER_STRICT, QUOT_REJECTED)
+                                        },
+                                        false -> QUOT_REJECTED
+                                    }
                                 }
                             }
                         }
@@ -313,10 +418,15 @@ public machine rem_eval_add_route(
                                 false -> {
                                     transition a >= 0i64 && b < 0i64 {
                                         true -> {
-                                            let b_abs: i64 = clamp_sub_i64(0i64, b);
-                                            transition a == b_abs {
-                                                true -> EVAL_ADD_POS_NEG_CANCEL,
-                                                false -> select_u64(a > b_abs, EVAL_ADD_POS_NEG_GT, EVAL_ADD_POS_NEG_LT)
+                                            transition b == (-9223372036854775807i64 - 1i64) {
+                                                true -> EVAL_ADD_POS_NEG_LT,
+                                                false -> {
+                                                    let b_abs: i64 = 0i64 - b;
+                                                    transition a == b_abs {
+                                                        true -> EVAL_ADD_POS_NEG_CANCEL,
+                                                        false -> select_u64(a > b_abs, EVAL_ADD_POS_NEG_GT, EVAL_ADD_POS_NEG_LT)
+                                                    }
+                                                }
                                             }
                                         },
                                         false -> EVAL_ADD_NEG_POS_COMM
@@ -341,8 +451,28 @@ public machine wrap_no_wrap_headroom_ok(
     has_op_hi: bool,
     op_hi: i64
 ) -> bool {
-    let delta: i64 = select_i64(is_sub, clamp_sub_i64(0i64, raw_val), raw_val);
-    let lo_ok: bool = delta >= 0i64 || (has_op_lo && clamp_add_i64(op_lo, delta) >= lo);
-    let hi_ok: bool = delta <= 0i64 || (has_op_hi && clamp_add_i64(op_hi, delta) <= hi);
-    lo_ok && hi_ok
+    let delta: CheckedI64 = match is_sub {
+        true -> checked_neg_i64(raw_val),
+        false -> CheckedI64 { ok: true, value: raw_val }
+    };
+    transition !delta.ok {
+        true -> false,
+        false -> {
+            let lo_ok: bool = match delta.value >= 0i64 {
+                true -> true,
+                false -> {
+                    let lo_sum: CheckedI64 = checked_add_i64(op_lo, delta.value);
+                    has_op_lo && lo_sum.ok && lo_sum.value >= lo
+                }
+            };
+            let hi_ok: bool = match delta.value <= 0i64 {
+                true -> true,
+                false -> {
+                    let hi_sum: CheckedI64 = checked_add_i64(op_hi, delta.value);
+                    has_op_hi && hi_sum.ok && hi_sum.value <= hi
+                }
+            };
+            lo_ok && hi_ok
+        }
+    }
 }

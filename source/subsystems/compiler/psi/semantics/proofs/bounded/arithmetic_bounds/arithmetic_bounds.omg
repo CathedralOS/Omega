@@ -32,39 +32,58 @@ public data WrapOutcome [copy] {
     path: u64;
 }
 
-machine clamp_add_i64(
+data CheckedI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+) -> CheckedI64 {
+    transition b >= 0i64 {
         true -> {
-            a + b
+            transition a <= 9223372036854775807i64 - b {
+                true -> CheckedI64 { ok: true, value: a + b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
         },
-        false -> 0i64
+        false -> {
+            transition a >= (-9223372036854775807i64 - 1i64) - b {
+                true -> CheckedI64 { ok: true, value: a + b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
+        }
     }
 }
 
-machine clamp_sub_i64(
+machine checked_sub_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+) -> CheckedI64 {
+    transition b >= 0i64 {
         true -> {
-            a - b
+            transition a >= (-9223372036854775807i64 - 1i64) + b {
+                true -> CheckedI64 { ok: true, value: a - b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
         },
-        false -> 0i64
+        false -> {
+            transition a <= 9223372036854775807i64 + b {
+                true -> CheckedI64 { ok: true, value: a - b },
+                false -> CheckedI64 { ok: false, value: 0i64 }
+            }
+        }
     }
 }
 
-machine clamp_rem_i64(
+machine checked_rem_pos_i64(
     a: i64,
     m: i64
-) -> i64 {
-    transition a >= -1000000i64 && a <= 1000000i64 && m >= 1i64 && m <= 1000000i64 {
-        true -> {
-            a % m
-        },
-        false -> 0i64
+) -> CheckedI64 {
+    transition m > 0i64 {
+        true -> CheckedI64 { ok: true, value: a % m },
+        false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
 
@@ -155,23 +174,51 @@ public machine wrap_range_numeral(
     modulus: i64,
     x: i64
 ) -> WrapOutcome {
+    let rejected: WrapOutcome = WrapOutcome { value: 0i64, path: WRAP_PATH_REJECTED };
     transition modulus <= 0i64 {
-        true -> WrapOutcome { value: 0i64, path: WRAP_PATH_REJECTED },
+        true -> rejected,
         false -> {
-            let hi_plus_1: i64 = clamp_add_i64(lo, modulus);
-            transition x >= lo && x < hi_plus_1 {
-                true -> WrapOutcome { value: x, path: WRAP_PATH_FAST_ID },
+            let hi_plus_1: CheckedI64 = checked_add_i64(lo, modulus);
+            transition !hi_plus_1.ok {
+                true -> rejected,
                 false -> {
-                    let diff: i64 = clamp_sub_i64(x, lo);
-                    let rem_trunc: i64 = clamp_rem_i64(diff, modulus);
-                    transition rem_trunc >= 0i64 {
-                        true -> WrapOutcome {
-                                value: clamp_add_i64(lo, rem_trunc),
-                                path: WRAP_PATH_REM_NONNEG
-                            },
+                    transition x >= lo && x < hi_plus_1.value {
+                        true -> WrapOutcome { value: x, path: WRAP_PATH_FAST_ID },
                         false -> {
-                            let adj: i64 = clamp_add_i64(rem_trunc, modulus);
-                            WrapOutcome { value: clamp_add_i64(lo, adj), path: WRAP_PATH_REM_ADJUST }
+                            let diff: CheckedI64 = checked_sub_i64(x, lo);
+                            transition !diff.ok {
+                                true -> rejected,
+                                false -> {
+                                    let rem_trunc: CheckedI64 = checked_rem_pos_i64(diff.value, modulus);
+                                    transition !rem_trunc.ok {
+                                        true -> rejected,
+                                        false -> {
+                                            transition rem_trunc.value >= 0i64 {
+                                                true -> {
+                                                    let out: CheckedI64 = checked_add_i64(lo, rem_trunc.value);
+                                                    transition out.ok {
+                                                        true -> WrapOutcome { value: out.value, path: WRAP_PATH_REM_NONNEG },
+                                                        false -> rejected
+                                                    }
+                                                },
+                                                false -> {
+                                                    let adj: CheckedI64 = checked_add_i64(rem_trunc.value, modulus);
+                                                    transition !adj.ok {
+                                                        true -> rejected,
+                                                        false -> {
+                                                            let out: CheckedI64 = checked_add_i64(lo, adj.value);
+                                                            transition out.ok {
+                                                                true -> WrapOutcome { value: out.value, path: WRAP_PATH_REM_ADJUST },
+                                                                false -> rejected
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -189,15 +236,28 @@ public machine direct_saturating_binary_admissible(
     right_ep: i64,
     goal_val: i64
 ) -> bool {
-    let raw_val: i64 = select_i64(is_sub, clamp_sub_i64(left_ep, right_ep), clamp_add_i64(left_ep, right_ep));
-    transition is_unsigned_sub {
-        true -> {
-            let out: ClampOutcome = clamp_nonneg_numeral(raw_val);
-            out.value == goal_val
-        },
+    let raw_val: CheckedI64 = match is_sub {
+        true -> checked_sub_i64(left_ep, right_ep),
+        false -> checked_add_i64(left_ep, right_ep)
+    };
+    transition !raw_val.ok {
+        true -> false,
         false -> {
-            let out: ClampOutcome = clamp_range_numeral(lo, hi, raw_val);
-            out.value == goal_val
+            transition is_unsigned_sub {
+                true -> {
+                    let out: ClampOutcome = clamp_nonneg_numeral(raw_val.value);
+                    out.value == goal_val
+                },
+                false -> {
+                    transition lo <= hi {
+                        true -> {
+                            let out: ClampOutcome = clamp_range_numeral(lo, hi, raw_val.value);
+                            out.value == goal_val
+                        },
+                        false -> false
+                    }
+                }
+            }
         }
     }
 }
@@ -213,8 +273,24 @@ public machine direct_wrapping_additive_admissible(
     right_hi: i64,
     goal_val: i64
 ) -> bool {
-    let min_val: i64 = select_i64(subtract, clamp_sub_i64(left_lo, right_hi), clamp_add_i64(left_lo, right_lo));
-    let max_val: i64 = select_i64(subtract, clamp_sub_i64(left_hi, right_lo), clamp_add_i64(left_hi, right_hi));
-    let target: i64 = select_i64(lower, min_val, max_val);
-    min_val >= lo && max_val <= hi && target == goal_val
+    transition lo > hi || left_lo > left_hi || right_lo > right_hi {
+        true -> false,
+        false -> {
+            let min_val: CheckedI64 = match subtract {
+                true -> checked_sub_i64(left_lo, right_hi),
+                false -> checked_add_i64(left_lo, right_lo)
+            };
+            let max_val: CheckedI64 = match subtract {
+                true -> checked_sub_i64(left_hi, right_lo),
+                false -> checked_add_i64(left_hi, right_hi)
+            };
+            transition !min_val.ok || !max_val.ok {
+                true -> false,
+                false -> {
+                    let target: i64 = select_i64(lower, min_val.value, max_val.value);
+                    min_val.value >= lo && max_val.value <= hi && target == goal_val
+                }
+            }
+        }
+    }
 }

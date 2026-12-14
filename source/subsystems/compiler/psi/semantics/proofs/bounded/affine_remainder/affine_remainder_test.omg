@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -62,6 +61,30 @@ public machine test_polynomial_normalization()
     let d_coeffs: [i64; 8] = [2i64, -3i64, 7i64, 0i64, 0i64, 0i64, 0i64, 0i64];
     let res2: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial(d_keys, d_coeffs, 3u64);
     assert_true(res2.valid && res2.kept_count == 3u64 && res2.cancelled_count == 0u64);
+
+    // Large coefficients combine cleanly without spurious zero-cancellation (2000*x + 2000*x != 0).
+    let lg_keys: [u64; 8] = [1u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let lg_coeffs: [i64; 8] = [2000i64, 2000i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let res_lg: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial(lg_keys, lg_coeffs, 2u64);
+    assert_true(res_lg.valid && res_lg.kept_count == 1u64 && res_lg.cancelled_count == 0u64);
+
+    // Negative twin: signed i64 overflow fails closed instead of cancelling to 0.
+    let ov_coeffs: [i64; 8] = [
+        9223372036854775807i64,
+        1i64,
+        0i64,
+        0i64,
+        0i64,
+        0i64,
+        0i64,
+        0i64
+    ];
+    let res_ov: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial(lg_keys, ov_coeffs, 2u64);
+    assert_true(!res_ov.valid);
+
+    // Negative twin: count exceeding array capacity 8 fails closed.
+    let res_cap: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial(d_keys, d_coeffs, 9u64);
+    assert_true(!res_cap.valid);
 }
 
 public machine test_multiple_zero_bound_matching()
