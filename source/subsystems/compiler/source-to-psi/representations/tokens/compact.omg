@@ -413,20 +413,21 @@ public machine stream_push_raw(
     }
 }
 
-public machine stream_push_string_literal(
+// Commit bytes decoded directly into decoded_bytes[decoded_byte_len..].
+// The decoder reports the entire length even when the buffer was too small.
+// In that case neither the literal entry nor the token becomes visible.
+public machine stream_finish_string_literal(
     stream: @mutable CompactTokenStream,
     start: u32,
-    bytes: @[u8; 32],
     byte_length: u64
 ) -> bool {
     let token_count: u64 = stream.token_len;
     let decoded_count: u64 = stream.decoded_len;
     let decoded_byte_count: u64 = stream.decoded_byte_len;
-    transition !stream.finished && token_count < COMPACT_MAX_TOKENS && decoded_count < COMPACT_MAX_LITERALS && byte_length <= 32u64 && decoded_byte_count <= COMPACT_MAX_LITERAL_BYTES
+    transition !stream.finished && token_count < COMPACT_MAX_TOKENS && decoded_count < COMPACT_MAX_LITERALS && decoded_byte_count <= COMPACT_MAX_LITERAL_BYTES
             && byte_length <= COMPACT_MAX_LITERAL_BYTES - decoded_byte_count {
         false -> false,
         _ -> {
-            copy_bytes(stream, decoded_byte_count, bytes, byte_length, 0u64);
             stream.decoded_entries[decoded_count] = DecodedLiteralEntry {
                 token_index: token_count as u32,
                 byte_start: decoded_byte_count as u32,
@@ -438,28 +439,6 @@ public machine stream_push_string_literal(
             stream.starts[token_count] = start;
             stream.token_len = token_count + 1u64;
             true
-        }
-    }
-
-    machine copy_bytes(
-        stream: @mutable CompactTokenStream,
-        base_offset: u64,
-        bytes: @[u8; 32],
-        byte_length: u64,
-        byte_index: u64
-    )
-        requires base_offset <= COMPACT_MAX_LITERAL_BYTES
-            && byte_length <= COMPACT_MAX_LITERAL_BYTES - base_offset
-            && byte_length <= 32u64
-            && byte_index <= byte_length
-        terminates by byte_length - byte_index
-    {
-        transition byte_index < byte_length {
-            true -> {
-                stream.decoded_bytes[base_offset + byte_index] = bytes[byte_index];
-                copy_bytes(stream, base_offset, bytes, byte_length, byte_index + 1u64)
-            },
-            _ -> {}
         }
     }
 }

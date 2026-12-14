@@ -16,6 +16,7 @@ use {omega_source}/lexer.omg as lex;
 use representations/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as sscan;
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted_literals;
 
 public data CompactLexResult [copy] {
@@ -73,11 +74,6 @@ data RawStep [copy] {
     next_pos: u64;
 }
 
-data BlockCmtScan [copy] {
-    ok: bool;
-    next_pos: u64;
-}
-
 machine fail_step(
     pos: u64
 ) -> RawStep {
@@ -116,46 +112,6 @@ machine scan_one_raw(
                 tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 },
                 next_pos: end
             }
-    }
-
-    machine skip_blk_cmt(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        depth: u64
-    ) -> BlockCmtScan
-        requires i <= end, end <= src.length
-        terminates by end - i
-    {
-        match depth == 0u64 {
-            true -> BlockCmtScan { ok: true, next_pos: i },
-            _ -> {
-                let hit: u64 = |sscan|::find_blk_cmt_stop_simd(src, i, end);
-                match end >= 2u64 && hit <= end - 2u64 {
-                    true -> {
-                        let a: u8 = src[hit];
-                        let b: u8 = src[hit + 1u64];
-                        let next_i: u64 = match (a == 47u8 && b == 42u8 && depth < 1000u64) || (a == 42u8 && b == 47u8) {
-                            true -> hit + 2u64,
-                            _ -> hit + 1u64
-                        };
-                        let next_depth: u64 = match a == 47u8 && b == 42u8 && depth < 1000u64 {
-                            true -> depth + 1u64,
-                            _ ->
-                                match a == 42u8 && b == 47u8 {
-                                    true -> depth - 1u64,
-                                    _ -> depth
-                                }
-                        };
-                        match next_i <= end && end - next_i < end - i {
-                            true -> skip_blk_cmt(src, next_i, end, next_depth),
-                            _ -> BlockCmtScan { ok: false, next_pos: end }
-                        }
-                    },
-                    _ -> BlockCmtScan { ok: false, next_pos: end }
-                }
-            }
-        }
     }
 
     machine skip_trivia(
@@ -203,9 +159,9 @@ machine scan_one_raw(
                                         }
                                     },
                                     42u8 -> {
-                                        let bc: BlockCmtScan = skip_blk_cmt(src, i + 2u64, end, 1u64);
-                                        match bc.ok && bc.next_pos <= end && end - bc.next_pos < end - i {
-                                            true -> skip_trivia(src, bc.next_pos, end),
+                                        let after: u64 = |lexer|::block_comment_end(@src[0u64..end], i + 2u64);
+                                        match after > i && after <= end && end - after < end - i {
+                                            true -> skip_trivia(src, after, end),
                                             _ -> fail_step(i)
                                         }
                                     },
@@ -261,8 +217,9 @@ machine scan_one_raw(
     ) -> RawStep
         requires start < end, i > start, i <= end, end <= src.length
     {
-        mutable decoded: |quoted_literals|::DecodedQuotedBytes;
-        let scanned: |quoted_literals|::ScannedQuotedLiteral = |quoted_literals|::scan_quoted_bytes(@src[0u64..end], start, @mutable decoded);
+        // This cursor only validates spelling. It does not retain literal bytes.
+        mutable scratch: [u8; 1];
+        let scanned: |quoted_literals|::ScannedQuotedLiteral = |quoted_literals|::scan_quoted_bytes(@src[0u64..end], start, @mutable scratch[0u64..0u64]);
         match scanned.status == |quoted_literals|::QUOTED_OK && scanned.span_end > start && scanned.span_end <= end {
             true -> ok_step(|lex|::TOK_STRING, start, scanned.span_end),
             _ -> fail_step(start)
