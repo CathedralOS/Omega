@@ -1432,6 +1432,50 @@ machine index_exact_file_imports_and_refusals(
     require_true(test_satisfaction_file_owner(ts, prog));
 }
 
+machine index_lifetime_binders(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Each preceding declaration binds eight lifetimes. The next two
+    // still have IDs 1 and 2, independent of their global row numbers.
+    mutable source: [u8; 2745];
+    prefix(@mutable source, 0);
+    write(@mutable source[2688..2745], "machine pick<'x,'y>(a: @'x u8, b: @'y u8) -> @'y u8 { b }", 0);
+    require_true(|index|::scan_file(@source[..], tokens, program));
+    require_true(program.params[1].lifetime_id == 1 && program.params[2].lifetime_id == 2);
+    require_true(program.decls[65].ret_lifetime_origin == 2 && program.ret_lifetime_mask[65] == 2);
+
+    // The type parameter between the two lifetime lists takes no ordinal.
+    let alias: @[u8] = "data Callback<'env,T> = machine<'call>(a: @'env T, b: @'call T) -> @'call T;";
+    require_true(|index|::parse_file(alias, tokens, program));
+    require_true(|mcor|::find_enclosing_lifetime_idx(alias, program, 1, 0, 14, 4) == 1);
+    require_true(|mcor|::find_enclosing_lifetime_idx(alias, program, 1, 0, 19, 1) == 0);
+    require_true(|mcor|::find_enclosing_lifetime_idx(alias, program, 1, 0, 32, 5) == 2);
+
+    machine prefix(
+        source: @mutable [u8; 2745],
+        i: u64
+    )
+        requires i <= 64
+        terminates by 64 - i
+    {
+        transition i < 64 {
+            true -> {
+                let start: u64 = i * 42;
+                write(@mutable source[start..start + 42], "machine p00<'a,'b,'c,'d,'e,'f,'g,'h>() {} ", 0);
+                source[start + 9] = (48 + i / 10) as u8;
+                source[start + 10] = (48 + i % 10) as u8;
+                prefix(source, i + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 machine index_boundary_record_lifetime(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena

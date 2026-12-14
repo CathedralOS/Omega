@@ -86,13 +86,11 @@ public machine scan_gparams(
     i: u64,
     prog: @mutable |pops|::ProgramArena
 ) -> |icor|::GParamScanResult {
-    let cur_lt: u64 = prog.lifetime_count;
     let cur_gp: u64 = prog.gparam_count;
-    transition i < 4092 && |icor|::tok_kind(ts, i) == |lex|::TOK_LT && cur_lt < |arena|::MAX_LIFETIMES - 1 && cur_gp < |arena|::MAX_GPARAMS - 1 {
-        true -> walk(src, ts, i + 1, 0, cur_lt + 1, 0, cur_gp + 1, 0, 0, prog),
+    transition i < 4092 && |icor|::tok_kind(ts, i) == |lex|::TOK_LT && cur_gp < |arena|::MAX_GPARAMS - 1 {
+        true -> walk(src, ts, i + 1, 0, 0, cur_gp + 1, 0, 0, prog),
         _ -> |icor|::GParamScanResult {
                 next_tok: i,
-                first_lt: 0,
                 lt_count: 0,
                 first_gp: 0,
                 gp_count: 0,
@@ -105,7 +103,6 @@ public machine scan_gparams(
         ts: @|lex|::TokenStream,
         cur: u64,
         p_gt: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -120,10 +117,6 @@ public machine scan_gparams(
             p_gt != 0 && gpc > 0 ->
                 |icor|::GParamScanResult {
                     next_tok: cur,
-                    first_lt: match ltc > 0 {
-                        true -> flt,
-                        _ -> 0
-                    },
                     lt_count: ltc,
                     first_gp: fgp,
                     gp_count: gpc,
@@ -135,10 +128,6 @@ public machine scan_gparams(
             k == |lex|::TOK_GT && gpc > 0 && cur < |lex|::TOK_LAST ->
                 |icor|::GParamScanResult {
                     next_tok: cur + 1,
-                    first_lt: match ltc > 0 {
-                        true -> flt,
-                        _ -> 0
-                    },
                     lt_count: ltc,
                     first_gp: fgp,
                     gp_count: gpc,
@@ -147,7 +136,7 @@ public machine scan_gparams(
                         _ -> 0
                     }
                 },
-            k == |lex|::TOK_COMMA && gpc > 0 && cur < 4094 -> walk(src, ts, cur + 1, 0, flt, ltc, fgp, gpc, non_lt, prog),
+            k == |lex|::TOK_COMMA && gpc > 0 && cur < 4094 -> walk(src, ts, cur + 1, 0, ltc, fgp, gpc, non_lt, prog),
             gpc < 12 && non_lt <= 12 && cur < 4094 -> {
                 let r: |icor|::OneGParamRes = |ityp|::scan_one_gparam(
                     src,
@@ -169,10 +158,9 @@ public machine scan_gparams(
                 };
                 let next_c: u64 = r.next_tok;
                 transition next_c > cur && next_c <= 4096 && (4096u64 - next_c) < (4096u64 - cur) && n_non <= 12 {
-                    true -> walk(src, ts, next_c, r.pending_gt, flt, n_ltc, fgp, gpc + 1, n_non, prog),
+                    true -> walk(src, ts, next_c, r.pending_gt, n_ltc, fgp, gpc + 1, n_non, prog),
                     _ -> |icor|::GParamScanResult {
                             next_tok: 0,
-                            first_lt: 0,
                             lt_count: 0,
                             first_gp: 0,
                             gp_count: 0,
@@ -191,7 +179,6 @@ public machine scan_gparams(
         _ = |arena|::fail_program(prog, pos);
         |icor|::GParamScanResult {
             next_tok: 0,
-            first_lt: 0,
             lt_count: 0,
             first_gp: 0,
             gp_count: 0,

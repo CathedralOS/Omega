@@ -165,7 +165,7 @@ public machine scan_data(
             _ -> flags
         };
         transition gp_res.next_tok > 0 {
-            true -> do_attr(src, ts, gp_res.next_tok, name_idx, next_fl, gp_res.first_lt, gp_res.lt_count, gp_res.first_gp, gp_res.gp_count, prog),
+            true -> do_attr(src, ts, gp_res.next_tok, name_idx, next_fl, gp_res.lt_count, gp_res.first_gp, gp_res.gp_count, prog),
             _ -> 0
         }
     }
@@ -176,7 +176,6 @@ public machine scan_data(
         i: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -187,10 +186,10 @@ public machine scan_data(
         let a_res: |icor|::AttrScanResult = |icor|::scan_data_attrs(src, ts, i, flags, prog);
         transition {
             a_res.next_tok > 0 && a_res.next_tok < 4093 && |icor|::tok_kind(ts, a_res.next_tok) == |lex|::TOK_EQ && |icor|::tok_kind(ts, a_res.next_tok + 1) == |lex|::TOK_MACHINE ->
-                scan_callable_alias(src, ts, a_res.next_tok + 2, name_idx, a_res.flags, flt, ltc, fgp, gpc, prog),
+                scan_callable_alias(src, ts, a_res.next_tok + 2, name_idx, a_res.flags, ltc, fgp, gpc, prog),
             a_res.next_tok > 0 && a_res.next_tok < |lex|::TOK_LAST && |icor|::tok_kind(ts, a_res.next_tok) == |lex|::TOK_EQ ->
-                scan_alias_rhs(ts, a_res.next_tok + 1, a_res.next_tok + 1, 0, name_idx, a_res.flags, flt, ltc, fgp, gpc, prog),
-            a_res.next_tok > 0 -> check_dropped_by(src, ts, a_res.next_tok, name_idx, a_res.flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, a_res.next_tok + 1, a_res.next_tok + 1, 0, name_idx, a_res.flags, ltc, fgp, gpc, prog),
+            a_res.next_tok > 0 -> check_dropped_by(src, ts, a_res.next_tok, name_idx, a_res.flags, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -202,7 +201,6 @@ public machine scan_data(
         lp_i: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -211,8 +209,8 @@ public machine scan_data(
         terminates?
     {
         let next_token: u64 = match {
-            lp_i < 4094 && |icor|::tok_kind(ts, lp_i) == |lex|::TOK_LT -> ca_gparams(src, ts, lp_i, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            lp_i < 4094 && |icor|::tok_kind(ts, lp_i) == |lex|::TOK_LPAREN -> ca_params(src, ts, lp_i + 1, name_idx, flags, flt, ltc, fgp, gpc, prog),
+            lp_i < 4094 && |icor|::tok_kind(ts, lp_i) == |lex|::TOK_LT -> ca_gparams(src, ts, lp_i, name_idx, flags, ltc, fgp, gpc, prog),
+            lp_i < 4094 && |icor|::tok_kind(ts, lp_i) == |lex|::TOK_LPAREN -> ca_params(src, ts, lp_i + 1, name_idx, flags, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, lp_i))
         };
         let declaration: u64 = prog.decl_count;
@@ -231,7 +229,6 @@ public machine scan_data(
         lt_i: u64,
         name_idx: u64,
         flags: u8,
-        flt0: u64,
         ltc0: u64,
         fgp0: u64,
         gpc0: u64,
@@ -244,11 +241,7 @@ public machine scan_data(
             true -> flags | |arena|::FLAG_GENERIC_TEMPLATE,
             _ -> flags
         };
-        let flt_c: u64 = match ltc0 > 0 {
-            true -> flt0,
-            _ -> gp_res.first_lt
-        };
-        let ltc_c: u64 = match ltc0 <= |arena|::MAX_LIFETIMES && gp_res.lt_count <= |arena|::MAX_LIFETIMES {
+        let ltc_c: u64 = match ltc0 <= |arena|::MAX_GPARAMS && gp_res.lt_count <= |arena|::MAX_GPARAMS {
             true -> ltc0 + gp_res.lt_count,
             _ -> ltc0
         };
@@ -262,7 +255,7 @@ public machine scan_data(
         };
         transition {
             gp_res.next_tok > 0 && gp_res.next_tok < 4094 && |icor|::tok_kind(ts, gp_res.next_tok) == |lex|::TOK_LPAREN ->
-                ca_params(src, ts, gp_res.next_tok + 1, name_idx, next_fl, flt_c, ltc_c, fgp_c, gpc_c, prog),
+                ca_params(src, ts, gp_res.next_tok + 1, name_idx, next_fl, ltc_c, fgp_c, gpc_c, prog),
             !prog.ok -> 0,
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, lt_i))
         }
@@ -274,7 +267,6 @@ public machine scan_data(
         start_i: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -284,7 +276,7 @@ public machine scan_data(
     {
         let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, start_i, prog);
         transition pl.next_tok > 0 && pl.next_tok < |lex|::TOK_LAST {
-            true -> ca_after_p(src, ts, pl.next_tok, name_idx, flags, pl.first_p, pl.p_cnt, flt, ltc, fgp, gpc, prog),
+            true -> ca_after_p(src, ts, pl.next_tok, name_idx, flags, pl.first_p, pl.p_cnt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -297,7 +289,6 @@ public machine scan_data(
         flags: u8,
         fp: u64,
         pc: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -306,8 +297,8 @@ public machine scan_data(
         terminates?
     {
         transition i < 4094 && |icor|::tok_kind(ts, i) == |lex|::TOK_ARROW {
-            true -> ca_ret(src, ts, i + 1, i + 1, 0, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
-            _ -> ca_contracts(src, ts, i, name_idx, flags, fp, pc, 0, 0, flt, ltc, fgp, gpc, prog)
+            true -> ca_ret(src, ts, i + 1, i + 1, 0, name_idx, flags, fp, pc, ltc, fgp, gpc, prog),
+            _ -> ca_contracts(src, ts, i, name_idx, flags, fp, pc, 0, 0, ltc, fgp, gpc, prog)
         }
     }
 
@@ -321,7 +312,6 @@ public machine scan_data(
         flags: u8,
         fp: u64,
         pc: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -338,15 +328,15 @@ public machine scan_data(
         ) != 0);
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
-            depth == 0 && is_stop && cur > start_i -> ca_ret_done(src, ts, start_i, cur, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
+            depth == 0 && is_stop && cur > start_i -> ca_ret_done(src, ts, start_i, cur, name_idx, flags, fp, pc, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST ->
-                ca_ret(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
+                ca_ret(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, fp, pc, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST ->
-                ca_ret(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
+                ca_ret(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, fp, pc, ltc, fgp, gpc, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST ->
-                ca_ret(src, ts, start_i, cur + 1, depth - 2, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
+                ca_ret(src, ts, start_i, cur + 1, depth - 2, name_idx, flags, fp, pc, ltc, fgp, gpc, prog),
             k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST ->
-                ca_ret(src, ts, start_i, cur + 1, depth, name_idx, flags, fp, pc, flt, ltc, fgp, gpc, prog),
+                ca_ret(src, ts, start_i, cur + 1, depth, name_idx, flags, fp, pc, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, start_i))
         }
     }
@@ -360,7 +350,6 @@ public machine scan_data(
         flags: u8,
         fp: u64,
         pc: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -372,7 +361,7 @@ public machine scan_data(
         let r_s: u64 = |icor|::tok_start(ts, start_i);
         let r_e: u64 = |icor|::tok_end(ts, end_i - 1);
         transition r_e >= r_s {
-            true -> ca_contracts(src, ts, end_i, name_idx, flags, fp, pc, r_s, r_e - r_s, flt, ltc, fgp, gpc, prog),
+            true -> ca_contracts(src, ts, end_i, name_idx, flags, fp, pc, r_s, r_e - r_s, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, r_s)
         }
     }
@@ -387,7 +376,6 @@ public machine scan_data(
         pc: u64,
         r_s: u64,
         r_l: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -413,7 +401,6 @@ public machine scan_data(
                     cs_res.contract_count,
                     cs_res.eff,
                     cs_res.term,
-                    flt,
                     ltc,
                     fgp,
                     gpc,
@@ -438,7 +425,6 @@ public machine scan_data(
         cc: u64,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -472,7 +458,6 @@ public machine scan_data(
             req_count: rc,
             first_contract: fc,
             contract_count: cc,
-            first_lifetime: flt,
             lifetime_count: ltc,
             first_gparam: fgp,
             gparam_count: gpc,
@@ -548,7 +533,6 @@ public machine scan_data(
         i: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -565,8 +549,8 @@ public machine scan_data(
             @k_dropped[..]
         );
         transition is_drop {
-            true -> parse_drop(src, ts, i, name_idx, flags, flt, ltc, fgp, gpc, prog, @k_by[..]),
-            _ -> check_data_req(src, ts, i, name_idx, flags, flt, ltc, fgp, gpc, prog)
+            true -> parse_drop(src, ts, i, name_idx, flags, ltc, fgp, gpc, prog, @k_by[..]),
+            _ -> check_data_req(src, ts, i, name_idx, flags, ltc, fgp, gpc, prog)
         }
     }
 
@@ -576,7 +560,6 @@ public machine scan_data(
         i: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -589,7 +572,7 @@ public machine scan_data(
         let ok_by: bool = |icor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |icor|::span_eq_lit(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len, k_by)
             && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT;
         transition ok_by {
-            true -> skip_drop_gargs(src, ts, i + 3, 0, |icor|::tok_start(ts, i + 2), ts.tokens[i + 2].len, name_idx, flags, flt, ltc, fgp, gpc, prog),
+            true -> skip_drop_gargs(src, ts, i + 3, 0, |icor|::tok_start(ts, i + 2), ts.tokens[i + 2].len, name_idx, flags, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, i))
         }
     }
@@ -603,7 +586,6 @@ public machine scan_data(
         cl_l: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -613,15 +595,12 @@ public machine scan_data(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
-            depth == 0 && k == |lex|::TOK_LT && cur < 4094 -> skip_drop_gargs(src, ts, cur + 1, 1, cl_s, cl_l, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            depth == 0 -> run_with_drop(src, ts, cur, cl_s, cl_l, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_LT && depth < 16 && cur < 4094 ->
-                skip_drop_gargs(src, ts, cur + 1, depth + 1, cl_s, cl_l, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_GT && depth > 0 && cur < 4094 -> skip_drop_gargs(src, ts, cur + 1, depth - 1, cl_s, cl_l, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_SHR && depth >= 2 && cur < 4094 ->
-                skip_drop_gargs(src, ts, cur + 1, depth - 2, cl_s, cl_l, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 ->
-                skip_drop_gargs(src, ts, cur + 1, depth, cl_s, cl_l, name_idx, flags, flt, ltc, fgp, gpc, prog),
+            depth == 0 && k == |lex|::TOK_LT && cur < 4094 -> skip_drop_gargs(src, ts, cur + 1, 1, cl_s, cl_l, name_idx, flags, ltc, fgp, gpc, prog),
+            depth == 0 -> run_with_drop(src, ts, cur, cl_s, cl_l, name_idx, flags, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_LT && depth < 16 && cur < 4094 -> skip_drop_gargs(src, ts, cur + 1, depth + 1, cl_s, cl_l, name_idx, flags, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_GT && depth > 0 && cur < 4094 -> skip_drop_gargs(src, ts, cur + 1, depth - 1, cl_s, cl_l, name_idx, flags, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_SHR && depth >= 2 && cur < 4094 -> skip_drop_gargs(src, ts, cur + 1, depth - 2, cl_s, cl_l, name_idx, flags, ltc, fgp, gpc, prog),
+            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> skip_drop_gargs(src, ts, cur + 1, depth, cl_s, cl_l, name_idx, flags, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         }
     }
@@ -634,7 +613,6 @@ public machine scan_data(
         cl_l: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -642,7 +620,7 @@ public machine scan_data(
     ) -> u64
         terminates?
     {
-        let next_i: u64 = check_data_req(src, ts, next_after_drop, name_idx, flags, flt, ltc, fgp, gpc, prog);
+        let next_i: u64 = check_data_req(src, ts, next_after_drop, name_idx, flags, ltc, fgp, gpc, prog);
         let did: u64 = prog.decl_count;
         transition next_i > 0 && did > 0 && did < |arena|::MAX_DECLS {
             true -> stamp_drop(prog, did, cl_s, cl_l, next_i),
@@ -674,7 +652,6 @@ public machine scan_data(
         depth: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -687,21 +664,19 @@ public machine scan_data(
             depth == 0 && k == |lex|::TOK_PERCENT && cur < |lex|::TOK_LAST -> {
                 let semi: u64 = quotient_selection_end(ts, cur + 1, |lex|::TOK_REQUIRES);
                 transition cur > start_i && semi > start_i && semi < |lex|::TOK_LAST {
-                    true -> finish_alias(ts, start_i, semi, cur, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                    true -> finish_alias(ts, start_i, semi, cur, name_idx, flags, ltc, fgp, gpc, prog),
                     _ -> |icor|::fail_zero_kind(prog, |arena|::CHK_QUOTIENT_INVALID, |icor|::tok_start(ts, cur))
                 }
             },
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && k == |lex|::TOK_SEMI && cur > start_i && cur < |lex|::TOK_LAST ->
-                finish_alias(ts, start_i, cur, 0, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                finish_alias(ts, start_i, cur, 0, name_idx, flags, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth + 1, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, start_i, cur + 1, depth + 1, name_idx, flags, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth - 1, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth - 2, name_idx, flags, flt, ltc, fgp, gpc, prog),
-            k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, start_i, cur + 1, depth - 1, name_idx, flags, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST -> scan_alias_rhs(ts, start_i, cur + 1, depth - 2, name_idx, flags, ltc, fgp, gpc, prog),
+            k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST -> scan_alias_rhs(ts, start_i, cur + 1, depth, name_idx, flags, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, start_i))
         }
     }
@@ -785,7 +760,6 @@ public machine scan_data(
         carrier_end: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -812,7 +786,7 @@ public machine scan_data(
             _ -> 0
         };
         transition n_e >= n_s && a_e >= a_s {
-            true -> push_al(semi_i + 1, flags, n_s, n_e - n_s, a_s, a_e - a_s, quotient_start, quotient_length, flt, ltc, fgp, gpc, prog),
+            true -> push_al(semi_i + 1, flags, n_s, n_e - n_s, a_s, a_e - a_s, quotient_start, quotient_length, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, n_s)
         }
     }
@@ -826,7 +800,6 @@ public machine scan_data(
         a_l: u64,
         quotient_start: u64,
         quotient_length: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -857,7 +830,6 @@ public machine scan_data(
             req_count: 0,
             first_contract: 0,
             contract_count: 0,
-            first_lifetime: flt,
             lifetime_count: ltc,
             first_gparam: fgp,
             gparam_count: gpc,
@@ -881,7 +853,6 @@ public machine scan_data(
         i: u64,
         name_idx: u64,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -894,8 +865,8 @@ public machine scan_data(
             _ -> 0
         };
         transition i < 4092 && |icor|::tok_kind(ts, i) == |lex|::TOK_REQUIRES && fc_start > 0 {
-            true -> scan_req_loop(src, ts, i + 1, name_idx, flags, fc_start, 0, flt, ltc, fgp, gpc, prog),
-            _ -> check_lbrace(src, ts, i, name_idx, flags, 0, 0, flt, ltc, fgp, gpc, prog)
+            true -> scan_req_loop(src, ts, i + 1, name_idx, flags, fc_start, 0, ltc, fgp, gpc, prog),
+            _ -> check_lbrace(src, ts, i, name_idx, flags, 0, 0, ltc, fgp, gpc, prog)
         }
     }
 
@@ -907,7 +878,6 @@ public machine scan_data(
         flags: u8,
         fc_start: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -917,10 +887,10 @@ public machine scan_data(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
-            k == |lex|::TOK_LBRACE && fc_n > 0 -> check_lbrace(src, ts, cur, name_idx, flags, fc_start, fc_n, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_COMMA && fc_n > 0 && cur < 4094 -> scan_req_loop(src, ts, cur + 1, name_idx, flags, fc_start, fc_n, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_REQUIRES && fc_n > 0 && cur < 4094 -> scan_req_loop(src, ts, cur + 1, name_idx, flags, fc_start, fc_n, flt, ltc, fgp, gpc, prog),
-            fc_n < 32 && cur < 4094 -> scan_req_span(src, ts, cur, name_idx, flags, fc_start, fc_n, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_LBRACE && fc_n > 0 -> check_lbrace(src, ts, cur, name_idx, flags, fc_start, fc_n, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_COMMA && fc_n > 0 && cur < 4094 -> scan_req_loop(src, ts, cur + 1, name_idx, flags, fc_start, fc_n, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_REQUIRES && fc_n > 0 && cur < 4094 -> scan_req_loop(src, ts, cur + 1, name_idx, flags, fc_start, fc_n, ltc, fgp, gpc, prog),
+            fc_n < 32 && cur < 4094 -> scan_req_span(src, ts, cur, name_idx, flags, fc_start, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         }
     }
@@ -933,7 +903,6 @@ public machine scan_data(
         flags: u8,
         fc_start: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -944,7 +913,7 @@ public machine scan_data(
     {
         let end_i: u64 = |ityp|::find_contract_end(ts, start_i);
         transition end_i > start_i && end_i < |lex|::TOK_LAST {
-            true -> push_d_req(src, ts, start_i, end_i, name_idx, flags, fc_start, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> push_d_req(src, ts, start_i, end_i, name_idx, flags, fc_start, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, start_i))
         }
     }
@@ -958,7 +927,6 @@ public machine scan_data(
         flags: u8,
         fc_start: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -970,7 +938,7 @@ public machine scan_data(
         let c_s: u64 = |icor|::tok_start(ts, start_i);
         let c_e: u64 = |icor|::tok_end(ts, end_i - 1);
         transition c_e >= c_s && |arena|::push_contract(prog, |ptab|::ContractSpan { kind: |arena|::CONTRACT_REQUIRES, start: c_s, len: c_e - c_s }, c_s) {
-            true -> scan_req_loop(src, ts, end_i, name_idx, flags, fc_start, fc_n + 1, flt, ltc, fgp, gpc, prog),
+            true -> scan_req_loop(src, ts, end_i, name_idx, flags, fc_start, fc_n + 1, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, c_s)
         }
     }
@@ -983,7 +951,6 @@ public machine scan_data(
         flags: u8,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -995,9 +962,9 @@ public machine scan_data(
         let cur_v: u64 = prog.variant_count;
         let is_bnd_semi: bool = (flags & |arena|::FLAG_BOUNDARY_OP) != 0 && lb_idx < 4094 && |icor|::tok_kind(ts, lb_idx) == |lex|::TOK_SEMI;
         transition {
-            is_bnd_semi -> finish(ts, lb_idx + 1, name_idx, flags, 0, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            is_bnd_semi -> finish(ts, lb_idx + 1, name_idx, flags, 0, 0, fc_s, fc_n, ltc, fgp, gpc, prog),
             lb_idx < 4094 && |icor|::tok_kind(ts, lb_idx) == |lex|::TOK_LBRACE ->
-                dispatch_body(src, ts, lb_idx + 1, name_idx, flags, cur_m, cur_v, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                dispatch_body(src, ts, lb_idx + 1, name_idx, flags, cur_m, cur_v, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, lb_idx))
         }
     }
@@ -1012,7 +979,6 @@ public machine scan_data(
         cur_v: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1027,7 +993,7 @@ public machine scan_data(
         let starts_case: bool = first_i < 4094 && |icor|::tok_kind(ts, first_i) == |lex|::TOK_CASE && |icor|::tok_kind(ts, first_i + 1) != |lex|::TOK_COLON;
         transition {
             (starts_case || is_tagged_case) && cur_v < |arena|::MAX_VARIANTS - 1 ->
-                variants(src, ts, first_i, name_idx, flags | |arena|::FLAG_IS_SUM, cur_v + 1, 0, is_tagged_case, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                variants(src, ts, first_i, name_idx, flags | |arena|::FLAG_IS_SUM, cur_v + 1, 0, is_tagged_case, fc_s, fc_n, ltc, fgp, gpc, prog),
             cur_m < |arena|::MAX_MEMBERS -> {
                 // Allocate inline variants before opening the contiguous record member range.
                 let before: u64 = prog.decl_count;
@@ -1037,7 +1003,7 @@ public machine scan_data(
                     true -> {
                         let owner: u64 = prog.decl_count + 1;
                         bind_inline_sums(prog, before + 1, owner);
-                        fields(src, ts, first_i, name_idx, flags, members + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog)
+                        fields(src, ts, first_i, name_idx, flags, members + 1, 0, fc_s, fc_n, ltc, fgp, gpc, prog)
                     },
                     _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
                 }
@@ -1095,7 +1061,7 @@ public machine scan_data(
             kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_EOF || token >= 4093 -> true,
             kind == |lex|::TOK_COLON && token < 4089 && |icor|::tok_kind(ts, token + 1) == |lex|::TOK_DATA && |icor|::tok_kind(ts, token + 2) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, token + 3) == |lex|::TOK_LBRACE && |icor|::tok_kind(ts, token + 4) == |lex|::TOK_CASE && prog.variant_count < |arena|::MAX_VARIANTS - 1 -> {
                 let first_variant: u64 = prog.variant_count + 1;
-                let after: u64 = variants(src, ts, token + 4, token + 2, |arena|::FLAG_IS_SUM, first_variant, 0, false, 0, 0, 0, 0, 0, 0, prog);
+                let after: u64 = variants(src, ts, token + 4, token + 2, |arena|::FLAG_IS_SUM, first_variant, 0, false, 0, 0, 0, 0, 0, prog);
                 transition after > token {
                     true -> index_inline_sums(src, ts, after, prog),
                     _ -> false
@@ -1133,7 +1099,6 @@ public machine scan_data(
         numbered: bool,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1145,7 +1110,7 @@ public machine scan_data(
         let is_tagged: bool = k == |lex|::TOK_HASH && i < 4090 && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_INT && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_CASE;
         transition {
             k == |lex|::TOK_RBRACE && i < |lex|::TOK_LAST && (!numbered || distinct_case_numbers(prog, first_v, v_cnt)) ->
-                finish(ts, i + 1, name_idx, flags, first_v, v_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                finish(ts, i + 1, name_idx, flags, first_v, v_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             v_cnt < 256 -> {
                 let next: u64 = match {
                     numbered && is_tagged && i < 4090 -> {
@@ -1159,7 +1124,7 @@ public machine scan_data(
                     _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, i))
                 };
                 transition next > i {
-                    true -> variants(src, ts, next, name_idx, flags, first_v, v_cnt + 1, numbered, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                    true -> variants(src, ts, next, name_idx, flags, first_v, v_cnt + 1, numbered, fc_s, fc_n, ltc, fgp, gpc, prog),
                     _ -> 0
                 }
             },
@@ -1177,7 +1142,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1186,7 +1150,7 @@ public machine scan_data(
         terminates?
     {
         transition i <= ts.count && i < |lex|::TOK_CAP {
-            true -> step(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> step(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
         }
     }
@@ -1201,7 +1165,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1221,16 +1184,16 @@ public machine scan_data(
             i + 2
         ));
         transition {
-            k == |lex|::TOK_RBRACE -> check_stable_ids(ts, i + 1, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            is_ret -> retired_parse(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_RBRACE -> check_stable_ids(ts, i + 1, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
+            is_ret -> retired_parse(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             is_pre_sid -> {
                 let id: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len);
                 transition id.ok {
-                    true -> field_parse(src, ts, i + 2, 1, id.val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                    true -> field_parse(src, ts, i + 2, 1, id.val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
                     _ -> |icor|::fail_zero(prog, ts.tokens[i].start)
                 }
             },
-            |icor|::is_name_tok(k) -> field_parse(src, ts, i, 0, 0, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            |icor|::is_name_tok(k) -> field_parse(src, ts, i, 0, 0, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, ts.tokens[i].start)
         }
     }
@@ -1245,7 +1208,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1256,7 +1218,7 @@ public machine scan_data(
     {
         let ok_ret: bool = |icor|::tok_kind(ts, r_idx + 2) == |lex|::TOK_INT && |icor|::tok_kind(ts, r_idx + 3) == |lex|::TOK_SEMI;
         transition ok_ret {
-            true -> fields(src, ts, r_idx + 4, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> fields(src, ts, r_idx + 4, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, r_idx))
         }
     }
@@ -1273,7 +1235,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1289,7 +1250,7 @@ public machine scan_data(
             _ -> 0
         };
         transition f_idx < 4086 && m_cnt < |arena|::MAX_MEMBERS && col_i < 4093 && |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON {
-            true -> f_scan_ty(src, ts, f_idx, col_i + 1, col_i + 1, 0, mfl, has_sid, sid, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> f_scan_ty(src, ts, f_idx, col_i + 1, col_i + 1, 0, mfl, has_sid, sid, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, ts.tokens[f_idx].start)
         }
     }
@@ -1336,7 +1297,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1350,100 +1310,16 @@ public machine scan_data(
             depth >= |icor|::MAX_SYNTAX_DEPTH -> |icor|::fail_depth(ts, cur, prog),
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && cur > ty_start && cur < |lex|::TOK_LAST && field_end(src, ts, cur, k) ->
-                field_push(src, ts, f_idx, ty_start, cur, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                field_push(src, ts, f_idx, ty_start, cur, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             depth == 0 && (k == |lex|::TOK_SEMI || k == |lex|::TOK_COMMA || k == |lex|::TOK_COLON) -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur)),
             (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LBRACE) && depth < |lex|::TOK_CAP && cur < |lex|::TOK_LAST ->
-                f_scan_ty(
-                    src,
-                    ts,
-                    f_idx,
-                    ty_start,
-                    cur + 1,
-                    depth + 1,
-                    mfl,
-                    has_sid,
-                    sid_val,
-                    name_idx,
-                    flags,
-                    first_m,
-                    m_cnt,
-                    fc_s,
-                    fc_n,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    prog
-                ),
+                f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth + 1, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT || k == |lex|::TOK_RBRACE) && depth > 0 && cur < |lex|::TOK_LAST ->
-                f_scan_ty(
-                    src,
-                    ts,
-                    f_idx,
-                    ty_start,
-                    cur + 1,
-                    depth - 1,
-                    mfl,
-                    has_sid,
-                    sid_val,
-                    name_idx,
-                    flags,
-                    first_m,
-                    m_cnt,
-                    fc_s,
-                    fc_n,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    prog
-                ),
+                f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth - 1, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST ->
-                f_scan_ty(
-                    src,
-                    ts,
-                    f_idx,
-                    ty_start,
-                    cur + 1,
-                    depth - 2,
-                    mfl,
-                    has_sid,
-                    sid_val,
-                    name_idx,
-                    flags,
-                    first_m,
-                    m_cnt,
-                    fc_s,
-                    fc_n,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    prog
-                ),
+                f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth - 2, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             k != |lex|::TOK_RBRACE && k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST ->
-                f_scan_ty(
-                    src,
-                    ts,
-                    f_idx,
-                    ty_start,
-                    cur + 1,
-                    depth,
-                    mfl,
-                    has_sid,
-                    sid_val,
-                    name_idx,
-                    flags,
-                    first_m,
-                    m_cnt,
-                    fc_s,
-                    fc_n,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    prog
-                ),
+                f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, ts.tokens[f_idx].start)
         }
     }
@@ -1463,7 +1339,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1481,8 +1356,7 @@ public machine scan_data(
             _ -> end_i
         };
         transition t_e >= t_s {
-            true ->
-                do_member(src, ts, next, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, f_s, f_l, t_s, t_e - t_s, prog),
+            true -> do_member(src, ts, next, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, f_s, f_l, t_s, t_e - t_s, prog),
             _ -> |icor|::fail_zero(prog, f_s)
         }
     }
@@ -1500,7 +1374,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1539,7 +1412,7 @@ public machine scan_data(
             _ -> {}
         };
         transition ok {
-            true -> fields(src, ts, next_i, name_idx, flags, first_m, m_cnt + 1, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> fields(src, ts, next_i, name_idx, flags, first_m, m_cnt + 1, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -1553,7 +1426,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1563,7 +1435,7 @@ public machine scan_data(
     {
         let ok_ids: bool = |icor|::validate_member_stable_ids(prog, first_m, m_cnt, |icor|::tok_start(ts, name_idx));
         transition ok_ids {
-            true -> finish(ts, next_i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> finish(ts, next_i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -1577,7 +1449,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1588,7 +1459,7 @@ public machine scan_data(
         let n_s: u64 = |icor|::tok_start(ts, name_idx);
         let n_e: u64 = |icor|::tok_end(ts, name_idx);
         transition n_e >= n_s && m_cnt <= |arena|::MAX_MEMBERS {
-            true -> push_d(next_i, flags, n_s, n_e - n_s, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> push_d(next_i, flags, n_s, n_e - n_s, first_m, m_cnt, fc_s, fc_n, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, n_s)
         }
     }
@@ -1602,7 +1473,6 @@ public machine scan_data(
         m_cnt: u64,
         fc_s: u64,
         fc_n: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -1640,7 +1510,6 @@ public machine scan_data(
             req_count: 0,
             first_contract: fc_s,
             contract_count: fc_n,
-            first_lifetime: flt,
             lifetime_count: ltc,
             first_gparam: fgp,
             gparam_count: gpc,
@@ -1692,7 +1561,6 @@ public machine scan_domain(
         true -> {
             match gp_res.lt_count > 0 {
                 true -> {
-                    prog.decls[did].first_lifetime = gp_res.first_lt;
                     prog.decls[did].lifetime_count = gp_res.lt_count;
                 },
                 _ -> {}
@@ -2419,7 +2287,6 @@ public machine scan_domain(
             req_count: 0,
             first_contract: 0,
             contract_count: 0,
-            first_lifetime: 0,
             lifetime_count: 0,
             first_gparam: 0,
             gparam_count: 0,
@@ -3551,7 +3418,6 @@ public machine scan_machine(
                             next_fl,
                             parameters.first_p,
                             parameters.p_cnt,
-                            gp_res.first_lt,
                             gp_res.lt_count,
                             gp_res.first_gp,
                             gp_res.gp_count,
@@ -3573,7 +3439,6 @@ public machine scan_machine(
         flags: u8,
         first_p: u64,
         p_cnt: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3582,8 +3447,8 @@ public machine scan_machine(
         terminates?
     {
         transition i < 4094 && |icor|::tok_kind(ts, i) == |lex|::TOK_ARROW {
-            true -> ret_scan(src, ts, i + 1, i + 1, 0, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            _ -> after_ret(src, ts, i, name_idx, flags, first_p, p_cnt, 0, 0, flt, ltc, fgp, gpc, prog)
+            true -> ret_scan(src, ts, i + 1, i + 1, 0, name_idx, flags, first_p, p_cnt, ltc, fgp, gpc, prog),
+            _ -> after_ret(src, ts, i, name_idx, flags, first_p, p_cnt, 0, 0, ltc, fgp, gpc, prog)
         }
     }
 
@@ -3597,7 +3462,6 @@ public machine scan_machine(
         flags: u8,
         first_p: u64,
         p_cnt: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3611,15 +3475,15 @@ public machine scan_machine(
             && (|icor|::is_ctx_clause_ident(src, ts, cur) != 0 || |ityp|::retired_binding_suffix(src, ts, cur)));
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
-            depth == 0 && is_stop && cur > start_i -> ret_span(src, ts, start_i, cur, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+            depth == 0 && is_stop && cur > start_i -> ret_span(src, ts, start_i, cur, name_idx, flags, first_p, p_cnt, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST ->
-                ret_scan(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+                ret_scan(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, first_p, p_cnt, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST ->
-                ret_scan(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+                ret_scan(src, ts, start_i, cur + 1, depth - 1, name_idx, flags, first_p, p_cnt, ltc, fgp, gpc, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST ->
-                ret_scan(src, ts, start_i, cur + 1, depth - 2, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+                ret_scan(src, ts, start_i, cur + 1, depth - 2, name_idx, flags, first_p, p_cnt, ltc, fgp, gpc, prog),
             k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST ->
-                ret_scan(src, ts, start_i, cur + 1, depth, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+                ret_scan(src, ts, start_i, cur + 1, depth, name_idx, flags, first_p, p_cnt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, start_i))
         }
     }
@@ -3633,7 +3497,6 @@ public machine scan_machine(
         flags: u8,
         first_p: u64,
         p_cnt: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3645,7 +3508,7 @@ public machine scan_machine(
         let r_s: u64 = |icor|::tok_start(ts, start_i);
         let r_e: u64 = |icor|::tok_end(ts, end_i - 1);
         transition r_e >= r_s {
-            true -> after_ret(src, ts, end_i, name_idx, flags, first_p, p_cnt, r_s, r_e - r_s, flt, ltc, fgp, gpc, prog),
+            true -> after_ret(src, ts, end_i, name_idx, flags, first_p, p_cnt, r_s, r_e - r_s, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, r_s)
         }
     }
@@ -3660,7 +3523,6 @@ public machine scan_machine(
         p_cnt: u64,
         r_s: u64,
         r_l: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3690,7 +3552,6 @@ public machine scan_machine(
                     0,
                     |icor|::empty_eff_data(),
                     |icor|::empty_term_data(),
-                    flt,
                     ltc,
                     fgp,
                     gpc,
@@ -3714,13 +3575,12 @@ public machine scan_machine(
                     0,
                     |icor|::empty_eff_data(),
                     |icor|::empty_term_data(),
-                    flt,
                     ltc,
                     fgp,
                     gpc,
                     prog
                 ),
-            _ -> scan_cs(src, ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, flt, ltc, fgp, gpc, prog)
+            _ -> scan_cs(src, ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, ltc, fgp, gpc, prog)
         }
     }
 
@@ -3734,7 +3594,6 @@ public machine scan_machine(
         p_cnt: u64,
         r_s: u64,
         r_l: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3763,7 +3622,6 @@ public machine scan_machine(
                     cs_res.sat_edge_len,
                     cs_res.eff,
                     cs_res.term,
-                    flt,
                     ltc,
                     fgp,
                     gpc,
@@ -3791,7 +3649,6 @@ public machine scan_machine(
         se_l: u64,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3802,9 +3659,9 @@ public machine scan_machine(
         let k: u16 = |icor|::tok_kind(ts, lb_idx);
         transition {
             lb_idx < |lex|::TOK_LAST && k == |lex|::TOK_LBRACE ->
-                do_skip(src, ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
+                do_skip(src, ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, ltc, fgp, gpc, prog),
             lb_idx < |lex|::TOK_LAST && k == |lex|::TOK_SEMI ->
-                finish_m_bodyless(ts, lb_idx + 1, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
+                finish_m_bodyless(ts, lb_idx + 1, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, lb_idx))
         }
     }
@@ -3826,7 +3683,6 @@ public machine scan_machine(
         se_l: u64,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3841,7 +3697,7 @@ public machine scan_machine(
         };
         let n_e: u64 = |icor|::tok_end(ts, name_idx);
         transition n_e >= n_s {
-            true -> push_m(next_i, flags, n_s, n_e - n_s, 0, 0, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
+            true -> push_m(next_i, flags, n_s, n_e - n_s, 0, 0, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, n_s)
         }
     }
@@ -3864,7 +3720,6 @@ public machine scan_machine(
         se_l: u64,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3895,7 +3750,6 @@ public machine scan_machine(
                     se_l,
                     eff,
                     term,
-                    flt,
                     ltc,
                     fgp,
                     gpc,
@@ -3924,7 +3778,6 @@ public machine scan_machine(
         se_l: u64,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -3959,7 +3812,6 @@ public machine scan_machine(
                     se_l,
                     eff,
                     term,
-                    flt,
                     ltc,
                     fgp,
                     gpc,
@@ -3988,7 +3840,6 @@ public machine scan_machine(
         se_l: u64,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4017,7 +3868,6 @@ public machine scan_machine(
             req_count: rc,
             first_contract: fc,
             contract_count: cc,
-            first_lifetime: flt,
             lifetime_count: ltc,
             first_gparam: fgp,
             gparam_count: gpc,
@@ -4118,20 +3968,7 @@ public machine scan_trait_op(
             || |icor|::is_header_clause_kw(nk) || |icor|::is_ctx_clause_ident(src, ts, gp_res.next_tok) != 0);
         transition {
             gp_res.next_tok > 0 && gp_res.next_tok < 4094 && nk == |lex|::TOK_LPAREN ->
-                scan_ps(
-                    src,
-                    ts,
-                    gp_res.next_tok + 1,
-                    name_idx,
-                    trait_did,
-                    is_boundary,
-                    next_fl,
-                    gp_res.first_lt,
-                    gp_res.lt_count,
-                    gp_res.first_gp,
-                    gp_res.gp_count,
-                    prog
-                ),
+                scan_ps(src, ts, gp_res.next_tok + 1, name_idx, trait_did, is_boundary, next_fl, gp_res.lt_count, gp_res.first_gp, gp_res.gp_count, prog),
             is_refine_no_params ->
                 after_params(
                     src,
@@ -4144,7 +3981,6 @@ public machine scan_trait_op(
                     next_fl,
                     0,
                     0,
-                    gp_res.first_lt,
                     gp_res.lt_count,
                     gp_res.first_gp,
                     gp_res.gp_count,
@@ -4163,7 +3999,6 @@ public machine scan_trait_op(
         trait_did: u64,
         is_boundary: u8,
         flags: u8,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4173,7 +4008,7 @@ public machine scan_trait_op(
     {
         let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, i, prog);
         transition pl.next_tok > 0 {
-            true -> after_params(src, ts, pl.next_tok, name_idx, trait_did, is_boundary, false, flags, pl.first_p, pl.p_cnt, flt, ltc, fgp, gpc, prog),
+            true -> after_params(src, ts, pl.next_tok, name_idx, trait_did, is_boundary, false, flags, pl.first_p, pl.p_cnt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -4189,7 +4024,6 @@ public machine scan_trait_op(
         flags: u8,
         first_p: u64,
         p_cnt: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4198,8 +4032,8 @@ public machine scan_trait_op(
         terminates?
     {
         transition i < 4094 && |icor|::tok_kind(ts, i) == |lex|::TOK_ARROW {
-            true -> do_ret(src, ts, i + 1, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            _ -> after_ret(src, ts, i, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, 0, 0, flt, ltc, fgp, gpc, prog)
+            true -> do_ret(src, ts, i + 1, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, ltc, fgp, gpc, prog),
+            _ -> after_ret(src, ts, i, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, 0, 0, ltc, fgp, gpc, prog)
         }
     }
 
@@ -4214,7 +4048,6 @@ public machine scan_trait_op(
         flags: u8,
         first_p: u64,
         p_cnt: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4231,7 +4064,7 @@ public machine scan_trait_op(
         };
         transition {
             end_i > start_i && r_e >= r_s ->
-                after_ret(src, ts, end_i, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, r_s, r_e - r_s, flt, ltc, fgp, gpc, prog),
+                after_ret(src, ts, end_i, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, r_s, r_e - r_s, ltc, fgp, gpc, prog),
             !prog.ok -> 0,
             _ -> |icor|::fail_zero(prog, r_s)
         }
@@ -4250,7 +4083,6 @@ public machine scan_trait_op(
         p_cnt: u64,
         r_s: u64,
         r_l: u64,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4292,7 +4124,6 @@ public machine scan_trait_op(
                     has_c,
                     cs_res.eff,
                     cs_res.term,
-                    flt,
                     ltc,
                     fgp,
                     gpc,
@@ -4331,7 +4162,6 @@ public machine scan_trait_op(
         hc: u8,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4365,39 +4195,13 @@ public machine scan_trait_op(
                     hc,
                     eff,
                     term,
-                    flt,
                     ltc,
                     fgp,
                     gpc,
                     prog
                 ),
             k == |lex|::TOK_LBRACE && i < |lex|::TOK_LAST ->
-                skip_def(
-                    src,
-                    ts,
-                    i,
-                    name_idx,
-                    trait_did,
-                    is_boundary,
-                    flags,
-                    first_p,
-                    p_cnt,
-                    r_s,
-                    r_l,
-                    fr,
-                    rc,
-                    fc,
-                    cc,
-                    hr,
-                    hc,
-                    eff,
-                    term,
-                    flt,
-                    ltc,
-                    fgp,
-                    gpc,
-                    prog
-                ),
+                skip_def(src, ts, i, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, term, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, i))
         }
     }
@@ -4422,7 +4226,6 @@ public machine scan_trait_op(
         hc: u8,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4462,7 +4265,6 @@ public machine scan_trait_op(
                     hc,
                     eff,
                     term,
-                    flt,
                     ltc,
                     fgp,
                     gpc,
@@ -4495,7 +4297,6 @@ public machine scan_trait_op(
         hc: u8,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
-        flt: u64,
         ltc: u64,
         fgp: u64,
         gpc: u64,
@@ -4545,7 +4346,6 @@ public machine scan_trait_op(
             req_count: rc,
             first_contract: fc,
             contract_count: cc,
-            first_lifetime: flt,
             lifetime_count: ltc,
             first_gparam: fgp,
             gparam_count: gpc,
@@ -7162,7 +6962,6 @@ public machine scan_math_def(
             req_count: 0,
             first_contract: 0,
             contract_count: 0,
-            first_lifetime: 0,
             lifetime_count: 0,
             first_gparam: 0,
             gparam_count: 0,

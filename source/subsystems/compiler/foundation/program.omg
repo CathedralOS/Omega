@@ -558,7 +558,6 @@ machine reset_program_ex(
     prog.variant_count = 0;
     prog.req_count = 0;
     prog.contract_count = 0;
-    prog.lifetime_count = 0;
     prog.gparam_count = 0;
     prog.static_aggregate_count = 0;
     prog.trait_op_count = 0;
@@ -910,25 +909,43 @@ public machine push_contract(
     }
 }
 
-public machine push_lifetime(
-    prog: @mutable |pops|::ProgramArena,
-    lt: |ptab|::LifetimeParam,
-    err_pos: u64
-) -> bool {
-    transition prog.lifetime_count < |ptab|::MAX_LIFETIMES - 1 {
-        true -> write_lt(prog, lt),
-        _ -> |pops|::fail_program(prog, err_pos)
+// Lifetime IDs count only lifetime binders within one declaration. Callable
+// aliases can have type parameters between their outer and inner lifetimes.
+public machine lifetime_binder_id(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    first: u64,
+    count: u64,
+    name_start: u64,
+    name_len: u64
+) -> u8 {
+    transition first > 0 && first < |ptab|::MAX_GPARAMS && count <= |ptab|::MAX_GPARAMS - first && prog.gparam_count < |ptab|::MAX_GPARAMS && first + count <= prog.gparam_count + 1 {
+        true -> walk(src, prog, first, count, 0, name_start, name_len),
+        _ -> 0
     }
-    machine write_lt(
-        prog: @mutable |pops|::ProgramArena,
-        lt: |ptab|::LifetimeParam
-    ) -> bool
-        requires prog.lifetime_count < |ptab|::MAX_LIFETIMES - 1
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        remaining: u64,
+        ordinal: u8,
+        name_start: u64,
+        name_len: u64
+    ) -> u8
+        terminates by remaining
     {
-        let next: u64 = prog.lifetime_count + 1;
-        prog.lifetimes[next] = lt;
-        prog.lifetime_count = next;
-        true
+        transition remaining > 0 && slot < |ptab|::MAX_GPARAMS && ordinal < 8 {
+            true -> {
+                let param: |ptab|::GenericParam = prog.gparams[slot];
+                transition {
+                    param.kind != |ptab|::GPARAM_LIFETIME -> walk(src, prog, slot + 1, remaining - 1, ordinal, name_start, name_len),
+                    |ptab|::spans_equal_arena(src, param.name_start, param.name_len, name_start, name_len) -> ordinal + 1,
+                    _ -> walk(src, prog, slot + 1, remaining - 1, ordinal + 1, name_start, name_len)
+                }
+            },
+            _ -> 0
+        }
     }
 }
 
@@ -4207,7 +4224,6 @@ public const MAX_DOMAINS: u64 = |ptab|::MAX_DOMAINS;
 public const MAX_FILES: u64 = |ptab|::MAX_FILES;
 public const MAX_GPARAMS: u64 = |ptab|::MAX_GPARAMS;
 public const MAX_IMPORTS: u64 = |ptab|::MAX_IMPORTS;
-public const MAX_LIFETIMES: u64 = |ptab|::MAX_LIFETIMES;
 public const MAX_MEMBERS: u64 = |ptab|::MAX_MEMBERS;
 public const MAX_PARAMS: u64 = |ptab|::MAX_PARAMS;
 public const MAX_PROVIDERS: u64 = |ptab|::MAX_PROVIDERS;

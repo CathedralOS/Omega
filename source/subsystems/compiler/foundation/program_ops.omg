@@ -163,8 +163,6 @@ public data ProgramArena {
     req_count: u64; // Always <= 4095.
     contracts: [|ptab|::ContractSpan; 4096]; // :ProgramSentinelZero â€” live entries 1..=contract_count.
     contract_count: u64; // Always <= 4095.
-    lifetimes: [|ptab|::LifetimeParam; 512]; // :ProgramSentinelZero â€” live entries 1..=lifetime_count.
-    lifetime_count: u64; // Always <= 511.
     gparams: [|ptab|::GenericParam; 1024]; // :ProgramSentinelZero â€” live entries 1..=gparam_count.
     gparam_count: u64; // Always <= 1023.
     types: [|ptab|::TypeEntry; 512]; // :ProgramSentinelZero â€” 1..=31 builtin, 32..=type_count interned.

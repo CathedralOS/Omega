@@ -2589,7 +2589,6 @@ public machine alloc_mono_decl(
             req_count: 0,
             first_contract: td.first_contract,
             contract_count: td.contract_count,
-            first_lifetime: td.first_lifetime,
             lifetime_count: td.lifetime_count,
             first_gparam: td.first_gparam,
             gparam_count: td.gparam_count,
@@ -4018,33 +4017,7 @@ public machine find_enclosing_lifetime_idx(
         requires did < |arena|::MAX_DECLS
     {
         let d: |ptab|::Decl = prog.decls[did];
-        transition d.first_lifetime <= |arena|::MAX_LIFETIMES && d.lifetime_count <= |arena|::MAX_LIFETIMES && d.first_lifetime + d.lifetime_count <= |arena|::MAX_LIFETIMES {
-            true -> walk_l(src, prog, d.first_lifetime, d.lifetime_count, 0, lt_s, lt_l),
-            _ -> 0
-        }
-    }
-    machine walk_l(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        fl: u64,
-        lc: u64,
-        k: u64,
-        lt_s: u64,
-        lt_l: u64
-    ) -> u64
-        requires fl <= |arena|::MAX_LIFETIMES, lc <= |arena|::MAX_LIFETIMES, fl + lc <= |arena|::MAX_LIFETIMES, k <= |arena|::MAX_LIFETIMES
-        terminates by |arena|::MAX_LIFETIMES - k
-    {
-        transition k < lc && fl + k < |arena|::MAX_LIFETIMES {
-            true -> {
-                let lp: |ptab|::LifetimeParam = prog.lifetimes[fl + k];
-                transition spans_eq(src, lp.name_start, lp.name_len, lt_s, lt_l) {
-                    true -> (k + 1),
-                    _ -> walk_l(src, prog, fl, lc, k + 1, lt_s, lt_l)
-                }
-            },
-            _ -> 0
-        }
+        |arena|::lifetime_binder_id(src, prog, d.first_gparam, d.gparam_count, lt_s, lt_l) as u64
     }
 }
 
@@ -4086,7 +4059,7 @@ machine resolve_mono_agg_ret_lifetime(
             _ -> tick_pos
         };
         let lt_id: u8 = match tick_pos < re && tick_end > tick_pos + 1 {
-            true -> find_decl_lt_id(src, prog, td.first_lifetime, td.lifetime_count, tick_pos + 1, tick_end - (tick_pos + 1), 0),
+            true -> |arena|::lifetime_binder_id(src, prog, td.first_gparam, td.gparam_count, tick_pos, tick_end - tick_pos),
             _ -> 0
         };
         match lt_id > 0 && td.first_param <= |arena|::MAX_PARAMS && td.param_count <= 255 && td.first_param + td.param_count <= |arena|::MAX_PARAMS {
@@ -4119,37 +4092,6 @@ machine resolve_mono_agg_ret_lifetime(
         transition i < e && ((src[i] >= 97 && src[i] <= 122) || (src[i] >= 65 && src[i] <= 90) || (src[i] >= 48 && src[i] <= 57) || src[i] == 95) {
             true -> scan_ident_end(src, i + 1, e),
             _ -> i
-        }
-    }
-    machine find_decl_lt_id(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        flt: u64,
-        ltc: u64,
-        ns: u64,
-        nl: u64,
-        k: u64
-    ) -> u8
-        requires k <= 64
-        terminates by 64u64 - k
-    {
-        transition k < ltc && k < 64 && flt < |arena|::MAX_LIFETIMES && flt + k < |arena|::MAX_LIFETIMES {
-            true -> {
-                let le: |ptab|::LifetimeParam = prog.lifetimes[flt + k];
-                let l_s: u64 = match le.name_len > 0 && le.name_start < src.length && src[le.name_start] == 39 {
-                    true -> le.name_start + 1,
-                    _ -> le.name_start
-                };
-                let l_l: u64 = match le.name_len > 0 && le.name_start < src.length && src[le.name_start] == 39 {
-                    true -> le.name_len - 1,
-                    _ -> le.name_len
-                };
-                transition spans_eq(src, l_s, l_l, ns, nl) {
-                    true -> ((k + 1) as u8),
-                    _ -> find_decl_lt_id(src, prog, flt, ltc, ns, nl, k + 1)
-                }
-            },
-            _ -> 0
         }
     }
     machine match_params(
