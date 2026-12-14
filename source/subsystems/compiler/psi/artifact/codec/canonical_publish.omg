@@ -26,12 +26,14 @@ use {psi_publication_records}/published_entry.omg as pub_entry;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/layout_catalog.omg as layout;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/machine_wire/machine_wire.omg as mwire;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/service_reach_catalog.omg as sreach;
 use {psi_artifact_wire}/structural_domain_catalog.omg as sdomain;
 use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
+use {psi_artifact_wire}/terminator_wire/terminator_wire.omg as twire;
 use envelope.omg;
 
 public const CANONICAL_MAX_MACHINES: u64 = 128u64;
@@ -62,6 +64,17 @@ public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 64u64;
 public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 128u64;
 public const CANONICAL_MAX_ROOT_REACH_DEPS: u64 = 32u64;
 public const CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS: u64 = 64u64;
+public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 128u64;
+public const CANONICAL_MAX_RANKED_COMPONENTS: u64 = 32u64;
+public const CANONICAL_MAX_RANKED_BLOCKS: u64 = 64u64;
+public const CANONICAL_MAX_RANKED_EDGES: u64 = 64u64;
+public const CANONICAL_MAX_RANK_VALUES: u64 = 128u64;
+public const CANONICAL_MAX_RANK_TUPLE_WIDTH: u64 = 8u64;
+public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 32u64;
+
+public const RANK_CMP_PRESERVING: u8 = 1u8;
+public const RANK_CMP_STRICT: u8 = 2u8;
+public const EXTERNAL_COMPLETION_PROCESS_EXIT: u8 = 1u8;
 
 public data PublishedBoundaryStructuralParam [copy] {
     place_id: u64;
@@ -199,6 +212,54 @@ public data PublishedStructuralTypeSpec [copy] {
     primitive_scalar: |places|::ScalarTypeWire;
 }
 
+public const SCALAR_KIND_NONE: u8 = 0u8;
+public const SCALAR_KIND_BOOL: u8 = 1u8;
+public const SCALAR_KIND_SIGNED: u8 = 2u8;
+public const SCALAR_KIND_UNSIGNED: u8 = 3u8;
+public const SCALAR_KIND_ADDRESS: u8 = 4u8;
+public const SCALAR_KIND_F32: u8 = 5u8;
+public const SCALAR_KIND_F64: u8 = 6u8;
+
+public data PublishedScalarSpec [copy] {
+    kind: u8;
+    width: u16;
+}
+
+public data PublishedRankValue [copy] {
+    spec: PublishedScalarSpec;
+    value_id: u64;
+}
+
+public data PublishedRankedBlock [copy] {
+    block_id: u64;
+    first_value: u64;
+    value_count: u64;
+}
+
+public data PublishedRankedEdge [copy] {
+    edge_id: u64;
+    source_block: u64;
+    target_block: u64;
+    first_value: u64;
+    value_count: u64;
+    comparison: u8;
+}
+
+public data PublishedRankedComponent [copy] {
+    first_block_rank: u64;
+    block_rank_count: u64;
+    first_edge: u64;
+    edge_count: u64;
+}
+
+public data PublishedExternalExit [copy] {
+    block_slot: u64;
+    edge_id: u64;
+    boundary_id: u64;
+    kind: u8;
+    arg_val: u64;
+}
+
 public data PublishedParameter [copy] {
     value: |scalar|::ScalarValue;
     is_mutable: bool;
@@ -223,14 +284,18 @@ public data PublishedMachineSpec [copy] {
     block_count: u64;
     entry_block: u64;
     result: |scalar|::ScalarValue;
+    first_service_reach: u64;
+    service_reach_count: u64;
+    may_suspend: bool;
+    may_block: bool;
+    first_ranked_component: u64;
+    ranked_component_count: u64;
 }
 
-data BlockSection [copy] {
-    case Summary;
-    case Behavior;
-    case Formations;
-    case Body;
-}
+const BLOCK_SECTION_SUMMARY: u8 = 0u8;
+const BLOCK_SECTION_BEHAVIOR: u8 = 1u8;
+const BLOCK_SECTION_FORMATIONS: u8 = 2u8;
+const BLOCK_SECTION_BODY: u8 = 3u8;
 
 public data CanonicalPublishInput {
     blocks: |scalar|::ScalarBlocks;
@@ -281,6 +346,18 @@ public data CanonicalPublishInput {
     root_reach_deps: [PublishedRootReachDependencySpec; 32];
     root_reach_dep_bound_count: u64;
     root_reach_dep_bounds: [u64; 64];
+    machine_service_id_count: u64;
+    machine_service_ids: [u64; 128];
+    ranked_component_count: u64;
+    ranked_components: [PublishedRankedComponent; 32];
+    ranked_block_count: u64;
+    ranked_blocks: [PublishedRankedBlock; 64];
+    ranked_edge_count: u64;
+    ranked_edges: [PublishedRankedEdge; 64];
+    rank_value_count: u64;
+    rank_values: [PublishedRankValue; 128];
+    external_exit_count: u64;
+    external_exits: [PublishedExternalExit; 32];
 }
 
 public data CanonicalPublishScratch {
@@ -309,6 +386,7 @@ public data CanonicalPublishScratch {
     structural_record_count: u64;
     call_count: [u64; 128];
     crash_count: [u64; 128];
+    ext_exit_count: [u64; 128];
     decl_start: [u64; 128];
     decl_end: [u64; 128];
     semantic_bytes: [u8; 65536];
@@ -351,6 +429,12 @@ public machine reset_publish_input(
     input.boundary_service_id_count = 0u64;
     input.root_reach_dep_count = 0u64;
     input.root_reach_dep_bound_count = 0u64;
+    input.machine_service_id_count = 0u64;
+    input.ranked_component_count = 0u64;
+    input.ranked_block_count = 0u64;
+    input.ranked_edge_count = 0u64;
+    input.rank_value_count = 0u64;
+    input.external_exit_count = 0u64;
 }
 
 machine clear_digest(
@@ -382,19 +466,6 @@ public machine push_name_bytes(
         },
         _ -> CANONICAL_MAX_NAMES
     }
-}
-
-public const SCALAR_KIND_NONE: u8 = 0u8;
-public const SCALAR_KIND_BOOL: u8 = 1u8;
-public const SCALAR_KIND_SIGNED: u8 = 2u8;
-public const SCALAR_KIND_UNSIGNED: u8 = 3u8;
-public const SCALAR_KIND_ADDRESS: u8 = 4u8;
-public const SCALAR_KIND_F32: u8 = 5u8;
-public const SCALAR_KIND_F64: u8 = 6u8;
-
-public data PublishedScalarSpec [copy] {
-    kind: u8;
-    width: u16;
 }
 
 machine scalar_spec_to_wire(
@@ -537,6 +608,195 @@ public machine boundary_call_result_scalar_spec(
     res.tag = |decl_tags|::CALL_RESULT_SCALAR;
     res.scalar_type = scalar_spec_to_wire(spec);
     res
+}
+
+public machine is_valid_rank_scalar_spec(
+    spec: PublishedScalarSpec
+) -> bool {
+    match spec.kind == SCALAR_KIND_SIGNED || spec.kind == SCALAR_KIND_UNSIGNED || spec.kind == SCALAR_KIND_ADDRESS {
+        false -> false,
+        true -> {
+            mutable tmp: [u8; 16];
+            let entry: |mwire|::RankValueEntry = |mwire|::RankValueEntry { integer_type: scalar_spec_to_wire(spec), value_id: 1u64 };
+            |mwire|::encode_rank_value(@mutable tmp[..], 0u64, entry).code == |mwire|::OK
+        }
+    }
+}
+
+machine find_service_by_id_top(
+    input: @CanonicalPublishInput,
+    target: u64,
+    idx: u64
+) -> u64
+    requires idx <= input.service_count, input.service_count <= CANONICAL_MAX_SERVICES
+    ensures result <= input.service_count
+    terminates by input.service_count - idx
+{
+    transition {
+        idx == input.service_count -> input.service_count,
+        target != 0u64 && input.services[idx].id == target -> idx,
+        _ -> find_service_by_id_top(input, target, idx + 1u64)
+    }
+}
+
+machine find_external_exit_for_slot(
+    input: @CanonicalPublishInput,
+    block_slot: u64,
+    idx: u64
+) -> u64
+    requires idx <= input.external_exit_count, input.external_exit_count <= CANONICAL_MAX_EXTERNAL_EXITS
+    ensures result <= input.external_exit_count
+    terminates by input.external_exit_count - idx
+{
+    transition {
+        idx == input.external_exit_count -> input.external_exit_count,
+        input.external_exits[idx].block_slot == block_slot -> idx,
+        _ -> find_external_exit_for_slot(input, block_slot, idx + 1u64)
+    }
+}
+
+machine write_u64_slice(
+    out: @mutable [u8],
+    offset: u64,
+    values: @[u64],
+    idx: u64
+) -> |codec_bytes|::WriteResult
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx == values.length {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let step: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, values[idx]);
+            transition step.ok {
+                true -> write_u64_slice(out, step.next_pos, values, idx + 1u64),
+                _ -> step
+            }
+        }
+    }
+}
+
+machine write_u64_list(
+    out: @mutable [u8],
+    offset: u64,
+    values: @[u64]
+) -> |codec_bytes|::WriteResult {
+    match values.length > 4294967295u64 {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        false -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, values.length as u32);
+            match w0.ok {
+                true -> write_u64_slice(out, w0.next_pos, values, 0u64),
+                false -> w0
+            }
+        }
+    }
+}
+
+machine collect_sorted_machine_service_idents(
+    input: @CanonicalPublishInput,
+    scratch: @CanonicalPublishScratch,
+    spec: PublishedMachineSpec,
+    out_ids: @mutable [u32; 32]
+) -> bool {
+    let fsr: u64 = spec.first_service_reach;
+    let src: u64 = spec.service_reach_count;
+    match input.service_count <= CANONICAL_MAX_SERVICES && input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count
+            && src <= input.machine_service_id_count - fsr && src <= CANONICAL_MAX_SERVICES {
+        false -> false,
+        true -> collect_loop(input, scratch, fsr, src, 0u64, out_ids)
+    }
+
+    machine collect_loop(
+        input: @CanonicalPublishInput,
+        scratch: @CanonicalPublishScratch,
+        first: u64,
+        count: u64,
+        offset: u64,
+        out_ids: @mutable [u32; 32]
+    ) -> bool
+        requires offset <= count, count <= CANONICAL_MAX_SERVICES
+        requires input.service_count <= CANONICAL_MAX_SERVICES, input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            _ -> {
+                let sid: u64 = input.machine_service_ids[first + offset];
+                let s_slot: u64 = find_service_by_id_top(input, sid, 0u64);
+                transition s_slot < input.service_count {
+                    false -> false,
+                    _ -> {
+                        let ident: u32 = scratch.service_id_idx[s_slot];
+                        let islot: |prefix|::IdentitySlot = identity_slot(scratch, ident);
+                        transition ident != 0u32 && islot.start < islot.end && islot.end <= CANONICAL_MAX_ID_TEXT {
+                            false -> false,
+                            _ -> {
+                                let pos: u64 = find_ident_insert_pos(scratch, out_ids, offset, islot.start, islot.end, 0u64, offset);
+                                transition pos <= offset && pos < CANONICAL_MAX_SERVICES {
+                                    false -> false,
+                                    true -> {
+                                        shift_u32_right(out_ids, pos, offset);
+                                        out_ids[pos] = ident;
+                                        collect_loop(input, scratch, first, count, offset + 1u64, out_ids)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_ident_insert_pos(
+        scratch: @CanonicalPublishScratch,
+        out_ids: @[u32; 32],
+        filled: u64,
+        ns: u64,
+        ne: u64,
+        idx: u64,
+        remaining: u64
+    ) -> u64
+        requires filled <= CANONICAL_MAX_SERVICES, idx <= filled, remaining <= filled - idx, ns < ne, ne <= CANONICAL_MAX_ID_TEXT
+        terminates by remaining
+    {
+        transition remaining == 0u64 || idx >= CANONICAL_MAX_SERVICES {
+            true -> idx,
+            false -> {
+                let cslot: |prefix|::IdentitySlot = identity_slot(scratch, out_ids[idx]);
+                transition cslot.start < cslot.end && cslot.end <= CANONICAL_MAX_ID_TEXT {
+                    false -> filled + 1u64,
+                    true -> {
+                        let target: @[u8] = @scratch.identity_text[ns..ne];
+                        let cur: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
+                        transition bytes_less_than(target, cur, 0u64) {
+                            true -> idx,
+                            false -> find_ident_insert_pos(scratch, out_ids, filled, ns, ne, idx + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_u32_right(
+        arr: @mutable [u32; 32],
+        pos: u64,
+        idx: u64
+    )
+        requires pos <= idx, idx < CANONICAL_MAX_SERVICES
+        terminates by idx - pos
+    {
+        transition idx > pos {
+            true -> {
+                arr[idx] = arr[idx - 1u64];
+                shift_u32_right(arr, pos, idx - 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 machine copy_bytes(
@@ -1002,7 +1262,11 @@ machine build_identities(
                 && input.boundary_scalar_param_count <= CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
                 && input.boundary_require_count <= CANONICAL_MAX_BOUNDARY_REQUIRES && input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS
                 && input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS && input.root_reach_dep_bound_count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS {
-            true -> walk_boundary_machines(input, scratch, 0u64, 0u64) && validate_root_service_reach(input, scratch),
+            true ->
+                walk_boundary_machines(input, scratch, 0u64, 0u64) && validate_root_service_reach(input, scratch) && validate_machine_effects_and_ranks(
+                    input,
+                    scratch
+                ),
             _ -> false
         }
     }
@@ -2316,6 +2580,827 @@ machine build_identities(
     }
 }
 
+machine validate_machine_effects_and_ranks(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch
+) -> bool {
+    let counts_ok: bool = input.machine_count <= CANONICAL_MAX_MACHINES && input.service_count <= CANONICAL_MAX_SERVICES && input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
+        && input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES && input.boundary_scalar_param_count <= CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS
+        && input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        && input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS && input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS && input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+        && input.rank_value_count <= CANONICAL_MAX_RANK_VALUES && input.external_exit_count <= CANONICAL_MAX_EXTERNAL_EXITS && input.blocks.count <= |scalar|::MAX_BLOCKS;
+    match counts_ok {
+        false -> false,
+        true -> {
+            clear_ext_exit_counts(scratch, input.machine_count);
+            validate_all_machines(input, 0u64) && validate_external_exits(input, scratch, 0u64)
+        }
+    }
+
+    machine clear_ext_exit_counts(
+        scratch: @mutable CanonicalPublishScratch,
+        count: u64
+    )
+        requires count <= CANONICAL_MAX_MACHINES
+        terminates by count
+    {
+        transition count > 0u64 {
+            true -> {
+                scratch.ext_exit_count[count - 1u64] = 0u64;
+                clear_ext_exit_counts(scratch, count - 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine slice_has_u64(
+        pool: @[u64],
+        start: u64,
+        count: u64,
+        needle: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, start <= pool.length, count <= pool.length - start
+        terminates by count - offset
+    {
+        transition {
+            offset == count -> false,
+            pool[start + offset] == needle -> true,
+            _ -> slice_has_u64(pool, start, count, needle, offset + 1u64)
+        }
+    }
+
+    machine validate_machine_service_ids(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64,
+        prev_id: u64
+    ) -> bool
+        requires offset <= count, first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
+        requires input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS, input.service_count <= CANONICAL_MAX_SERVICES
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            _ -> {
+                let sid: u64 = input.machine_service_ids[first + offset];
+                transition sid > prev_id && find_service_by_id_top(input, sid, 0u64) < input.service_count {
+                    true -> validate_machine_service_ids(input, first, count, offset + 1u64, sid),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine check_parents_in_machine_reach(
+        input: @CanonicalPublishInput,
+        m_first: u64,
+        m_count: u64,
+        p_first: u64,
+        p_count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= p_count, p_first <= input.service_parent_count, p_count <= input.service_parent_count - p_first
+        requires m_first <= input.machine_service_id_count, m_count <= input.machine_service_id_count - m_first
+        requires input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS, input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        terminates by p_count - offset
+    {
+        transition offset == p_count {
+            true -> true,
+            _ -> {
+                let par: u64 = input.service_parents[p_first + offset];
+                transition slice_has_u64(@input.machine_service_ids[0u64..input.machine_service_id_count], m_first, m_count, par, 0u64) {
+                    true -> check_parents_in_machine_reach(input, m_first, m_count, p_first, p_count, offset + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine validate_machine_service_closure(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
+        requires input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            _ -> {
+                let sid: u64 = input.machine_service_ids[first + offset];
+                let s_slot: u64 = find_service_by_id_top(input, sid, 0u64);
+                transition s_slot < input.service_count {
+                    false -> false,
+                    _ -> {
+                        let svc: PublishedServiceSpec = input.services[s_slot];
+                        transition svc.first_parent <= input.service_parent_count && svc.parent_count <= input.service_parent_count - svc.first_parent
+                                && check_parents_in_machine_reach(input, first, count, svc.first_parent, svc.parent_count, 0u64) {
+                            true -> validate_machine_service_closure(input, first, count, offset + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_machine_block_by_id(
+        input: @CanonicalPublishInput,
+        first_block: u64,
+        block_count: u64,
+        block_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= block_count, first_block <= input.
+        blocks.count, block_count <= input.
+        blocks.count - first_block
+        requires input.
+        blocks.count <= |scalar|::MAX_BLOCKS
+        ensures result <= block_count
+        terminates by block_count - idx
+    {
+        transition {
+            idx == block_count -> block_count,
+            block_id != 0u64 && input.blocks.rows[first_block + idx].id == block_id -> idx,
+            _ -> find_machine_block_by_id(input, first_block, block_count, block_id, idx + 1u64)
+        }
+    }
+
+    machine validate_rank_value_slice(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first <= input.rank_value_count, count <= input.rank_value_count - first
+        requires input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            _ -> {
+                let rv: PublishedRankValue = input.rank_values[first + offset];
+                transition rv.value_id != 0u64 && is_valid_rank_scalar_spec(rv.spec) {
+                    true -> validate_rank_value_slice(input, first, count, offset + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine comp_has_block_id(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        block_id: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
+        requires input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS
+        terminates by count - offset
+    {
+        transition {
+            offset == count -> false,
+            input.ranked_blocks[first + offset].block_id == block_id -> true,
+            _ -> comp_has_block_id(input, first, count, block_id, offset + 1u64)
+        }
+    }
+
+    machine comp_has_edge_id(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        edge_id: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
+        requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+        terminates by count - offset
+    {
+        transition {
+            offset == count -> false,
+            input.ranked_edges[first + offset].edge_id == edge_id -> true,
+            _ -> comp_has_edge_id(input, first, count, edge_id, offset + 1u64)
+        }
+    }
+
+    machine validate_ranked_blocks_in_comp(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        first: u64,
+        count: u64,
+        expected_width: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
+        requires input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+        requires spec.first_block <= input.
+        blocks.count, spec.block_count <= input.
+        blocks.count - spec.first_block, input.
+        blocks.count <= |scalar|::MAX_BLOCKS
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            _ -> {
+                let rb: PublishedRankedBlock = input.ranked_blocks[first + offset];
+                let ok: bool = rb.block_id != 0u64 && find_machine_block_by_id(input, spec.first_block, spec.block_count, rb.block_id, 0u64) < spec.block_count
+                    && offset <= input.ranked_block_count - first && !comp_has_block_id(input, first, offset, rb.block_id, 0u64) && rb.value_count == expected_width
+                    && rb.first_value <= input.rank_value_count && rb.value_count <= input.rank_value_count - rb.first_value && validate_rank_value_slice(
+                    input,
+                    rb.first_value,
+                    rb.value_count,
+                    0u64
+                );
+                transition ok {
+                    true -> validate_ranked_blocks_in_comp(input, spec, first, count, expected_width, offset + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine block_has_cfg_edge(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        edge_id: u64,
+        source_block: u64,
+        target_block: u64
+    ) -> bool
+        requires spec.first_block <= input.
+        blocks.count, spec.block_count <= input.
+        blocks.count - spec.first_block, input.
+        blocks.count <= |scalar|::MAX_BLOCKS
+    {
+        let src_slot: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, source_block, 0u64);
+        match src_slot < spec.block_count {
+            false -> false,
+            true -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + src_slot];
+                match row.exit {
+                    |scalar|::ScalarExit::Jump { successor } -> successor.edge == edge_id && successor.target == target_block,
+                    |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
+                        (when_true.edge == edge_id && when_true.target == target_block) || (when_false.edge == edge_id && when_false.target == target_block),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine validate_ranked_edges_in_comp(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        blk_first: u64,
+        blk_count: u64,
+        edge_first: u64,
+        edge_count: u64,
+        expected_width: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= edge_count, edge_first <= input.ranked_edge_count, edge_count <= input.ranked_edge_count - edge_first
+        requires blk_first <= input.ranked_block_count, blk_count <= input.ranked_block_count - blk_first
+        requires input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+        requires input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+        requires spec.first_block <= input.
+        blocks.count, spec.block_count <= input.
+        blocks.count - spec.first_block, input.
+        blocks.count <= |scalar|::MAX_BLOCKS
+        terminates by edge_count - offset
+    {
+        transition offset == edge_count {
+            true -> true,
+            _ -> {
+                let re: PublishedRankedEdge = input.ranked_edges[edge_first + offset];
+                let cmp_ok: bool = re.comparison == RANK_CMP_PRESERVING || re.comparison == RANK_CMP_STRICT;
+                let ok: bool = re.edge_id != 0u64 && re.source_block != 0u64 && re.target_block != 0u64 && cmp_ok && offset <= input.ranked_edge_count - edge_first
+                    && !comp_has_edge_id(input, edge_first, offset, re.edge_id, 0u64) && comp_has_block_id(input, blk_first, blk_count, re.source_block, 0u64)
+                    && comp_has_block_id(input, blk_first, blk_count, re.target_block, 0u64) && block_has_cfg_edge(
+                    input,
+                    spec,
+                    re.edge_id,
+                    re.source_block,
+                    re.target_block
+                ) && re.value_count == expected_width && re.first_value <= input.rank_value_count && re.value_count <= input.rank_value_count - re.first_value
+                    && validate_rank_value_slice(input, re.first_value, re.value_count, 0u64);
+                transition ok {
+                    true -> validate_ranked_edges_in_comp(input, spec, blk_first, blk_count, edge_first, edge_count, expected_width, offset + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine validate_ranked_components(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first <= input.ranked_component_count, count <= input.ranked_component_count - first
+        requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS
+        requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+        requires spec.first_block <= input.
+        blocks.count, spec.block_count <= input.
+        blocks.count - spec.first_block, input.
+        blocks.count <= |scalar|::MAX_BLOCKS
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            _ -> {
+                let comp: PublishedRankedComponent = input.ranked_components[first + offset];
+                let bf: u64 = comp.first_block_rank;
+                let bc: u64 = comp.block_rank_count;
+                let ef: u64 = comp.first_edge;
+                let ec: u64 = comp.edge_count;
+                transition bc > 0u64 && bf < CANONICAL_MAX_RANKED_BLOCKS && bf <= input.ranked_block_count && bc <= input.ranked_block_count - bf
+                        && ef <= input.ranked_edge_count && ec <= input.ranked_edge_count - ef {
+                    false -> false,
+                    true -> {
+                        let expected_width: u64 = input.ranked_blocks[bf].value_count;
+                        transition expected_width > 0u64 && expected_width <= CANONICAL_MAX_RANK_TUPLE_WIDTH && validate_ranked_blocks_in_comp(
+                                input,
+                                spec,
+                                bf,
+                                bc,
+                                expected_width,
+                                0u64
+                            ) && validate_ranked_edges_in_comp(input, spec, bf, bc, ef, ec, expected_width, 0u64) {
+                            true -> validate_ranked_components(input, spec, first, count, offset + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_strict_edge_in_comp(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        edge_id: u64,
+        src: u64,
+        dst: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
+        requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> false,
+            _ -> {
+                let re: PublishedRankedEdge = input.ranked_edges[first + offset];
+                transition re.comparison == RANK_CMP_STRICT && re.edge_id == edge_id && re.source_block == src && re.target_block == dst {
+                    true -> true,
+                    _ -> is_strict_edge_in_comp(input, first, count, edge_id, src, dst, offset + 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_strict_ranked_edge(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        edge_id: u64,
+        src: u64,
+        dst: u64,
+        comp_offset: u64
+    ) -> bool
+        requires comp_offset <= spec.ranked_component_count
+        requires spec.first_ranked_component <= input.ranked_component_count
+        requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
+        requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+        terminates by spec.ranked_component_count - comp_offset
+    {
+        transition comp_offset == spec.ranked_component_count {
+            true -> false,
+            _ -> {
+                let comp: PublishedRankedComponent = input.ranked_components[spec.first_ranked_component + comp_offset];
+                let hit: bool = comp.first_edge <= input.ranked_edge_count && comp.edge_count <= input.ranked_edge_count - comp.first_edge && is_strict_edge_in_comp(
+                    input,
+                    comp.first_edge,
+                    comp.edge_count,
+                    edge_id,
+                    src,
+                    dst,
+                    0u64
+                );
+                transition hit {
+                    true -> true,
+                    _ -> is_strict_ranked_edge(input, spec, edge_id, src, dst, comp_offset + 1u64)
+                }
+            }
+        }
+    }
+
+    machine validate_strict_edges_cut_all_cycles(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec
+    ) -> bool
+        requires spec.first_block <= input.
+        blocks.count, spec.block_count <= input.
+        blocks.count - spec.first_block
+        requires input.
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+        requires spec.first_ranked_component <= input.ranked_component_count
+        requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
+        requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+    {
+        mutable indegree: [u16; 512];
+        mutable peeled: [bool; 512];
+        init_kahn(@mutable indegree, @mutable peeled, spec.block_count);
+        match build_indegrees(input, spec, @mutable indegree, 0u64) {
+            false -> false,
+            true -> peel_kahn(input, spec, @mutable indegree, @mutable peeled, spec.block_count)
+        }
+
+        machine init_kahn(
+            indegree: @mutable [u16; 512],
+            peeled: @mutable [bool; 512],
+            count: u64
+        )
+            requires count <= 512u64
+            terminates by count
+        {
+            transition count > 0u64 {
+                true -> {
+                    indegree[count - 1u64] = 0u16;
+                    peeled[count - 1u64] = false;
+                    init_kahn(indegree, peeled, count - 1u64)
+                },
+                _ -> {}
+            }
+        }
+
+        machine add_edge_indegree(
+            input: @CanonicalPublishInput,
+            spec: PublishedMachineSpec,
+            indegree: @mutable [u16; 512],
+            edge_id: u64,
+            src_block: u64,
+            dst_block: u64
+        ) -> bool
+            requires spec.first_block <= input.
+            blocks.count, spec.block_count <= input.
+            blocks.count - spec.first_block
+            requires input.
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            requires spec.first_ranked_component <= input.ranked_component_count
+            requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
+            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+        {
+            match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
+                true -> true,
+                false -> {
+                    let t: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
+                    match t < spec.block_count && indegree[t] < 65535u16 {
+                        false -> false,
+                        true -> {
+                            indegree[t] = indegree[t] + 1u16;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+
+        machine build_indegrees(
+            input: @CanonicalPublishInput,
+            spec: PublishedMachineSpec,
+            indegree: @mutable [u16; 512],
+            idx: u64
+        ) -> bool
+            requires idx <= spec.block_count, spec.first_block <= input.
+            blocks.count, spec.block_count <= input.
+            blocks.count - spec.first_block
+            requires input.
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            requires spec.first_ranked_component <= input.ranked_component_count
+            requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
+            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+            terminates by spec.block_count - idx
+        {
+            transition idx == spec.block_count {
+                true -> true,
+                _ -> {
+                    let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + idx];
+                    let ok: bool = match row.exit {
+                        |scalar|::ScalarExit::Jump { successor } -> add_edge_indegree(input, spec, indegree, successor.edge, row.id, successor.target),
+                        |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
+                            add_edge_indegree(input, spec, indegree, when_true.edge, row.id, when_true.target) && add_edge_indegree(
+                                input,
+                                spec,
+                                indegree,
+                                when_false.edge,
+                                row.id,
+                                when_false.target
+                            ),
+                        _ -> true
+                    };
+                    transition ok {
+                        true -> build_indegrees(input, spec, indegree, idx + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+
+        machine dec_edge_indegree(
+            input: @CanonicalPublishInput,
+            spec: PublishedMachineSpec,
+            indegree: @mutable [u16; 512],
+            edge_id: u64,
+            src_block: u64,
+            dst_block: u64
+        )
+            requires spec.first_block <= input.
+            blocks.count, spec.block_count <= input.
+            blocks.count - spec.first_block
+            requires input.
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            requires spec.first_ranked_component <= input.ranked_component_count
+            requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
+            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+        {
+            match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
+                true -> {},
+                false -> {
+                    let t: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
+                    match t < spec.block_count && indegree[t] > 0u16 {
+                        true -> {
+                            indegree[t] = indegree[t] - 1u16;
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+
+        machine find_zero_indegree(
+            indegree: @[u16; 512],
+            peeled: @[bool; 512],
+            count: u64,
+            idx: u64
+        ) -> u64
+            requires idx <= count, count <= 512u64
+            ensures result <= count
+            terminates by count - idx
+        {
+            transition {
+                idx == count -> count,
+                !peeled[idx] && indegree[idx] == 0u16 -> idx,
+                _ -> find_zero_indegree(indegree, peeled, count, idx + 1u64)
+            }
+        }
+
+        machine peel_kahn(
+            input: @CanonicalPublishInput,
+            spec: PublishedMachineSpec,
+            indegree: @mutable [u16; 512],
+            peeled: @mutable [bool; 512],
+            remaining: u64
+        ) -> bool
+            requires remaining <= spec.block_count, spec.first_block <= input.
+            blocks.count, spec.block_count <= input.
+            blocks.count - spec.first_block
+            requires input.
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            requires spec.first_ranked_component <= input.ranked_component_count
+            requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
+            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
+            terminates by remaining
+        {
+            transition remaining == 0u64 {
+                true -> true,
+                _ -> {
+                    let u: u64 = find_zero_indegree(indegree, peeled, spec.block_count, 0u64);
+                    transition u == spec.block_count {
+                        true -> false,
+                        _ -> {
+                            peeled[u] = true;
+                            let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + u];
+                            match row.exit {
+                                |scalar|::ScalarExit::Jump { successor } -> dec_edge_indegree(input, spec, indegree, successor.edge, row.id, successor.target),
+                                |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } -> {
+                                    dec_edge_indegree(input, spec, indegree, when_true.edge, row.id, when_true.target);
+                                    dec_edge_indegree(input, spec, indegree, when_false.edge, row.id, when_false.target);
+                                },
+                                _ -> {}
+                            };
+                            peel_kahn(input, spec, indegree, peeled, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_all_machines(
+        input: @CanonicalPublishInput,
+        m_idx: u64
+    ) -> bool
+        requires m_idx <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
+        requires input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
+        requires input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS
+        requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+        requires input.
+        blocks.count <= |scalar|::MAX_BLOCKS
+        terminates by input.machine_count - m_idx
+    {
+        transition m_idx == input.machine_count {
+            true -> true,
+            _ -> {
+                let spec: PublishedMachineSpec = input.machines[m_idx];
+                let ranges_ok: bool = spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && spec.block_count <= 512u64
+                    && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
+                    && spec.service_reach_count <= CANONICAL_MAX_SERVICES && spec.first_ranked_component <= input.ranked_component_count && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
+                transition ranges_ok {
+                    false -> false,
+                    _ -> {
+                        let reach_ok: bool = validate_machine_service_ids(input, spec.first_service_reach, spec.service_reach_count, 0u64, 0u64)
+                            && validate_machine_service_closure(input, spec.first_service_reach, spec.service_reach_count, 0u64);
+                        let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
+                            first_block: spec.first_block,
+                            block_count: spec.block_count,
+                            entry_block: spec.entry_block,
+                            ..
+                        };
+                        let flow: |scalar|::ControlFlow = |scalar|::classify_blocks(@input.blocks, @body);
+                        let rank_ok: bool = match spec.ranked_component_count == 0u64 {
+                            true -> !(flow.valid && flow.cyclic && spec.promises.termination),
+                            false ->
+                                flow.valid && validate_ranked_components(input, spec, spec.first_ranked_component, spec.ranked_component_count, 0u64)
+                                    && validate_strict_edges_cut_all_cycles(input, spec)
+                        };
+                        transition reach_ok && rank_ok {
+                            true -> validate_all_machines(input, m_idx + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_duplicate_ext_exit_slot(
+        input: @CanonicalPublishInput,
+        limit: u64,
+        block_slot: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= limit, limit <= CANONICAL_MAX_EXTERNAL_EXITS
+        terminates by limit - idx
+    {
+        transition {
+            idx == limit -> false,
+            input.external_exits[idx].block_slot == block_slot -> true,
+            _ -> has_duplicate_ext_exit_slot(input, limit, block_slot, idx + 1u64)
+        }
+    }
+
+    machine find_machine_owning_block(
+        input: @CanonicalPublishInput,
+        block_slot: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
+        ensures result <= input.machine_count
+        terminates by input.machine_count - idx
+    {
+        transition idx == input.machine_count {
+            true -> input.machine_count,
+            _ -> {
+                let spec: PublishedMachineSpec = input.machines[idx];
+                transition block_slot >= spec.first_block && block_slot - spec.first_block < spec.block_count {
+                    true -> idx,
+                    _ -> find_machine_owning_block(input, block_slot, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_boundary_by_id(
+        input: @CanonicalPublishInput,
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= input.boundary_machine_count, input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES
+        ensures result <= input.boundary_machine_count
+        terminates by input.boundary_machine_count - idx
+    {
+        transition {
+            idx == input.boundary_machine_count -> input.boundary_machine_count,
+            target != 0u64 && input.boundary_machines[idx].id == target -> idx,
+            _ -> find_boundary_by_id(input, target, idx + 1u64)
+        }
+    }
+
+    machine check_bm_reach_in_machine(
+        input: @CanonicalPublishInput,
+        bm_first: u64,
+        bm_count: u64,
+        m_first: u64,
+        m_count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= bm_count, bm_first <= input.boundary_service_id_count, bm_count <= input.boundary_service_id_count - bm_first
+        requires m_first <= input.machine_service_id_count, m_count <= input.machine_service_id_count - m_first
+        requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        terminates by bm_count - offset
+    {
+        transition offset == bm_count {
+            true -> true,
+            _ -> {
+                let sid: u64 = input.boundary_service_ids[bm_first + offset];
+                transition slice_has_u64(@input.machine_service_ids[0u64..input.machine_service_id_count], m_first, m_count, sid, 0u64) {
+                    true -> check_bm_reach_in_machine(input, bm_first, bm_count, m_first, m_count, offset + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine validate_external_exits(
+        input: @CanonicalPublishInput,
+        scratch: @mutable CanonicalPublishScratch,
+        e_idx: u64
+    ) -> bool
+        requires e_idx <= input.external_exit_count, input.external_exit_count <= CANONICAL_MAX_EXTERNAL_EXITS
+        requires input.machine_count <= CANONICAL_MAX_MACHINES, input.
+        blocks.count <= |scalar|::MAX_BLOCKS
+        requires input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES
+        requires input.boundary_scalar_param_count <= CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS
+        requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS
+        requires input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        terminates by input.external_exit_count - e_idx
+    {
+        transition e_idx == input.external_exit_count {
+            true -> true,
+            _ -> {
+                let ext: PublishedExternalExit = input.external_exits[e_idx];
+                let bslot: u64 = ext.block_slot;
+                transition ext.kind == EXTERNAL_COMPLETION_PROCESS_EXIT && ext.edge_id != 0u64 && ext.boundary_id != 0u64 && ext.arg_val != 0u64
+                        && bslot < input.blocks.count && bslot < |scalar|::MAX_BLOCKS && !has_duplicate_ext_exit_slot(input, e_idx, bslot, 0u64) {
+                    false -> false,
+                    true -> {
+                        let exit_ok: bool = match input.blocks.rows[bslot].exit {
+                            |scalar|::ScalarExit::ReturnUnit { edge } -> edge == ext.edge_id,
+                            _ -> false
+                        };
+                        let m_slot: u64 = find_machine_owning_block(input, bslot, 0u64);
+                        let bm_slot: u64 = find_boundary_by_id(input, ext.boundary_id, 0u64);
+                        transition exit_ok && m_slot < input.machine_count && m_slot < CANONICAL_MAX_MACHINES && bm_slot < input.boundary_machine_count
+                                && bm_slot < CANONICAL_MAX_BOUNDARY_MACHINES {
+                            false -> false,
+                            true -> {
+                                let bm: PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
+                                let spec: PublishedMachineSpec = input.machines[m_slot];
+                                let sp0: u64 = bm.first_scalar_param;
+                                transition bm.role == |acall|::BOUNDARY_ROLE_CALLABLE && bm.completion == |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT
+                                        && bm.result.tag == |decl_tags|::CALL_RESULT_UNIT && bm.scalar_param_count == 1u64 && bm.struct_param_count == 0u64
+                                        && bm.param_order_count == 1u64 && sp0 < input.boundary_scalar_param_count && sp0 < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
+                                    false -> false,
+                                    true -> {
+                                        let p0: |places|::ScalarTypeWire = input.boundary_scalar_params[sp0];
+                                        let arg_ty_ok: bool = p0.tag == |places|::SCALAR_INTEGER && p0.sub_tag == 1u8 && p0.width_bits == 32u16;
+                                        let reach_ok: bool = bm.first_fixed_reach <= input.boundary_service_id_count && bm.fixed_reach_count <= input.boundary_service_id_count - bm.first_fixed_reach
+                                            && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
+                                            && check_bm_reach_in_machine(
+                                            input,
+                                            bm.first_fixed_reach,
+                                            bm.fixed_reach_count,
+                                            spec.first_service_reach,
+                                            spec.service_reach_count,
+                                            0u64
+                                        );
+                                        let prev_exits: u64 = scratch.ext_exit_count[m_slot];
+                                        transition arg_ty_ok && reach_ok && prev_exits < CANONICAL_MAX_EXTERNAL_EXITS {
+                                            false -> false,
+                                            true -> {
+                                                scratch.ext_exit_count[m_slot] = prev_exits + 1u64;
+                                                validate_external_exits(input, scratch, e_idx + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine count_crashes_in_machine(
     input: @CanonicalPublishInput,
     spec: PublishedMachineSpec,
@@ -2478,22 +3563,74 @@ machine compute_contract_digest(
             |digest|::dde_bool(@mutable enc, promises.authored_reaches);
             |digest|::dde_bool(@mutable enc, promises.authored_invokes);
             |digest|::dde_bool(@mutable enc, true); // declared_crash_routes is always present
-            |digest|::dde_len(@mutable enc, 2); // published operational bounds
-            |digest|::dde_bool(@mutable enc, false);
-            |digest|::dde_bool(@mutable enc, false);
-            // Scalars have no borrowed or native-address inputs. As in
-            // publish_write_frames the inferred frame is known and empty.
-            let base: [u8; 32] = |digest|::dde_finish(@enc);
-            let entries: [|frames|::PortableWriteEntry; 0] = [];
-            let steps: [|frames|::PortableFieldStep; 0] = [];
-            let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(@mutable enc, base, true, @entries[..], 0, @steps[..], "");
-            committed.digest
+            let reach_ok: bool = match spec.service_reach_count == 0u64 {
+                true -> true,
+                false -> {
+                    mutable sorted_svcs: [u32; 32];
+                    match spec.service_reach_count <= CANONICAL_MAX_SERVICES && collect_sorted_machine_service_idents(
+                            input,
+                            scratch,
+                            spec,
+                            @mutable sorted_svcs
+                        ) {
+                        false -> false,
+                        true -> {
+                            |digest|::dde_len(@mutable enc, spec.service_reach_count);
+                            commit_service_idents(scratch, @sorted_svcs, spec.service_reach_count, 0u64, @mutable enc)
+                        }
+                    }
+                }
+            };
+            match reach_ok {
+                false -> {
+                    mutable invalid: [u8; 32];
+                    clear_digest(@mutable invalid, 0);
+                    invalid
+                },
+                true -> {
+                    |digest|::dde_len(@mutable enc, 2); // published operational bounds
+                    |digest|::dde_bool(@mutable enc, spec.may_suspend);
+                    |digest|::dde_bool(@mutable enc, spec.may_block);
+                    // Scalars have no borrowed or native-address inputs. As in
+                    // publish_write_frames the inferred frame is known and empty.
+                    let base: [u8; 32] = |digest|::dde_finish(@enc);
+                    let entries: [|frames|::PortableWriteEntry; 0] = [];
+                    let steps: [|frames|::PortableFieldStep; 0] = [];
+                    let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(
+                        @mutable enc,
+                        base,
+                        true,
+                        @entries[..],
+                        0,
+                        @steps[..],
+                        ""
+                    );
+                    committed.digest
+                }
+            }
         },
         _ -> {
             // The declaration encoder rejects the reserved zero commitment.
             mutable invalid: [u8; 32];
             clear_digest(@mutable invalid, 0);
             invalid
+        }
+    }
+
+    machine commit_service_idents(
+        scratch: @CanonicalPublishScratch,
+        ids: @[u32; 32],
+        count: u64,
+        idx: u64,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool
+        requires idx <= count, count <= CANONICAL_MAX_SERVICES
+        terminates by count - idx
+    {
+        transition {
+            idx == count -> true,
+            commit_identity(scratch, ids[idx], enc) -> commit_service_idents(scratch, ids, count, idx + 1u64, enc),
+            _ -> false
         }
     }
 
@@ -2651,8 +3788,8 @@ machine encode_semantic_module(
                         body_decl.callable = scratch.callable_id_idx[machine_index];
                         body_decl.result_type = scratch.result_type_idx[machine_index];
                         body_decl.contract = contract_digest;
-                        body_decl.published_may_suspend = false;
-                        body_decl.published_may_block = false;
+                        body_decl.published_may_suspend = spec.may_suspend;
+                        body_decl.published_may_block = spec.may_block;
                         body_decl.has_specialization = false;
                         body_decl.crypto_round = |machine_decl|::CRYPTO_ROUND_NONE;
                         scratch.decl_start[machine_index] = w_tag.next_pos;
@@ -2666,6 +3803,66 @@ machine encode_semantic_module(
                         transition enc.status == |machine_decl|::CALLABLE_OK {
                             true -> write_checked_decls(input, scratch, enc.next_offset, machine_index + 1u64),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_service_string_items(
+        scratch: @mutable CanonicalPublishScratch,
+        offset: u64,
+        ids: @[u32; 32],
+        idx: u64,
+        remaining: u64
+    ) -> |codec_bytes|::WriteResult
+        requires idx <= CANONICAL_MAX_SERVICES, remaining <= CANONICAL_MAX_SERVICES - idx
+        terminates by remaining
+    {
+        transition remaining == 0u64 || idx >= CANONICAL_MAX_SERVICES {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            false -> {
+                let slot: |prefix|::IdentitySlot = identity_slot(scratch, ids[idx]);
+                transition slot.start < slot.end && slot.end <= CANONICAL_MAX_ID_TEXT {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        let text: @[u8] = @scratch.identity_text[slot.start..slot.end];
+                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], offset, text.length as u32);
+                        transition w0.ok {
+                            false -> w0,
+                            true -> {
+                                let w1: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w0.next_pos, text);
+                                transition w1.ok {
+                                    true -> write_service_string_items(scratch, w1.next_pos, ids, idx + 1u64, remaining - 1u64),
+                                    false -> w1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_machine_service_strings(
+        input: @CanonicalPublishInput,
+        scratch: @mutable CanonicalPublishScratch,
+        offset: u64,
+        spec: PublishedMachineSpec
+    ) -> |codec_bytes|::WriteResult {
+        match spec.service_reach_count == 0u64 {
+            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], offset, 0u32),
+            false -> {
+                mutable sorted_svcs: [u32; 32];
+                let svc_count: u64 = spec.service_reach_count;
+                match svc_count <= CANONICAL_MAX_SERVICES && collect_sorted_machine_service_idents(input, scratch, spec, @mutable sorted_svcs) {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], offset, svc_count as u32);
+                        match w0.ok {
+                            true -> write_service_string_items(scratch, w0.next_pos, @sorted_svcs, 0u64, svc_count),
+                            false -> w0
                         }
                     }
                 }
@@ -2734,6 +3931,10 @@ machine encode_semantic_module(
                             _ -> w8
                         };
                         let spec: PublishedMachineSpec = input.machines[machine_index];
+                        let w9b: |codec_bytes|::WriteResult = match w9.ok {
+                            true -> write_machine_service_strings(input, scratch, w9.next_pos, spec),
+                            _ -> w9
+                        };
                         let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
                             first_block: spec.first_block,
                             block_count: spec.block_count,
@@ -2741,17 +3942,13 @@ machine encode_semantic_module(
                             ..
                         };
                         let flow: |scalar|::ControlFlow = |scalar|::classify_blocks(@input.blocks, @body);
-                        let local_terminates: u8 = match flow.valid && !flow.cyclic {
+                        let local_terminates: u8 = match flow.valid && (!flow.cyclic || spec.ranked_component_count > 0u64) {
                             true -> 1u8,
                             _ -> 0u8
                         };
-                        let eval_tail: [u8; 20] = [
-                            0u8,
-                            0u8,
-                            0u8,
-                            0u8,
-                            0u8,
-                            0u8,
+                        let eval_tail: [u8; 16] = [
+                            spec.may_suspend as u8,
+                            spec.may_block as u8,
                             local_terminates,
                             0u8,
                             0u8,
@@ -2767,9 +3964,9 @@ machine encode_semantic_module(
                             0u8,
                             0u8
                         ];
-                        let w10: |codec_bytes|::WriteResult = match w9.ok {
-                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w9.next_pos, @eval_tail[..]),
-                            _ -> w9
+                        let w10: |codec_bytes|::WriteResult = match w9b.ok {
+                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w9b.next_pos, @eval_tail[..]),
+                            _ -> w9b
                         };
                         transition w10.ok {
                             true -> write_callable_headers(input, scratch, w10.next_pos, machine_index + 1u64),
@@ -2890,7 +4087,7 @@ machine encode_semantic_module(
             _ -> w12
         };
         let w14: |codec_bytes|::WriteResult = match w13.ok {
-            true -> write_envelopes(@mutable scratch.semantic_bytes[..], w13.next_pos, @input.machines[0..input.machine_count], 0u64),
+            true -> write_envelopes(input, @mutable scratch.semantic_bytes[..], w13.next_pos, 0u64),
             _ -> w13
         };
         let w15: |codec_bytes|::WriteResult = match w14.ok {
@@ -3764,7 +4961,7 @@ machine encode_semantic_module(
                             _ -> w0
                         };
                         let w2: |codec_bytes|::WriteResult = match w1.ok {
-                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BlockSection::Summary, 0),
+                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BLOCK_SECTION_SUMMARY, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         let w3: |codec_bytes|::WriteResult = match w2.ok {
@@ -3838,16 +5035,17 @@ machine encode_semantic_module(
                 let spec: PublishedMachineSpec = input.machines[machine_index];
                 let calls: u64 = scratch.call_count[machine_index];
                 let crashes: u64 = scratch.crash_count[machine_index];
-                transition calls > CANONICAL_MAX_OPS || crashes > CANONICAL_MAX_OPS || calls > CANONICAL_MAX_OPS - crashes {
+                let ext_exits: u64 = scratch.ext_exit_count[machine_index];
+                transition calls > CANONICAL_MAX_OPS || crashes > CANONICAL_MAX_OPS || ext_exits > CANONICAL_MAX_EXTERNAL_EXITS || calls > CANONICAL_MAX_OPS - crashes {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], offset, spec.id);
                         let w1: |codec_bytes|::WriteResult = match w0.ok {
-                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, (calls + crashes) as u32),
+                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, (calls + crashes + ext_exits) as u32),
                             _ -> w0
                         };
                         let w2: |codec_bytes|::WriteResult = match w1.ok {
-                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BlockSection::Behavior, 0),
+                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BLOCK_SECTION_BEHAVIOR, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         transition w2.ok {
@@ -3907,38 +5105,231 @@ machine encode_semantic_module(
     }
 
     machine write_envelopes(
+        input: @CanonicalPublishInput,
         out: @mutable [u8],
         offset: u64,
-        machines: @[PublishedMachineSpec],
         row_index: u64
     ) -> |codec_bytes|::WriteResult
-        requires row_index <= machines.length
-        terminates by machines.length - row_index
+        requires row_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
+        terminates by input.machine_count - row_index
     {
-        transition row_index == machines.length {
+        transition row_index == input.machine_count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
-                let w1: |codec_bytes|::WriteResult = match w0.ok {
-                    true -> |codec_bytes|::write_u64(out, w0.next_pos, row_index + 1u64),
-                    _ -> w0
-                };
-                // Only Terminates carries a count of progress premises.
-                mutable tail: [u8; 15];
-                let length: u64 = match machines[row_index].promises.termination {
+                let spec: PublishedMachineSpec = input.machines[row_index];
+                let fsr: u64 = spec.first_service_reach;
+                let src: u64 = spec.service_reach_count;
+                transition input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    _ -> {
+                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
+                        let w1: |codec_bytes|::WriteResult = match w0.ok {
+                            true -> |codec_bytes|::write_u64(out, w0.next_pos, row_index + 1u64),
+                            _ -> w0
+                        };
+                        let w2: |codec_bytes|::WriteResult = match w1.ok {
+                            true -> write_u64_list(out, w1.next_pos, @input.machine_service_ids[fsr..fsr + src]),
+                            _ -> w1
+                        };
+                        // invocations (4B = 0), suspends (1B), blocks (1B), termination (1B + optional 4B premises = 0).
+                        mutable tail: [u8; 11];
+                        tail[4] = spec.may_suspend as u8;
+                        tail[5] = spec.may_block as u8;
+                        let length: u64 = match spec.promises.termination {
+                            true -> {
+                                tail[6] = 1u8;
+                                11u64
+                            },
+                            _ -> 7u64
+                        };
+                        let w3: |codec_bytes|::WriteResult = match w2.ok {
+                            true -> |codec_bytes|::write_bytes(out, w2.next_pos, @tail[0..length]),
+                            _ -> w2
+                        };
+                        transition w3.ok {
+                            true -> write_envelopes(input, out, w3.next_pos, row_index + 1u64),
+                            _ -> w3
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_ranked_scc(
+        input: @CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        spec: PublishedMachineSpec
+    ) -> |codec_bytes|::WriteResult {
+        match spec.ranked_component_count == 0u64 {
+            true -> |codec_bytes|::write_byte(out, offset, |mwire|::TAG_RANKED_SCC_NONE),
+            false -> {
+                let frc: u64 = spec.first_ranked_component;
+                let rcc: u64 = spec.ranked_component_count;
+                let ok_bounds: bool = input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS && input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS
+                    && input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES && input.rank_value_count <= CANONICAL_MAX_RANK_VALUES && frc <= input.ranked_component_count
+                    && rcc <= input.ranked_component_count - frc;
+                match ok_bounds {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
-                        tail[10] = 1u8;
-                        15
-                    },
-                    _ -> 11
-                };
-                let w2: |codec_bytes|::WriteResult = match w1.ok {
-                    true -> |codec_bytes|::write_bytes(out, w1.next_pos, @tail[0..length]),
-                    _ -> w1
-                };
-                transition w2.ok {
-                    true -> write_envelopes(out, w2.next_pos, machines, row_index + 1u64),
-                    _ -> w2
+                        let hdr: |mwire|::WireCursor = |mwire|::encode_ranked_scc_header(
+                            out,
+                            offset,
+                            |mwire|::RankedSccHeader { is_present: true, component_count: rcc as u32 }
+                        );
+                        match hdr.code == |mwire|::OK {
+                            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                            true -> write_ranked_components_out(input, out, hdr.offset, frc, rcc, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine fill_rank_entries(
+            input: @CanonicalPublishInput,
+            first: u64,
+            count: u64,
+            offset: u64,
+            dest: @mutable [|mwire|::RankValueEntry; 8]
+        )
+            requires offset <= count, count <= CANONICAL_MAX_RANK_TUPLE_WIDTH
+            requires first <= input.rank_value_count, count <= input.rank_value_count - first
+            requires input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+            terminates by count - offset
+        {
+            transition offset == count {
+                true -> {},
+                _ -> {
+                    let rv: PublishedRankValue = input.rank_values[first + offset];
+                    dest[offset] = |mwire|::RankValueEntry {
+                        integer_type: scalar_spec_to_wire(rv.spec),
+                        value_id: rv.value_id
+                    };
+                    fill_rank_entries(input, first, count, offset + 1u64, dest)
+                }
+            }
+        }
+
+        machine write_ranked_blocks_out(
+            input: @CanonicalPublishInput,
+            out: @mutable [u8],
+            offset: u64,
+            first: u64,
+            count: u64,
+            idx: u64
+        ) -> |codec_bytes|::WriteResult
+            requires idx <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
+            requires input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+            terminates by count - idx
+        {
+            transition idx == count {
+                true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+                _ -> {
+                    let rb: PublishedRankedBlock = input.ranked_blocks[first + idx];
+                    let fv: u64 = rb.first_value;
+                    let vc: u64 = rb.value_count;
+                    transition vc > 0u64 && vc <= CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> {
+                            mutable entries: [|mwire|::RankValueEntry; 8];
+                            fill_rank_entries(input, fv, vc, 0u64, @mutable entries);
+                            let cur: |mwire|::WireCursor = |mwire|::encode_ranked_block_rank(out, offset, rb.block_id, @entries[0u64..vc]);
+                            transition cur.code == |mwire|::OK {
+                                true -> write_ranked_blocks_out(input, out, cur.offset, first, count, idx + 1u64),
+                                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine write_ranked_edges_out(
+            input: @CanonicalPublishInput,
+            out: @mutable [u8],
+            offset: u64,
+            first: u64,
+            count: u64,
+            idx: u64
+        ) -> |codec_bytes|::WriteResult
+            requires idx <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
+            requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+            terminates by count - idx
+        {
+            transition idx == count {
+                true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+                _ -> {
+                    let re: PublishedRankedEdge = input.ranked_edges[first + idx];
+                    let fv: u64 = re.first_value;
+                    let vc: u64 = re.value_count;
+                    transition vc > 0u64 && vc <= CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> {
+                            mutable entries: [|mwire|::RankValueEntry; 8];
+                            fill_rank_entries(input, fv, vc, 0u64, @mutable entries);
+                            let ehdr: |mwire|::RankedEdgeHeader = |mwire|::RankedEdgeHeader {
+                                edge_id: re.edge_id,
+                                source_block: re.source_block,
+                                target_block: re.target_block,
+                                comparison: re.comparison
+                            };
+                            let cur: |mwire|::WireCursor = |mwire|::encode_ranked_edge(out, offset, ehdr, @entries[0u64..vc]);
+                            transition cur.code == |mwire|::OK {
+                                true -> write_ranked_edges_out(input, out, cur.offset, first, count, idx + 1u64),
+                                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine write_ranked_components_out(
+            input: @CanonicalPublishInput,
+            out: @mutable [u8],
+            offset: u64,
+            first: u64,
+            count: u64,
+            idx: u64
+        ) -> |codec_bytes|::WriteResult
+            requires idx <= count, first <= input.ranked_component_count, count <= input.ranked_component_count - first
+            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS
+            requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
+            terminates by count - idx
+        {
+            transition idx == count {
+                true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+                _ -> {
+                    let comp: PublishedRankedComponent = input.ranked_components[first + idx];
+                    let bf: u64 = comp.first_block_rank;
+                    let bc: u64 = comp.block_rank_count;
+                    let ef: u64 = comp.first_edge;
+                    let ec: u64 = comp.edge_count;
+                    transition bf <= input.ranked_block_count && bc <= input.ranked_block_count - bf && ef <= input.ranked_edge_count && ec <= input.ranked_edge_count - ef
+                            && bc <= CANONICAL_MAX_RANKED_BLOCKS && ec <= CANONICAL_MAX_RANKED_EDGES {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> {
+                            let c0: |mwire|::WireCursor = |mwire|::encode_ranked_component_header(out, offset, bc as u32);
+                            let w_blks: |codec_bytes|::WriteResult = match c0.code == |mwire|::OK {
+                                true -> write_ranked_blocks_out(input, out, c0.offset, bf, bc, 0u64),
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                            };
+                            let c1: |mwire|::WireCursor = match w_blks.ok {
+                                true -> |mwire|::encode_ranked_edge_count(out, w_blks.next_pos, ec as u32),
+                                false -> |mwire|::WireCursor { code: |mwire|::ERR_BUFFER_TOO_SMALL, offset: offset }
+                            };
+                            let w_edges: |codec_bytes|::WriteResult = match c1.code == |mwire|::OK {
+                                true -> write_ranked_edges_out(input, out, c1.offset, ef, ec, 0u64),
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                            };
+                            transition w_edges.ok {
+                                true -> write_ranked_components_out(input, out, w_edges.next_pos, first, count, idx + 1u64),
+                                _ -> w_edges
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3958,21 +5349,30 @@ machine encode_semantic_module(
             _ -> {
                 let spec: PublishedMachineSpec = input.machines[machine_index];
                 let calls: u64 = scratch.call_count[machine_index];
-                transition calls > CANONICAL_MAX_OPS {
+                let ext_exits: u64 = scratch.ext_exit_count[machine_index];
+                transition calls > CANONICAL_MAX_OPS || ext_exits > CANONICAL_MAX_EXTERNAL_EXITS {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], offset, spec.id);
-                        let prefix_zeros: [u8; 11] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-                        let w1: |codec_bytes|::WriteResult = match w0.ok {
-                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w0.next_pos, @prefix_zeros[..]),
+                        let hdr_zeros: [u8; 2] = [0u8, 0u8];
+                        let w1a: |codec_bytes|::WriteResult = match w0.ok {
+                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w0.next_pos, @hdr_zeros[..]),
                             _ -> w0
                         };
-                        let w2: |codec_bytes|::WriteResult = match w1.ok {
-                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1.next_pos, calls as u32),
-                            _ -> w1
+                        let w1b: |codec_bytes|::WriteResult = match w1a.ok {
+                            true -> write_ranked_scc(input, @mutable scratch.semantic_bytes[..], w1a.next_pos, spec),
+                            _ -> w1a
+                        };
+                        let w1c: |codec_bytes|::WriteResult = match w1b.ok {
+                            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w1b.next_pos, 2u64),
+                            _ -> w1b
+                        };
+                        let w2: |codec_bytes|::WriteResult = match w1c.ok {
+                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1c.next_pos, (calls + ext_exits) as u32),
+                            _ -> w1c
                         };
                         let w3: |codec_bytes|::WriteResult = match w2.ok {
-                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w2.next_pos, spec, BlockSection::Formations, 0),
+                            true -> write_blocks(input, @mutable scratch.semantic_bytes[..], w2.next_pos, spec, BLOCK_SECTION_FORMATIONS, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         let w4: |codec_bytes|::WriteResult = match w3.ok {
@@ -4047,7 +5447,7 @@ machine encode_semantic_module(
             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
         };
         transition count.ok {
-            true -> write_blocks(input, out, count.next_pos, spec, BlockSection::Body, 0),
+            true -> write_blocks(input, out, count.next_pos, spec, BLOCK_SECTION_BODY, 0),
             _ -> count
         }
     }
@@ -4059,7 +5459,7 @@ machine encode_semantic_module(
         out: @mutable [u8],
         offset: u64,
         spec: PublishedMachineSpec,
-        section: BlockSection,
+        section: u8,
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= spec.block_count
@@ -4069,17 +5469,20 @@ machine encode_semantic_module(
         transition {
             index == spec.block_count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> fail,
-            input.op_count > CANONICAL_MAX_OPS || input.arg_count > CANONICAL_MAX_ARGS || input.blocks.param_count > |scalar|::MAX_BLOCK_PARAMS -> fail,
+            input.op_count > CANONICAL_MAX_OPS || input.arg_count > CANONICAL_MAX_ARGS || input.blocks.param_count > |scalar|::MAX_BLOCK_PARAMS || input.external_exit_count > CANONICAL_MAX_EXTERNAL_EXITS ->
+                fail,
             _ -> {
-                let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
+                let block_slot: u64 = spec.first_block + index;
+                let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
                 let first: u64 = row.first_op;
                 let n: u64 = row.op_count;
                 transition first <= input.op_count && n <= input.op_count - first && first <= CANONICAL_MAX_OPS && n <= CANONICAL_MAX_OPS - first {
                     false -> fail,
                     _ -> {
-                        let next: |codec_bytes|::WriteResult = match section {
-                            BlockSection::Summary -> write_summary_calls(input, out, offset, first, n, 0),
-                            BlockSection::Behavior -> {
+                        let ext_idx: u64 = find_external_exit_for_slot(input, block_slot, 0u64);
+                        let next: |codec_bytes|::WriteResult = match {
+                            section == BLOCK_SECTION_SUMMARY -> write_summary_calls(input, out, offset, first, n, 0),
+                            section == BLOCK_SECTION_BEHAVIOR -> {
                                 let after_calls: |codec_bytes|::WriteResult = write_behavior_rows(input, out, offset, row.id, first, n, 0);
                                 match !after_calls.ok {
                                     true -> after_calls,
@@ -4100,20 +5503,101 @@ machine encode_semantic_module(
                                                         }
                                                     }
                                                 },
-                                            _ -> after_calls
+                                            _ ->
+                                                match ext_idx < input.external_exit_count {
+                                                    false -> after_calls,
+                                                    true -> {
+                                                        let ext: PublishedExternalExit = input.external_exits[ext_idx];
+                                                        let e0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, after_calls.next_pos, 1u8);
+                                                        let e1: |codec_bytes|::WriteResult = match e0.ok {
+                                                            true -> |codec_bytes|::write_u64(out, e0.next_pos, row.id),
+                                                            _ -> e0
+                                                        };
+                                                        let e2: |codec_bytes|::WriteResult = match e1.ok {
+                                                            true -> |codec_bytes|::write_byte(out, e1.next_pos, 1u8),
+                                                            _ -> e1
+                                                        };
+                                                        let e3: |codec_bytes|::WriteResult = match e2.ok {
+                                                            true -> |codec_bytes|::write_u64(out, e2.next_pos, ext.edge_id),
+                                                            _ -> e2
+                                                        };
+                                                        match e3.ok {
+                                                            true -> |codec_bytes|::write_u64(out, e3.next_pos, ext.boundary_id),
+                                                            _ -> e3
+                                                        }
+                                                    }
+                                                }
                                         }
                                 }
                             },
-                            BlockSection::Formations -> write_call_formations(input, out, offset, first, n, 0),
-                            BlockSection::Body ->
-                                |scalar|::write_block(
+                            section == BLOCK_SECTION_FORMATIONS -> {
+                                let after_calls: |codec_bytes|::WriteResult = write_call_formations(input, out, offset, first, n, 0);
+                                match after_calls.ok && ext_idx < input.external_exit_count {
+                                    false -> after_calls,
+                                    true -> {
+                                        let ext: PublishedExternalExit = input.external_exits[ext_idx];
+                                        let form: |mwire|::CallFormationRecord = |mwire|::CallFormationRecord {
+                                            site: |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_EDGE, id: ext.edge_id },
+                                            acknowledgement: |mwire|::CallAcknowledgementRecord {
+                                                origin: |mwire|::TAG_CALL_ORIGIN_AUTHORED,
+                                                suspend_modality: |mwire|::TAG_MODALITY_NEVER,
+                                                block_modality: |mwire|::TAG_MODALITY_NEVER,
+                                                suspension_position: false
+                                            },
+                                            has_tail_callee: false,
+                                            tail_callee: 0u64
+                                        };
+                                        let cf: |mwire|::WireCursor = |mwire|::encode_call_formation(out, after_calls.next_pos, form);
+                                        match cf.code == |mwire|::OK {
+                                            true -> |codec_bytes|::WriteResult { ok: true, next_pos: cf.offset },
+                                            false -> fail
+                                        }
+                                    }
+                                }
+                            },
+                            section == BLOCK_SECTION_BODY -> {
+                                let w_blk: |codec_bytes|::WriteResult = |scalar|::write_block(
                                     @input.blocks.params[0..input.blocks.param_count],
                                     @input.ops[0..input.op_count],
                                     @input.args[0..input.arg_count],
                                     out,
                                     offset,
                                     row
-                                )
+                                );
+                                match w_blk.ok && ext_idx < input.external_exit_count {
+                                    false -> w_blk,
+                                    true ->
+                                        match w_blk.next_pos <= out.length && w_blk.next_pos >= 14u64 && w_blk.next_pos - 14u64 >= offset {
+                                            false -> fail,
+                                            true -> {
+                                                let term_off: u64 = w_blk.next_pos - 14u64;
+                                                match out[term_off] == |twire|::TAG_RETURN_UNIT {
+                                                    false -> fail,
+                                                    true -> {
+                                                        let ext: PublishedExternalExit = input.external_exits[ext_idx];
+                                                        let s_args: [u64; 1] = [ext.arg_val];
+                                                        let empty_ids: [u64; 0] = [];
+                                                        let ec: |twire|::WireCursor = |twire|::encode_external_completion_scalar(
+                                                            out,
+                                                            term_off,
+                                                            ext.edge_id,
+                                                            ext.boundary_id,
+                                                            ext.kind,
+                                                            @s_args[..],
+                                                            @empty_ids[..],
+                                                            @empty_ids[..]
+                                                        );
+                                                        match ec.code == |twire|::OK {
+                                                            true -> |codec_bytes|::write_byte(out, ec.offset, 0u8),
+                                                            false -> fail
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            },
+                            _ -> fail
                         };
                         transition next.ok {
                             true -> write_blocks(input, out, next.next_pos, spec, section, index + 1),
@@ -4182,7 +5666,7 @@ machine encode_semantic_module(
                     _ -> w8
                 };
                 match w9.ok {
-                    true -> write_contract_tail(@mutable scratch.semantic_bytes[..], w9.next_pos, spec.promises),
+                    true -> write_contract_tail(input, @mutable scratch.semantic_bytes[..], w9.next_pos, spec),
                     _ -> w9
                 }
             }
@@ -4268,46 +5752,89 @@ machine encode_semantic_module(
     }
 
     machine write_contract_tail(
+        input: @CanonicalPublishInput,
         out: @mutable [u8],
         offset: u64,
-        promises: ScalarPromises
+        spec: PublishedMachineSpec
     ) -> |codec_bytes|::WriteResult {
-        // MachineContract wire order. An omitted service ceiling is open,
-        // while a written empty ceiling is a present list of length zero.
-        let header: [u8; 5] = [0, 0, 0, 0, 0]; // no result lifetimes or entry claims
-        let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @header[..]);
-        let reach: |codec_bytes|::WriteResult = empty_ceiling(out, start, promises.authored_reaches);
-        let entries: |codec_bytes|::WriteResult = empty_ceiling(out, reach, promises.authored_invokes);
-        let crashes_present: |codec_bytes|::WriteResult = match entries.ok {
-            true -> |codec_bytes|::write_byte(out, entries.next_pos, 1u8),
-            _ -> entries
-        };
-        let crashes: |codec_bytes|::WriteResult = write_crash_routes(out, crashes_present, promises.crash_mask);
-        // No suspension or blocking, no must effects or published may
-        // effects, an empty closed application and empty service lists.
-        let effects: [u8; 18] = [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        let published: |codec_bytes|::WriteResult = match crashes.ok {
-            true -> |codec_bytes|::write_bytes(out, crashes.next_pos, @effects[..]),
-            _ -> crashes
-        };
-        let writes: |codec_bytes|::WriteResult = empty_ceiling(out, published, true);
-        let term: u8 = match promises.termination {
-            true -> |contract|::TERMINATION_TERMINATES,
-            _ -> |contract|::TERMINATION_NO_GUARANTEE
-        };
-        let end: |codec_bytes|::WriteResult = match writes.ok {
-            true -> |codec_bytes|::write_byte(out, writes.next_pos, term),
-            _ -> writes
-        };
-        // Content claims (empty), published crash_routes, and 9 trailing empty lists.
-        let content_claims: |codec_bytes|::WriteResult = match end.ok {
-            true -> write_zero_u32s(out, end.next_pos, 1),
-            _ -> end
-        };
-        let pub_crashes: |codec_bytes|::WriteResult = write_crash_routes(out, content_claims, promises.crash_mask);
-        match pub_crashes.ok {
-            true -> write_zero_u32s(out, pub_crashes.next_pos, 9),
-            _ -> pub_crashes
+        let promises: ScalarPromises = spec.promises;
+        let fsr: u64 = spec.first_service_reach;
+        let src: u64 = spec.service_reach_count;
+        match input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+            true -> {
+                let svcs: @[u64] = @input.machine_service_ids[fsr..fsr + src];
+                // MachineContract wire order. An omitted service ceiling is open,
+                // while a written ceiling encodes present(1) + counted sorted service IDs.
+                let header: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8]; // no result lifetimes or entry claims
+                let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @header[..]);
+                let reach: |codec_bytes|::WriteResult = match start.ok {
+                    false -> start,
+                    true ->
+                        match promises.authored_reaches {
+                            false -> |codec_bytes|::write_byte(out, start.next_pos, 0u8),
+                            true -> {
+                                let r0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, start.next_pos, 1u8);
+                                match r0.ok {
+                                    true -> write_u64_list(out, r0.next_pos, svcs),
+                                    false -> r0
+                                }
+                            }
+                        }
+                };
+                let entries: |codec_bytes|::WriteResult = empty_ceiling(out, reach, promises.authored_invokes);
+                let crashes_present: |codec_bytes|::WriteResult = match entries.ok {
+                    true -> |codec_bytes|::write_byte(out, entries.next_pos, 1u8),
+                    _ -> entries
+                };
+                let crashes: |codec_bytes|::WriteResult = write_crash_routes(out, crashes_present, promises.crash_mask);
+                // Fields 13..20: declared_suspension, declared_blocking, must_{suspend,block,crash},
+                // published_may_{suspend,block}, closed_reach_application (absent).
+                let effects: [u8; 10] = [
+                    1u8,
+                    spec.may_suspend as u8,
+                    1u8,
+                    spec.may_block as u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    spec.may_suspend as u8,
+                    spec.may_block as u8,
+                    0u8
+                ];
+                let fx: |codec_bytes|::WriteResult = match crashes.ok {
+                    true -> |codec_bytes|::write_bytes(out, crashes.next_pos, @effects[..]),
+                    _ -> crashes
+                };
+                // Field 21: published_service_ceiling; Field 22: published_synchronous_entries (0).
+                let pub_reach: |codec_bytes|::WriteResult = match fx.ok {
+                    true -> write_u64_list(out, fx.next_pos, svcs),
+                    _ -> fx
+                };
+                let published: |codec_bytes|::WriteResult = match pub_reach.ok {
+                    true -> |codec_bytes|::write_u32(out, pub_reach.next_pos, 0u32),
+                    _ -> pub_reach
+                };
+                let writes: |codec_bytes|::WriteResult = empty_ceiling(out, published, true);
+                let term: u8 = match promises.termination {
+                    true -> |contract|::TERMINATION_TERMINATES,
+                    _ -> |contract|::TERMINATION_NO_GUARANTEE
+                };
+                let end: |codec_bytes|::WriteResult = match writes.ok {
+                    true -> |codec_bytes|::write_byte(out, writes.next_pos, term),
+                    _ -> writes
+                };
+                // Content claims (empty), published crash_routes, and 9 trailing empty lists.
+                let content_claims: |codec_bytes|::WriteResult = match end.ok {
+                    true -> write_zero_u32s(out, end.next_pos, 1),
+                    _ -> end
+                };
+                let pub_crashes: |codec_bytes|::WriteResult = write_crash_routes(out, content_claims, promises.crash_mask);
+                match pub_crashes.ok {
+                    true -> write_zero_u32s(out, pub_crashes.next_pos, 9),
+                    _ -> pub_crashes
+                }
+            }
         }
     }
 

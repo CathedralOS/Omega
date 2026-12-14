@@ -750,7 +750,8 @@ public machine test_public_contracts(
         block_count: 1,
         entry_block: 1,
         promises: |canon|::ScalarPromises { termination: true, .. },
-        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() }
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        ..
     };
     require_ok(published_digest(bufs, @main_digest, 24));
 
@@ -868,7 +869,8 @@ public machine test_scalar_leaf_program(
         first_block: 0,
         block_count: 1,
         entry_block: 1,
-        result: |scalar|::ScalarValue { id: 10, scalar_type: flag }
+        result: |scalar|::ScalarValue { id: 10, scalar_type: flag },
+        ..
     };
     bufs.input.machine_count = 1;
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -1404,7 +1406,8 @@ public machine test_canonical_publish_roundtrip(
         first_block: 0u64,
         block_count: 1,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) }
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        ..
     };
     bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
         id: 1u64,
@@ -1427,7 +1430,8 @@ public machine test_canonical_publish_roundtrip(
         first_block: 1u64,
         block_count: 1,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(32u16) }
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        ..
     };
     bufs.input.machine_count = 2u64;
     // Custody must be checked for the callee even when the entry has an owner.
@@ -1608,7 +1612,8 @@ public machine test_canonical_publish_roundtrip(
         first_block: 0u64,
         block_count: 1,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() }
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        ..
     };
     bufs.input.machine_count = 1u64;
     let unit_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -1794,7 +1799,8 @@ public machine test_canonical_publish_cyclic_cfg(
         first_block: 0u64,
         block_count: 3,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) }
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
+        ..
     };
     bufs.input.machine_count = 1u64;
     let loop_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -1837,19 +1843,7 @@ public machine test_canonical_publish_cyclic_cfg(
     // Negative twin: identical cyclic CFG claiming termination: true without ranked_scc must be refused.
     bufs.input.machines[0u64].promises.termination = true;
     let bad_loop_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    let bad_loop_len: u64 = bad_loop_pub.written;
-    require_ok(
-        bad_loop_pub.ok && bad_loop_len <= 8192u64 && match |si|::read_with_arguments(
-                @bufs.artifact[0u64..bad_loop_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.parameters[..],
-                @mutable bufs.operations[..],
-                @mutable bufs.arguments[..]
-            ) {
-            |si|::Inspection::Program { summary as _ } -> false,
-            _ -> true
-        }
-    );
+    require_ok(!bad_loop_pub.ok);
 }
 
 public machine test_canonical_publish_crash_routes(
@@ -1947,7 +1941,8 @@ public machine test_canonical_publish_crash_routes(
         first_block: 0u64,
         block_count: 1,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() }
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        ..
     };
     bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
         package_key: sample_digest(29u8),
@@ -1960,7 +1955,8 @@ public machine test_canonical_publish_crash_routes(
         first_block: 1u64,
         block_count: 3,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() }
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        ..
     };
     bufs.input.machine_count = 2u64;
 
@@ -2068,7 +2064,8 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: unit
+        result: unit,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -2438,7 +2435,8 @@ public machine test_canonical_publish_domains_and_services(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: unit
+        result: unit,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -2913,7 +2911,8 @@ public machine test_canonical_publish_boundary_machines(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: unit
+        result: unit,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -3427,7 +3426,8 @@ public machine test_canonical_publish_floor_structural_capacity(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: unit
+        result: unit,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -3584,7 +3584,8 @@ public machine test_canonical_publish_scalar_spec_helpers(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: unit
+        result: unit,
+        ..
     };
     bufs.input.machine_count = 1u64;
 
@@ -3741,6 +3742,660 @@ public machine test_canonical_publish_scalar_spec_helpers(
     bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(2u64, n_pf32, 10u64, sp_zero_i);
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(2u64, n_pf32, 10u64, sp_f32);
+
+    // Restored fixture publishes cleanly.
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+public machine test_canonical_publish_machine_effects_and_reaches(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let net_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Net");
+    let http_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Http");
+    require_ok(http_name < |canon|::CANONICAL_MAX_NAMES);
+
+    // Service hierarchy: pkg::Http (2) inherits parent pkg::Net (1).
+    bufs.input.service_parents[0] = 1u64;
+    bufs.input.service_parent_count = 1u64;
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: net_name,
+        name_len: 8u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    bufs.input.services[1] = |canon|::PublishedServiceSpec {
+        id: 2u64,
+        name_start: http_name,
+        name_len: 9u64,
+        first_parent: 0u64,
+        parent_count: 1u64
+    };
+    bufs.input.service_count = 2u64;
+
+    bufs.input.machine_service_ids[0] = 1u64;
+    bufs.input.machine_service_ids[1] = 2u64;
+    bufs.input.machine_service_id_count = 2u64;
+
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(31u8),
+        promises: |canon|::ScalarPromises {
+            termination: true,
+            authored_reaches: true,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        first_service_reach: 0u64,
+        service_reach_count: 2u64,
+        may_suspend: true,
+        may_block: true,
+        first_ranked_component: 0u64,
+        ranked_component_count: 0u64
+    };
+    bufs.input.machine_count = 1u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64 && bufs.scratch.decl_start[0] <= 65472u64);
+
+    mutable base_digest: [u8; 32];
+    copy_digest_32(@mutable base_digest, @bufs.scratch.semantic_bytes, bufs.scratch.decl_start[0] + 24u64, 0u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[sem_start..sem_start + sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(tables.machines[0].contract.has_declared_service_reach && tables.machines[0].contract.declared_service_reach_count == 2u64);
+    require_ok(tables.machines[0].contract.published_service_ceiling_count == 2u64);
+    require_ok(tables.machines[0].contract.has_declared_suspension && tables.machines[0].contract.declared_suspension);
+    require_ok(tables.machines[0].contract.has_declared_blocking && tables.machines[0].contract.declared_blocking);
+    require_ok(tables.machines[0].contract.published_may_suspend && tables.machines[0].contract.published_may_block);
+    require_ok(tables.machine_envelopes[0].present && tables.machine_envelopes[0].envelope.service_reach_count == 2u64);
+    require_ok(tables.machine_envelopes[0].envelope.suspends && tables.machine_envelopes[0].envelope.blocks);
+
+    // Contract digest sensitivity: toggling may_suspend or may_block changes contract digest.
+    bufs.input.machines[0].may_suspend = false;
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    let d_susp: u64 = bufs.scratch.decl_start[0];
+    match d_susp <= 65472u64 {
+        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes, d_susp + 24u64, 0u64)),
+        _ -> require_ok(false)
+    };
+    bufs.input.machines[0].may_suspend = true;
+
+    bufs.input.machines[0].may_block = false;
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    let d_blk: u64 = bufs.scratch.decl_start[0];
+    match d_blk <= 65472u64 {
+        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes, d_blk + 24u64, 0u64)),
+        _ -> require_ok(false)
+    };
+    bufs.input.machines[0].may_block = true;
+
+    // Order-independence of contract digest with respect to service ID assignment:
+    // swap IDs (Http=1 parent=[2], Net=2 parent=[]) and confirm digest is unchanged.
+    bufs.input.service_parents[0] = 2u64;
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: http_name,
+        name_len: 9u64,
+        first_parent: 0u64,
+        parent_count: 1u64
+    };
+    bufs.input.services[1] = |canon|::PublishedServiceSpec {
+        id: 2u64,
+        name_start: net_name,
+        name_len: 8u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    let d_swap: u64 = bufs.scratch.decl_start[0];
+    match d_swap <= 65472u64 {
+        true -> require_ok(digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes, d_swap + 24u64, 0u64)),
+        _ -> require_ok(false)
+    };
+
+    // Restore Net=1, Http=2 for negative twins.
+    bufs.input.service_parents[0] = 1u64;
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: net_name,
+        name_len: 8u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    bufs.input.services[1] = |canon|::PublishedServiceSpec {
+        id: 2u64,
+        name_start: http_name,
+        name_len: 9u64,
+        first_parent: 0u64,
+        parent_count: 1u64
+    };
+
+    // Negative twin 1: unmapped service ID fails closed.
+    bufs.input.machine_service_ids[1] = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    // Negative twin 2: unsorted service IDs fail closed.
+    bufs.input.machine_service_ids[0] = 2u64;
+    bufs.input.machine_service_ids[1] = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    // Negative twin 3: duplicate service IDs fail closed.
+    bufs.input.machine_service_ids[0] = 1u64;
+    bufs.input.machine_service_ids[1] = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    // Negative twin 4: broken parent closure (Http=2 without parent Net=1) fails closed.
+    bufs.input.machine_service_ids[0] = 2u64;
+    bufs.input.machine_service_id_count = 1u64;
+    bufs.input.machines[0].service_reach_count = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    machine copy_digest_32(
+        dst: @mutable [u8; 32],
+        src: @[u8; 65536],
+        start: u64,
+        idx: u64
+    )
+        requires start <= 65504u64, idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                dst[idx] = src[start + idx];
+                copy_digest_32(dst, src, start, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine digest_eq_32(
+        expected: @[u8; 32],
+        src: @[u8; 65536],
+        start: u64,
+        idx: u64
+    ) -> bool
+        requires start <= 65504u64, idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition {
+            idx == 32u64 -> true,
+            expected[idx] != src[start + idx] -> false,
+            _ -> digest_eq_32(expected, src, start, idx + 1u64)
+        }
+    }
+}
+
+public machine test_canonical_publish_ranked_scc_cyclic_cfg(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    // 4-block terminating cyclic machine:
+    //   b1 (entry): jump -> b2(x)
+    //   b2 (header, param v3: u32): c = (0 < v3); branch c ? b3(v3) [edge 2, Preserving] : b4(v3) [edge 3]
+    //   b3 (body, param v6: u32): v8 = v6 -% 1u32; jump -> b2(v8) [edge 4, Strict]
+    //   b4 (exit, param v9: u32): return v9 [edge 5]
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::countdown_ranked");
+    require_ok(name < |canon|::CANONICAL_MAX_NAMES);
+    let u32_t: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
+    let sp_u32: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 };
+    let sp_bool: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 0u16 };
+
+    bufs.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u32_t },
+        is_mutable: false
+    };
+    bufs.input.param_count = 1u64;
+
+    bufs.input.blocks.params[0] = |scalar|::ScalarValue { id: 3u64, scalar_type: u32_t };
+    bufs.input.blocks.params[1] = |scalar|::ScalarValue { id: 6u64, scalar_type: u32_t };
+    bufs.input.blocks.params[2] = |scalar|::ScalarValue { id: 9u64, scalar_type: u32_t };
+    bufs.input.blocks.param_count = 3u64;
+
+    // Ops in b2: v4 = 0u32; v5 = v4 < v3
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: u32_t },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 0u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::boolean_type() },
+        kind: |scalar|::INTEGER_LESS_THAN,
+        constant: 0u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 4u64,
+        right: 3u64
+    };
+    // Ops in b3: v7 = 1u32; v8 = v6 -% v7
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3u64,
+        result: |scalar|::ScalarValue { id: 7u64, scalar_type: u32_t },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 1u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.input.ops[3] = |scalar|::ScalarOperation {
+        id: 4u64,
+        result: |scalar|::ScalarValue { id: 8u64, scalar_type: u32_t },
+        kind: |scalar|::WRAPPING_INTEGER_SUBTRACT,
+        constant: 0u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 6u64,
+        right: 7u64
+    };
+    bufs.input.op_count = 4u64;
+
+    bufs.input.args[0] = 1u64; // b1 -> b2(v1)
+    bufs.input.args[1] = 3u64; // b2 -> b3(v3)
+    bufs.input.args[2] = 3u64; // b2 -> b4(v3)
+    bufs.input.args[3] = 8u64; // b3 -> b2(v8)
+    bufs.input.arg_count = 4u64;
+
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Jump {
+            successor: |scalar|::ScalarSuccessor {
+                edge: 1u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 1u64
+            }
+        }
+    };
+    bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Conditional {
+            condition: 5u64,
+            when_true: |scalar|::ScalarSuccessor {
+                edge: 2u64,
+                target: 3u64,
+                argument_start: 1u64,
+                argument_count: 1u64
+            },
+            when_false: |scalar|::ScalarSuccessor {
+                edge: 3u64,
+                target: 4u64,
+                argument_start: 2u64,
+                argument_count: 1u64
+            }
+        }
+    };
+    bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 3u64,
+        first_param: 1u64,
+        param_count: 1u64,
+        first_op: 2u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Jump {
+            successor: |scalar|::ScalarSuccessor {
+                edge: 4u64,
+                target: 2u64,
+                argument_start: 3u64,
+                argument_count: 1u64
+            }
+        }
+    };
+    bufs.input.blocks.rows[3] = |scalar|::ScalarBlock {
+        id: 4u64,
+        first_param: 2u64,
+        param_count: 1u64,
+        first_op: 4u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Return { edge: 5u64, value: 9u64 }
+    };
+    bufs.input.blocks.count = 4u64;
+
+    // Ranked SCC: blocks {2, 3}, edges {2->3 (Preserving), 3->2 (Strict)}.
+    bufs.input.rank_values[0] = |canon|::PublishedRankValue { spec: sp_u32, value_id: 3u64 };
+    bufs.input.rank_values[1] = |canon|::PublishedRankValue { spec: sp_u32, value_id: 6u64 };
+    bufs.input.rank_values[2] = |canon|::PublishedRankValue { spec: sp_u32, value_id: 8u64 };
+    bufs.input.rank_value_count = 3u64;
+
+    bufs.input.ranked_blocks[0] = |canon|::PublishedRankedBlock { block_id: 2u64, first_value: 0u64, value_count: 1u64 };
+    bufs.input.ranked_blocks[1] = |canon|::PublishedRankedBlock { block_id: 3u64, first_value: 1u64, value_count: 1u64 };
+    bufs.input.ranked_block_count = 2u64;
+
+    bufs.input.ranked_edges[0] = |canon|::PublishedRankedEdge {
+        edge_id: 2u64,
+        source_block: 2u64,
+        target_block: 3u64,
+        first_value: 0u64,
+        value_count: 1u64,
+        comparison: |canon|::RANK_CMP_PRESERVING
+    };
+    bufs.input.ranked_edges[1] = |canon|::PublishedRankedEdge {
+        edge_id: 4u64,
+        source_block: 3u64,
+        target_block: 2u64,
+        first_value: 2u64,
+        value_count: 1u64,
+        comparison: |canon|::RANK_CMP_STRICT
+    };
+    bufs.input.ranked_edge_count = 2u64;
+
+    bufs.input.ranked_components[0] = |canon|::PublishedRankedComponent {
+        first_block_rank: 0u64,
+        block_rank_count: 2u64,
+        first_edge: 0u64,
+        edge_count: 2u64
+    };
+    bufs.input.ranked_component_count = 1u64;
+
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(37u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: name,
+        name_len: 21u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 0u64,
+        block_count: 4u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u32_t },
+        first_service_reach: 0u64,
+        service_reach_count: 0u64,
+        may_suspend: false,
+        may_block: false,
+        first_ranked_component: 0u64,
+        ranked_component_count: 1u64
+    };
+    bufs.input.machine_count = 1u64;
+
+    // Positive twin: publishes and decodes cleanly through envelope + semantic module + machine_body_prefix.
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let semantic: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(semantic, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(tables.machines[0].contract.termination == 1u8 && tables.machine_envelopes[0].envelope.terminates);
+    require_ok(tables.machines[0].body.block_count == 4u64);
+    let m_start: u64 = tables.machines[0].start;
+    match semantic.length > 10u64 && m_start < semantic.length - 10u64 {
+        true -> require_ok(semantic[m_start + 10u64] == 3u8),
+        _ -> require_ok(false)
+    };
+
+    // Negative twin 1: cyclic termination: true without ranked_scc fails closed.
+    bufs.input.machines[0].ranked_component_count = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[0].ranked_component_count = 1u64;
+
+    // Negative twin 2: only Preserving edges (no Strict edge cutting the cycle) fails closed.
+    bufs.input.ranked_edges[1].comparison = |canon|::RANK_CMP_PRESERVING;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    // Negative twin 3: invalid comparison tag (0 and 3) fails closed.
+    bufs.input.ranked_edges[1].comparison = 0u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.ranked_edges[1].comparison = 3u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.ranked_edges[1].comparison = |canon|::RANK_CMP_STRICT;
+
+    // Negative twin 4: zero rank block ID fails closed.
+    bufs.input.ranked_blocks[0].block_id = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.ranked_blocks[0].block_id = 2u64;
+
+    // Negative twin 5: mismatched rank tuple width on edge fails closed.
+    bufs.input.ranked_edges[1].value_count = 2u64;
+    bufs.input.ranked_edges[1].first_value = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.ranked_edges[1].value_count = 1u64;
+    bufs.input.ranked_edges[1].first_value = 2u64;
+
+    // Negative twin 6: non-integer rank scalar type (bool) fails closed.
+    bufs.input.rank_values[0].spec = sp_bool;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.rank_values[0].spec = sp_u32;
+
+    // Negative twin 7: ranked edge not matching an actual CFG edge fails closed.
+    bufs.input.ranked_edges[1].edge_id = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.ranked_edges[1].edge_id = 4u64;
+
+    // Restored fixture publishes cleanly.
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+public machine test_canonical_publish_external_completion(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let svc_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "{omega}::ProcessExit");
+    let bm_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "{omega}::ProcessExit::exit_process");
+    require_ok(bm_name < |canon|::CANONICAL_MAX_NAMES);
+
+    bufs.input.services[0] = |canon|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: svc_name,
+        name_len: 20u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    bufs.input.service_count = 1u64;
+
+    let sp_i32: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 32u16 };
+    require_ok(|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, sp_i32));
+    bufs.input.boundary_param_order[0] = |acall|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order_count = 1u64;
+    bufs.input.boundary_service_ids[0] = 1u64;
+    bufs.input.boundary_service_id_count = 1u64;
+
+    mutable unit_res: |acall|::BoundaryCallResultWire;
+    unit_res.tag = |decl_tags|::CALL_RESULT_UNIT;
+    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+        id: 1u64,
+        name_start: bm_name,
+        name_len: 34u64,
+        owner_start: svc_name,
+        owner_len: 20u64,
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        unconditional_termination: true,
+        has_attachment: false,
+        attachment: 0u64,
+        first_param_order: 0u64,
+        param_order_count: 1u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 1u64,
+        first_struct_param: 0u64,
+        struct_param_count: 0u64,
+        result: unit_res,
+        first_require: 0u64,
+        require_count: 0u64,
+        first_fixed_reach: 0u64,
+        fixed_reach_count: 1u64,
+        service_reach_is_installation_bound: false,
+        has_owning_service: true,
+        owning_service: 1u64,
+        first_service_ceiling: 0u64,
+        service_ceiling_count: 1u64,
+        first_sync_entry: 0u64,
+        sync_entry_count: 0u64
+    };
+    bufs.input.boundary_machine_count = 1u64;
+
+    bufs.input.machine_service_ids[0] = 1u64;
+    bufs.input.machine_service_id_count = 1u64;
+
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::signed_type(32u16) },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 42u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.input.op_count = 1u64;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1u64;
+
+    bufs.input.external_exits[0] = |canon|::PublishedExternalExit {
+        block_slot: 0u64,
+        edge_id: 1u64,
+        boundary_id: 1u64,
+        kind: |canon|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        arg_val: 1u64
+    };
+    bufs.input.external_exit_count = 1u64;
+
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(41u8),
+        promises: |canon|::ScalarPromises {
+            termination: true,
+            authored_reaches: true,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        first_service_reach: 0u64,
+        service_reach_count: 1u64,
+        may_suspend: false,
+        may_block: false,
+        first_ranked_component: 0u64,
+        ranked_component_count: 0u64
+    };
+    bufs.input.machine_count = 1u64;
+
+    // Positive twin: publishes and decodes ExternalCompletion (tag 17) + behavior + call formation.
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[sem_start..sem_start + sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(tables.machines[0].body.call_formation_count == 1u64 && tables.unoptimized_behavior[0].operation_count == 1u64);
+    require_ok(tables.machines[0].contract.published_service_ceiling_count == 1u64);
+
+    // Negative twin 1: unknown boundary_id fails closed.
+    bufs.input.external_exits[0].boundary_id = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.external_exits[0].boundary_id = 1u64;
+
+    // Negative twin 2: boundary machine with non-ProcessExit completion fails closed.
+    bufs.input.boundary_machines[0].completion = |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.boundary_machines[0].completion = |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+
+    // Negative twin 3: machine missing ProcessExit service reach fails closed.
+    bufs.input.machines[0].service_reach_count = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.machines[0].service_reach_count = 1u64;
+
+    // Negative twin 4: invalid completion kind or zero arg_val fails closed.
+    bufs.input.external_exits[0].kind = 0u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.external_exits[0].kind = |canon|::EXTERNAL_COMPLETION_PROCESS_EXIT;
+    bufs.input.external_exits[0].arg_val = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.external_exits[0].arg_val = 1u64;
 
     // Restored fixture publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
