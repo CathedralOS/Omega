@@ -34,6 +34,17 @@ public data TableBinaryExpression [copy] {
     negation: bool;
 }
 
+public data TableIndexedExpression [copy] {
+    collection: |rel|::PageHandle;
+    index: |rel|::PageHandle;
+}
+
+public data TableRangeExpression [copy] {
+    start: |rel|::PageHandle;
+    end: |rel|::PageHandle;
+    end_inclusive: bool;
+}
+
 // The digit span excludes the radix prefix and suffix. Large values
 // retain their magnitude in the source without a second text allocation.
 public data ExpressionNode [copy] {
@@ -46,6 +57,8 @@ public data ExpressionNode [copy] {
     case Member(value: TableMemberExpression);
     case Boolean(value: bool);
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
+    case Indexed(expression: TableIndexedExpression);
+    case Range(expression: TableRangeExpression);
     case Binary(expression: TableBinaryExpression);
 }
 

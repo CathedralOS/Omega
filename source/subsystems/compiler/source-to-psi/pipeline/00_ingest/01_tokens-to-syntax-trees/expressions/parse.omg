@@ -1,6 +1,7 @@
 // expressions/parse.rs. Each expression publishes one handle and the
 // remaining cursor. Preserve source spans independently of the value.
 use operators.omg;
+use primary.omg as lookahead;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use {source_parser_token_input}/token_input.omg as input;
 use postfix.omg;
@@ -17,6 +18,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 
 public data ExpressionError [copy] {
     case ExpectedExpression;
+    case InclusiveRangeMissingEnd;
     case ChainedComparison;
     case GenericCall;
     case ConstantPolicy(span: |rel|::SyntaxSpan, spelling_end: u64);
@@ -36,6 +38,7 @@ public machine error_message(
         ExpressionError::ChainedComparison -> "comparison operators cannot be chained without parentheses",
         ExpressionError::GenericCall -> "comparison operators cannot be chained without parentheses; use `name::<T>(...)` for a generic call",
         ExpressionError::ConstantPolicy { .. } -> "` is not available in a constant expression yet; use it in executable machine code",
+        ExpressionError::InclusiveRangeMissingEnd -> "inclusive range `..=` requires an end expression",
         ExpressionError::ExpectedExpression -> "expected expression",
         ExpressionError::InvalidFloat -> "invalid float literal",
         ExpressionError::RetiredReal -> "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
@@ -62,10 +65,23 @@ machine delimiter(
         || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL
 }
 
-// expressions/parse.rs::chain_operand. Group frames isolate comparisons
-// and pending operators. Every reduction emits a real expression node.
+data IndexSite [copy] {
+    collection: |rel|::PageHandle;
+    operator_span: |rel|::SyntaxSourceSpan;
+}
+
+// Each nested list saves its base in pending. Completed expression nodes
+// belong to the syntax tree, only unfinished operands live on this stack.
+data ExpressionStack {
+    frames: [Frame; 128];
+    pending: [|rel|::PageHandle; 128];
+    lists: ExpressionLists;
+}
 data Frame [copy] {
     case Group;
+    case ArrayLiteral(byte_start: u64, value_base: u64);
+    case IndexStart(site: IndexSite);
+    case IndexEnd(site: IndexSite, start: |rel|::PageHandle, end_inclusive: bool);
     case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, span: |rel|::SyntaxSourceSpan);
 }
 
@@ -82,10 +98,11 @@ public machine parse_expression_handle(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> ExpressionResult {
-    mutable stack: [Frame; 128];
+    mutable stack: ExpressionStack;
+    stack.lists = ExpressionLists { .. };
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
     let first: Step = Step::Operand { cursor: cursor, depth: 0 };
-    let result: ExpressionResult = run(source, stream, generation, table, @mutable stack[..], first, 3 * |tokens|::COMPACT_MAX_TOKENS + 2);
+    let result: ExpressionResult = run(source, stream, generation, table, @mutable stack, first, 3 * |tokens|::COMPACT_MAX_TOKENS + 2);
     match result {
         ExpressionResult::Parsed { .. } -> {},
         _ -> {
@@ -101,7 +118,7 @@ machine run(
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    stack: @mutable [Frame],
+    stack: @mutable ExpressionStack,
     step: Step,
     remaining: u64
 ) -> ExpressionResult
@@ -113,20 +130,11 @@ machine run(
             transition step {
                 Step::Stop { result } -> result,
                 Step::Operand { cursor, depth } -> {
-                    let next: Step = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN {
-                        true -> {
-                            match depth < stack.length {
-                                false -> Step::Stop { result: ExpressionResult::Incomplete },
-                                true -> {
-                                    stack[depth] = Frame::Group;
-                                    Step::Operand {
-                                        cursor: |input|::cursor_advance(stream, cursor),
-                                        depth: depth + 1
-                                    }
-                                }
-                            }
-                        },
-                        false -> Step::Value {
+                    let code: u8 = |input|::cursor_code(stream, cursor);
+                    let next: Step = match {
+                        code == |input|::PUNCT_LEFT_PAREN -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
+                        code == |input|::PUNCT_LEFT_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
+                        _ -> Step::Value {
                                 result: primary(source, stream, cursor, generation, table),
                                 depth: depth
                             }
@@ -136,9 +144,12 @@ machine run(
                 Step::Value { result, depth } -> {
                     transition result {
                         ExpressionResult::Parsed { handle, rest } -> {
-                            let next: Step = match |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT {
-                                true -> Step::Value { result: member(stream, table, handle, rest), depth: depth },
-                                false -> chain_operand(stream, generation, table, stack, depth, handle, rest)
+                            let code: u8 = |input|::cursor_code(stream, rest);
+                            let next: Step = match {
+                                code == |input|::PUNCT_LEFT_BRACKET -> begin_index(stream, table, stack, depth, handle, rest),
+                                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT ->
+                                    Step::Value { result: member(stream, table, handle, rest), depth: depth },
+                                _ -> chain_operand(stream, generation, table, stack, depth, handle, rest)
                             };
                             run(source, stream, generation, table, stack, next, remaining - 1)
                         },
@@ -146,6 +157,21 @@ machine run(
                     }
                 }
             }
+        }
+    }
+}
+
+machine descend(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    frame: Frame,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.frames[depth] = frame;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
         }
     }
 }
@@ -177,55 +203,81 @@ machine chain_operand(
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    stack: @mutable [Frame],
+    stack: @mutable ExpressionStack,
     depth: u64,
     right: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> Step {
     let next: |operators|::Operator = |operators|::next_operator(stream, rest);
     let code: u8 = |input|::cursor_code(stream, rest);
-    transition depth > 0 && depth <= stack.length {
+    transition depth > 0 && depth <= stack.frames.length {
         true -> {
-            transition stack[depth - 1] {
-                Frame::Group -> {
-                    transition {
-                        code == |input|::PUNCT_RIGHT_PAREN ->
-                            Step::Value {
-                                result: ExpressionResult::Parsed { handle: right, rest: |input|::cursor_advance(stream, rest) },
-                                depth: depth - 1
-                            },
-                        next.infix.precedence == 0 && (delimiter(rest, code) || |tokens|::compact_is_numeric(code)) ->
-                            Step::Stop {
-                                result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
-                            },
-                        _ -> push_operator(stack, depth, right, rest, next)
-                    }
-                },
-                Frame::Binary { left, infix, span } -> {
-                    transition {
-                        |operators|::is_comparison(infix) && |operators|::is_comparison(next.infix) -> {
-                            let call: bool = (infix.operator in |values|::BinaryOperator::Less) && (next.infix.operator in |values|::BinaryOperator::Greater)
-                                && |input|::cursor_code(stream, next.rest) == |input|::PUNCT_LEFT_PAREN;
-                            transition call {
-                                true -> refuse(ExpressionError::GenericCall, rest),
-                                false -> refuse(ExpressionError::ChainedComparison, rest)
+            let frame: Frame = stack.frames[depth - 1];
+            // Only a pending binary operator can reduce before another
+            // operator. Other frames wait for the complete operand.
+            transition next.infix.precedence > 0 && !(frame in Frame::Binary) {
+                true -> push_operator(stack, depth, right, rest, next),
+                false -> {
+                    transition frame {
+                        Frame::ArrayLiteral { byte_start, value_base } -> {
+                            transition push_value(@mutable stack.lists, @mutable stack.pending[..], right) {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> {
+                                    transition code == |input|::PUNCT_COMMA {
+                                        true -> Step::Operand { cursor: |input|::cursor_advance(stream, rest), depth: depth },
+                                        false -> finish_array(stream, generation, table, stack, depth - 1, byte_start, value_base, rest)
+                                    }
+                                }
                             }
                         },
-                        infix.precedence >= next.infix.precedence -> {
-                            let binary: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
-                                left: left,
-                                operator: infix.operator,
-                                right: right,
-                                policy: infix.policy,
-                                negation: false
-                            };
-                            let node: |values|::ExpressionNode = |values|::ExpressionNode::Binary { expression: binary };
-                            Step::Value {
-                                result: insert(table, generation, span, node, rest),
-                                depth: depth - 1
+                        Frame::IndexStart { site } -> {
+                            transition range_separator(code) {
+                                true -> range_end(stream, table, stack, depth - 1, site, right, rest),
+                                false -> finish_index(stream, table, depth - 1, site, right, rest)
                             }
                         },
-                        _ -> push_operator(stack, depth, right, rest, next)
+                        Frame::IndexEnd { site, start, end_inclusive } -> finish_range(stream, table, depth - 1, site, start, right, end_inclusive, rest),
+                        Frame::Group -> {
+                            transition {
+                                code == |input|::PUNCT_RIGHT_PAREN ->
+                                    Step::Value {
+                                        result: ExpressionResult::Parsed { handle: right, rest: |input|::cursor_advance(stream, rest) },
+                                        depth: depth - 1
+                                    },
+                                delimiter(rest, code) || |tokens|::compact_is_numeric(code) ->
+                                    Step::Stop {
+                                        result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
+                                    },
+                                _ -> Step::Stop { result: ExpressionResult::Incomplete }
+                            }
+                        },
+                        Frame::Binary { left, infix, span } -> {
+                            transition {
+                                |operators|::is_comparison(infix) && |operators|::is_comparison(next.infix) -> {
+                                    let call: bool = (infix.operator in |values|::BinaryOperator::Less) && (next.infix.operator in |values|::BinaryOperator::Greater)
+                                        && |input|::cursor_code(stream, next.rest) == |input|::PUNCT_LEFT_PAREN;
+                                    transition call {
+                                        true -> refuse(ExpressionError::GenericCall, rest),
+                                        false -> refuse(ExpressionError::ChainedComparison, rest)
+                                    }
+                                },
+                                infix.precedence >= next.infix.precedence -> {
+                                    let binary: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+                                        left: left,
+                                        operator: infix.operator,
+                                        right: right,
+                                        policy: infix.policy,
+                                        negation: false
+                                    };
+                                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Binary { expression: binary };
+                                    Step::Value {
+                                        result: insert(table, generation, span, node, rest),
+                                        depth: depth - 1
+                                    }
+                                },
+                                _ -> push_operator(stack, depth, right, rest, next)
+                            }
+                        }
                     }
                 }
             }
@@ -244,20 +296,176 @@ machine chain_operand(
 }
 
 machine push_operator(
-    stack: @mutable [Frame],
+    stack: @mutable ExpressionStack,
     depth: u64,
     left: |rel|::PageHandle,
     site: |input|::ParserCursor,
     next: |operators|::Operator
 ) -> Step {
     transition {
-        next.infix.precedence == 0 || depth >= stack.length -> Step::Stop { result: ExpressionResult::Incomplete },
+        next.infix.precedence == 0 -> Step::Stop { result: ExpressionResult::Incomplete },
         next.infix.policy != |domain|::ARITH_EXACT && site.constant_position -> {
             refuse(ExpressionError::ConstantPolicy { span: next.span.span, spelling_end: next.spelling_end }, site)
         },
-        _ -> {
-            stack[depth] = Frame::Binary { left: left, infix: next.infix, span: next.span };
-            Step::Operand { cursor: next.rest, depth: depth + 1 }
+        _ -> descend(stack, depth, Frame::Binary { left: left, infix: next.infix, span: next.span }, next.rest)
+    }
+}
+
+machine begin_array(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    opening: |input|::ParserCursor
+) -> Step {
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, opening.pos);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
+    let base: u64 = stack.lists.pending_count;
+    transition {
+        // A top-level semicolon belongs to a type expression. Preserve the
+        // opening cursor until the type parser can resume this frame.
+        opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], opening.pos) ->
+            Step::Stop { result: ExpressionResult::Incomplete },
+        |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACKET ->
+            finish_array(stream, generation, table, stack, depth, span.start as u64, base, after),
+        _ -> descend(stack, depth, Frame::ArrayLiteral { byte_start: span.start as u64, value_base: base }, after)
+    }
+}
+
+machine missing_bracket(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> Step {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    // Leave unported continuations such as calls to the expression parser.
+    transition delimiter(cursor, code) || range_separator(code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
+        true -> Step::Stop {
+                result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACKET, site: cursor }
+            },
+        false -> Step::Stop { result: ExpressionResult::Incomplete }
+    }
+}
+
+machine finish_array(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    byte_start: u64,
+    base: u64,
+    closing: |input|::ParserCursor
+) -> Step {
+    let end: u64 = stack.lists.pending_count;
+    let used: u64 = table.handle_count as u64;
+    transition {
+        |input|::cursor_code(stream, closing) != |input|::PUNCT_RIGHT_BRACKET -> missing_bracket(stream, closing),
+        base <= end && end <= stack.pending.length && used <= table.expression_handles.length && end - base <= table.expression_handles.length - used && end - base <= 4294967295u64 - used -> {
+            // Nested arrays and decoded UTF-16 literals share the handle page.
+            mutable lists: ExpressionLists = ExpressionLists { pending_count: end, page_used: table.handle_count };
+            let elements: |rel|::PageHandleSpan = finish_values(@mutable lists, @stack.pending[..], base, @mutable table.expression_handles[..], generation);
+            stack.lists = lists;
+            table.handle_count = lists.page_used;
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, closing.pos);
+            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                source_id: closing.source_id as u64,
+                span: |rel|::SyntaxSpan { start: byte_start, end: span.end as u64 }
+            };
+            let node: |values|::ExpressionNode = |values|::ExpressionNode::ArrayLiteral { elements: elements };
+            Step::Value {
+                result: insert(table, generation, location, node, |input|::cursor_advance(stream, closing)),
+                depth: depth
+            }
+        },
+        _ -> Step::Stop { result: ExpressionResult::Incomplete }
+    }
+}
+
+machine range_separator(
+    code: u8
+) -> bool {
+    code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL
+}
+
+machine begin_index(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    collection: |rel|::PageHandle,
+    opening: |input|::ParserCursor
+) -> Step {
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, opening.pos);
+    let site: IndexSite = IndexSite {
+        collection: collection,
+        operator_span: |rel|::SyntaxSourceSpan {
+            source_id: opening.source_id as u64,
+            span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+        }
+    };
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
+    transition range_separator(|input|::cursor_code(stream, after)) {
+        true -> range_end(stream, table, stack, depth, site, |rel|::PageHandle { .. }, after),
+        false -> descend(stack, depth, Frame::IndexStart { site: site }, after)
+    }
+}
+
+machine range_end(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    site: IndexSite,
+    start: |rel|::PageHandle,
+    separator: |input|::ParserCursor
+) -> Step {
+    let inclusive: bool = |input|::cursor_code(stream, separator) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL;
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+    transition {
+        |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_BRACKET ->
+            descend(stack, depth, Frame::IndexEnd { site: site, start: start, end_inclusive: inclusive }, after),
+        inclusive -> refuse(ExpressionError::InclusiveRangeMissingEnd, separator),
+        _ -> finish_range(stream, table, depth, site, start, |rel|::PageHandle { .. }, false, after)
+    }
+}
+
+machine finish_range(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    depth: u64,
+    site: IndexSite,
+    start: |rel|::PageHandle,
+    end: |rel|::PageHandle,
+    inclusive: bool,
+    closing: |input|::ParserCursor
+) -> Step {
+    let bounds: |values|::TableRangeExpression = |values|::TableRangeExpression { start: start, end: end, end_inclusive: inclusive };
+    let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
+    let handle: |rel|::PageHandle = |values|::insert(table, site.collection.generation, |rel|::SyntaxSourceSpan { .. }, node);
+    transition handle.arena_index == 0 {
+        true -> Step::Stop { result: ExpressionResult::Incomplete },
+        false -> finish_index(stream, table, depth, site, handle, closing)
+    }
+}
+
+machine finish_index(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    depth: u64,
+    site: IndexSite,
+    index: |rel|::PageHandle,
+    closing: |input|::ParserCursor
+) -> Step {
+    transition |input|::cursor_code(stream, closing) == |input|::PUNCT_RIGHT_BRACKET {
+        false -> missing_bracket(stream, closing),
+        true -> {
+            let indexed: |values|::TableIndexedExpression = |values|::TableIndexedExpression { collection: site.collection, index: index };
+            let node: |values|::ExpressionNode = |values|::ExpressionNode::Indexed { expression: indexed };
+            Step::Value {
+                result: insert(table, site.collection.generation, site.operator_span, node, |input|::cursor_advance(stream, closing)),
+                depth: depth
+            }
         }
     }
 }
@@ -276,7 +484,7 @@ machine primary(
         span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
     };
     transition {
-        delimiter(cursor, code) || |operators|::requires_left_operand(code) ->
+        delimiter(cursor, code) || range_separator(code) || |operators|::requires_left_operand(code) ->
             ExpressionResult::Refused { error: ExpressionError::ExpectedExpression, site: cursor },
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE -> ExpressionResult::Refused { error: ExpressionError::RetiredSelf, site: cursor },
         table.count >= table.nodes.length -> ExpressionResult::Incomplete,
