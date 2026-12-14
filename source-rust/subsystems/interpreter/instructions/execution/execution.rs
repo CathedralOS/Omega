@@ -626,7 +626,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     IntegerExactCast => flow execute_integer_exact_cast,
                                     IntegerWiden => flow execute_integer_widen,
                                     IntegerBitwiseAnd | IntegerBitwiseOr | IntegerBitwiseXor => flow execute_integer_bitwise_and,
-                                    WrappingIntegerShiftLeft | WrappingIntegerShiftRight | ExactIntegerShiftLeft | ExactIntegerShiftRight => flow execute_wrapping_integer_shift_left,
+                                    WrappingIntegerShiftLeft | WrappingIntegerShiftRight | ExactIntegerShiftLeft | ExactIntegerShiftRight => flow execute_integer_shift,
                                     ExactIntegerAdd | WrappingIntegerAdd | ExactIntegerSubtract | WrappingIntegerSubtract | ExactIntegerMultiply | ExactIntegerDivide | ExactIntegerRemainder | WrappingIntegerDivide | WrappingIntegerRemainder | SaturatingIntegerDivide | SaturatingIntegerRemainder | WrappingIntegerMultiply => flow execute_exact_integer_add,
                                     SaturatingIntegerAdd => flow execute_saturating_integer_add,
                                     SaturatingIntegerSubtract => flow execute_saturating_integer_subtract,

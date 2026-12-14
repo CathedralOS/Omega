@@ -373,7 +373,7 @@ public machine execute_integer_bitwise_binary(
     }
 }
 
-// Mirrors `execute_wrapping_integer_shift_left` (`Wrapping`/`Exact` left/right shifts) (`integer.rs:463-538`).
+// Exact shifts carry a nonzero obligation. Wrapping shifts carry none.
 public machine execute_integer_shift(
     shift_kind: u8,
     value_type: |types|::IntegerType,
@@ -381,32 +381,40 @@ public machine execute_integer_shift(
     count_operand: TerminalScalarCell,
     obligation_id: u64
 ) -> ScalarOpOutcome {
+    let count_type: |types|::IntegerType = count_operand.integer_type;
+    let value: |types|::IntegerVal = value_operand.integer_value;
+    let count: |types|::IntegerVal = count_operand.integer_value;
     match {
         value_operand.cell_kind == SCALAR_CELL_HOST_ADDRESS || count_operand.cell_kind == SCALAR_CELL_HOST_ADDRESS ->
             scalar_outcome_error(SCALAR_ERR_HOST_ADDRESS_MIXED, 0u64),
-        value_operand.cell_kind != SCALAR_CELL_INTEGER || count_operand.cell_kind != SCALAR_CELL_INTEGER || !|types|::int_type_eq(value_operand.integer_type, value_type) ->
+        !is_fixed_integer(value_operand) || !is_fixed_integer(count_operand) || !|types|::int_type_eq(value_operand.integer_type, value_type) ->
             scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64),
-        _ -> {
-            let computed: |types|::OptIntegerVal = match {
-                shift_kind == SHIFT_OP_WRAPPING_LEFT ->
-                    |types|::int_type_wrapping_shift_left(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value),
-                shift_kind == SHIFT_OP_WRAPPING_RIGHT ->
-                    |types|::int_type_wrapping_shift_right(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value),
-                shift_kind == SHIFT_OP_EXACT_LEFT ->
-                    |types|::int_type_exact_shift_left(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value),
-                _ -> |types|::int_type_exact_shift_right(value_type, value_operand.integer_value, count_operand.integer_type, count_operand.integer_value)
-            };
-            match computed.some {
-                true -> scalar_outcome_ok(make_integer_cell(value_type, computed.value)),
-                false -> {
-                    let op_kind: u8 = match {
-                        shift_kind == SHIFT_OP_EXACT_LEFT -> INT_OP_EXACT_SHIFT_LEFT,
-                        shift_kind == SHIFT_OP_EXACT_RIGHT -> INT_OP_EXACT_SHIFT_RIGHT,
-                        _ -> INT_OP_WRAPPING_SHIFT_LEFT
-                    };
-                    unrepresentable_result_error(op_kind, obligation_id)
-                }
-            }
+        shift_kind == SHIFT_OP_WRAPPING_LEFT && obligation_id == 0u64 ->
+            finish(INT_OP_WRAPPING_SHIFT_LEFT, value_type, |types|::int_type_wrapping_shift_left(value_type, value, count_type, count), obligation_id),
+        shift_kind == SHIFT_OP_WRAPPING_RIGHT && obligation_id == 0u64 ->
+            finish(INT_OP_WRAPPING_SHIFT_RIGHT, value_type, |types|::int_type_wrapping_shift_right(value_type, value, count_type, count), obligation_id),
+        shift_kind == SHIFT_OP_EXACT_LEFT && obligation_id != 0u64 ->
+            finish(INT_OP_EXACT_SHIFT_LEFT, value_type, |types|::int_type_exact_shift_left(value_type, value, count_type, count), obligation_id),
+        shift_kind == SHIFT_OP_EXACT_RIGHT && obligation_id != 0u64 ->
+            finish(INT_OP_EXACT_SHIFT_RIGHT, value_type, |types|::int_type_exact_shift_right(value_type, value, count_type, count), obligation_id),
+        _ -> scalar_outcome_error(SCALAR_ERR_MALFORMED, 0u64)
+    }
+
+    machine is_fixed_integer(
+        operand: TerminalScalarCell
+    ) -> bool {
+        operand.cell_kind == SCALAR_CELL_INTEGER && |types|::int_type_is_computational(operand.integer_type) && |types|::int_type_has_closed_bits(operand.integer_type)
+    }
+
+    machine finish(
+        operation_kind: u8,
+        value_type: |types|::IntegerType,
+        result: |types|::OptIntegerVal,
+        obligation_id: u64
+    ) -> ScalarOpOutcome {
+        match result.some {
+            true -> scalar_outcome_ok(make_integer_cell(value_type, result.value)),
+            false -> unrepresentable_result_error(operation_kind, obligation_id)
         }
     }
 }
