@@ -1951,6 +1951,23 @@ machine stream_constants_survive_file_reset(
     |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.decls[1].alias_type_start, prog.decls[1].alias_type_len, "[7, 8]"));
 }
 
+machine bundled_data_keeps_the_original_file_offsets(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 232] = "use impl.omg; /* public data Fake {} */\npublic /* API */ data A [copy] requires value <= 12 { value: u64; }data Hidden { other: u8; } public machine make() { }\npublic data Result { case None; case Some(value: A); } machine tail() {}";
+    let end: u64 = |loader|::retain_bundled_data(@mutable source[..]);
+    |fix|::require_true(end == 214 && source[39] == 10 && source[159] == 10);
+    |fix|::require_true(end <= source.length && |index|::scan_file(@source[0..end], ts, prog));
+    |fix|::require_true(prog.decl_count == 2 && prog.decls[1].name_start == 62 && prog.decls[2].name_start == 172);
+    mutable provider: [u8; 19] = "machine helper() {}";
+    |fix|::require_true(|loader|::retain_bundled_data(@mutable provider[..]) == 0);
+}
+
 machine bundled_index_releases_only_the_trailing_source(
     ts: @mutable |lex|::TokenStream
 )

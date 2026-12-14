@@ -486,37 +486,15 @@ machine load_and_index_queued_files(
     {
         pool.file_src_start[cur] = src_s;
         pool.file_src_len[cur] = total_l;
-        let is_bund_sys: bool = pkg_id != |arena|::PKG_OMEGA && (pkg_id as u64) < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[pkg_id as u64] != 0
-            && !|pl_pool|::is_emittable_bundled_rel(@pool.buf[..], rel_s, rel_l);
+        let is_bund_sys: bool = bundled_index_file(pool, pkg_id, rel_s, rel_l);
         let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !|pl_pool|::is_scannable_omega_rel(@pool.buf[..], rel_s, rel_l);
         transition {
-            is_bund_sys && !pool.streaming_mode && |pl_pool|::buf_span_eq_lit(@pool.buf[..], rel_s, rel_l, "console.omg") && src_s <= |pl_pool|::POOL_CAP && avail_l <= |pl_pool|::POOL_CAP - src_s -> {
-                // Keep the library's result declarations and their invariants without
-                // pulling every target-specific implementation into the project.
-                let end: u64 = src_s + avail_l;
-                let start: u64 = console_result_start(@pool.buf[0..end], src_s);
-                let stop: u64 = match start < end {
-                    true -> |index|::find_top_item_end_exact(@pool.buf[0..end], start, end),
-                    _ -> 0
-                };
-                let line: u64 = match stop > start && stop < end {
-                    true -> |index|::skip_stream_ws_and_comments(@pool.buf[0..end], stop, end, false).next,
-                    _ -> end
-                };
-                let last: u64 = match line < end && |pl_pool|::buf_span_eq_lit(@pool.buf[0..end], line, 26, "public data LineReadResult") {
-                    true -> |index|::find_top_item_end_exact(@pool.buf[0..end], line, end),
-                    _ -> stop
-                };
-                transition last > start && last <= end {
+            is_bund_sys && !pool.streaming_mode && src_s >= META_CAP && src_s <= pool.len && pool.len <= |pl_pool|::POOL_CAP && avail_l == total_l && total_l == pool.len - src_s -> {
+                let stop: u64 = retain_bundled_data(@mutable pool.buf[src_s..pool.len]);
+                transition stop > 0 && stop <= |pl_pool|::POOL_CAP - src_s {
                     true -> {
-                        match end == pool.len && avail_l == total_l && src_s >= META_CAP {
-                            true -> {
-                                pool.len = last;
-                            },
-                            _ -> {}
-                        };
-                        pool.file_src_start[cur] = start;
-                        pool.file_src_len[cur] = last - start;
+                        pool.len = src_s + stop;
+                        pool.file_src_len[cur] = stop;
                         pool.file_scanned[cur] = 3;
                         transition {
                             _ -> blocks? read_loop(pool, cur + 1, ts, prog)
@@ -531,25 +509,19 @@ machine load_and_index_queued_files(
         }
     }
 
-    machine console_result_start(
-        source: @[u8],
-        offset: u64
-    ) -> u64
+    machine bundled_index_file(
+        pool: @|pl_pool|::ProjectPool,
+        pkg_id: u16,
+        rel_s: u64,
+        rel_l: u64
+    ) -> bool
         terminates?
     {
-        let item: u64 = |index|::skip_stream_ws_and_comments(source, offset, source.length, false).next;
-        transition {
-            item >= source.length -> source.length,
-            |pl_pool|::buf_span_eq_lit(source, item, 20, "public data ByteRead") -> item,
-            |pl_pool|::buf_span_eq_lit(source, item, 4, "use ") -> {
-                let next: u64 = |index|::find_top_item_end_exact(source, item, source.length);
-                transition next > item && next < source.length {
-                    true -> console_result_start(source, next),
-                    _ -> source.length
-                }
-            },
-            _ -> source.length
-        }
+        pkg_id != |arena|::PKG_OMEGA && (pkg_id as u64) < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[pkg_id as u64] != 0 && !|pl_pool|::is_emittable_bundled_rel(
+            @pool.buf[..],
+            rel_s,
+            rel_l
+        )
     }
 
     machine mark_bund_index_and_next(
@@ -973,12 +945,7 @@ machine load_and_index_queued_files(
         let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
         // Streaming reopens the complete file. A contiguous retry must
         // retain the bundled index role instead of lowering provider bodies.
-        match pkg_id != |arena|::PKG_OMEGA && (pkg_id as u64) < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[pkg_id as u64] != 0 && |pl_pool|::buf_span_eq_lit(
-                @pool.buf[..],
-                rel_s,
-                rel_l,
-                "console.omg"
-            ) {
+        match bundled_index_file(pool, pkg_id, rel_s, rel_l) {
             true -> {
                 pool.file_scanned[fidx] = 4;
             },
@@ -1035,6 +1002,75 @@ machine load_and_index_queued_files(
         };
         transition {
             _ -> blocks? topo_scan_loop(pool, rounds + 1, |pl_pool|::done_mask_set(done_mask, fidx), ts, prog, sidx)
+        }
+    }
+}
+
+// A contiguous load keeps the exported data shapes and their invariants
+// without checking or emitting the bundled provider bodies. Keep original
+// byte offsets and line breaks for diagnostics. Release the unused suffix.
+public machine retain_bundled_data(
+    source: @mutable [u8]
+) -> u64
+    terminates?
+{
+    walk(source, 0, 0)
+
+    machine walk(
+        source: @mutable [u8],
+        cursor: u64,
+        retained: u64
+    ) -> u64
+        terminates?
+    {
+        let start: u64 = |index|::skip_stream_ws_and_comments(@source[..], cursor, source.length, false).next;
+        transition start >= cursor && start < source.length {
+            true -> {
+                let stop: u64 = |index|::find_top_item_end_exact(@source[..], start, source.length);
+                transition {
+                    stop <= start || stop > source.length -> retained,
+                    retained <= start && exported_data(@source[start..stop]) -> {
+                        blank(@mutable source[retained..start], 0);
+                        transition {
+                            _ -> walk(source, stop, stop)
+                        }
+                    },
+                    _ -> walk(source, stop, retained)
+                }
+            },
+            _ -> retained
+        }
+    }
+
+    machine exported_data(
+        item: @[u8]
+    ) -> bool {
+        // The small lexer preserves the prefix even for a long declaration.
+        mutable tokens: |lex|::SmallTokenStream;
+        _ = |lex|::lex_slice_small(item, @mutable tokens);
+        tokens.count >= 2 && tokens.tokens[1].kind == |lex|::TOK_PUBLIC && (tokens.tokens[2].kind == |lex|::TOK_DATA || (tokens.tokens[2].kind == |lex|::TOK_BOUNDARY
+            && tokens.count >= 3 && tokens.tokens[3].kind == |lex|::TOK_DATA))
+    }
+
+    machine blank(
+        bytes: @mutable [u8],
+        i: u64
+    )
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                match bytes[i] != 10 && bytes[i] != 13 {
+                    true -> {
+                        bytes[i] = 32;
+                    },
+                    _ -> {}
+                };
+                transition {
+                    _ -> blank(bytes, i + 1)
+                }
+            },
+            _ -> {}
         }
     }
 }
