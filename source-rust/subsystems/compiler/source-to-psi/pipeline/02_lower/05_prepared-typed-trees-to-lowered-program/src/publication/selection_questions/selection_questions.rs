@@ -110,7 +110,9 @@ impl<Key: Eq + Hash> FromIterator<Key> for Membership<Key> {
     }
 }
 
-use capture::{Capture, formed_product_inputs, product_alias_input};
+use capture::Capture;
+#[cfg(test)]
+use capture::product_alias_input;
 pub(crate) use completed_operators::{CompletedOperators, TransitionRead};
 
 #[cfg(test)]
@@ -249,6 +251,9 @@ pub(crate) fn capture(
     )
 }
 
+pub(crate) use capture::SharedProductInputs;
+
+#[cfg(test)]
 pub(crate) fn capture_with_bodies(
     typed: &TypedTrees,
     admitted: &DeclarationSelection,
@@ -257,6 +262,33 @@ pub(crate) fn capture_with_bodies(
     signature_views: &[crate::source_state::signature::StateSignature],
     view_owners: &[SymbolHandle],
     template_requirements: &[SymbolHandle],
+) -> Result<RawSelectionQuestions, SelectionCaptureError> {
+    let shared_inputs = SharedProductInputs::build(typed);
+    let sidecars = crate::source_state::references::MachineSidecarIndex::default();
+    capture_with_bodies_and_shared(
+        typed,
+        admitted,
+        bodies,
+        completed_operators,
+        signature_views,
+        view_owners,
+        template_requirements,
+        &shared_inputs,
+        &sidecars,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn capture_with_bodies_and_shared(
+    typed: &TypedTrees,
+    admitted: &DeclarationSelection,
+    bodies: &DeclarationSelection,
+    completed_operators: &CompletedOperators,
+    signature_views: &[crate::source_state::signature::StateSignature],
+    view_owners: &[SymbolHandle],
+    template_requirements: &[SymbolHandle],
+    shared_inputs: &SharedProductInputs,
+    sidecars: &crate::source_state::references::MachineSidecarIndex,
 ) -> Result<RawSelectionQuestions, SelectionCaptureError> {
     if view_owners.len() != signature_views.len() {
         return Err(SelectionCaptureError::new(
@@ -320,14 +352,6 @@ pub(crate) fn capture_with_bodies(
         }
         template_requirements.dedup();
     }
-    // Ordinary references need no additional walk over the alias table.
-    // Retain malformed rows here so their first actual use reports the error.
-    let product_alias_instances = typed
-        .type_reference_table
-        .type_alias_applications_after(0)
-        .filter(|alias| !matches!(product_alias_input(typed, alias), Ok(None)))
-        .map(|alias| alias.instance)
-        .collect();
     let mut capture = Capture {
         typed,
         admitted,
@@ -350,8 +374,8 @@ pub(crate) fn capture_with_bodies(
         seen_dependencies: Membership::default(),
         seen_expressions: Membership::default(),
         seen_types: Membership::default(),
-        product_inputs: formed_product_inputs(typed, &product_alias_instances),
-        product_alias_instances,
+        product_inputs: &shared_inputs.product_inputs,
+        product_alias_instances: &shared_inputs.product_alias_instances,
         seen_facts: Membership::default(),
         next_authored_symbol: None,
         error: None,
@@ -368,7 +392,7 @@ pub(crate) fn capture_with_bodies(
             capture.active_signature_view = None;
         }
     }
-    crate::source_state::references::visit_program(typed, &mut capture);
+    crate::source_state::references::visit_program_with_sidecars(typed, &mut capture, sidecars);
     // Some logical forms admit one stored signature rather than its entire
     // declaring trait. The root filter is still the reader's exact inventory.
     for &symbol in roots {

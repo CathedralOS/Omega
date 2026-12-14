@@ -70,8 +70,8 @@ pub(super) struct Capture<'a> {
     )>,
     pub(super) seen_expressions: Membership<(SymbolHandle, ExpressionHandle, bool)>,
     pub(super) seen_types: Membership<(SymbolHandle, SymbolHandle, TypeReferenceHandle)>,
-    pub(super) product_inputs: FormedProductInputs,
-    pub(super) product_alias_instances: Membership<TypeReferenceHandle>,
+    pub(super) product_inputs: &'a FormedProductInputs,
+    pub(super) product_alias_instances: &'a Membership<TypeReferenceHandle>,
     pub(super) seen_facts: Membership<(
         SymbolHandle,
         arena::Handle<crate::source_state::domain::ProofFact>,
@@ -142,6 +142,32 @@ pub(super) fn product_alias_input(
 pub(super) struct FormedProductInputs {
     pub(super) types: Membership<ProductTypeInput>,
     pub(super) heads: Membership<(StaticMachineApplicationHandle, SymbolHandle, SymbolHandle)>,
+}
+
+/// Program-wide Product alias instances and formed Product operand inputs
+/// derived once per `TypedTrees` and borrowed across all selection-capture
+/// calls (closure, generic forms, and conformance witnesses).
+pub(crate) struct SharedProductInputs {
+    pub(super) product_alias_instances: Membership<TypeReferenceHandle>,
+    pub(super) product_inputs: FormedProductInputs,
+}
+
+impl SharedProductInputs {
+    pub(crate) fn build(typed: &TypedTrees) -> Self {
+        // Ordinary references need no additional walk over the alias table.
+        // Retain malformed rows here so their first actual use reports the error.
+        let product_alias_instances: Membership<TypeReferenceHandle> = typed
+            .type_reference_table
+            .type_alias_applications_after(0)
+            .filter(|alias| !matches!(product_alias_input(typed, alias), Ok(None)))
+            .map(|alias| alias.instance)
+            .collect();
+        let product_inputs = formed_product_inputs(typed, &product_alias_instances);
+        Self {
+            product_alias_instances,
+            product_inputs,
+        }
+    }
 }
 
 /// The same live selection that supplied the normalized argument must contain
