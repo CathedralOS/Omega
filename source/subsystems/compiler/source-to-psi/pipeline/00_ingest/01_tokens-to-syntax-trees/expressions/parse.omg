@@ -172,7 +172,7 @@ machine run(
                     };
                     let next: Step = match head {
                         |lookahead|::PRIMARY_DISPATCH_ERR -> {
-                            transition |unary|::take_unary_prefix(source, stream, cursor) {
+                            match |unary|::take_unary_prefix(source, stream, cursor) {
                                 |unary|::Take::Absent -> refuse(ExpressionError::ExpectedExpression, cursor),
                                 |unary|::Take::Taken { prefix, location, rest } ->
                                     descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest)

@@ -24,7 +24,7 @@ machine needs_typing(
 // not a suffix, and a trailing exponent does not land the literal.
 machine float_suffix(
     source: @[u8],
-    spelling: |floats|::FloatSpelling
+    spelling: @|floats|::FloatSpelling
 ) -> @[u8] {
     let start: u64 = spelling.span_start as u64;
     let end: u64 = spelling.span_end as u64;
@@ -94,7 +94,7 @@ public machine initializer_shown_type(
                     }
                 },
                 |values|::ExpressionNode::Float { spelling } -> {
-                    let name: @[u8] = float_suffix(source, spelling);
+                    let name: @[u8] = float_suffix(source, @spelling);
                     transition name.length == 0 {
                         true -> Result::Anonymous,
                         false -> named(@mutable tables.type_references, value.generation, region, name)
@@ -130,7 +130,7 @@ machine wholly_anonymous(
             let node: |values|::ExpressionNode = expressions.nodes[index];
             let anonymous: bool = match node {
                 |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
-                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, spelling).length == 0,
+                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, @spelling).length == 0,
                 |values|::ExpressionNode::Unary { .. } -> true,
                 |values|::ExpressionNode::Binary { .. } -> true,
                 _ -> false
