@@ -5,6 +5,22 @@ use relocation.omg as rel;
 
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 
+public data UnaryOperator [copy] {
+    case BitwiseNot;
+    case LogicalNot;
+    case Dereference;
+}
+
+public data TableUnaryExpression [copy] {
+    operator: UnaryOperator;
+    operand: |rel|::PageHandle;
+}
+
+public data TableBorrowExpression [copy] {
+    target: |rel|::PageHandle;
+    access: u8;
+}
+
 public data BinaryOperator [copy] {
     case Add;
     case And;
@@ -61,6 +77,8 @@ public data ExpressionNode [copy] {
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
     case Indexed(expression: TableIndexedExpression);
     case Range(expression: TableRangeExpression);
+    case Borrow(expression: TableBorrowExpression);
+    case Unary(expression: TableUnaryExpression);
     case Binary(expression: TableBinaryExpression);
 }
 
