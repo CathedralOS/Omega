@@ -1,0 +1,267 @@
+/*
+Mechanism
+
+Soundness regression tests for Stage-07 `psi_opt.omg` and canonical `psi.omg`
+opcode/clobber/purity metadata:
+  1. GVN must relocate `OP_FFMA` `arg0`, `arg1`, and `imm` (no dangling `OP_NOP`).
+  2. Copy propagation must invalidate cached place reads across `OP_CALL_INDIRECT`.
+  3. SCCP must not strength-reduce trapping `OP_MUL_TRAP(x, 2^k)` into wrapping `OP_SHL`.
+  4. Proof check elision must preserve contracted `OP_ASSERT_REQ`/`OP_ASSERT_ENS`
+     so post-optimization Stage-06 verification stays valid.
+  5. LICM must shift `ir.field_borrows[]` and `restored_at` with moved instructions
+     and must not hoist from non-loop interior exit blocks.
+  6. Dead pure scalar elimination must not delete unimplemented/trapping
+     `OP_SIMD_PACKED` kernels.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg;
+use {compiler_foundation}/check_state.omg;
+use {compiler_psi}/psi.omg;
+use pipeline/03_check/07_checked-program-to-psi/psi_opt.omg;
+
+public trait PsiOptSoundnessTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine push_test_place(
+    body: @mutable |psi|::TerminalMachine,
+    place_kind: u8,
+    type_id: u16,
+    mutable_flag: u8,
+    check_slot: u64
+) -> u64 {
+    |psi|::push_place(
+        body,
+        |psi|::Place {
+            kind: place_kind,
+            mutable_flag: mutable_flag,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: type_id,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: check_slot,
+            field_count: 1
+        },
+        0
+    )
+}
+
+machine emit_value_inst(
+    body: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    let next_index: u64 = match body.inst_count < |psi|::MAX_INSTS {
+        true -> body.inst_count + 1,
+        _ -> 0
+    };
+    let value_id: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: type_id, def_inst: next_index, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: opcode, type_id: type_id, dst: value_id, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0);
+    value_id
+}
+
+machine emit_void_inst(
+    body: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    type_id: u16,
+    destination: u64,
+    first_arg: u64,
+    second_arg: u64,
+    immediate: u64
+) -> u64 {
+    |psi|::push_inst(body, |psi|::Inst { op: opcode, type_id: type_id, dst: destination, arg0: first_arg, arg1: second_arg, imm: immediate, src_tok: 0 }, 0)
+}
+
+public machine test_gvn_relocates_all_ffma_operands()
+    satisfies PsiOptSoundnessTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    mutable opt_stats: |psi_opt|::PsiOptStats;
+    mutable alias_map: [u16; 1024];
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.ret_type = |psi|::TY_U64;
+    let param_place: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, 0u8, 1);
+    let param_value: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_place, 0, 0);
+    let first_sum: u64 = emit_value_inst(@mutable body, |psi|::OP_ADD_WRAP, |psi|::TY_U64, param_value, param_value, 0);
+    let duplicate_sum: u64 = emit_value_inst(@mutable body, |psi|::OP_ADD_WRAP, |psi|::TY_U64, param_value, param_value, 0);
+    let ffma_value: u64 = emit_value_inst(@mutable body, |psi|::OP_FFMA, |psi|::TY_U64, duplicate_sum, duplicate_sum, duplicate_sum);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, ffma_value, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+
+    |psi_opt|::opt_pass_gvn_buf(@mutable body, @mutable opt_stats, @mutable alias_map[..]);
+    require_true(opt_stats.gvn_eliminated >= 1u32);
+    require_true(body.insts[3].op == |psi|::OP_NOP);
+    require_true(body.insts[4].arg0 == first_sum && body.insts[4].arg1 == first_sum && body.insts[4].imm == first_sum);
+}
+
+public machine test_copy_prop_invalidates_across_indirect_call()
+    satisfies PsiOptSoundnessTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    mutable opt_stats: |psi_opt|::PsiOptStats;
+    mutable alias_map: [u16; 1024];
+    mutable place_vals: [u16; 1024];
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.ret_type = |psi|::TY_U64;
+    let slot_place: u64 = push_test_place(@mutable body, |psi|::PLACE_LOCAL, |psi|::TY_U64, 1u8, 1);
+    let fn_place: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, 0u8, 2);
+    let fn_value: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, fn_place, 0, 0);
+    let first_read: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, slot_place, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_CALL_INDIRECT, |psi|::TY_NONE, 0, fn_value, 0, 0);
+    let second_read: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, slot_place, 0, 0);
+    let combined: u64 = emit_value_inst(@mutable body, |psi|::OP_ADD_WRAP, |psi|::TY_U64, first_read, second_read, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, combined, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+
+    |psi_opt|::opt_pass_copy_prop_buf(@mutable body, @mutable opt_stats, @mutable alias_map[..], @mutable place_vals[..]);
+    require_true(body.insts[4].op == |psi|::OP_READ && body.insts[5].arg1 == second_read);
+}
+
+public machine test_sccp_preserves_mul_trap_for_power_of_two()
+    satisfies PsiOptSoundnessTests::run
+    crashes? Trap
+{
+    mutable program: |program_ops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable opt_stats: |psi_opt|::PsiOptStats;
+    mutable is_const: [u8; 1024];
+    mutable const_vals: [u64; 1024];
+
+    |arena|::reset_program(@mutable program);
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.ret_type = |psi|::TY_U64;
+    let param_place: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, 0u8, 1);
+    let param_value: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_place, 0, 0);
+    let const_eight: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 8);
+    let product_value: u64 = emit_value_inst(@mutable body, |psi|::OP_MUL_TRAP, |psi|::TY_U64, param_value, const_eight, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, product_value, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+
+    |psi_opt|::opt_pass_sccp_buf(@program, @mutable body, @mutable opt_stats, @mutable is_const[..], @mutable const_vals[..]);
+    require_true(body.insts[3].op == |psi|::OP_MUL_TRAP);
+}
+
+public machine test_proof_elision_preserves_contracted_asserts()
+    satisfies PsiOptSoundnessTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |check_state|::CheckState;
+    mutable opt_stats: |psi_opt|::PsiOptStats;
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.decl_id = 1;
+    body.ret_type = |psi|::TY_NONE;
+    state.ok = true;
+    let const_true: u64 = emit_value_inst(@mutable body, |psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, 1);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSERT_REQ, |psi|::TY_NONE, 0, const_true, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, const_true, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_NONE, 0, 0, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+
+    |psi_opt|::opt_pass_proof_elision(@mutable body, @state, @mutable opt_stats);
+    require_true(body.insts[2].op == |psi|::OP_ASSERT_REQ && body.insts[3].op == |psi|::OP_ASSERT_ENS);
+}
+
+public machine test_licm_shifts_field_borrows()
+    satisfies PsiOptSoundnessTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    mutable opt_stats: |psi_opt|::PsiOptStats;
+    mutable inv_vals: [u8; 1024];
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.ret_type = |psi|::TY_U64;
+    let param_place: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, 0u8, 1);
+    let cond_place: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_BOOL, 0u8, 2);
+
+    // Block 1 (preheader): insts 1..=3
+    let param_value: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_place, 0, 0);
+    let cond_value: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_BOOL, cond_place, 0, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_JUMP, |psi|::TY_NONE, 0, 2, 0, 0);
+    // Block 2 (loop header): inst 4 is OP_BORROW, inst 5 is hoistable OP_ADD_WRAP, inst 6 is branch
+    let _borrow_value: u64 = emit_value_inst(@mutable body, |psi|::OP_BORROW, |psi|::TY_U64, param_place, 0, 0);
+    let hoisted_value: u64 = emit_value_inst(@mutable body, |psi|::OP_ADD_WRAP, |psi|::TY_U64, param_value, param_value, 0);
+    _ = emit_void_inst(@mutable body, |psi|::OP_BRANCH, |psi|::TY_NONE, 0, cond_value, 2, 3);
+    // Block 3 (exit): inst 7
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, hoisted_value, 0, 0);
+    body.block_count = 3;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    body.blocks[2] = |psi|::Block { first_inst: 4, inst_count: 3, term_inst: 6 };
+    body.blocks[3] = |psi|::Block { first_inst: 7, inst_count: 1, term_inst: 7 };
+
+    body.field_borrows[4] = |psi|::FieldBorrow {
+        carrier: |psi|::TY_U64,
+        view_place: 1u16,
+        domains: 0u64,
+        restored_at: 7u16
+    };
+
+    |psi_opt|::opt_pass_licm_buf(@mutable body, @mutable opt_stats, @mutable inv_vals[..]);
+    require_true(opt_stats.licm_hoisted >= 1u32);
+    require_true(body.insts[4].op == |psi|::OP_JUMP && body.insts[5].op == |psi|::OP_BORROW);
+    require_true(body.field_borrows[4].view_place == 0u16 && body.field_borrows[5].view_place == 1u16 && body.field_borrows[5].restored_at == 7u16);
+}
+
+public machine test_dce_preserves_trapping_simd_packed_kernel()
+    satisfies PsiOptSoundnessTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    mutable opt_stats: |psi_opt|::PsiOptStats;
+    mutable use_counts: [u16; 1024];
+
+    |psi|::reset_terminal_machine(@mutable body);
+    body.ok = true;
+    body.ret_type = |psi|::TY_U64;
+    let param_place: u64 = push_test_place(@mutable body, |psi|::PLACE_PARAM, |psi|::TY_U64, 0u8, 1);
+    let param_value: u64 = emit_value_inst(@mutable body, |psi|::OP_READ, |psi|::TY_U64, param_place, 0, 0);
+    // Unimplemented packed_kind = 16 traps in interpreter; DCE must NOT eliminate it as pure.
+    let _trapping_simd: u64 = emit_value_inst(@mutable body, |psi|::OP_SIMD_PACKED, |psi|::TY_U64, param_value, param_value, 16);
+    _ = emit_void_inst(@mutable body, |psi|::OP_RETURN, |psi|::TY_U64, 0, param_value, 0, 0);
+    body.block_count = 1;
+    body.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+
+    |psi_opt|::opt_pass_dead_pure_buf(@mutable body, @mutable opt_stats, @mutable use_counts[..]);
+    require_true(body.insts[2].op == |psi|::OP_SIMD_PACKED);
+}

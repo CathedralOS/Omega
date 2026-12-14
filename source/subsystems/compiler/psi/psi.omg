@@ -3356,3 +3356,244 @@ public machine eval_int_bit_op(
 ) -> u64 {
     |psi_domains|::eval_int_bit_op(type_id, bit_operation, raw_value)
 }
+
+// =========================================================================
+// Canonical Opcode Transformation & Alias Metadata (`0..=180`)
+//
+// Single source of truth shared across optimizer passes and verifier checks.
+// Every predicate fails closed on unassigned opcodes (`107..=109`, `139`,
+// `158..=159`, and `> 180`).
+// =========================================================================
+
+// True when `OP_SIMD_PACKED` encodes a valid, implemented, non-trapping kernel
+// matching `psi_wire_exec.omg::do_simd_packed` (`{1..=8, 10, 12, 13, 21, 33, 53, 54, 55, 59, 131, 132}`).
+public machine simd_packed_is_valid_pure(
+    instruction: Inst
+) -> bool {
+    let packed_kind: u64 = instruction.imm & 255;
+    let aux_value: u64 = instruction.imm >> 8;
+    let shape: u64 = simd_pk_shape(packed_kind);
+    let implemented_kind: bool = (packed_kind >= SIMD_PK_VPADDW && packed_kind <= SIMD_PK_VPABSW) || packed_kind == SIMD_PK_VPMULLW || packed_kind == SIMD_PK_VPOR
+        || packed_kind == SIMD_PK_VPADDD_I32 || packed_kind == SIMD_PK_VPSRAW || packed_kind == SIMD_PK_VPADDD || packed_kind == SIMD_PK_BSL || packed_kind == SIMD_PK_MLA_I32
+        || packed_kind == SIMD_PK_SQRSHRN_PAIR || packed_kind == SIMD_PK_VPMOVMSKB || packed_kind == SIMD_PK_SQSHRUN_PAIR || packed_kind == SIMD_PK_SQSHRUN_LOW8;
+    let shape_ok: bool = implemented_kind && shape > 0 && !simd_pk_is_mem(packed_kind);
+    let sqrshrn_ok: bool = packed_kind != SIMD_PK_SQRSHRN_PAIR || (aux_value >= 1 && aux_value <= 16);
+    let sqshrun_ok: bool = (packed_kind != SIMD_PK_SQSHRUN_PAIR && packed_kind != SIMD_PK_SQSHRUN_LOW8) || (aux_value >= 1 && aux_value <= 8);
+    shape_ok && sqrshrn_ok && sqshrun_ok
+}
+
+// Total scalar operations whose only inputs are their first N `ValId` slots.
+// Returns `0`, `1`, `2`, or `255` when not a total pure scalar opcode.
+public machine pure_value_op_arity(
+    opcode: u8
+) -> u8 {
+    transition {
+        opcode == OP_CONST_INT -> 0,
+        opcode == OP_LOG_NOT || opcode == OP_BIT_NOT || opcode == OP_INT_BIT_OP -> 1,
+        opcode == OP_CMP_LT || opcode == OP_CMP_LE || opcode == OP_CMP_EQ || opcode == OP_CMP_NEQ || opcode == OP_BIT_AND || opcode == OP_BIT_OR || opcode == OP_BIT_XOR || opcode == OP_LOG_AND || opcode == OP_LOG_OR || opcode == OP_ADD_WRAP || opcode == OP_SUB_WRAP ->
+            2,
+        _ -> 255
+    }
+}
+
+// Static check across all opcodes `0..=180`: true when `instruction.arg0`
+// carries a `ValId`. Polymorphic `PlaceId/ValId` slots (`OP_ATOMIC_*`,
+// `OP_ALIGN_OF_LOC`) return `false` here; use `machine_inst_arg0_uses_val`
+// when a `TerminalMachine` is available to disambiguate places vs values.
+public machine inst_arg0_uses_val(
+    instruction: Inst
+) -> bool {
+    let opcode: u8 = instruction.op;
+    let immediate: u64 = instruction.imm;
+    transition {
+        opcode == OP_STORE || opcode == OP_ADD_TRAP || opcode == OP_SUB_TRAP || opcode == OP_RETURN || opcode == OP_CMP_LT || opcode == OP_CMP_LE || opcode == OP_CMP_EQ || opcode == OP_CMP_NEQ || opcode == OP_BRANCH || opcode == OP_FIELD_WRITE || opcode == OP_INDEX_WRITE || opcode == OP_MUL_TRAP || opcode == OP_DIV_TRAP || opcode == OP_MOD_TRAP || opcode == OP_BIT_AND || opcode == OP_BIT_OR || opcode == OP_CAST || opcode == OP_SELECT || opcode == OP_SHL || opcode == OP_SHR || opcode == OP_LOG_AND || opcode == OP_LOG_OR || opcode == OP_LOG_NOT || opcode == OP_DEREF_FIELD_WRITE || opcode == OP_ADD_WRAP || opcode == OP_SUB_WRAP || opcode == OP_NEG_TRAP || opcode == OP_BIT_NOT || opcode == OP_BIT_XOR || opcode == OP_SLICE_WRITE || opcode == OP_ASSUME || opcode == OP_ASSERT_REQ || opcode == OP_ASSERT_ENS || opcode == OP_DEREF_WRITE || opcode == OP_PROCESS_EXIT || opcode == OP_ADMIT_DOMAIN || opcode == OP_STRIP_DOMAIN || opcode == OP_DOMAIN_ASSERT || opcode == OP_RANK_CAPTURE || opcode == OP_EMBED || opcode == OP_MATH_BINOP || opcode == OP_SQUASH_INTRO || opcode == OP_SQUASH_ELIM || opcode == OP_NATIVE_BORROW_AT || opcode == OP_RECAST || opcode == OP_WIRE_STORE || opcode == OP_BITS_EXTRACT || opcode == OP_BITS_INSERT || opcode == OP_FADD || opcode == OP_FSUB || opcode == OP_FMUL || opcode == OP_FDIV || opcode == OP_FNEG || opcode == OP_FFMA || opcode == OP_FCMP || opcode == OP_FCVT || opcode == OP_FCLASS || opcode == OP_SIMD_SPLAT || opcode == OP_SIMD_STORE || opcode == OP_SIMD_BINOP || opcode == OP_SIMD_UNOP || opcode == OP_SIMD_SHUFFLE || opcode == OP_SIMD_LANE || opcode == OP_SIMD_PACKED || opcode == OP_SIMD_PACKED_MEM || opcode == OP_CALL_INDIRECT || opcode == OP_ADDR_BOUND_CHK || opcode == OP_ACT_CLAIM || opcode == OP_RUN_INIT || opcode == OP_BYTE_OBS || opcode == OP_INT_BIT_OP || opcode == OP_FSQRT ->
+            true,
+        opcode == OP_IO_CALL -> (immediate != IO_CONSOLE_READ_BYTE && (immediate & 255) != IO_READ_IN),
+        _ -> false
+    }
+}
+
+// Machine-aware `arg0` check that disambiguates polymorphic `PlaceId`/`ValId`
+// operands (`OP_RECAST`, `OP_ATOMIC_LOAD..RMW`, `OP_ALIGN_OF_LOC`,
+// `OP_SIMD_PACKED_MEM`) using the active machine's place and value tables.
+public machine machine_inst_arg0_uses_val(
+    body: @TerminalMachine,
+    instruction: Inst
+) -> bool {
+    let opcode: u8 = instruction.op;
+    let arg0: u64 = instruction.arg0;
+    transition {
+        opcode == OP_RECAST -> {
+            match arg0 > 0 && arg0 <= body.val_count && arg0 < MAX_VALS && body.vals[arg0].kind != VAL_NONE {
+                true ->
+                    match arg0 <= body.place_count && arg0 < MAX_PLACES && body.places[arg0].kind != PLACE_NONE {
+                        true -> {
+                            let val_type: u16 = body.vals[arg0].type_id;
+                            let access_ok: bool = (instruction.imm & 255) >= ACCESS_SHARED && (instruction.imm & 255) <= ACCESS_WRITE;
+                            let val_operands_ok: bool = instruction.arg1 > 0 && access_ok;
+                            val_operands_ok && (is_borrow_type(val_type) || val_type == TY_SLICE || val_type == TY_ADDRESS || is_ptr_type(val_type)
+                                || is_qual_type(val_type))
+                        },
+                        _ -> true
+                    },
+                _ -> false
+            }
+        },
+        (opcode >= OP_ATOMIC_LOAD && opcode <= OP_ATOMIC_RMW) || opcode == OP_ALIGN_OF_LOC -> {
+            match arg0 > 0 && arg0 <= body.place_count && arg0 < MAX_PLACES && body.places[arg0].kind != PLACE_NONE {
+                true -> false,
+                _ -> (arg0 > 0 && arg0 <= body.val_count && arg0 < MAX_VALS && body.vals[arg0].kind != VAL_NONE)
+            }
+        },
+        opcode == OP_SIMD_PACKED_MEM -> {
+            match arg0 > 0 && arg0 <= body.val_count && arg0 < MAX_VALS && body.vals[arg0].kind != VAL_NONE {
+                true ->
+                    match arg0 <= body.place_count && arg0 < MAX_PLACES && body.places[arg0].kind != PLACE_NONE {
+                        true -> {
+                            let val_type: u16 = body.vals[arg0].type_id;
+                            is_simd_type(val_type) || is_ptr_type(val_type) || val_type == TY_SLICE || val_type == TY_ADDRESS
+                        },
+                        _ -> true
+                    },
+                _ -> false
+            }
+        },
+        _ -> inst_arg0_uses_val(instruction)
+    }
+}
+
+// Canonical check across all opcodes `0..=180`: true when `instruction.arg1`
+// carries a `ValId`.
+public machine inst_arg1_uses_val(
+    instruction: Inst
+) -> bool {
+    let opcode: u8 = instruction.op;
+    let immediate: u64 = instruction.imm;
+    transition {
+        opcode == OP_ADD_TRAP || opcode == OP_SUB_TRAP || opcode == OP_CMP_LT || opcode == OP_CMP_LE || opcode == OP_CMP_EQ || opcode == OP_CMP_NEQ || opcode == OP_INDEX_READ || opcode == OP_INDEX_WRITE || opcode == OP_MUL_TRAP || opcode == OP_DIV_TRAP || opcode == OP_MOD_TRAP || opcode == OP_BIT_AND || opcode == OP_BIT_OR || opcode == OP_SELECT || opcode == OP_SHL || opcode == OP_SHR || opcode == OP_LOG_AND || opcode == OP_LOG_OR || opcode == OP_ADD_WRAP || opcode == OP_SUB_WRAP || opcode == OP_SLICE_READ || opcode == OP_BIT_XOR || opcode == OP_SLICE_WRITE || opcode == OP_CRASH || opcode == OP_MATH_BINOP || opcode == OP_ATOMIC_STORE || opcode == OP_ATOMIC_SWAP || opcode == OP_ATOMIC_RMW || opcode == OP_EXTENT_SPLIT || opcode == OP_WIRE_LOAD || opcode == OP_WIRE_STORE || opcode == OP_FADD || opcode == OP_FSUB || opcode == OP_FMUL || opcode == OP_FDIV || opcode == OP_FFMA || opcode == OP_FCMP || opcode == OP_SIMD_LOAD || opcode == OP_SIMD_STORE || opcode == OP_SIMD_BINOP || opcode == OP_SIMD_SHUFFLE || opcode == OP_OPEN_SOME || opcode == OP_ADDR_BOUND_CHK || opcode == OP_PARK || opcode == OP_ACT_CLAIM || opcode == OP_RUN_SPLIT || opcode == OP_READ_LINE || opcode == OP_QUOTIENT_PROJECT ->
+            true,
+        opcode == OP_SIMD_LANE -> ((immediate >> 8) & 1) != 0,
+        opcode == OP_SIMD_PACKED -> {
+            let shape: u64 = simd_pk_shape(immediate & 255);
+            shape == 2 || shape == 4 || shape == 5
+        },
+        opcode == OP_SIMD_PACKED_MEM -> (simd_pk_shape(immediate & 255) == 2),
+        opcode == OP_ACT_OP -> (((immediate >> 8) & 255) != ACT_OP_RESUME),
+        opcode == OP_CARRIER_GROW -> {
+            let grow_kind: u64 = (immediate >> 16) & 65535;
+            grow_kind == GROW_PUSH || grow_kind == GROW_LOOP_APPEND || grow_kind == GROW_BORROW_SLICE
+        },
+        opcode == OP_IO_CALL -> {
+            let io_kind: u64 = immediate & 255;
+            io_kind == IO_OUT_SET || io_kind == IO_FS_READ || io_kind == IO_FS_WRITE || io_kind == IO_FS_RENAME || io_kind == IO_FS_READ_AT || io_kind == IO_FS_WRITE_AT
+        },
+        _ -> false
+    }
+}
+
+// True when `instruction.imm` itself is a single `ValId`.
+public machine inst_imm_is_val(
+    opcode: u8
+) -> bool {
+    opcode == OP_SELECT || opcode == OP_FFMA
+}
+
+// First `ValId` encoded inside `instruction.imm` (`0` if none).
+public machine inst_imm_val0(
+    instruction: Inst
+) -> u64 {
+    let opcode: u8 = instruction.op;
+    let immediate: u64 = instruction.imm;
+    transition {
+        inst_imm_is_val(opcode) -> immediate,
+        opcode == OP_SIMD_PACKED && simd_pk_shape(immediate & 255) == 4 -> (immediate >> 8),
+        opcode == OP_MAKE_SUBSLICE || opcode == OP_RANK_CAPTURE -> ((immediate >> 16) & 65535),
+        opcode == OP_IO_CALL && ((immediate & 255) == IO_FS_READ_AT || (immediate & 255) == IO_FS_WRITE_AT) -> (immediate >> 8),
+        _ -> 0
+    }
+}
+
+// Second `ValId` encoded inside `instruction.imm` (`0` if none).
+public machine inst_imm_val1(
+    instruction: Inst
+) -> u64 {
+    transition instruction.op == OP_MAKE_SUBSLICE || instruction.op == OP_RANK_CAPTURE {
+        true -> (instruction.imm & 65535),
+        _ -> 0
+    }
+}
+
+// Canonical fail-closed clobber/alias classification across `0..=180`.
+// Returns `true` for any instruction that writes shared/aliased memory,
+// performs calls/FFI/asm/atomic/runtime/carrier/DMA/sync effects, or is
+// unassigned (`107..=109`, `139`, `158..=159`, `> 180`).
+public machine op_clobbers_memory_or_aliases(
+    opcode: u8
+) -> bool {
+    let known_non_clobber: bool = opcode <= OP_READ || opcode == OP_STORE || (opcode >= OP_ADD_TRAP && opcode <= OP_JUMP) || (opcode >= OP_FIELD_READ
+        && opcode <= OP_INDEX_WRITE) || (opcode >= OP_MUL_TRAP && opcode <= OP_DEREF_FIELD_READ) || (opcode >= OP_ADD_WRAP && opcode <= OP_MAKE_SLICE)
+        || (opcode >= OP_NEG_TRAP && opcode <= OP_BIT_XOR) || (opcode >= OP_MAKE_SUBSLICE && opcode <= OP_MOVE) || opcode == OP_DEREF_READ || (opcode >= OP_CRASH
+        && opcode <= OP_SQUASH_ELIM) || opcode == OP_WIRE_LOAD || opcode == OP_BITS_EXTRACT || opcode == OP_ALIGN_OF_LOC || (opcode >= OP_CONST_FLOAT
+        && opcode <= OP_SIMD_LOAD) || (opcode >= OP_SIMD_BINOP && opcode <= OP_SIMD_PACKED) || opcode == OP_SELECT_MACHINE || (opcode >= OP_REFLECT_QUERY
+        && opcode <= OP_FIXED_ARR_LEN) || opcode == OP_CONTENT_CHECK || opcode == OP_ENTRY_STACK || (opcode >= OP_QUOTIENT_PROJECT && opcode <= OP_PHYS_AUTH_CHK)
+        || (opcode >= OP_BYTE_OBS && opcode <= OP_FSQRT);
+    !known_non_clobber
+}
+
+// True when executing `instruction` can trap, fault, panic, or fail checks.
+public machine inst_can_trap(
+    instruction: Inst
+) -> bool {
+    let opcode: u8 = instruction.op;
+    let immediate: u64 = instruction.imm;
+    let unassigned: bool = (opcode >= 107 && opcode <= 109) || opcode == 139 || opcode == 158 || opcode == 159 || opcode > 180;
+    transition {
+        unassigned -> true,
+        opcode == OP_ADD_TRAP || opcode == OP_SUB_TRAP || opcode == OP_MUL_TRAP || opcode == OP_NEG_TRAP -> (immediate != ARITH_WRAP && immediate != ARITH_SAT),
+        opcode == OP_DIV_TRAP || opcode == OP_MOD_TRAP -> true,
+        opcode == OP_SHL || opcode == OP_SHR -> (immediate != ARITH_WRAP && immediate != ARITH_SAT),
+        opcode == OP_FADD || opcode == OP_FSUB || opcode == OP_FMUL || opcode == OP_FDIV || opcode == OP_FCVT || opcode == OP_FSQRT ->
+            ((immediate & 15) == ARITH_TRAP),
+        opcode == OP_SIMD_PACKED -> !simd_packed_is_valid_pure(instruction),
+        opcode == OP_INT_BIT_OP -> !is_valid_int_bit_op(instruction.type_id, immediate),
+        opcode == OP_INDEX_READ || opcode == OP_INDEX_WRITE || opcode == OP_SLICE_READ || opcode == OP_SLICE_WRITE || opcode == OP_DEREF_READ || opcode == OP_DEREF_WRITE || opcode == OP_DEREF_FIELD_READ || opcode == OP_DEREF_FIELD_WRITE || opcode == OP_DEREF_MOVE_FIELD || opcode == OP_WIRE_LOAD || opcode == OP_WIRE_STORE || opcode == OP_BITS_EXTRACT || opcode == OP_BITS_INSERT || opcode == OP_SIMD_LOAD || opcode == OP_SIMD_STORE || opcode == OP_SIMD_PACKED_MEM || opcode == OP_NATIVE_BORROW_AT || opcode == OP_ADDR_BOUND_CHK || opcode == OP_CARRIER_GROW || opcode == OP_READ_LINE || opcode == OP_CRASH || opcode == OP_UNREACHABLE || opcode == OP_PROCESS_EXIT || opcode == OP_ASSERT_REQ || opcode == OP_ASSERT_ENS || opcode == OP_DOMAIN_ASSERT || opcode == OP_CALL || opcode == OP_CALL_INDIRECT || opcode == OP_IO_CALL || opcode == OP_FOREIGN_CALL || opcode == OP_ASM_INST || opcode == OP_ASM_HALT ->
+            true,
+        _ -> false
+    }
+}
+
+// True for total, side-effect-free, non-trapping value operations.
+public machine op_is_pure_value_op(
+    instruction: Inst
+) -> bool {
+    let opcode: u8 = instruction.op;
+    let arity_ok: bool = pure_value_op_arity(opcode) <= 2 && (opcode != OP_INT_BIT_OP || is_valid_int_bit_op(instruction.type_id, instruction.imm));
+    !inst_can_trap(instruction) && (arity_ok || opcode == OP_SELECT || opcode == OP_SIMD_PACKED || opcode == OP_ADD_TRAP || opcode == OP_SUB_TRAP
+        || opcode == OP_MUL_TRAP || opcode == OP_NEG_TRAP || opcode == OP_SHL || opcode == OP_SHR || opcode == OP_FNEG || opcode == OP_FCMP || opcode == OP_FCLASS)
+}
+
+// Dead-code elimination eligibility: pure value ops plus side-effect-free reads/casts/proven shifts.
+public machine op_is_dce_eliminable_inst(
+    instruction: Inst
+) -> bool {
+    let opcode: u8 = instruction.op;
+    op_is_pure_value_op(instruction) || opcode == OP_READ || opcode == OP_CAST || ((opcode == OP_SHL || opcode == OP_SHR) && instruction.imm == 0)
+}
+
+// GVN/CSE eligibility on dominated expressions (allows exact trap ops when already computed on dominating path,
+// while rejecting trapping/invalid `OP_SIMD_PACKED` and invalid `OP_INT_BIT_OP`).
+public machine op_is_gvn_eligible_inst(
+    instruction: Inst
+) -> bool {
+    let opcode: u8 = instruction.op;
+    let arity: u8 = pure_value_op_arity(opcode);
+    let scalar_pure: bool = (arity == 1 || arity == 2) && (opcode != OP_INT_BIT_OP || is_valid_int_bit_op(instruction.type_id, instruction.imm));
+    scalar_pure || opcode == OP_ADD_TRAP || opcode == OP_SUB_TRAP || opcode == OP_MUL_TRAP || (opcode == OP_SIMD_PACKED && simd_packed_is_valid_pure(instruction))
+}
+
+public machine op_is_commutative(
+    opcode: u8
+) -> bool {
+    opcode == OP_ADD_TRAP || opcode == OP_ADD_WRAP || opcode == OP_MUL_TRAP || opcode == OP_BIT_AND || opcode == OP_BIT_OR || opcode == OP_BIT_XOR
+        || opcode == OP_CMP_EQ || opcode == OP_CMP_NEQ || opcode == OP_LOG_AND || opcode == OP_LOG_OR
+}

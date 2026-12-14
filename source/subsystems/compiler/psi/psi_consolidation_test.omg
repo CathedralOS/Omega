@@ -717,3 +717,83 @@ public machine test_tagged_type_ranges_packed_bit_ops_and_sync_evidence()
     body.block_flags[1] = 1u8;
     require_true(!|evidence|::matches_body(@prog, @body));
 }
+
+public machine test_canonical_opcode_metadata_and_simd_purity()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Clobber classification: indirect calls and unassigned opcodes fail closed.
+    require_true(|psi|::op_clobbers_memory_or_aliases(|psi|::OP_CALL_INDIRECT));
+    require_true(|psi|::op_clobbers_memory_or_aliases(250u8));
+    require_true(!|psi|::op_clobbers_memory_or_aliases(|psi|::OP_ADD_WRAP));
+
+    // Operand role coverage: OP_FFMA uses arg0, arg1, and imm; OP_QUOTIENT_PROJECT uses arg1.
+    let ffma_inst: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_FFMA,
+        type_id: |psi|::TY_F64,
+        dst: 4,
+        arg0: 1,
+        arg1: 2,
+        imm: 3,
+        src_tok: 0
+    };
+    require_true(|psi|::inst_arg0_uses_val(ffma_inst) && |psi|::inst_arg1_uses_val(ffma_inst) && |psi|::inst_imm_val0(ffma_inst) == 3);
+    let quotient_inst: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_QUOTIENT_PROJECT,
+        type_id: |psi|::TY_U64,
+        dst: 3,
+        arg0: 1,
+        arg1: 2,
+        imm: 0,
+        src_tok: 0
+    };
+    require_true(|psi|::inst_arg1_uses_val(quotient_inst));
+
+    // SIMD purity parity: implemented kernel (VPADDW = 1) is pure; unimplemented kernel (16) traps.
+    let valid_simd: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_SIMD_PACKED,
+        type_id: |psi|::TY_U64,
+        dst: 3,
+        arg0: 1,
+        arg1: 2,
+        imm: |psi|::SIMD_PK_VPADDW,
+        src_tok: 0
+    };
+    let unimpl_simd: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_SIMD_PACKED,
+        type_id: |psi|::TY_U64,
+        dst: 3,
+        arg0: 1,
+        arg1: 2,
+        imm: 16,
+        src_tok: 0
+    };
+    require_true(|psi|::simd_packed_is_valid_pure(valid_simd) && !|psi|::inst_can_trap(valid_simd));
+    require_true(!|psi|::simd_packed_is_valid_pure(unimpl_simd) && |psi|::inst_can_trap(unimpl_simd) && !|psi|::op_is_dce_eliminable_inst(unimpl_simd));
+
+    // OP_RECAST PlaceId vs ValId disambiguation when both place 1 and value 1 exist.
+    mutable body: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable body);
+    let _place_one: u64 = |psi|::push_place(@mutable body, |psi|::Place { kind: |psi|::PLACE_LOCAL, type_id: |psi|::TY_U64, field_count: 1,.. }, 0);
+    let _val_one: u64 = |psi|::push_val(@mutable body, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_SLICE, def_inst: 1, src_tok: 0 }, 0);
+    let place_recast: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_RECAST,
+        type_id: |psi|::TY_U64,
+        dst: 2,
+        arg0: 1,
+        arg1: 0,
+        imm: 0,
+        src_tok: 0
+    };
+    let value_recast: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_RECAST,
+        type_id: |psi|::TY_U64,
+        dst: 2,
+        arg0: 1,
+        arg1: 8,
+        imm: |psi|::ACCESS_SHARED,
+        src_tok: 0
+    };
+    require_true(!|psi|::machine_inst_arg0_uses_val(@body, place_recast));
+    require_true(|psi|::machine_inst_arg0_uses_val(@body, value_recast));
+}
