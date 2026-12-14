@@ -1,3 +1,6 @@
+use commands/source.omg as source_command;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {system}/virtual_memory.omg as vm;
 use arguments/arguments.omg as args;
 use arguments/usage.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -5,7 +8,10 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/stderr.omg as err;
 
 public machine run()
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
     terminates?
 {
     mutable argument: [u8; 4096];
@@ -46,7 +52,14 @@ public machine run()
             |process_exit|::ProcessExit::exit_process(1);
         },
         |args|::Invocation::ParseSource { length } -> {
-            |err|::ErrorConsole::write_line("omega: full source parsing is not yet available in the hosted compiler");
+            match length <= argument.length {
+                true -> {
+                    blocks? |source_command|::parse_file(@argument[0..length]);
+                },
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: invalid source path length");
+                }
+            };
             |process_exit|::ProcessExit::exit_process(1);
         },
         |args|::Invocation::Unavailable -> {

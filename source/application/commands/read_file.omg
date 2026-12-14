@@ -1,0 +1,222 @@
+// std::fs::read for authored source. The buffer owns its pages until the
+// consumer releases it. Only the prefix ending at EOF is part of the file.
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory.omg as vm;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+public domain<T> T::Placement;
+
+public data Buffer [linear] {
+    storage: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8>;
+}
+
+public data Result {
+    case Loaded(buffer: Buffer, length: u64);
+    case Failed(kind: |fs|::ErrorKind);
+    case OutOfMemory;
+}
+
+public machine release(
+    buffer: Buffer
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in Placement>(move buffer.storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+machine copy_prefix(
+    dst: @mutable [u8],
+    src: @[u8],
+    pos: u64
+)
+    requires src.length <= dst.length
+    requires pos <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length {
+        true -> {
+            dst[pos] = src[pos];
+            copy_prefix(dst, src, pos + 1)
+        },
+        false -> {}
+    }
+}
+
+data Allocation {
+    case Ready(buffer: Buffer);
+    case Failed;
+}
+
+machine allocate(
+    size: u64
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition |vm|::VirtualMemoryHost::try_allocate(size) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> {
+            let live: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
+            Allocation::Ready { buffer: Buffer { storage: move live } }
+        },
+        _ -> Allocation::Failed
+    }
+}
+
+// A short read does not imply EOF. Keep one descriptor across buffer growth.
+machine fill(
+    file: |fs|::File,
+    output: @mutable [u8],
+    pos: u64
+) -> |fs|::IoResult
+    reaches |auth|::FilesystemContentRead
+    blocks?
+    terminates?
+{
+    transition {
+        pos > output.length -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        pos == output.length -> |fs|::IoResult::Ok { count: pos },
+        _ -> {
+            let left: u64 = output.length - pos;
+            let next: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable output[pos..output.length], left);
+            transition next {
+                |fs|::IoResult::Error { kind } -> {
+                    transition kind {
+                        |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, pos),
+                        _ -> |fs|::IoResult::Error { kind: kind }
+                    }
+                },
+                |fs|::IoResult::Ok { count } -> {
+                    transition {
+                        count == 0 -> |fs|::IoResult::Ok { count: pos },
+                        count <= left -> blocks? fill(file, output, pos + count),
+                        _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transfer(
+    dst: @mutable [u8],
+    old: @Buffer
+) -> bool {
+    let src: @[u8] = |run|::Run::as_slice::<u8 in Placement, u8>(@old.storage);
+    transition src.length < dst.length {
+        true -> {
+            copy_prefix(dst, src, 0);
+            (true)
+        },
+        false -> false
+    }
+}
+
+machine read_to_end(
+    file: |fs|::File,
+    owned: Buffer,
+    start: u64
+) -> Result
+    reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable buffer: Buffer = move owned;
+    let capacity: u64 = buffer.storage.count;
+    let got: |fs|::IoResult = blocks? fill(file, |run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.storage), start);
+    transition got {
+        |fs|::IoResult::Error { kind } -> {
+            release(move buffer);
+            Result::Failed { kind: kind }
+        },
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count < capacity -> Result::Loaded { buffer: move buffer, length: count },
+                count > 0 && count <= 9223372036854775807u64 -> {
+                    transition allocate(count * 2) {
+                        Allocation::Ready { buffer as fresh } -> {
+                            mutable larger: Buffer = move fresh;
+                            let copied: bool = transfer(|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage), @buffer);
+                            release(move buffer);
+                            transition copied {
+                                true -> blocks? read_to_end(file, move larger, count),
+                                false -> {
+                                    release(move larger);
+                                    Result::OutOfMemory
+                                }
+                            }
+                        },
+                        Allocation::Failed -> {
+                            release(move buffer);
+                            Result::OutOfMemory
+                        }
+                    }
+                },
+                _ -> {
+                    release(move buffer);
+                    Result::OutOfMemory
+                }
+            }
+        }
+    }
+}
+
+machine read_open(
+    file: |fs|::File
+) -> Result
+    reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate(8192) {
+        Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0),
+        Allocation::Failed -> Result::OutOfMemory
+    }
+}
+
+public machine read(
+    path: @[u8]
+) -> Result
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |bytes|::no_nul(path) {
+        false -> Result::Failed { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? open_path(path)
+    }
+
+    machine open_path(
+        path: @[u8]
+    ) -> Result
+        requires |bytes|::no_nul(path)
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
+        transition opened {
+            |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
+            |fs|::OpenResult::Ok { file } -> {
+                let result: Result = blocks? read_open(file);
+                _ = blocks? |fs|::Filesystem::close(file);
+                result
+            }
+        }
+    }
+}

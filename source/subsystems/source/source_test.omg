@@ -284,6 +284,22 @@ public machine test_utf8_validation_and_diagnostic_formatting(
     require_true(bad_parse.line == 2u64 && bad_parse.column == 4u64);
     require_true(bad_parse.span_start == 6u64 && bad_parse.span_end == 7u64);
 
+    let truncated: [u8; 6] = [10, 195, 169, 32, 226, 130];
+    match |src|::validate_source_encoding(@truncated[..]) {
+        |src|::SourceEncoding::Invalid { diagnostic } -> {
+            require_true(diagnostic.span_start == 4 && diagnostic.span_end == 6);
+            require_true(diagnostic.line == 2 && diagnostic.column == 4);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |src|::validate_source_encoding(@truncated[0..4]) {
+        |src|::SourceEncoding::Valid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
     let sample_path: [u8; 7] = "bad.omg";
     let diag_len: u64 = |src|::format_parse_diagnostic(@sample_path[..], bad_parse, @mutable workspace.source_workspace.diagnostic_buffer[..]);
     let expected_diag: [u8; 39] = "bad.omg:2:4: invalid UTF-8 (bytes 6..7)";

@@ -1,10 +1,15 @@
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {system}/virtual_memory.omg as vm;
 use application.omg as app;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
 machine entry_start()
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
     terminates?
 {
-    |app|::run();
+    blocks? |app|::run();
 }
