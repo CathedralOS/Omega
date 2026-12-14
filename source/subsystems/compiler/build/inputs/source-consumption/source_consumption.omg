@@ -220,10 +220,10 @@ machine cmp_segment_lists(
                                     _ -> walk(pool, segs, a_start, a_len, b_start, b_len, lim, idx + 1u64)
                                 }
                             },
-                            _ -> 0i8
+                            _ -> CMP_ERR_OOB
                         }
                     },
-                    _ -> 0i8
+                    _ -> CMP_ERR_OOB
                 }
             },
             _ -> cmp_u64(a_len, b_len)
@@ -231,8 +231,11 @@ machine cmp_segment_lists(
     }
 }
 
+public const CMP_ERR_OOB: i8 = 2i8;
+
 // Compares the canonical source coordinate (`kind`, `package`, `toolchain_namespace`, `relative_path`)
 // ignoring `byte_count` and `content_digest` (`source_consumption.rs::same_source_coordinate`).
+// Returns CMP_ERR_OOB (2i8) if any present namespace or segment span is out of bounds.
 public machine compare_source_coordinates(
     a: |sp|::ConsumedSourceUnitRow,
     b: |sp|::ConsumedSourceUnitRow,
@@ -252,27 +255,32 @@ public machine compare_source_coordinates(
             transition cp != 0i8 {
                 true -> cp,
                 _ -> {
-                    let a_ns_ok: bool = a.has_namespace && a.ns_start <= pool.length && a.ns_len <= pool.length - a.ns_start;
-                    let b_ns_ok: bool = b.has_namespace && b.ns_start <= pool.length && b.ns_len <= pool.length - b.ns_start;
-                    let cns: i8 = match a_ns_ok {
-                        true ->
-                            match b_ns_ok {
-                                true -> cmp_bytes(@pool[a.ns_start..(a.ns_start + a.ns_len)], @pool[b.ns_start..(b.ns_start + b.ns_len)]),
-                                _ -> 1i8
-                            },
-                        _ ->
-                            match b_ns_ok {
-                                true -> -1i8,
-                                _ -> 0i8
-                            }
-                    };
-                    transition cns != 0i8 {
-                        true -> cns,
+                    let a_ns_oob: bool = a.has_namespace && (a.ns_start > pool.length || a.ns_len > pool.length - a.ns_start);
+                    let b_ns_oob: bool = b.has_namespace && (b.ns_start > pool.length || b.ns_len > pool.length - b.ns_start);
+                    transition a_ns_oob || b_ns_oob {
+                        true -> CMP_ERR_OOB,
                         _ -> {
-                            transition a.seg_start <= segments.length && a.seg_len <= segments.length - a.seg_start && b.seg_start <= segments.length
-                                    && b.seg_len <= segments.length - b.seg_start {
-                                true -> cmp_segment_lists(pool, segments, a.seg_start, a.seg_len, b.seg_start, b.seg_len),
-                                _ -> 0i8
+                            let cns: i8 = match a.has_namespace {
+                                true ->
+                                    match b.has_namespace {
+                                        true -> cmp_bytes(@pool[a.ns_start..(a.ns_start + a.ns_len)], @pool[b.ns_start..(b.ns_start + b.ns_len)]),
+                                        _ -> 1i8
+                                    },
+                                _ ->
+                                    match b.has_namespace {
+                                        true -> -1i8,
+                                        _ -> 0i8
+                                    }
+                            };
+                            transition cns != 0i8 {
+                                true -> cns,
+                                _ -> {
+                                    transition a.seg_start <= segments.length && a.seg_len <= segments.length - a.seg_start && b.seg_start <= segments.length
+                                            && b.seg_len <= segments.length - b.seg_start {
+                                        true -> cmp_segment_lists(pool, segments, a.seg_start, a.seg_len, b.seg_start, b.seg_len),
+                                        _ -> CMP_ERR_OOB
+                                    }
+                                }
                             }
                         }
                     }
@@ -397,13 +405,19 @@ public machine derive_source_consumption_commitment(
                             true -> {
                                 let prev: |sp|::ConsumedSourceUnitRow = units[idx - 1u64];
                                 let cur: |sp|::ConsumedSourceUnitRow = units[idx];
-                                transition compare_consumed_units(prev, cur, pool, segs) >= 0i8 {
-                                    true -> CONSUMPTION_ERR_UNORDERED_OR_DUP,
-                                    _ ->
-                                        match same_source_coordinate(prev, cur, pool, segs) {
-                                            true -> CONSUMPTION_ERR_DUPLICATE_COORDINATE,
-                                            _ -> verify_units_order(units, pool, segs, idx + 1u64)
+                                let cmp: i8 = compare_consumed_units(prev, cur, pool, segs);
+                                transition cmp == CMP_ERR_OOB {
+                                    true -> CONSUMPTION_ERR_INVALID_UNIT,
+                                    _ -> {
+                                        transition cmp >= 0i8 {
+                                            true -> CONSUMPTION_ERR_UNORDERED_OR_DUP,
+                                            _ ->
+                                                match same_source_coordinate(prev, cur, pool, segs) {
+                                                    true -> CONSUMPTION_ERR_DUPLICATE_COORDINATE,
+                                                    _ -> verify_units_order(units, pool, segs, idx + 1u64)
+                                                }
                                         }
+                                    }
                                 }
                             },
                             _ -> verify_units_order(units, pool, segs, idx + 1u64)
@@ -429,13 +443,11 @@ public machine derive_source_consumption_commitment(
                 |dde|::dde_raw(enc, @row.package_digest[..]);
                 match row.build_entries_hash_present {
                     true -> |dde|::dde_raw(enc, @row.build_entries_digest[..]),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 hash_packages(enc, rows, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

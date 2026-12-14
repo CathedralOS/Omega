@@ -219,6 +219,30 @@ machine test_source_consumption_commitment_and_conflicts()
         @segs[..]
     );
     require_true(r_conf.status == |sc|::CONSUMPTION_ERR_DUPLICATE_COORDINATE);
+
+    // Negative twin 1: OOB segment list range returns CMP_ERR_OOB (2i8) and same_source_coordinate == false.
+    mutable u_oob_segs: |sp|::ConsumedSourceUnitRow = u_gen_prod;
+    u_oob_segs.seg_start = 99u64;
+    u_oob_segs.seg_len = 1u64;
+    require_true(|sc|::compare_source_coordinates(u_oob_segs, u_gen_prod, pool, @segs[..]) == |sc|::CMP_ERR_OOB);
+    require_true(!|sc|::same_source_coordinate(u_oob_segs, u_gen_prod, pool, @segs[..]));
+    require_true(|sc|::compare_consumed_units(u_oob_segs, u_gen_prod, pool, @segs[..]) == |sc|::CMP_ERR_OOB);
+
+    // Negative twin 2: OOB namespace span with has_namespace == true is never conflated with has_namespace == false.
+    mutable u_oob_ns: |sp|::ConsumedSourceUnitRow = u_gen_prod;
+    u_oob_ns.has_namespace = true;
+    u_oob_ns.ns_start = 999u64;
+    u_oob_ns.ns_len = 4u64;
+    require_true(|sc|::compare_source_coordinates(u_oob_ns, u_gen_prod, pool, @segs[..]) == |sc|::CMP_ERR_OOB);
+    require_true(!|sc|::same_source_coordinate(u_oob_ns, u_gen_prod, pool, @segs[..]));
+
+    // Negative twin 3: OOB segment byte span inside pool returns CMP_ERR_OOB (2i8), never 0i8.
+    let bad_segs: [|sp|::SegmentSpan; 1] = [|sp|::SegmentSpan { start: 999u64, len: 3u64 }];
+    mutable u_bad_pool: |sp|::ConsumedSourceUnitRow = u_gen_prod;
+    u_bad_pool.seg_start = 0u64;
+    u_bad_pool.seg_len = 1u64;
+    require_true(|sc|::compare_source_coordinates(u_bad_pool, u_bad_pool, pool, @bad_segs[..]) == |sc|::CMP_ERR_OOB);
+    require_true(!|sc|::same_source_coordinate(u_bad_pool, u_bad_pool, pool, @bad_segs[..]));
 }
 
 machine test_generated_join_and_sorted_source_lookup()

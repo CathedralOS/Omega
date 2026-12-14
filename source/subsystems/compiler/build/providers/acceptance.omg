@@ -279,6 +279,8 @@ machine id_table_text_valid(
     }
 }
 
+public const CMP_ERR_OOB: i8 = 2i8;
+
 public machine id_table_cmp(
     table: @IdentityTable,
     a_id: u32,
@@ -287,7 +289,7 @@ public machine id_table_cmp(
     let ai: u64 = a_id as u64;
     let bi: u64 = b_id as u64;
     match ai < table.count && ai < MAX_IDENTS && bi < table.count && bi < MAX_IDENTS {
-        false -> 0i8,
+        false -> CMP_ERR_OOB,
         _ -> {
             let asp: TextSpan = table.spans[ai];
             let bsp: TextSpan = table.spans[bi];
@@ -296,7 +298,7 @@ public machine id_table_cmp(
             let b_s: u64 = bsp.start as u64;
             let b_l: u64 = bsp.len as u64;
             match a_s <= MAX_IDENT_BYTES && a_l <= MAX_IDENT_BYTES - a_s && b_s <= MAX_IDENT_BYTES && b_l <= MAX_IDENT_BYTES - b_s {
-                false -> 0i8,
+                false -> CMP_ERR_OOB,
                 _ -> cmp_loop(table, a_s, a_l, b_s, b_l, 0u64)
             }
         }
@@ -594,7 +596,7 @@ public machine accepted_binding_with_permissions(
     {
         transition j > 0u64 {
             true ->
-                match id_table_cmp(identities, arr[j - 1u64].requirement_identity, key_id) > 0i8 {
+                match id_table_cmp(identities, arr[j - 1u64].requirement_identity, key_id) == 1i8 {
                     true -> {
                         arr[j] = arr[j - 1u64];
                         shift(arr, key_id, identities, j - 1u64)
@@ -615,11 +617,13 @@ public machine accepted_binding_with_permissions(
         terminates by count - i
     {
         transition i < count {
-            true ->
-                match id_table_cmp(identities, arr[i - 1u64].requirement_identity, arr[i].requirement_identity) == 0i8 {
+            true -> {
+                let cmp: i8 = id_table_cmp(identities, arr[i - 1u64].requirement_identity, arr[i].requirement_identity);
+                match cmp == 0i8 || cmp == CMP_ERR_OOB {
                     true -> true,
                     _ -> has_dup_req(arr, count, identities, i + 1u64)
-                },
+                }
+            },
             _ -> false
         }
     }
