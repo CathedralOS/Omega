@@ -1556,7 +1556,7 @@ public machine emit_make_subslice_a64(
                     }
                 )
         };
-        transition plan.place_reg[hdr_p] == |ra|::REG_NONE && h_span >= 16 && h_off <= 24560 && stride > 0 && stride <= 16777216 {
+        transition plan.place_reg[hdr_p] == |ra|::REG_NONE && h_span >= 16 && h_off <= 24560 {
             true ->
                 (ok_base && |enc|::a64_load_val_gpr(ir, plan, pc, lo_v, |enc|::REG_X10, out) && |enc|::a64_add_scaled_reg(
                     |enc|::REG_X9,

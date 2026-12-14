@@ -354,26 +354,13 @@ machine emit_make_subslice(
             true -> |xops|::type_byte_size(prog, elem_ty),
             _ -> |psi|::scalar_byte_size(elem_ty)
         };
-        let sh_imm: u8 = match stride == 2 {
-            true -> 1,
-            _ ->
-                match stride == 4 {
-                    true -> 2,
-                    _ ->
-                        match stride == 8 {
-                            true -> 3,
-                            _ -> 0
-                        }
-                }
-        };
-        let use_imul: bool = stride > 1 && sh_imm == 0 && stride <= 16777216;
         let arr_bt: u16 = |psi|::strip_domains(prog, ir.places[arr_p].type_id);
         let ptr_op: u8 = match arr_bt == |psi|::TY_ARRAY {
             true -> 141,
             _ -> 139
         };
         let is_sl: bool = arr_bt == |psi|::TY_SLICE;
-        transition h_off > 8 && stride > 0 && stride <= 16777216 {
+        transition h_off > 8 {
             true ->
                 (
                     |xops|::emit_rbp_byte(out, ptr_op, a_off) // lea/mov rax, [rbp - a_off]
@@ -382,19 +369,7 @@ machine emit_make_subslice(
                         _ -> true
                     } // mov rax, [rax] (slice data_ptr)
                         && |xpln|::x64_load_val_gpr(ir, plan, out, vb, lo_v, 1) // mov rcx, lo (reg/imm/stack)
-                        && match sh_imm > 0 {
-                        true -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 193) && |xops|::push_u8(out, 225) && |xops|::push_u8(out, sh_imm)), // shl rcx, sh_imm
-                        _ ->
-                            match use_imul {
-                                true ->
-                                    (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 105) && |xops|::push_u8(out, 201) && |xops|::push_u32_le(
-                                        out,
-                                        stride as u32
-                                    )), // imul rcx, rcx, stride
-                                _ -> true
-                            }
-                    } && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 1) && |xops|::push_u8(out, 200) // 48 01 C8: add rax, rcx
-                        && |xops|::emit_rbp_byte(out, 137, h_off) // mov [rbp - h_off], rax (data_ptr)
+                        && |xops|::emit_scale_add_rcx(out, 0u8, stride) && |xops|::emit_rbp_byte(out, 137, h_off) // mov [rbp - h_off], rax (data_ptr)
                         && |xpln|::x64_load_val_gpr(ir, plan, out, vb, hi_v, 0) // mov rax, hi (reg/imm/stack)
                         && |xpln|::x64_load_val_gpr(ir, plan, out, vb, lo_v, 1) // mov rcx, lo (reg/imm/stack)
                         && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 41) && |xops|::push_u8(out, 200) // 48 29 C8: sub rax, rcx
