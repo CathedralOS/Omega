@@ -12,35 +12,19 @@ use {syntax_trees_text}/import_qualifiers.omg as imports;
 public const SCOPE_BUILD: u8 = 0u8;
 public const SCOPE_PRODUCT: u8 = 1u8;
 
-public const TAKE_SELECTED_OK: u8 = 0u8;
-public const TAKE_SELECTED_MISMATCH_OR_DUPLICATE: u8 = 1u8;
-public const TAKE_SELECTED_MISSING_SOURCE: u8 = 2u8;
-
-public const MAX_PARSED_FILES: u64 = 16u64;
+public data SelectionStatus [copy] {
+    case MismatchOrDuplicate;
+    case MissingSource;
+    case Selected;
+}
 
 public data ParsedFileOccurrence [copy] {
     source_id: u64;
     matches_selected_metadata: bool;
     has_package_identity: bool;
-    package_identity_id: u64;
-    logical_name_id: u64;
-    path_id: u64;
-}
-
-public data CanonicalFileOrder [copy] {
-    status: u8;
-    count: u64;
-    ordered_source_ids: [u64; 16];
-}
-
-data SeenSourceIds [copy] {
-    count: u64;
-    ids: [u64; 16];
-}
-
-data CanonicalOrderBuffer [copy] {
-    count: u64;
-    rows: [ParsedFileOccurrence; 16];
+    package_rank: u64;
+    logical_name_rank: u64;
+    path_rank: u64;
 }
 
 // Mirrors `SourceImport::requires_build_binding`.
@@ -138,185 +122,248 @@ public machine import_used_in_declaration_query(
     }
 }
 
-machine canonical_occurrence_less_than(
-    left: ParsedFileOccurrence,
-    right: ParsedFileOccurrence
-) -> bool
+// Out-of-order batches need one bit per admitted source, including any
+// unselected files. Increasing IDs need no scratch words.
+// Output doubles as position scratch. Only a successful selection publishes IDs.
+public machine take_selected_items(
+    files: @[ParsedFileOccurrence],
+    expected_selected_count: u64,
+    seen: @mutable [u64],
+    order: @mutable [u64]
+) -> SelectionStatus
     reaches none
+    requires files.length == order.length
 {
-    match left.has_package_identity != right.has_package_identity {
-        true -> !left.has_package_identity,
-        false ->
-            match left.has_package_identity && left.package_identity_id != right.package_identity_id {
-                true -> left.package_identity_id < right.package_identity_id,
-                false ->
-                    match left.logical_name_id != right.logical_name_id {
-                        true -> left.logical_name_id < right.logical_name_id,
-                        false -> left.path_id < right.path_id
-                    }
+    let increasing: bool = strictly_increasing(files, 0);
+    match !increasing {
+        true -> clear(seen, 0),
+        false -> {}
+    };
+    transition {
+        !validate(files, seen, order, increasing, 0) -> SelectionStatus::MismatchOrDuplicate,
+        files.length != expected_selected_count -> SelectionStatus::MissingSource,
+        _ -> {
+            canonicalize_file_order(files, order);
+            SelectionStatus::Selected
+        }
+    }
+
+    machine strictly_increasing(
+        files: @[ParsedFileOccurrence],
+        index: u64
+    ) -> bool
+        requires index <= files.length
+        terminates by files.length - index
+    {
+        transition {
+            index == files.length -> true,
+            index > 0 && files[index - 1].source_id >= files[index].source_id -> false,
+            _ -> strictly_increasing(files, index + 1)
+        }
+    }
+
+    machine clear(
+        seen: @mutable [u64],
+        index: u64
+    )
+        requires index <= seen.length
+        terminates by seen.length - index
+    {
+        transition index < seen.length {
+            true -> {
+                seen[index] = 0;
+                clear(seen, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine validate(
+        files: @[ParsedFileOccurrence],
+        seen: @mutable [u64],
+        order: @mutable [u64],
+        increasing: bool,
+        index: u64
+    ) -> bool
+        requires files.length == order.length, index <= files.length
+        terminates by files.length - index
+    {
+        transition {
+            index == files.length -> true,
+            !files[index].matches_selected_metadata -> false,
+            _ -> {
+                order[index] = index;
+                transition increasing || mark_first(seen, files[index].source_id) {
+                    true -> validate(files, seen, order, increasing, index + 1),
+                    false -> false
+                }
             }
+        }
+    }
+
+    machine mark_first(
+        seen: @mutable [u64],
+        id: u64
+    ) -> bool {
+        let word: u64 = id / 64u64;
+        let bit: u64 = 1u64 << (id % 64u64);
+        transition {
+            word >= seen.length || (seen[word] & bit) != 0 -> false,
+            _ -> {
+                seen[word] = seen[word] | bit;
+                true
+            }
+        }
     }
 }
 
-// Mirrors `SourceSyntax::take_selected_items` + `canonicalize_file_order`.
-public machine take_and_canonicalize_selected_files(
-    parsed_files: @[ParsedFileOccurrence],
-    expected_selected_count: u64,
-    output: @mutable CanonicalFileOrder
-) -> u8
-    reaches none
-    requires parsed_files.length <= MAX_PARSED_FILES
+// Package, logical name and path ranks follow the admitted values' sort
+// order. The original position keeps equal keys in capture order.
+machine precedes(
+    files: @[ParsedFileOccurrence],
+    left: u64,
+    right: u64
+) -> bool {
+    transition {
+        left >= files.length || right >= files.length -> false,
+        _ -> {
+            let a: ParsedFileOccurrence = files[left];
+            let b: ParsedFileOccurrence = files[right];
+            transition {
+                a.has_package_identity != b.has_package_identity -> !a.has_package_identity,
+                a.has_package_identity && a.package_rank != b.package_rank -> a.package_rank < b.package_rank,
+                a.logical_name_rank != b.logical_name_rank -> a.logical_name_rank < b.logical_name_rank,
+                a.path_rank != b.path_rank -> a.path_rank < b.path_rank,
+                _ -> left < right
+            }
+        }
+    }
+}
+
+machine canonicalize_file_order(
+    files: @[ParsedFileOccurrence],
+    order: @mutable [u64]
+)
+    requires files.length == order.length
 {
-    output.status = TAKE_SELECTED_OK;
-    output.count = 0u64;
-    mutable seen: SeenSourceIds;
-    seen.count = 0u64;
-    let validate_status: u8 = validate_files(parsed_files, 0u64, @mutable seen);
-    match validate_status != TAKE_SELECTED_OK {
-        true -> {
-            output.status = validate_status;
-            validate_status
-        },
-        false ->
-            match seen.count != expected_selected_count {
-                true -> {
-                    output.status = TAKE_SELECTED_MISSING_SOURCE;
-                    TAKE_SELECTED_MISSING_SOURCE
-                },
-                false -> {
-                    mutable sorted: CanonicalOrderBuffer;
-                    sorted.count = 0u64;
-                    insert_all_canonical(parsed_files, 0u64, @mutable sorted);
-                    copy_ordered_ids(@sorted, 0u64, parsed_files.length, output);
-                    output.status = TAKE_SELECTED_OK;
-                    TAKE_SELECTED_OK
-                }
-            }
-    }
+    match already_ordered(files, 0) {
+        true -> {},
+        false -> {
+            let count: u64 = order.length;
+            build_heap(files, order, count / 2);
+            extract(files, order, count);
+        }
+    };
+    publish(files, order, 0)
 
-    machine seen_contains(
-        seen: @SeenSourceIds,
-        remaining: u64,
-        source_id: u64
+    machine already_ordered(
+        files: @[ParsedFileOccurrence],
+        index: u64
     ) -> bool
-        reaches none
-        requires remaining <= MAX_PARSED_FILES
-        terminates by remaining
+        requires index <= files.length
+        terminates by files.length - index
     {
-        match remaining == 0u64 {
-            true -> false,
-            false -> {
-                let item_index: u64 = remaining - 1u64;
-                match seen.ids[item_index] == source_id {
-                    true -> true,
-                    false -> seen_contains(seen, item_index, source_id)
-                }
-            }
+        transition {
+            index == files.length -> true,
+            index > 0 && precedes(files, index, index - 1) -> false,
+            _ -> already_ordered(files, index + 1)
         }
     }
 
-    machine validate_files(
-        parsed_files: @[ParsedFileOccurrence],
-        file_index: u64,
-        seen: @mutable SeenSourceIds
-    ) -> u8
-        reaches none
-        requires parsed_files.length <= MAX_PARSED_FILES
-        requires file_index <= parsed_files.length
-        terminates by parsed_files.length - file_index
-    {
-        match file_index == parsed_files.length {
-            true -> TAKE_SELECTED_OK,
-            false -> {
-                let file: ParsedFileOccurrence = parsed_files[file_index];
-                let bounded_seen: u64 = match seen.count <= MAX_PARSED_FILES {
-                    true -> seen.count,
-                    false -> MAX_PARSED_FILES
-                };
-                match !file.matches_selected_metadata || seen_contains(seen, bounded_seen, file.source_id) {
-                    true -> TAKE_SELECTED_MISMATCH_OR_DUPLICATE,
-                    false ->
-                        match seen.count < MAX_PARSED_FILES {
-                            true -> {
-                                let write_index: u64 = seen.count;
-                                seen.ids[write_index] = file.source_id;
-                                seen.count = write_index + 1u64;
-                                validate_files(parsed_files, file_index + 1u64, seen)
-                            },
-                            false -> TAKE_SELECTED_MISMATCH_OR_DUPLICATE
-                        }
-                }
-            }
-        }
-    }
-
-    machine shift_and_insert(
-        sorted: @mutable CanonicalOrderBuffer,
-        insert_index: u64,
-        candidate: ParsedFileOccurrence
+    machine build_heap(
+        files: @[ParsedFileOccurrence],
+        order: @mutable [u64],
+        end: u64
     )
-        reaches none
-        requires insert_index < MAX_PARSED_FILES
-        terminates by insert_index
+        requires end <= order.length
+        terminates by end
     {
-        match insert_index == 0u64 {
+        transition end > 0 {
             true -> {
-                sorted.rows[0u64] = candidate;
+                let count: u64 = order.length;
+                sift_down(files, order, count, end - 1);
+                build_heap(files, order, end - 1)
             },
-            false -> {
-                let prev_index: u64 = insert_index - 1u64;
-                match canonical_occurrence_less_than(candidate, sorted.rows[prev_index]) {
-                    false -> {
-                        sorted.rows[insert_index] = candidate;
-                    },
+            false -> {}
+        }
+    }
+
+    machine extract(
+        files: @[ParsedFileOccurrence],
+        order: @mutable [u64],
+        end: u64
+    )
+        requires end <= order.length
+        terminates by end
+    {
+        transition end > 1 {
+            true -> {
+                let top: u64 = order[0];
+                order[0] = order[end - 1];
+                order[end - 1] = top;
+                sift_down(files, order, end - 1, 0);
+                extract(files, order, end - 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine sift_down(
+        files: @[ParsedFileOccurrence],
+        order: @mutable [u64],
+        end: u64,
+        root: u64
+    )
+        requires root < end, end <= order.length
+        terminates by end - root
+    {
+        // Only internal nodes have children. Bound both 2*root+1 and 2*root+2.
+        transition root < end / 2 && root < 9223372036854775807u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2 + 1;
+                transition left < end && left < order.length {
+                    false -> {},
                     true -> {
-                        sorted.rows[insert_index] = sorted.rows[prev_index];
-                        shift_and_insert(sorted, prev_index, candidate)
+                        let right: u64 = left + 1;
+                        let child: u64 = match right < end && right < order.length && precedes(files, order[left], order[right]) {
+                            true -> right,
+                            false -> left
+                        };
+                        transition child < end && end - child < end - root && precedes(files, order[root], order[child]) {
+                            false -> {},
+                            true -> {
+                                let saved: u64 = order[root];
+                                order[root] = order[child];
+                                order[child] = saved;
+                                sift_down(files, order, end, child)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    machine insert_all_canonical(
-        parsed_files: @[ParsedFileOccurrence],
-        file_index: u64,
-        sorted: @mutable CanonicalOrderBuffer
+    machine publish(
+        files: @[ParsedFileOccurrence],
+        order: @mutable [u64],
+        index: u64
     )
-        reaches none
-        requires parsed_files.length <= MAX_PARSED_FILES
-        requires file_index <= parsed_files.length
-        terminates by parsed_files.length - file_index
+        requires index <= order.length
+        terminates by order.length - index
     {
-        match file_index == parsed_files.length {
+        transition index < order.length {
+            false -> {},
             true -> {
-                sorted.count = parsed_files.length;
-            },
-            false -> {
-                shift_and_insert(sorted, file_index, parsed_files[file_index]);
-                insert_all_canonical(parsed_files, file_index + 1u64, sorted)
-            }
-        }
-    }
-
-    machine copy_ordered_ids(
-        sorted: @CanonicalOrderBuffer,
-        file_index: u64,
-        total_count: u64,
-        output: @mutable CanonicalFileOrder
-    )
-        reaches none
-        requires total_count <= MAX_PARSED_FILES
-        requires file_index <= total_count
-        terminates by total_count - file_index
-    {
-        match file_index == total_count {
-            true -> {
-                output.count = total_count;
-            },
-            false -> {
-                output.ordered_source_ids[file_index] = sorted.rows[file_index].source_id;
-                copy_ordered_ids(sorted, file_index + 1u64, total_count, output)
+                let position: u64 = order[index];
+                match position < files.length {
+                    true -> {
+                        order[index] = files[position].source_id;
+                    },
+                    false -> {}
+                };
+                publish(files, order, index + 1)
             }
         }
     }
