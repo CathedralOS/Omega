@@ -494,6 +494,30 @@ fn a_carrier_suffix_stays_inside_its_literal() {
     );
 }
 
+#[test]
+fn a_float_format_must_be_the_entire_suffix() {
+    for literal in ["1.0_f32", ".5e-2f32", "1.0_0E+0_1f64", "1e_2f64"] {
+        trees(&format!("const V = {literal};"));
+    }
+
+    for literal in [
+        "1.0garbagef32",
+        ".5f32f64",
+        "1.0x2f32",
+        "1e+2f16f32",
+        "1.0E-2e3f64",
+        "1.0notreal",
+        "3e2notReal",
+    ] {
+        let source = format!("const V: f32 = {literal};");
+        let error = parse(&source).expect_err(literal);
+        assert_eq!(error.kind, parsing::ParseRefusalKind::InvalidFloatLiteral);
+        assert_eq!(error.message, "unknown float literal suffix", "{literal}");
+        let span = error.source_span.span;
+        assert_eq!(&source[span.start..span.end], literal);
+    }
+}
+
 /// `wiki/spec/language/numeric_values.md`, "Unbounded computational
 /// integers", admits the bare suffixes `7i` and `7u`, including magnitudes
 /// beyond 128 bits. The lexer hands each to the parser as one literal and

@@ -50,19 +50,23 @@ pub(crate) fn validate_float_literal(
     if kind.empty_exponent {
         return Err("invalid float literal");
     }
-    if kind.has_suffix {
-        if text.ends_with("f32") || text.ends_with("f64") {
-            return Ok(());
-        }
-        if text.ends_with("real") || text.ends_with("Real") {
-            return Err(
-                "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
-            );
-        }
-        return Err("unknown float literal suffix");
+    if !kind.has_suffix {
+        return Ok(());
     }
 
-    Ok(())
+    // The only letter before the suffix can be the lexer's exponent marker.
+    // Digit separators belong to the number, even just before the suffix.
+    let suffix = text
+        .match_indices(|ch: char| ch.is_ascii_alphabetic())
+        .nth(usize::from(kind.has_exponent))
+        .map(|(start, _)| &text[start..]);
+    match suffix {
+        Some("f32" | "f64") => Ok(()),
+        Some("real" | "Real") => Err(
+            "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
+        ),
+        _ => Err("unknown float literal suffix"),
+    }
 }
 
 fn strip_integer_suffix(text: &str) -> Result<(&str, LandedIntegerType), &'static str> {
