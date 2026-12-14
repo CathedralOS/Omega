@@ -486,7 +486,9 @@ impl SourceHost<'_, '_> {
                     transitive_children: transitive_children.clone(),
                 });
                 super::bundled_store::store_record(key, record);
-                settled = settled.into_restored_bundled();
+                if !self.keep_live_bundled_builds {
+                    settled = settled.into_restored_bundled();
+                }
                 if let Some(frame) = self.active_bundled_children.last_mut() {
                     let child_name = match child.root_request() {
                         crate::resolution::graph::PackageRootSourceRequest::Bundled { name } => {

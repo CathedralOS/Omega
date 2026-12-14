@@ -48,11 +48,11 @@ impl RetainedPackageReviews {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OccurrenceFacts {
-    consumed_units: Vec<ConsumedSourceUnit>,
-    handoff_consumed_units: Option<Vec<ConsumedSourceUnit>>,
-    component_description: Option<IndependentComponentDescription>,
+    pub(super) consumed_units: Vec<ConsumedSourceUnit>,
+    pub(super) handoff_consumed_units: Option<Vec<ConsumedSourceUnit>>,
+    pub(super) component_description: Option<IndependentComponentDescription>,
 }
 
 pub(super) struct RetainedOccurrenceCompile {
@@ -187,6 +187,7 @@ impl<'pass> PackageReviewPass<'pass> {
     /// supplies its completed review. Each other occurrence opens its original Build product.
     pub fn review(
         self,
+        session: &mut crate::build_session::PackageBuildSession,
         source_bindings: &mut PackageSourceBindings,
         builds: &crate::project::PackageReviewBuilds,
         prior: Option<RetainedPackageReviews>,
@@ -201,7 +202,9 @@ impl<'pass> PackageReviewPass<'pass> {
         });
         let mut round = self.begin_round(source_bindings, retain_source_reviews);
         for occurrence in self.occurrences() {
-            if let Err(error) = round.review_occurrence(occurrence, builds, previous.next()) {
+            if let Err(error) =
+                round.review_occurrence(occurrence, session, builds, previous.next())
+            {
                 return Err(error.with_source_completion_accounting(round.accounting));
             }
         }
@@ -228,6 +231,7 @@ impl<'pass> PackageReviewPass<'pass> {
             retain_source_reviews,
             accounting: Default::default(),
             retained_policy_canonical_total: 0,
+            compiler_context: None,
         }
     }
 }
@@ -249,16 +253,17 @@ struct PackageReviewRound<'pass> {
     retain_source_reviews: bool,
     accounting: SourceCompletionAccounting,
     retained_policy_canonical_total: usize,
+    compiler_context: Option<Option<([u8; 32], std::path::PathBuf)>>,
 }
 
-struct PackageReviewOccurrence<'occurrence> {
-    key: &'occurrence PackageKey,
+pub(super) struct PackageReviewOccurrence<'occurrence> {
+    pub(super) key: &'occurrence PackageKey,
     scope: &'occurrence PackageCompilationScope<'occurrence>,
-    resolution: &'occurrence ImmutableSourceResolution,
+    pub(super) resolution: &'occurrence ImmutableSourceResolution,
     _timing: Option<crate::review::timings::StageTiming>,
     position: usize,
-    purpose: DependencyPurpose,
-    checked_target: target::TargetProfile,
+    pub(super) purpose: DependencyPurpose,
+    pub(super) checked_target: target::TargetProfile,
 }
 
 impl PackageReviewOccurrence<'_> {
@@ -280,22 +285,103 @@ impl PackageReviewOccurrence<'_> {
     }
 }
 
-struct CompletedOccurrence {
-    review: CompilerIssuedPackageReview,
-    facts: Arc<OccurrenceFacts>,
-    policy_bytes: usize,
-    retained_source: Option<project_build::RetainedPackageSourceReview>,
-    retained_product: Option<project_build::PlannedProduct>,
+pub(super) struct CompletedOccurrence {
+    pub(super) review: CompilerIssuedPackageReview,
+    pub(super) facts: Arc<OccurrenceFacts>,
+    pub(super) policy_bytes: usize,
+    pub(super) retained_source: Option<project_build::RetainedPackageSourceReview>,
+    pub(super) retained_product: Option<project_build::PlannedProduct>,
 }
 
 impl<'pass> PackageReviewRound<'pass> {
+    fn compiler_context(&mut self) -> Option<([u8; 32], &std::path::Path)> {
+        let slot = self.compiler_context.get_or_insert_with(|| {
+            let compiler_identity = crate::dependencies::compiler_input_identity().ok()?;
+            let toolchain_root = package_compilation::toolchain_library::root().ok()?;
+            Some((compiler_identity, toolchain_root))
+        });
+        slot.as_ref()
+            .map(|(identity, root)| (*identity, root.as_path()))
+    }
+
     fn review_occurrence(
         &mut self,
         occurrence: PackageReviewOccurrence<'_>,
+        session: &mut crate::build_session::PackageBuildSession,
         builds: &crate::project::PackageReviewBuilds,
         mut prior: Option<(RetainedOccurrenceCompile, CompilerIssuedPackageReview)>,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
         let (inputs, build_snapshot) = self.assemble_occurrence_inputs(&occurrence)?;
+        let mut bundled_review_store_key: Option<[u8; 32]> = None;
+        if occurrence.key != self.closure.graph().root()
+            && let Some((bundled_store_key, evaluated)) = builds
+                .bundled_review_context(&inputs)
+                .map_err(|failure| occurrence.compilation_error(self.execution_profile, failure))?
+        {
+            if let Some((previous, review)) = &prior
+                && previous.position == occurrence.position
+                && previous.purpose == occurrence.purpose
+                && previous.build_snapshot == build_snapshot
+                && previous.inputs == inputs
+                && occurrence.resolution == review.resolution()
+                && review.restricted_build_requests().is_empty()
+                && review.preparations().is_empty()
+                && evaluated.configuration.evaluation_usage == review.build_evaluation_usage()
+                && evaluated.configuration.observation_summary.as_ref()
+                    == review.build_observation_summary()
+            {
+                let (previous, review) = prior.take().expect("checked prior occurrence");
+                self.retain_occurrence(
+                    &occurrence,
+                    inputs,
+                    build_snapshot,
+                    CompletedOccurrence {
+                        review,
+                        facts: previous.compilation,
+                        policy_bytes: previous.policy_canonical_bytes,
+                        retained_source: None,
+                        retained_product: None,
+                    },
+                )?;
+                self.carried_occurrences += 1;
+                return Ok(());
+            }
+            let execution_profile = self.execution_profile;
+            if let Some((compiler_identity, toolchain_root)) = self.compiler_context() {
+                bundled_review_store_key = super::bundled_review_store::compute_review_store_key(
+                    compiler_identity,
+                    toolchain_root,
+                    bundled_store_key,
+                    occurrence.key,
+                    occurrence.resolution,
+                    occurrence.purpose,
+                    occurrence.checked_target,
+                    execution_profile,
+                    &build_snapshot,
+                    &inputs,
+                    &evaluated,
+                );
+            }
+            if let Some(store_key) = bundled_review_store_key
+                && let Some(cached) = super::bundled_review_store::load_verified_occurrence(
+                    store_key,
+                    &occurrence,
+                    &inputs,
+                    &evaluated,
+                    self.execution_profile,
+                )
+            {
+                crate::review::timings::note(|| {
+                    format!(
+                        "bundled_review_store hit package={} purpose={:?}",
+                        occurrence.key.name().as_str(),
+                        occurrence.purpose
+                    )
+                });
+                self.retain_occurrence(&occurrence, inputs, build_snapshot, cached)?;
+                return Ok(());
+            }
+        }
         let product = if let Some((previous, _)) = &mut prior
             && previous.position == occurrence.position
             && previous.purpose == occurrence.purpose
@@ -309,7 +395,7 @@ impl<'pass> PackageReviewRound<'pass> {
             retained_product
         } else {
             builds
-                .product(&inputs)
+                .product(&inputs, session)
                 .map_err(|failure| occurrence.compilation_error(self.execution_profile, failure))?
         };
         let mut reusable_source = None;
@@ -347,7 +433,14 @@ impl<'pass> PackageReviewRound<'pass> {
                 ));
             }
         }
-        self.retain_product(occurrence, inputs, build_snapshot, product, reusable_source)
+        self.retain_product(
+            occurrence,
+            inputs,
+            build_snapshot,
+            product,
+            reusable_source,
+            bundled_review_store_key,
+        )
     }
 
     fn assemble_occurrence_inputs(

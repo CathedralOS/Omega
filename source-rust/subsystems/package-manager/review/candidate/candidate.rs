@@ -1,12 +1,17 @@
 //! Review the packages in one resolved source closure. The first pass discovers consumer
 //! bindings and the second records evidence against those bindings. Both share the same accounting.
 
+mod bundled_review_store;
 mod custody;
 mod error;
 mod occurrences;
 mod review_set;
 mod semantic_bindings;
 
+pub(crate) use bundled_review_store::{
+    clear_in_process_bundled_reviews, evaluated_build_product_digest,
+    is_eligible_bundled_review_evaluated,
+};
 pub(crate) use custody::verify_transitive_source_custody;
 pub use error::{CompileResolvedPackageReviewCause, CompileResolvedPackageReviewsError};
 pub use review_set::PackageSourceVerificationPhase;
@@ -37,7 +42,7 @@ pub(crate) fn review_resolved_packages(
     builds: &crate::project::PackageReviewBuilds,
 ) -> Result<CompilerIssuedPackageReviewSet, CompileResolvedPackageReviewsError> {
     session.require_open()?;
-    let result = review_candidate(candidate, source_bindings, builds);
+    let result = review_candidate(candidate, session, source_bindings, builds);
     let accounting = match &result {
         Ok(compiled) => compiled.source_completion_accounting(),
         Err(error) => error
@@ -51,6 +56,7 @@ pub(crate) fn review_resolved_packages(
 
 fn review_candidate(
     candidate: CandidateReview<'_, '_>,
+    session: &mut PackageBuildSession,
     source_bindings: &mut PackageSourceBindings,
     builds: &crate::project::PackageReviewBuilds,
 ) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
@@ -82,6 +88,7 @@ fn review_candidate(
                 root_build_snapshot,
                 None,
                 true,
+                session,
                 source_bindings,
                 builds,
             )
@@ -118,6 +125,7 @@ fn review_candidate(
             root_build_snapshot,
             Some(preliminary),
             false,
+            session,
             source_bindings,
             builds,
         )
@@ -170,6 +178,7 @@ fn derive_pass_roster(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn review_pass_with_roster(
     target_closure: &ExactTargetPackageSourceClosure<'_>,
     roster: &crate::lock::PackageOccurrenceRoster,
@@ -177,6 +186,7 @@ fn review_pass_with_roster(
     root_build_snapshot: Option<&BuildSnapshotRequest>,
     prior: Option<RetainedPackageReviews>,
     retain_source_reviews: bool,
+    session: &mut PackageBuildSession,
     source_bindings: &mut PackageSourceBindings,
     builds: &crate::project::PackageReviewBuilds,
 ) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
@@ -190,16 +200,24 @@ fn review_pass_with_roster(
         &bindings,
         root_build_snapshot,
     )?;
-    plan.review(source_bindings, builds, prior, retain_source_reviews)
+    plan.review(
+        session,
+        source_bindings,
+        builds,
+        prior,
+        retain_source_reviews,
+    )
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn review_pass(
     target_closure: &ExactTargetPackageSourceClosure<'_>,
     bindings: &[ConsumerScopedSemanticBindingReviewInput],
     root_build_snapshot: Option<&BuildSnapshotRequest>,
     prior: Option<RetainedPackageReviews>,
     retain_source_reviews: bool,
+    session: &mut PackageBuildSession,
     source_bindings: &mut PackageSourceBindings,
     builds: &crate::project::PackageReviewBuilds,
 ) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
@@ -211,6 +229,7 @@ fn review_pass(
         root_build_snapshot,
         prior,
         retain_source_reviews,
+        session,
         source_bindings,
         builds,
     )
@@ -257,6 +276,7 @@ mod tests {
                 None,
                 prior,
                 false,
+                &mut session,
                 &mut bindings,
                 &project.builds,
             )
@@ -354,6 +374,7 @@ public machine exercise() -> u64 reaches BufferIo {
             None,
             None,
             false,
+            &mut session,
             &mut bindings,
             &project.builds,
         )
@@ -439,6 +460,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
             None,
             None,
             true,
+            &mut session,
             &mut bindings,
             &project.builds,
         )
@@ -461,7 +483,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
             .unwrap();
         let mut probe_product = project
             .builds
-            .product(&preliminary.occurrences[0].inputs)
+            .product(&preliminary.occurrences[0].inputs, &mut session)
             .unwrap();
         assert!(
             probe_product
@@ -475,6 +497,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
             None,
             Some(preliminary),
             false,
+            &mut session,
             &mut bindings,
             &project.builds,
         )
@@ -490,6 +513,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
             None,
             None,
             false,
+            &mut session,
             &mut bindings,
             &project.builds,
         )
@@ -527,6 +551,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
             None,
             None,
             true,
+            &mut session,
             &mut bindings,
             &project.builds,
         )
@@ -537,6 +562,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
             None,
             Some(preliminary_for_cleared),
             false,
+            &mut session,
             &mut bindings,
             &project.builds,
         )
@@ -549,6 +575,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
             None,
             None,
             false,
+            &mut session,
             &mut bindings,
             &project.builds,
         )

@@ -22,7 +22,10 @@ wire = { path = "../../foundation/wire" }
 terminal-work = { path = "../compiler/psi/semantics/work" }
 artifacts = { path = "../compiler/foundation/measurements" }
 compiler-identity = { path = "../compiler/foundation/compiler-identity" }
-review-evidence = { path = "review/evidence" }
+language-core = { path = "../compiler/foundation/language-core" }
+review-evidence = { path = "review/evidence", features = ["full-policy-recovery"] }
+service-surface = { path = "../compiler/psi/interfaces/service-surface" }
+source-provenance = { path = "../compiler/foundation/source-provenance" }
 package-compilation = { path = "../compiler/build/inputs" }
 platform-custody = { path = "../../foundation/filesystem" }
 target = { path = "../compiler/psi-to-native/targets/target" }

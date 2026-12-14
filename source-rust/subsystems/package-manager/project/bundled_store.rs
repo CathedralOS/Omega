@@ -146,6 +146,7 @@ pub fn clear_in_process_bundled_records() {
         guard.entries.clear();
         guard.entries.shrink_to_fit();
     }
+    crate::review::clear_in_process_bundled_reviews();
 }
 
 pub(super) fn backing_is_empty(

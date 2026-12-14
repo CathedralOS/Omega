@@ -37,7 +37,11 @@ pub fn write_retained_declaration(
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
-        decl.source().write(output)?;
+        let mut source = decl.source().clone();
+        // `read_retained_declaration` normalizes restored sources to `SourceId(0)`;
+        // writing the same canonical source ID keeps live and restored encodings identical.
+        source.source_id = source_text::SourceId(0);
+        source.write(output)?;
         decl.span().write(output)?;
         decl.kind().write(output)
     })
