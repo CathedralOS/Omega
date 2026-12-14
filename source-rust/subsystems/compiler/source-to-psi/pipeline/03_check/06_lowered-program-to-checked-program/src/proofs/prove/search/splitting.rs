@@ -286,22 +286,23 @@ impl<'a> Prover<'a> {
         let untaken = Proposition::Equal(condition.clone(), ScalarTerm::Boolean(!*value));
         let absurd = Proposition::Equal(ScalarTerm::Boolean(*value), ScalarTerm::Boolean(!*value));
         self.select_transport_inputs(&untaken);
-        let selected: Vec<usize> = self
-            .transport
-            .selected
-            .iter()
-            .map(|&index| self.equations[index])
-            .collect();
         let denotation = check_value_equality_denotation(
             self.context,
             &untaken,
-            selected
+            self.transport
+                .selected
                 .iter()
-                .map(|&index| self.facts[index].proposition()),
+                .map(|&index| self.facts[self.equations[index]].proposition()),
         )
         .ok();
         let transported =
             if let Some(denotation) = denotation.filter(|denotation| *denotation != untaken) {
+                let selected: Vec<usize> = self
+                    .transport
+                    .selected
+                    .iter()
+                    .map(|&index| self.equations[index])
+                    .collect();
                 let premise = self.prove_direct_subgoal(&denotation);
                 premise.ok().map(|premise| {
                     node(
@@ -611,10 +612,12 @@ impl<'a> Prover<'a> {
         let mut through_cut = None;
         let mut cut_subjects = None;
         let mut unrelated_refutable = Vec::new();
-        for index in 0..self.facts.len() {
+        let disjunction_count = self.bound_facts.all_disjunctions().len();
+        for pos in 0..disjunction_count {
             if self.steps_exhausted {
                 break;
             }
+            let index = self.bound_facts.all_disjunctions()[pos];
             let fact = &self.facts[index];
             let Proposition::Disjunction(parts) = fact.proposition() else {
                 continue;
@@ -842,8 +845,8 @@ impl<'a> Prover<'a> {
         let mut connected = Vec::new();
         collect_proposition_values(goal, &mut connected);
         let mut choice_owner: Vec<(ValueId, usize)> = Vec::new();
-        for (index, fact) in self.facts.iter().enumerate() {
-            if let Proposition::Disjunction(parts) = fact.proposition()
+        for &index in self.bound_facts.all_disjunctions() {
+            if let Proposition::Disjunction(parts) = self.facts[index].proposition()
                 && let Some(ids) = distinct_positive_boolean_choice(parts)
             {
                 for id in ids {
@@ -1095,12 +1098,7 @@ impl<'a> Prover<'a> {
         if !can_refute_assumption(premise) {
             return None;
         }
-        let local = node(
-            premise.clone(),
-            ProofRule::Assumption {
-                index: self.assumptions.len(),
-            },
-        );
+        let assumption_index = self.assumptions.len();
         // The kernel pushes `premise` onto the assumption stack for this
         // disjunction branch or implication introduction, so any nested
         // `ImplicationIntroduction` built while proving `opposite` (such as
@@ -1110,7 +1108,18 @@ impl<'a> Prover<'a> {
         // valid across repeated refutation checks at the same depth.
         let case_split = std::mem::replace(&mut self.case_split, false);
         self.assumptions.scoped_depth += 1;
-        let contradiction = self.refute_assumption(premise, &local, goal);
+        let contradiction = self.refute_assumption(
+            premise,
+            &|| {
+                node(
+                    premise.clone(),
+                    ProofRule::Assumption {
+                        index: assumption_index,
+                    },
+                )
+            },
+            goal,
+        );
         self.assumptions.scoped_depth -= 1;
         self.case_split = case_split;
         contradiction
@@ -1119,16 +1128,16 @@ impl<'a> Prover<'a> {
     fn refute_assumption(
         &mut self,
         premise: &Proposition,
-        assumption: &ProofNode,
+        build_assumption: &dyn Fn() -> ProofNode,
         goal: &Proposition,
     ) -> Option<ProofNode> {
         if order_with_closed_endpoint(premise).is_some()
             || math_order_with_closed_endpoint(premise).is_some()
         {
-            return self.refute(premise, |_, _| Some(assumption.clone()), goal);
+            return self.refute(premise, |_, _| Some(build_assumption()), goal);
         }
         if is_branch_fact(premise) {
-            return self.refute_guard(premise, |_, _| Some(assumption.clone()), goal);
+            return self.refute_guard(premise, |_, _| Some(build_assumption()), goal);
         }
         if let Proposition::Equal(left, right) = premise {
             if left.integer_value().is_some() && right.integer_value().is_some() {
@@ -1140,15 +1149,15 @@ impl<'a> Prover<'a> {
                     Proposition::Falsehood,
                     ProofRule::ImplicationElimination {
                         implication: Arc::new(negation),
-                        premise: Arc::new(assumption.clone()),
+                        premise: Arc::new(build_assumption()),
                     },
                 );
                 return Some(ex_falso(absurd, goal));
             }
-            let (term, literal, eq_proof) = if right.integer_value().is_some() {
-                (left, right, assumption.clone())
+            let (term, literal, flipped) = if right.integer_value().is_some() {
+                (left, right, false)
             } else if left.integer_value().is_some() {
-                (right, left, flip(assumption.clone()).ok()?)
+                (right, left, true)
             } else {
                 return None;
             };
@@ -1162,6 +1171,11 @@ impl<'a> Prover<'a> {
                 (proof, 1)
             } else {
                 return None;
+            };
+            let eq_proof = if flipped {
+                flip(build_assumption()).ok()?
+            } else {
+                build_assumption()
             };
             let false_relation = node(
                 Proposition::LessThan(literal.clone(), literal.clone()),
@@ -1178,14 +1192,16 @@ impl<'a> Prover<'a> {
                 if !can_refute_assumption(part) {
                     continue;
                 }
-                let projected = node(
-                    part.clone(),
-                    ProofRule::ConjunctionElimination {
-                        conjunction: Arc::new(assumption.clone()),
-                        conjunct,
-                    },
-                );
-                if let Some(contradiction) = self.refute_assumption(part, &projected, goal) {
+                let build_projected = || {
+                    node(
+                        part.clone(),
+                        ProofRule::ConjunctionElimination {
+                            conjunction: Arc::new(build_assumption()),
+                            conjunct,
+                        },
+                    )
+                };
+                if let Some(contradiction) = self.refute_assumption(part, &build_projected, goal) {
                     return Some(contradiction);
                 }
             }
