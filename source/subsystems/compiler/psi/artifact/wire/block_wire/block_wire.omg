@@ -51,8 +51,9 @@ public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131u8;
 public const OP_STORE_STRUCTURAL_FIELD_STREAMING: u8 = 157u8;
 
 public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158u8;
+public const OP_CPU_SUPPORTS: u8 = 159u8;
 
-public const MAX_ASSIGNED_OP_TAG: u8 = OP_BORROW_AT_BOUNDED_SLICE;
+public const MAX_ASSIGNED_OP_TAG: u8 = OP_CPU_SUPPORTS;
 
 public data WireCursor [copy] {
     code: u32;

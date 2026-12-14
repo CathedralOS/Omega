@@ -187,4 +187,12 @@ machine test_application_subjects_and_recorded_roles()
     require_true(|tc|::validate_recorded_roles(@derivs, 3, @goals) == |tc|::STATUS_OK);
     derivs[2].conclusion_digest = 99;
     require_true(|tc|::validate_recorded_roles(@derivs, 3, @goals) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+
+    // Overflowing table counts must fail closed with STATUS_CAPACITY_EXCEEDED instead of clamping.
+    mutable over_tbl: |tc|::TheoremModuleTable;
+    over_tbl.citation_count = |tc|::MAX_CITATIONS + 1;
+    require_true(|tc|::validate_theorem_supply_sites(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    over_tbl.citation_count = 0;
+    over_tbl.parameter_count = |tc|::MAX_PARAMETERS + 1;
+    require_true(|tc|::validate_parameters_roster(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
 }

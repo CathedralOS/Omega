@@ -23,6 +23,7 @@ public const VALIDATE_UNKNOWN_SELECTED_MACHINE: u8 = 2;
 public const VALIDATE_DUPLICATE_SEAL: u8 = 3;
 public const VALIDATE_UNOWNED_SEAL: u8 = 4;
 public const VALIDATE_SEAL_MISMATCH: u8 = 5;
+public const VALIDATE_CAPACITY_EXCEEDED: u8 = 6;
 
 public data ExecutionSite [copy] {
     kind: u8;
@@ -1048,23 +1049,63 @@ public machine validate_all_seals(
     bundle: @EvidenceBundle,
     already_intact: bool
 ) -> ValidationOutcome {
-    transition bundle.seal_count == 0 {
-        true -> ok_outcome(),
+    transition bundle.seal_count > MAX_SEALS || table.machine_count > MAX_MACHINES {
+        true -> ValidationOutcome {
+                status: VALIDATE_CAPACITY_EXCEEDED,
+                machine_id: 0,
+                obligation_id: 0,
+                site: ExecutionSite { kind: 0, id: 0 }
+            },
         _ -> {
-            mutable seal_order: [u64; 128];
-            let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order);
-            let dup: ValidationOutcome = match sc <= 1 {
-                true -> ok_outcome(),
-                _ -> check_duplicates(bundle, @seal_order, sc, 1)
-            };
-            match dup.status != VALIDATE_OK {
-                true -> dup,
+            let cap: ValidationOutcome = check_machine_limits(table, table.machine_count, 0);
+            transition cap.status != VALIDATE_OK {
+                true -> cap,
                 _ -> {
-                    mutable machine_order: [u64; 32];
-                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order);
-                    check_seals(table, @machine_order, mc, bundle, sc, already_intact, 0)
+                    transition bundle.seal_count == 0 {
+                        true -> ok_outcome(),
+                        _ -> {
+                            mutable seal_order: [u64; 128];
+                            let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order);
+                            let dup: ValidationOutcome = match sc <= 1 {
+                                true -> ok_outcome(),
+                                _ -> check_duplicates(bundle, @seal_order, sc, 1)
+                            };
+                            match dup.status != VALIDATE_OK {
+                                true -> dup,
+                                _ -> {
+                                    mutable machine_order: [u64; 32];
+                                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order);
+                                    check_seals(table, @machine_order, mc, bundle, sc, already_intact, 0)
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    machine check_machine_limits(
+        table: @ModuleEvidenceTable,
+        mc: u64,
+        i: u64
+    ) -> ValidationOutcome
+        requires mc <= MAX_MACHINES, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true ->
+                match table.machines[i].site_count > MAX_SITES_PER_MACHINE || table.machines[i].goal_count > MAX_GOALS_PER_MACHINE {
+                    true ->
+                        ValidationOutcome {
+                            status: VALIDATE_CAPACITY_EXCEEDED,
+                            machine_id: table.machines[i].machine_id,
+                            obligation_id: 0,
+                            site: ExecutionSite { kind: 0, id: 0 }
+                        },
+                    _ -> check_machine_limits(table, mc, i + 1)
+                },
+            _ -> ok_outcome()
         }
     }
 

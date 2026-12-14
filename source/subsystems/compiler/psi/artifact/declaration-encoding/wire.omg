@@ -263,13 +263,17 @@ public machine write_string(
 ) -> u8 {
     match text.length > MAX_CONTENT_IDENTITY_BYTES {
         true -> |err|::CODEC_ERR_STRING_TOO_LONG,
-        _ -> {
-            let s1: u8 = write_len(w, buf, text.length);
-            match s1 != |err|::CODEC_OK {
-                true -> s1,
-                _ -> write_bytes(w, buf, text)
+        _ ->
+            match !is_valid_utf8_slice(text) {
+                true -> |err|::CODEC_ERR_INVALID_UTF8,
+                _ -> {
+                    let s1: u8 = write_len(w, buf, text.length);
+                    match s1 != |err|::CODEC_OK {
+                        true -> s1,
+                        _ -> write_bytes(w, buf, text)
+                    }
+                }
             }
-        }
     }
 }
 

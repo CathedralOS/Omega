@@ -424,6 +424,35 @@ public machine test_entry_receipt_and_application_custody(
     let st_empty: u8 = |er|::attach_application_roots(@empty_c, @portable_m, true, |er|::ENTRY_OK, @portable_m, @empty_cbs[0u64..0u64], @mutable bufs.attached);
     require_ok(st_empty == |er|::ENTRY_OK);
     require_ok(bufs.attached.root_count == 0u64 && !bufs.attached.entry_receipt.present);
+
+    // Overflowing attached roots (64 callbacks + entry = 65 > 64, or 63 callbacks + entry + physical adapter = 65 > 64) must fail closed.
+    mutable cbs64: [|er|::TerminalAdmissionRoot; 64];
+    let st_cb_over: u8 = |er|::attach_application_roots(@selected, @portable_m, true, |er|::ENTRY_OK, @portable_m, @cbs64[..], @mutable bufs.attached);
+    require_ok(st_cb_over == |er|::ENTRY_ERR_ROOT_CAPACITY && bufs.attached.root_count == 0u64);
+    let with_adapter: |er|::TerminalApplicationCustody = |er|::custody_prepare(true, unit_entry, false, sig_id, true, true, uefi_entry);
+    let st_ad_over: u8 = |er|::attach_application_roots(
+        @with_adapter,
+        @portable_m,
+        true,
+        |er|::ENTRY_OK,
+        @portable_m,
+        @cbs64[0u64..63u64],
+        @mutable bufs.attached
+    );
+    require_ok(st_ad_over == |er|::ENTRY_ERR_ROOT_CAPACITY && bufs.attached.root_count == 0u64);
+
+    // Failed artifact carrying ENTRY_OK (0) as artifact_error must still fail closed.
+    let st_zero_err: u8 = |er|::attach_application_roots(
+        @selected,
+        @invocation_m,
+        false,
+        |er|::ENTRY_OK,
+        @portable_m,
+        @empty_cbs[0u64..0u64],
+        @mutable bufs.attached
+    );
+    require_ok(st_zero_err == |er|::ENTRY_OK);
+    require_ok(|er|::check_entry_receipt_request(@bufs.attached.entry_receipt, @root_name[..], @mutable bufs.receipt) == |er|::ENTRY_ERR_NOT_PORTABLE);
 }
 
 public machine test_inspection_reads_independent_records(

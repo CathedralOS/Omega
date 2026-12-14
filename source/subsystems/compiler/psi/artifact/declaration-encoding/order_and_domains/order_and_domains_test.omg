@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -114,6 +113,9 @@ public machine test_canonical_proposition_order_and_crash_routes()
     // Unordered conjunction -> 5; nested conjunction -> 3
     require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 5u64, @mutable stack[..]) == 5u8);
     require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 6u64, @mutable stack[..]) == 3u8);
+    // Unknown PropNode.kind (>= 6) must fail closed even with 0 children.
+    let bad_kind_nodes: [|pcr|::PropNode; 1] = [|pcr|::PropNode { kind: 6u8, order_key: 1u64, left_key: 0u64, right_key: 0u64, first_child: 0u64, child_count_or_second: 0u64 }];
+    require_true(|pcr|::validate_canonical_proposition_tree(@bad_kind_nodes[..], @child_pool[..], 0u64, @mutable stack[..]) == 1u8);
 
     // 2. Crash-route bucket canonical ordering
     let guards: [|pcr|::CrashGuardEntry; 4] = [
@@ -132,10 +134,14 @@ public machine test_canonical_proposition_order_and_crash_routes()
         |pcr|::CrashBucketEntry { cause: 2u8, first_guard: 0u64, guard_count: 1u64 },
         |pcr|::CrashBucketEntry { cause: 1u8, first_guard: 1u64, guard_count: 1u64 }
     ];
+    let bad_cause_zero: [|pcr|::CrashBucketEntry; 1] = [|pcr|::CrashBucketEntry { cause: 0u8, first_guard: 0u64, guard_count: 1u64 }];
+    let bad_cause_three: [|pcr|::CrashBucketEntry; 1] = [|pcr|::CrashBucketEntry { cause: 3u8, first_guard: 0u64, guard_count: 1u64 }];
     require_true(|pcr|::crash_routes_are_canonical(@ok_buckets[..], @guards[..]));
     require_true(!|pcr|::crash_routes_are_canonical(@bad_truth_multi[..], @guards[..]));
     require_true(!|pcr|::crash_routes_are_canonical(@bad_guard_order[..], @guards[..]));
     require_true(!|pcr|::crash_routes_are_canonical(@bad_cause_order[..], @guards[..]));
+    require_true(!|pcr|::crash_routes_are_canonical(@bad_cause_zero[..], @guards[..]));
+    require_true(!|pcr|::crash_routes_are_canonical(@bad_cause_three[..], @guards[..]));
 }
 
 public machine test_domain_wire_tags_and_quotient_licenses()

@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -112,6 +111,15 @@ public machine test_identity_table_stream_and_contract_headers()
     assert_true(w_d1.code == |ssw|::OK);
     let dec_dup: |ssw|::DecodeIdentityTableSummary = |ssw|::decode_identity_table_stream(@buf[..], 24u64, @mutable seen[..]);
     assert_true(dec_dup.code == |ssw|::ERR_REPEATED_SERVICE_IDENTITY);
+
+    // Invalid UTF-8 service identity bytes fail closed with ERR_INVALID_UTF8.
+    let bad_utf8: [u8; 2] = [0xffu8, 0xfeu8];
+    let w_bad_cnt: |ssw|::WireCursor = |ssw|::write_u32_le(@mutable buf[..], 24u64, 1u32);
+    assert_true(w_bad_cnt.code == |ssw|::OK);
+    let w_bad_s: |ssw|::WireCursor = |ssw|::write_wire_bytes(@mutable buf[..], w_bad_cnt.offset, @bad_utf8[..]);
+    assert_true(w_bad_s.code == |ssw|::OK);
+    let dec_bad_utf8: |ssw|::DecodeIdentityTableSummary = |ssw|::decode_identity_table_stream(@buf[..], 24u64, @mutable seen[..]);
+    assert_true(dec_bad_utf8.code == |ssw|::ERR_INVALID_UTF8);
 
     // ProviderSelectionCore round-trip with Some(provider_application) and ExportMember zero-id check.
     let sel: |ssw|::ProviderSelectionCore = |ssw|::ProviderSelectionCore {

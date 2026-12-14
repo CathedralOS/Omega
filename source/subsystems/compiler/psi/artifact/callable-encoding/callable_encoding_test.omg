@@ -213,6 +213,10 @@ public machine test_proof_formals_and_static_dispatch()
     let dec_bad: |ct|::DecodeProofFormalsResult = |ct|::decode_proof_formals(@bad_tag_bytes[..], 0u64, @mutable out_formals[..]);
     require_true(dec_bad.status == |md|::CALLABLE_ERR_INVALID_TAG);
 
+    // Absent type_identity (0) is rejected on encode matching decode.
+    let zero_tid_formal: [|ct|::ErasedProofFormal; 1] = [|ct|::ErasedProofFormal { source_kind: |ct|::PROOF_FORMAL_VALUE_PARAM, position: 0u32, type_identity: 0u32 }];
+    require_true(|ct|::encode_proof_formals(@mutable buf[..], 0u64, @zero_tid_formal[..]).status == |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY);
+
     // Static requirement dispatch 68-byte roundtrip.
     let comm: [u8; 32] = "0123456789abcdef0123456789abcdef";
     let disp: |ct|::StaticRequirementDispatch = |ct|::StaticRequirementDispatch {

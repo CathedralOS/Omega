@@ -6,6 +6,8 @@
 // streaming duplicate-free provider identity tables, and program/provider
 // contract headers with zero heap allocation.
 
+use {omega}/language/core/collections/byte_observation.omg as observation;
+
 public const MAX_SERVICE_IDENTITY_BYTES: u64 = 1048576u64;
 
 public const OK: u32 = 0u32;
@@ -1051,26 +1053,31 @@ public machine decode_identity_entries_loop(
                             match str_len > MAX_SERVICE_IDENTITY_BYTES {
                                 true -> DecodeIdentityTableSummary { code: ERR_STRING_TOO_LONG, offset: offset, count: 0u32 },
                                 false ->
-                                    match body_start > buf.length {
+                                    match body_start > buf.length || body_start > 18446744073709551615u64 - str_len {
                                         true -> DecodeIdentityTableSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
                                         false ->
                                             match str_len > buf.length - body_start {
                                                 true -> DecodeIdentityTableSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
-                                                false -> {
-                                                    let is_dup: bool = span_seen_before_loop(buf, @seen[..], filled, body_start, str_len, 0u64);
-                                                    match is_dup {
-                                                        true -> DecodeIdentityTableSummary {
-                                                                code: ERR_REPEATED_SERVICE_IDENTITY,
-                                                                offset: offset,
-                                                                count: 0u32
-                                                            },
+                                                false ->
+                                                    match !|observation|::valid_utf8(@buf[body_start..body_start + str_len]) {
+                                                        true -> DecodeIdentityTableSummary { code: ERR_INVALID_UTF8, offset: offset, count: 0u32 },
                                                         false -> {
-                                                            seen[filled] = ByteSpan { start: body_start, len: str_len };
-                                                            let next_offset: u64 = body_start +% str_len;
-                                                            decode_identity_entries_loop(buf, next_offset, seen, filled + 1u64, remaining - 1u64)
+                                                            let is_dup: bool = span_seen_before_loop(buf, @seen[..], filled, body_start, str_len, 0u64);
+                                                            match is_dup {
+                                                                true ->
+                                                                    DecodeIdentityTableSummary {
+                                                                        code: ERR_REPEATED_SERVICE_IDENTITY,
+                                                                        offset: offset,
+                                                                        count: 0u32
+                                                                    },
+                                                                false -> {
+                                                                    seen[filled] = ByteSpan { start: body_start, len: str_len };
+                                                                    let next_offset: u64 = body_start +% str_len;
+                                                                    decode_identity_entries_loop(buf, next_offset, seen, filled + 1u64, remaining - 1u64)
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                }
                                             }
                                     }
                             }

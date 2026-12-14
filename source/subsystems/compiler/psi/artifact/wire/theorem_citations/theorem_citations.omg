@@ -48,6 +48,7 @@ public const STATUS_FORWARDED_HAS_DERIVATION: u8 = 21;
 public const STATUS_CARRIER_KEY_MISMATCH: u8 = 22;
 public const STATUS_SELF_INSTANTIATION: u8 = 23;
 public const STATUS_RECORDED_ROLE_MISMATCH: u8 = 24;
+public const STATUS_CAPACITY_EXCEEDED: u8 = 25;
 
 public data ErasedProofFormal [copy] {
     is_generic_parameter: bool;
@@ -361,31 +362,53 @@ machine machine_has_generic_formal(
 public machine validate_theorem_supply_sites(
     table: @TheoremModuleTable
 ) -> u8 {
-    let cc: u64 = match table.citation_count > MAX_CITATIONS {
-        true -> MAX_CITATIONS,
-        _ -> table.citation_count
-    };
-    let cit_status: u8 = check_citations(table, cc, 0);
-    transition cit_status != STATUS_OK {
-        true -> cit_status,
+    transition table.citation_count > MAX_CITATIONS || table.machine_count > MAX_MACHINES {
+        true -> STATUS_CAPACITY_EXCEEDED,
         _ -> {
-            let mc: u64 = match table.machine_count > MAX_MACHINES {
-                true -> MAX_MACHINES,
-                _ -> table.machine_count
-            };
-            mutable logical_callees: [u64; 32];
-            let lc: u64 = collect_logical_callees(table, mc, 0, 0, @mutable logical_callees);
-            match lc == 0 {
-                true -> STATUS_OK,
+            let cc: u64 = table.citation_count;
+            let mc: u64 = table.machine_count;
+            let cap_err: u8 = check_machine_capacities(table, mc, 0);
+            transition cap_err != STATUS_OK {
+                true -> cap_err,
                 _ -> {
-                    match lc > 1 && !callees_sorted(table, @logical_callees, lc) {
-                        true -> sort_callees(table, @mutable logical_callees, lc, 1),
+                    let cit_status: u8 = check_citations(table, cc, 0);
+                    transition cit_status != STATUS_OK {
+                        true -> cit_status,
                         _ -> {
+                            mutable logical_callees: [u64; 32];
+                            let lc: u64 = collect_logical_callees(table, mc, 0, 0, @mutable logical_callees);
+                            match lc == 0 {
+                                true -> STATUS_OK,
+                                _ -> {
+                                    match lc > 1 && !callees_sorted(table, @logical_callees, lc) {
+                                        true -> sort_callees(table, @mutable logical_callees, lc, 1),
+                                        _ -> {}
+                                    };
+                                    check_all_owners(table, mc, @logical_callees, lc, cc, 0)
+                                }
+                            }
                         }
-                    };
-                    check_all_owners(table, mc, @logical_callees, lc, cc, 0)
+                    }
                 }
             }
+        }
+    }
+
+    machine check_machine_capacities(
+        table: @TheoremModuleTable,
+        mc: u64,
+        i: u64
+    ) -> u8
+        requires mc <= MAX_MACHINES, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true ->
+                match table.machines[i].op_count > MAX_OPERATIONS || table.machines[i].proof_formal_count > MAX_PROOF_FORMALS {
+                    true -> STATUS_CAPACITY_EXCEEDED,
+                    _ -> check_machine_capacities(table, mc, i + 1)
+                },
+            _ -> STATUS_OK
         }
     }
 
@@ -522,8 +545,7 @@ public machine validate_theorem_supply_sites(
                 shift(table, slots, i, key_slot);
                 sort_callees(table, slots, lc, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
 
         machine shift(
@@ -788,33 +810,29 @@ public machine validate_theorem_supply_sites(
 public machine validate_parameters_roster(
     table: @TheoremModuleTable
 ) -> u8 {
-    let pc: u64 = match table.parameter_count > MAX_PARAMETERS {
-        true -> MAX_PARAMETERS,
-        _ -> table.parameter_count
-    };
-    let ordered_ok: bool = pc <= 1 || params_strictly_ordered(table, pc, 1);
-    transition !ordered_ok {
-        true -> STATUS_PARAMS_UNORDERED,
+    transition table.parameter_count > MAX_PARAMETERS || table.machine_count > MAX_MACHINES || table.application_count > MAX_APPLICATIONS {
+        true -> STATUS_CAPACITY_EXCEEDED,
         _ -> {
-            let p_status: u8 = check_param_rows(table, pc, 0);
-            match p_status != STATUS_OK {
-                true -> p_status,
+            let pc: u64 = table.parameter_count;
+            let ordered_ok: bool = pc <= 1 || params_strictly_ordered(table, pc, 1);
+            transition !ordered_ok {
+                true -> STATUS_PARAMS_UNORDERED,
                 _ -> {
-                    let mc: u64 = match table.machine_count > MAX_MACHINES {
-                        true -> MAX_MACHINES,
-                        _ -> table.machine_count
-                    };
-                    let m_status: u8 = check_machine_headers(table, mc, pc, 0);
-                    match m_status != STATUS_OK {
-                        true -> m_status,
+                    let p_status: u8 = check_param_rows(table, pc, 0);
+                    match p_status != STATUS_OK {
+                        true -> p_status,
                         _ -> {
-                            let ac: u64 = match table.application_count > MAX_APPLICATIONS {
-                                true -> MAX_APPLICATIONS,
-                                _ -> table.application_count
-                            };
-                            match ac <= 1 || apps_strictly_ordered(table, ac, 1) {
-                                true -> STATUS_OK,
-                                _ -> STATUS_APPS_UNORDERED
+                            let mc: u64 = table.machine_count;
+                            let m_status: u8 = check_machine_headers(table, mc, pc, 0);
+                            match m_status != STATUS_OK {
+                                true -> m_status,
+                                _ -> {
+                                    let ac: u64 = table.application_count;
+                                    match ac <= 1 || apps_strictly_ordered(table, ac, 1) {
+                                        true -> STATUS_OK,
+                                        _ -> STATUS_APPS_UNORDERED
+                                    }
+                                }
                             }
                         }
                     }
@@ -1048,8 +1066,7 @@ public machine validate_application_subjects(
             copy_decls(decls_in, @mutable decls, decl_count, 0);
             match decl_count > 1 && !decls_sorted(@decls, decl_count) {
                 true -> sort_decls(@mutable decls, decl_count, 1),
-                _ -> {
-                }
+                _ -> {}
             };
             match decl_count > 1 && decls_have_dup(@decls, decl_count, 1) {
                 true -> STATUS_AMBIGUOUS_SCALAR_DECL,
@@ -1072,8 +1089,7 @@ public machine validate_application_subjects(
                 dst[i] = src[i];
                 copy_decls(src, dst, n, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1121,8 +1137,7 @@ public machine validate_application_subjects(
                 shift(decls, i, key);
                 sort_decls(decls, n, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
 
         machine shift(
