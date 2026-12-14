@@ -7480,27 +7480,6 @@ public machine pratt_after_atom(
             top.kind == |lcor|::FRM_CMP && bp == 3 -> fail_st(ir, |lcor|::tok_abs_start(ts, st.tok, base)),
             // Chain same-polarity short-circuit &&/|| onto the shared res_p & join_blk (1 block per op).
             same_sc && st.tok < |lex|::TOK_LAST -> shift_sc_chain(st, top.op == 1, bp, top.val_id, |lcor|::tok_abs_start(ts, st.tok, base), stk, ir),
-            top.kind == |lcor|::FRM_INDEX && k == |lex|::TOK_RBRACKET && |psi|::type_domain_mask(prog, st.type_id) != 0 -> {
-                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, top.pos);
-                |lcor|::PrattState { mode: 3, .. }
-            },
-            top.kind == |lcor|::FRM_INDEX && bp == 0 && k == |lex|::TOK_RBRACKET && top.val_id > 0 && top.val_id < |psi|::MAX_PLACES -> {
-                let raw: |lcor|::ExprResult = |lcor|::ExprResult { val_id: st.val_id, type_id: st.type_id, next_tok: st.tok };
-                let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, top.pos, ir);
-                let read: |lcor|::ExprResult = |lidx|::finish_index_read(src, prog, ts, index, top.pos, top.val_id, |psi|::TY_NONE, base, ir);
-                stk.sp = top_i;
-                transition {
-                    read.val_id == 0 -> fail_st(ir, top.pos),
-                    read.next_tok < 4093 && |lcor|::tok_kind(ts, read.next_tok) == |lex|::TOK_AS ->
-                        cast_after_paren(src, prog, ts, read.val_id, read.type_id, read.next_tok, outer_exp, base, stk, ir),
-                    _ -> |lcor|::PrattState {
-                            mode: 1,
-                            tok: read.next_tok,
-                            val_id: read.val_id,
-                            type_id: read.type_id
-                        }
-                }
-            },
             top.kind == |lcor|::FRM_INDEX && bp == 0 -> fail_st(ir, top.pos),
             // Reduce top frame if its bp >= incoming bp (left-assoc & unary `!`).
             top.kind != |lcor|::FRM_PAREN && top.bp >= bp -> {

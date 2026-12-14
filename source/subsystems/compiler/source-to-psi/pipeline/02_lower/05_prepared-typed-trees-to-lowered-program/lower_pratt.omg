@@ -6433,8 +6433,9 @@ machine advance_expression(
             next.mode == 0 -> {
                 let i: u64 = next.tok;
                 let fast_int: bool = i < 4094 && |lcor|::tok_kind(ts, i) == |lex|::TOK_INT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_AS;
-                let atom: |lcor|::ExprResult = match fast_int {
-                    true -> {
+                let atom: |lcor|::ExprResult = match {
+                    expr.cursor.read.place > 0 -> |lcac|::finish_index_read_mono(src, prog, mono, ts, expr.cursor.read, base, |psi|::TY_NONE, ir),
+                    fast_int -> {
                         let carrier: u16 = |llfp|::integer_literal_carrier(src, prog, ts, i, base, next.type_id, ir);
                         |llfp|::lower_leaf(src, ts, i, base, carrier, ir)
                     },

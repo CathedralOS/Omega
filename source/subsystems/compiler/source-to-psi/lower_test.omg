@@ -1502,6 +1502,11 @@ machine lower_subscript_call_expressions(
     require_true(|index|::scan_file(local, ts, prog));
     require_true(lower_plain(local, prog, mono, 2, ts, ir) && ir.ok);
     require_true(!lower_plain(local, prog, mono, 3, ts, ir));
+
+    let projected: @[u8] = "data Cell [copy] { value: u32; } domain Cell::Issued requires self.value > 0; machine pick() -> u64 ensures result <= 1 { 1u64 } machine read(cells: [Cell in Cell::Issued; 2]) -> u32 { cells[pick()].value }";
+    require_true(|index|::scan_file(projected, ts, prog));
+    let did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(projected, prog, mono, did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
 }
 
 machine lower_index_arithmetic_precedence(

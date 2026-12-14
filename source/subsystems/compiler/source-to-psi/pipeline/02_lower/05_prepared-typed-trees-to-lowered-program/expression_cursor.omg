@@ -14,7 +14,16 @@ use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_data_init
 // The operator stack and suspended match continuations belong to one
 // expression. Atom resolution can require different declaration contexts.
 // advance returns mode 0 to request one atom, 2 for the result or 3 on failure.
+// A completed subscript is an atom request with an already evaluated
+// index. The caller supplies the same type context as for a named field.
+public data IndexedRead [copy] {
+    place: u64;
+    position: u64;
+    index: |lcor|::ExprResult;
+}
+
 public data Cursor {
+    read: IndexedRead;
     depth: u64;
     steps: u64;
     operators: [|lcor|::ExprStack; 9];
@@ -71,14 +80,19 @@ public machine advance(
                 },
                 _ -> false
             };
+            let sp: u64 = stack.operators[depth].sp;
             transition {
+                st.mode == 1 && kind == |lex|::TOK_RBRACKET && sp > 0 && sp <= 32 && stack.operators[depth].frames[sp - 1].kind == |lcor|::FRM_INDEX ->
+                    close_index(prog, st, depth, sp - 1, stack, ir),
                 indexed && place == 0 -> {
                     let pos: u64 = |lcor|::tok_abs_start(ts, st.tok, base);
                     _ = |lcor|::err_expr_d(ir, 162, pos);
                     |lcor|::PrattState { mode: 3, .. }
                 },
-                st.mode == 0 && kind != |lex|::TOK_MATCH && prefix == 0 && !subscript && depth <= 8 ->
-                    request_atom(src, prog, ts, st.tok, expected, base, @stack.operators[depth], ir),
+                st.mode == 0 && kind != |lex|::TOK_MATCH && prefix == 0 && !subscript && depth <= 8 -> {
+                    stack.read.place = 0;
+                    request_atom(src, prog, ts, st.tok, expected, base, @stack.operators[depth], ir)
+                },
                 _ -> {
                     let next: |lcor|::PrattState = match {
                         st.mode == 2 && depth > 0 && depth <= 8 -> {
@@ -120,6 +134,41 @@ public machine advance(
             }
         },
         _ -> fail(ir, |lcor|::tok_abs_start(ts, st.tok, base))
+    }
+}
+
+machine close_index(
+    prog: @|pops|::ProgramArena,
+    value: |lcor|::PrattState,
+    depth: u64,
+    slot: u64,
+    stack: @mutable Cursor,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    requires depth <= 8, slot < 32
+    terminates?
+{
+    let frame: |lcor|::ExprFrame = stack.operators[depth].frames[slot];
+    transition {
+        |psi|::type_domain_mask(prog, value.type_id) != 0 -> {
+            _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, frame.pos);
+            |lcor|::PrattState { mode: 3, .. }
+        },
+        frame.val_id > 0 && frame.val_id < |psi|::MAX_PLACES -> {
+            let raw: |lcor|::ExprResult = |lcor|::ExprResult {
+                val_id: value.val_id,
+                type_id: value.type_id,
+                next_tok: value.tok
+            };
+            let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, frame.pos, ir);
+            stack.operators[depth].sp = slot;
+            stack.read = IndexedRead { place: frame.val_id, position: frame.pos, index: index };
+            transition index.val_id > 0 {
+                true -> |lcor|::PrattState { mode: 0, tok: value.tok, .. },
+                _ -> |lcor|::PrattState { mode: 3, .. }
+            }
+        },
+        _ -> fail(ir, frame.pos)
     }
 }
 
