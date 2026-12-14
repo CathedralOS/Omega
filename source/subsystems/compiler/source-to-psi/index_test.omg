@@ -1286,6 +1286,47 @@ machine index_constant_diagnostics(
     }
 }
 
+machine index_constant_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable source: [u8; 4131];
+    write(@mutable source[0..27], "const TABLE: [u8; 2042] = [", 0);
+    elements(@mutable source, 0);
+    // The declaration ends on token 4095. The initializer must exclude
+    // that semicolon and the next declaration must be indexed separately.
+    write(@mutable source[4109..4131], "0]; const NEXT = true;", 0);
+    require_true(|index|::parse_file(@source[..], tokens, program) && program.decl_count == 2 && tokens.count == 0);
+    require_true(program.decls[1].ret_type_start == 13 && program.decls[1].ret_type_len == 10);
+    require_true(program.decls[1].alias_type_start == 26 && program.decls[1].alias_type_len == 4085 && program.decls[2].const_val == 1);
+    // Leave a comma immediately before the refill. The next window
+    // must still require an element and report the absolute byte offset.
+    write(@mutable source[4109..4113], "0,];", 0);
+    require_true(!|index|::parse_file(@source[0..4113], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4111);
+
+    machine elements(
+        source: @mutable [u8; 4131],
+        i: u64
+    )
+        requires i <= 2041
+        terminates by 2041 - i
+    {
+        transition i < 2041 {
+            true -> {
+                let at: u64 = 27 + i * 2;
+                source[at] = 48;
+                source[at + 1] = 44;
+                elements(source, i + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 machine index_constant_syntax(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

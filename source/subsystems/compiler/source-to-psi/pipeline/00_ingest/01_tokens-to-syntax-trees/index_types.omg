@@ -1157,12 +1157,21 @@ public machine bind_unsigned_exports(
     }
 }
 
-public machine scan_const(
+data ConstHead {
+    name_start: u64;
+    name_len: u64;
+    type_start: u64;
+    type_len: u64;
+}
+
+// Return the first initializer token. Keep byte spans for the declaration
+// header so the token buffer can be reused for the rest of the expression.
+machine scan_const_head(
     src: @[u8],
     ts: @|lex|::TokenStream,
     idx: u64,
-    flags: u8,
     syntax_only: bool,
+    head: @mutable ConstHead,
     prog: @mutable |pops|::ProgramArena
 ) -> u64
     requires idx < 4089
@@ -1178,16 +1187,19 @@ public machine scan_const(
         true -> n_e - n_s,
         _ -> 0
     };
+    head.name_start = n_s;
+    head.name_len = n_l;
+    head.type_start = 0;
+    head.type_len = 0;
     let col_i: u64 = match is_scoped {
         true -> idx + 4,
         _ -> idx + 2
     };
     transition {
-        col_i >= 4092 -> |icor|::fail_zero(prog, n_s),
         |icor|::tok_kind(ts, idx + 1) != |lex|::TOK_IDENT -> |icor|::fail_expected_at(ts, prog, idx + 1, src.length, |ptab|::PARSE_IDENTIFIER),
-        !syntax_only && |integers|::find_prior_const(src, prog.file_count, prog, n_s, n_l, prog.decl_count) != 0 -> |icor|::fail_zero(prog, n_s),
-        |icor|::tok_kind(ts, col_i) == |lex|::TOK_EQ -> scan_const_expr(src, ts, col_i + 1, flags, n_s, n_l, 0, 0, syntax_only, prog),
-        |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON -> scan_cty(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, syntax_only, prog),
+        !syntax_only && |integers|::find_prior_const(src, prog.file_count, prog, n_s, n_l, prog.decl_count) != 0 -> |icor|::fail_zero(prog, head.name_start),
+        |icor|::tok_kind(ts, col_i) == |lex|::TOK_EQ -> col_i + 1,
+        |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON -> scan_cty(src, ts, col_i + 1, col_i + 1, 0, head, prog),
         _ -> |icor|::fail_expected_at(ts, prog, col_i, src.length, |ptab|::PARSE_ASSIGN)
     }
     // Declarations scanned in the current file have file_id zero until
@@ -1198,10 +1210,7 @@ public machine scan_const(
         t_start_i: u64,
         cur: u64,
         depth: u64,
-        flags: u8,
-        n_s: u64,
-        n_l: u64,
-        syntax_only: bool,
+        head: @mutable ConstHead,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires t_start_i < 4094, cur <= 4093
@@ -1225,11 +1234,11 @@ public machine scan_const(
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             cur == t_start_i && k == |lex|::TOK_EQ -> |icor|::fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_IDENTIFIER),
-            depth == 0 && k == |lex|::TOK_EQ && cur > t_start_i && cur < 4093 -> after_cty(src, ts, t_start_i, cur, flags, n_s, n_l, syntax_only, prog),
+            depth == 0 && k == |lex|::TOK_EQ && cur > t_start_i && cur < 4093 -> after_cty(src, ts, t_start_i, cur, head, prog),
             k == |lex|::TOK_EOF || (depth == 0 && (k == |lex|::TOK_SEMI || k == |lex|::TOK_INT || k == |lex|::TOK_FLOAT)) ->
                 |icor|::fail_expected_at(ts, prog, cur, src.length, |ptab|::PARSE_ASSIGN),
-            cur > ts.count || cur >= 4093 -> |icor|::fail_zero(prog, n_s),
-            _ -> scan_cty(src, ts, t_start_i, cur + 1, nd, flags, n_s, n_l, syntax_only, prog)
+            cur > ts.count || cur >= 4093 -> |icor|::fail_zero(prog, head.name_start),
+            _ -> scan_cty(src, ts, t_start_i, cur + 1, nd, head, prog)
         }
     }
     machine after_cty(
@@ -1237,10 +1246,7 @@ public machine scan_const(
         ts: @|lex|::TokenStream,
         t_start_i: u64,
         eq_i: u64,
-        flags: u8,
-        n_s: u64,
-        n_l: u64,
-        syntax_only: bool,
+        head: @mutable ConstHead,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires t_start_i < 4094, eq_i > t_start_i, eq_i < 4093
@@ -1252,9 +1258,110 @@ public machine scan_const(
             _ -> 0
         };
         transition t_l > 0 {
-            true -> scan_const_expr(src, ts, eq_i + 1, flags, n_s, n_l, t_s, t_l, syntax_only, prog),
-            _ -> |icor|::fail_zero(prog, n_s)
+            true -> {
+                head.type_start = t_s;
+                head.type_len = t_l;
+                eq_i + 1
+            },
+            _ -> |icor|::fail_zero(prog, head.name_start)
         }
+    }
+}
+
+// Large initializers retain the same source slice as ordinary syntax-only
+// constants. The scalar evaluator still requires a complete token stream.
+public machine parse_large_const(
+    src: @[u8],
+    item_start: u64,
+    item_end: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    requires item_start < item_end, item_end <= src.length
+    terminates?
+{
+    |icor|::shift_tokens(ts, item_start);
+    let exported: bool = |icor|::tok_kind(ts, 1) == |lex|::TOK_PUBLIC;
+    let idx: u64 = match exported {
+        true -> 2,
+        _ -> 1
+    };
+    let flags: u8 = match exported {
+        true -> |arena|::FLAG_PUBLIC,
+        _ -> 0
+    };
+    mutable head: ConstHead;
+    let first: u64 = scan_const_head(src, ts, idx, true, @mutable head, prog);
+    transition first > 0 && first < |lex|::TOK_LAST {
+        true -> {
+            mutable delimiters: |icor|::BodyDelimiters;
+            mutable span: |icor|::InitializerSpan;
+            |icor|::start_initializer(ts, first, head.type_len > 0, @mutable delimiters, @mutable span);
+            let ok: bool = window(src, item_start, item_end, first, ts, @mutable delimiters, @mutable span, prog);
+            transition ok && span.end > span.start {
+                true -> push_c(1, flags, head.name_start, head.name_len, head.type_start, head.type_len, span.start, span.end - span.start, 0, prog) != 0,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine window(
+        src: @[u8],
+        base: u64,
+        end: u64,
+        first: u64,
+        ts: @mutable |lex|::TokenStream,
+        delimiters: @mutable |icor|::BodyDelimiters,
+        span: @mutable |icor|::InitializerSpan,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        requires base < end, end <= src.length, first < |lex|::TOK_LAST
+        terminates by end - base
+    {
+        let semi: u64 = match |icor|::check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) {
+            true -> |icor|::const_initializer_end(src, ts, first, true, delimiters, span, prog),
+            _ -> 0
+        };
+        transition {
+            semi == 0 -> false,
+            semi == |lex|::TOK_LAST -> {
+                let next: u64 = |icor|::tok_start(ts, semi);
+                transition next > base && next < end && end - next < end - base {
+                    true -> {
+                        let ok: bool = |lex|::lex_slice(@src[next..end], ts);
+                        transition ok || ts.count == |lex|::TOK_LAST {
+                            true -> {
+                                |icor|::shift_tokens(ts, next);
+                                window(src, next, end, 1, ts, delimiters, span, prog)
+                            },
+                            _ -> |icor|::fail_lex_at(ts, prog, next)
+                        }
+                    },
+                    _ -> |arena|::fail_program(prog, base)
+                }
+            },
+            semi == ts.count -> true,
+            _ -> |arena|::fail_program(prog, |icor|::tok_start(ts, semi))
+        }
+    }
+}
+
+public machine scan_const(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    idx: u64,
+    flags: u8,
+    syntax_only: bool,
+    prog: @mutable |pops|::ProgramArena
+) -> u64
+    requires idx < 4089
+{
+    mutable head: ConstHead;
+    let first: u64 = scan_const_head(src, ts, idx, syntax_only, @mutable head, prog);
+    transition first > 0 && first < |lex|::TOK_LAST {
+        true -> scan_const_expr(src, ts, first, flags, head.name_start, head.name_len, head.type_start, head.type_len, syntax_only, prog),
+        _ -> 0
     }
     machine scan_const_expr(
         src: @[u8],
@@ -1270,14 +1377,17 @@ public machine scan_const(
     ) -> u64
         requires start_i < |lex|::TOK_LAST
     {
-        let semi_i: u64 = |icor|::const_initializer_end(src, ts, start_i, t_l > 0, syntax_only, prog);
+        mutable delimiters: |icor|::BodyDelimiters;
+        mutable span: |icor|::InitializerSpan;
+        |icor|::start_initializer(ts, start_i, t_l > 0, @mutable delimiters, @mutable span);
+        let semi_i: u64 = |icor|::const_initializer_end(src, ts, start_i, syntax_only, @mutable delimiters, @mutable span, prog);
         transition {
             semi_i <= start_i || semi_i >= |lex|::TOK_LAST -> 0,
             syntax_only -> {
                 // Keep the initializer slice for typing without resolving a
                 // name, converting a value or evaluating an operator here.
-                let start: u64 = |icor|::tok_start(ts, start_i);
-                let end: u64 = |icor|::tok_end(ts, semi_i - 1);
+                let start: u64 = span.start;
+                let end: u64 = span.end;
                 let k: u16 = |icor|::tok_kind(ts, start_i);
                 let single: bool = start_i + 1 == semi_i && t_l == 0;
                 transition {
@@ -1866,59 +1976,60 @@ public machine scan_const(
             }
         }
     }
-    machine push_c(
-        next_i: u64,
-        flags: u8,
-        n_s: u64,
-        n_l: u64,
-        t_s: u64,
-        t_l: u64,
-        as_s: u64,
-        as_l: u64,
-        cv: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64 {
-        let d: |ptab|::Decl = |ptab|::Decl {
-            kind: |arena|::DECL_CONST,
-            flags: flags,
-            copy_kind: |arena|::COPY_COPY,
-            ret_lifetime_origin: 0,
-            file_id: 0,
-            parent_decl: 0,
-            name_start: n_s,
-            name_len: n_l,
-            body_start: 0,
-            body_len: 0,
-            first_param: 0,
-            param_count: 0,
-            first_member: 0,
-            member_count: 0,
-            ret_type_start: t_s,
-            ret_type_len: t_l,
-            first_req: 0,
-            req_count: 0,
-            first_contract: 0,
-            contract_count: 0,
-            lifetime_count: 0,
-            first_gparam: 0,
-            gparam_count: 0,
-            alias_type_start: as_s,
-            alias_type_len: as_l,
-            mono_origin_decl: 0,
-            mono_id: 0,
-            // A Boolean literal has no type spelling. Use the same resolved
-            // scalar ID as a declaration restored from another batch.
-            byte_size: match t_l == 0 && as_l == 0 {
-                true -> |psi|::TY_BOOL as u64,
-                _ -> 0
-            },
-            align: 0,
-            const_val: cv
-        };
-        transition |arena|::push_decl(prog, d, n_s) {
-            true -> next_i,
+}
+
+machine push_c(
+    next_i: u64,
+    flags: u8,
+    n_s: u64,
+    n_l: u64,
+    t_s: u64,
+    t_l: u64,
+    as_s: u64,
+    as_l: u64,
+    cv: u64,
+    prog: @mutable |pops|::ProgramArena
+) -> u64 {
+    let d: |ptab|::Decl = |ptab|::Decl {
+        kind: |arena|::DECL_CONST,
+        flags: flags,
+        copy_kind: |arena|::COPY_COPY,
+        ret_lifetime_origin: 0,
+        file_id: 0,
+        parent_decl: 0,
+        name_start: n_s,
+        name_len: n_l,
+        body_start: 0,
+        body_len: 0,
+        first_param: 0,
+        param_count: 0,
+        first_member: 0,
+        member_count: 0,
+        ret_type_start: t_s,
+        ret_type_len: t_l,
+        first_req: 0,
+        req_count: 0,
+        first_contract: 0,
+        contract_count: 0,
+        lifetime_count: 0,
+        first_gparam: 0,
+        gparam_count: 0,
+        alias_type_start: as_s,
+        alias_type_len: as_l,
+        mono_origin_decl: 0,
+        mono_id: 0,
+        // A Boolean literal has no type spelling. Use the same resolved
+        // scalar ID as a declaration restored from another batch.
+        byte_size: match t_l == 0 && as_l == 0 {
+            true -> |psi|::TY_BOOL as u64,
             _ -> 0
-        }
+        },
+        align: 0,
+        const_val: cv
+    };
+    transition |arena|::push_decl(prog, d, n_s) {
+        true -> next_i,
+        _ -> 0
     }
 }
 
