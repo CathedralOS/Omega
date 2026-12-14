@@ -25,9 +25,6 @@ public const DECL_DUPLICATE_TEST_GROUP: u8 = 7u8;
 public const DECL_CONFLICTING_DEFERRED_SERVICE: u8 = 8u8;
 public const DECL_CAPACITY_EXCEEDED: u8 = 9u8;
 
-public const MAX_SERVICE_AUDITS: u64 = 16u64;
-public const MAX_TEST_GROUPS: u64 = 16u64;
-
 public data DeclarationOccurrenceKey [copy] {
     source_id: u64;
     span_start: u64;
@@ -47,10 +44,8 @@ public data AuthoredFormationRow [copy] {
     author_in_build_scope: bool;
     shape_valid: bool;
     primary_operand_has_application: bool;
-    primary_resolved: bool;
     primary_is_boundary: bool;
     adapter_has_application: bool;
-    adapter_resolved: bool;
 }
 
 public data ExecutedDeclarationEvent [copy] {
@@ -62,7 +57,6 @@ public data ExecutedDeclarationEvent [copy] {
     operation: u8;
     has_target_or_composition: bool;
     has_valid_author: bool;
-    has_closed_requirement: bool;
     closed_requirement_valid: bool;
     has_evaluated_configuration: bool;
 }
@@ -75,10 +69,9 @@ public data ServiceReachNode [copy] {
     parent_end: u64;
 }
 
-public data AdmittedServiceAudits [copy] {
+public data DeclarationAdmission [copy] {
     status: u8;
     count: u64;
-    service_symbol_ids: [u64; 16];
 }
 
 public data DeferredServiceIdentities [copy] {
@@ -93,14 +86,6 @@ public data AdmittedTestGroupRow [copy] {
     adapter_symbol_id: u64;
     selecting_machine_id: u64;
     event_ordinal: u64;
-    has_closed_requirement: bool;
-    has_adapter: bool;
-}
-
-public data AdmittedTestGroupTable [copy] {
-    status: u8;
-    count: u64;
-    rows: [AdmittedTestGroupRow; 16];
 }
 
 public data FormationMatchResult [copy] {
@@ -232,7 +217,7 @@ public machine check_declaration_request_alignment(
                 match !row.shape_valid {
                     true -> DECL_OPERAND_INVALID,
                     false ->
-                        match !row.author_in_build_scope {
+                        match !row.author_in_build_scope || row.author_symbol_id == 0 {
                             true -> DECL_AUTHOR_INVALID,
                             false -> check_formation_shapes_and_authors(formations, formation_index + 1u64)
                         }
@@ -292,7 +277,7 @@ public machine find_executed_formation_index(
     match !has_valid_build_activation || event.has_target_or_composition {
         true -> FormationMatchResult { status: DECL_ACTIVATION_MISSING, formation_index: 0u64 },
         false ->
-            match !event.has_valid_author {
+            match !event.has_valid_author || event.author_symbol_id == 0 {
                 true -> FormationMatchResult { status: DECL_AUTHOR_INVALID, formation_index: 0u64 },
                 false -> {
                     let start_index: u64 = lower_bound_formation(sorted_formations, event.occurrence);
@@ -317,7 +302,7 @@ public machine find_executed_formation_index(
                 match !occurrence_key_equal(row.occurrence, event.occurrence) {
                     true -> FormationMatchResult { status: DECL_OCCURRENCE_MISSING, formation_index: 0u64 },
                     false ->
-                        match row.author_symbol_id == event.author_symbol_id && row.request_signature_id == event.request_signature_id {
+                        match row.operation == event.operation && row.author_symbol_id == event.author_symbol_id && row.request_signature_id == event.request_signature_id {
                             true -> FormationMatchResult { status: DECL_OK, formation_index: row_index },
                             false -> scan_bucket(sorted_formations, event, row_index + 1u64)
                         }
@@ -332,7 +317,7 @@ public machine validate_audit_service_formation(
 ) -> u8
     reaches none
 {
-    match row.shape_valid && row.operand_count == 1u64 && !row.primary_operand_has_application && row.primary_resolved && row.primary_is_boundary
+    match row.shape_valid && row.operand_count == 1u64 && !row.primary_operand_has_application && row.primary_symbol_id != 0 && row.primary_is_boundary
             && row.primary_generic_parameter_count == 0u64 {
         true -> DECL_OK,
         false -> DECL_OPERAND_INVALID
@@ -347,10 +332,10 @@ public machine validate_test_group_formation(
     let operand_arity_valid: bool = row.operand_count == 1u64 || row.operand_count == 2u64;
     let generic_application_valid: bool = row.primary_operand_has_application || row.primary_generic_parameter_count == 0u64;
     let adapter_valid: bool = match row.operand_count == 2u64 {
-        true -> !row.adapter_has_application && row.adapter_resolved,
+        true -> !row.adapter_has_application && row.adapter_symbol_id != 0,
         false -> true
     };
-    match row.shape_valid && operand_arity_valid && row.primary_resolved && !row.primary_is_boundary && generic_application_valid && adapter_valid {
+    match row.shape_valid && operand_arity_valid && row.primary_symbol_id != 0 && !row.primary_is_boundary && generic_application_valid && adapter_valid {
         true -> DECL_OK,
         false -> DECL_OPERAND_INVALID
     }
@@ -422,95 +407,85 @@ machine insert_sorted_unique_u64(
     }
 }
 
+// Validate every authored request, including requests on paths Build skipped.
+machine validate_authored(
+    formations: @[AuthoredFormationRow],
+    operation: u8,
+    index: u64
+) -> u8
+    requires index <= formations.length
+    terminates by formations.length - index
+{
+    transition index < formations.length {
+        false -> DECL_OK,
+        true -> {
+            let row: AuthoredFormationRow = formations[index];
+            let status: u8 = match row.operation == operation {
+                false -> DECL_OK,
+                true ->
+                    match operation == OP_SERVICE_AUDIT {
+                        true -> validate_audit_service_formation(row),
+                        false -> validate_test_group_formation(row)
+                    }
+            };
+            transition status == DECL_OK {
+                false -> status,
+                true -> validate_authored(formations, operation, index + 1)
+            }
+        }
+    }
+}
+
+// A rejected admission publishes no prefix, even if earlier events succeeded.
+machine refused(
+    status: u8
+) -> DeclarationAdmission
+    ensures result.count == 0
+{
+    DeclarationAdmission { status: status, count: 0 }
+}
+
 public machine admit_service_audits(
     has_valid_build_activation: bool,
     sorted_formations: @[AuthoredFormationRow],
     executed_events: @[ExecutedDeclarationEvent],
-    output: @mutable AdmittedServiceAudits
-) -> u8
+    service_symbol_ids: @mutable [u64]
+) -> DeclarationAdmission
     reaches none
+    ensures result.count <= service_symbol_ids.length
 {
-    output.status = DECL_OK;
-    output.count = 0u64;
-    let authored_status: u8 = validate_authored_audits(sorted_formations, 0u64);
-    match authored_status != DECL_OK {
-        true -> {
-            output.status = authored_status;
-            authored_status
-        },
-        false -> {
-            let final_status: u8 = walk_executed(has_valid_build_activation, sorted_formations, executed_events, 0u64, output);
-            output.status = final_status;
-            final_status
-        }
-    }
-
-    machine validate_authored_audits(
-        sorted_formations: @[AuthoredFormationRow],
-        formation_index: u64
-    ) -> u8
-        reaches none
-        requires formation_index <= sorted_formations.length
-        terminates by sorted_formations.length - formation_index
-    {
-        match formation_index == sorted_formations.length {
-            true -> DECL_OK,
-            false -> {
-                let row: AuthoredFormationRow = sorted_formations[formation_index];
-                match row.operation == OP_SERVICE_AUDIT {
-                    false -> validate_authored_audits(sorted_formations, formation_index + 1u64),
-                    true -> {
-                        let status: u8 = validate_audit_service_formation(row);
-                        match status != DECL_OK {
-                            true -> status,
-                            false -> validate_authored_audits(sorted_formations, formation_index + 1u64)
-                        }
-                    }
-                }
-            }
-        }
+    let status: u8 = validate_authored(sorted_formations, OP_SERVICE_AUDIT, 0);
+    transition status == DECL_OK {
+        false -> refused(status),
+        true -> walk_executed(has_valid_build_activation, sorted_formations, executed_events, 0, service_symbol_ids, 0)
     }
 
     machine walk_executed(
-        has_valid_build_activation: bool,
-        sorted_formations: @[AuthoredFormationRow],
-        executed_events: @[ExecutedDeclarationEvent],
-        event_index: u64,
-        output: @mutable AdmittedServiceAudits
-    ) -> u8
-        reaches none
-        requires event_index <= executed_events.length
-        terminates by executed_events.length - event_index
+        valid_activation: bool,
+        formations: @[AuthoredFormationRow],
+        events: @[ExecutedDeclarationEvent],
+        index: u64,
+        services: @mutable [u64],
+        count: u64
+    ) -> DeclarationAdmission
+        requires index <= events.length, count <= services.length
+        ensures result.count <= services.length
+        terminates by events.length - index
     {
-        match event_index == executed_events.length {
-            true -> DECL_OK,
-            false -> {
-                let event: ExecutedDeclarationEvent = executed_events[event_index];
-                match event.operation != OP_SERVICE_AUDIT {
-                    true -> walk_executed(has_valid_build_activation, sorted_formations, executed_events, event_index + 1u64, output),
-                    false -> {
-                        let matched: FormationMatchResult = find_executed_formation_index(has_valid_build_activation, sorted_formations, event);
-                        match matched.status != DECL_OK || matched.formation_index >= sorted_formations.length {
-                            true ->
-                                match matched.status != DECL_OK {
-                                    true -> matched.status,
-                                    false -> DECL_OCCURRENCE_MISSING
-                                },
-                            false -> {
-                                let row: AuthoredFormationRow = sorted_formations[matched.formation_index];
-                                let bounded_count: u64 = match output.count <= MAX_SERVICE_AUDITS {
-                                    true -> output.count,
-                                    false -> MAX_SERVICE_AUDITS
-                                };
-                                let next_count: u64 = insert_sorted_unique_u64(@mutable output.service_symbol_ids[..], bounded_count, row.primary_symbol_id);
-                                match next_count == 0 {
-                                    true -> DECL_CAPACITY_EXCEEDED,
-                                    false -> {
-                                        output.count = next_count;
-                                        walk_executed(has_valid_build_activation, sorted_formations, executed_events, event_index + 1u64, output)
-                                    }
-                                }
-                            }
+        transition {
+            index == events.length -> DeclarationAdmission { status: DECL_OK, count: count },
+            events[index].operation != OP_SERVICE_AUDIT -> walk_executed(valid_activation, formations, events, index + 1, services, count),
+            _ -> {
+                let matched: FormationMatchResult = find_executed_formation_index(valid_activation, formations, events[index]);
+                let formation_index: u64 = matched.formation_index;
+                transition {
+                    matched.status != DECL_OK -> refused(matched.status),
+                    formation_index >= formations.length -> refused(DECL_OCCURRENCE_MISSING),
+                    _ -> {
+                        let next_count: u64 = insert_sorted_unique_u64(services, count, formations[formation_index].primary_symbol_id);
+                        transition next_count == 0 {
+                            true -> refused(DECL_CAPACITY_EXCEEDED),
+                            false -> walk_executed(valid_activation, formations, events, index + 1, services, next_count)
                         }
                     }
                 }
@@ -700,158 +675,82 @@ public machine admit_test_groups(
     has_valid_build_activation: bool,
     sorted_formations: @[AuthoredFormationRow],
     executed_events: @[ExecutedDeclarationEvent],
-    output: @mutable AdmittedTestGroupTable
-) -> u8
+    groups: @mutable [AdmittedTestGroupRow]
+) -> DeclarationAdmission
     reaches none
+    ensures result.count <= groups.length
 {
-    output.status = DECL_OK;
-    output.count = 0u64;
-    let authored_status: u8 = validate_authored_groups(sorted_formations, 0u64);
-    match authored_status != DECL_OK {
-        true -> {
-            output.status = authored_status;
-            authored_status
-        },
-        false -> {
-            let final_status: u8 = walk_executed_groups(has_valid_build_activation, sorted_formations, executed_events, 0u64, 0u64, output);
-            output.status = final_status;
-            final_status
-        }
-    }
-
-    machine validate_authored_groups(
-        sorted_formations: @[AuthoredFormationRow],
-        formation_index: u64
-    ) -> u8
-        reaches none
-        requires formation_index <= sorted_formations.length
-        terminates by sorted_formations.length - formation_index
-    {
-        match formation_index == sorted_formations.length {
-            true -> DECL_OK,
-            false -> {
-                let row: AuthoredFormationRow = sorted_formations[formation_index];
-                match row.operation == OP_TEST_GROUP_REGISTRATION {
-                    false -> validate_authored_groups(sorted_formations, formation_index + 1u64),
-                    true -> {
-                        let status: u8 = validate_test_group_formation(row);
-                        match status != DECL_OK {
-                            true -> status,
-                            false -> validate_authored_groups(sorted_formations, formation_index + 1u64)
-                        }
-                    }
-                }
-            }
-        }
+    let status: u8 = validate_authored(sorted_formations, OP_TEST_GROUP_REGISTRATION, 0);
+    transition status == DECL_OK {
+        false -> refused(status),
+        true -> walk_executed_groups(has_valid_build_activation, sorted_formations, executed_events, 0, groups, 0)
     }
 
     machine contains_group_requirement(
-        output: @AdmittedTestGroupTable,
-        requirement_symbol_id: u64,
-        has_closed: bool,
-        closed_symbol_id: u64,
-        scan_index: u64,
-        bounded_count: u64
+        groups: @[AdmittedTestGroupRow],
+        requirement: u64,
+        closed_requirement: u64,
+        remaining: u64
     ) -> bool
-        reaches none
-        requires bounded_count <= MAX_TEST_GROUPS
-        requires scan_index <= bounded_count
-        terminates by bounded_count - scan_index
+        requires remaining <= groups.length
+        terminates by remaining
     {
-        match scan_index == bounded_count {
-            true -> false,
-            false -> {
-                let existing: AdmittedTestGroupRow = output.rows[scan_index];
-                let same_closed: bool = existing.has_closed_requirement == has_closed && (!has_closed || existing.closed_requirement_symbol_id == closed_symbol_id);
-                match existing.requirement_symbol_id == requirement_symbol_id && same_closed {
+        transition remaining > 0 {
+            false -> false,
+            true -> {
+                let group: AdmittedTestGroupRow = groups[remaining - 1];
+                transition group.requirement_symbol_id == requirement && group.closed_requirement_symbol_id == closed_requirement {
                     true -> true,
-                    false -> contains_group_requirement(output, requirement_symbol_id, has_closed, closed_symbol_id, scan_index + 1u64, bounded_count)
+                    false -> contains_group_requirement(groups, requirement, closed_requirement, remaining - 1)
                 }
             }
         }
     }
 
     machine walk_executed_groups(
-        has_valid_build_activation: bool,
-        sorted_formations: @[AuthoredFormationRow],
-        executed_events: @[ExecutedDeclarationEvent],
-        event_index: u64,
-        group_ordinal: u64,
-        output: @mutable AdmittedTestGroupTable
-    ) -> u8
-        reaches none
-        requires event_index <= executed_events.length
-        requires group_ordinal <= executed_events.length
-        terminates by executed_events.length - event_index
+        valid_activation: bool,
+        formations: @[AuthoredFormationRow],
+        events: @[ExecutedDeclarationEvent],
+        index: u64,
+        groups: @mutable [AdmittedTestGroupRow],
+        count: u64
+    ) -> DeclarationAdmission
+        requires index <= events.length, count <= groups.length
+        ensures result.count <= groups.length
+        terminates by events.length - index
     {
-        match event_index == executed_events.length {
-            true -> DECL_OK,
-            false -> {
-                let event: ExecutedDeclarationEvent = executed_events[event_index];
-                match event.operation != OP_TEST_GROUP_REGISTRATION {
-                    true -> walk_executed_groups(has_valid_build_activation, sorted_formations, executed_events, event_index + 1u64, group_ordinal, output),
-                    false -> {
-                        let matched: FormationMatchResult = find_executed_formation_index(has_valid_build_activation, sorted_formations, event);
-                        match matched.status != DECL_OK || matched.formation_index >= sorted_formations.length {
-                            true ->
-                                match matched.status != DECL_OK {
-                                    true -> matched.status,
-                                    false -> DECL_OCCURRENCE_MISSING
-                                },
-                            false -> {
-                                let row: AuthoredFormationRow = sorted_formations[matched.formation_index];
-                                let closed_ok: bool = match event.has_closed_requirement {
-                                    true -> event.closed_requirement_valid && event.closed_requirement_template_id == row.primary_symbol_id,
-                                    false -> true
+        transition {
+            index == events.length -> DeclarationAdmission { status: DECL_OK, count: count },
+            events[index].operation != OP_TEST_GROUP_REGISTRATION -> walk_executed_groups(valid_activation, formations, events, index + 1, groups, count),
+            _ -> {
+                let event: ExecutedDeclarationEvent = events[index];
+                let matched: FormationMatchResult = find_executed_formation_index(valid_activation, formations, event);
+                let formation_index: u64 = matched.formation_index;
+                transition {
+                    matched.status != DECL_OK -> refused(matched.status),
+                    formation_index >= formations.length -> refused(DECL_OCCURRENCE_MISSING),
+                    _ -> {
+                        let row: AuthoredFormationRow = formations[formation_index];
+                        let closed: u64 = event.closed_requirement_symbol_id;
+                        transition {
+                            row.primary_operand_has_application != (closed != 0) -> refused(DECL_OPERAND_INVALID),
+                            closed != 0 && (!event.closed_requirement_valid || event.closed_requirement_template_id != row.primary_symbol_id) ->
+                                refused(DECL_OPERAND_INVALID),
+                            contains_group_requirement(@groups[..], row.primary_symbol_id, closed, count) -> refused(DECL_DUPLICATE_TEST_GROUP),
+                            !event.has_evaluated_configuration -> refused(DECL_OPERAND_INVALID),
+                            count == groups.length -> refused(DECL_CAPACITY_EXCEEDED),
+                            _ -> {
+                                groups[count] = AdmittedTestGroupRow {
+                                    requirement_symbol_id: row.primary_symbol_id,
+                                    closed_requirement_symbol_id: closed,
+                                    adapter_symbol_id: match row.operand_count == 2 {
+                                        true -> row.adapter_symbol_id,
+                                        false -> 0
+                                    },
+                                    selecting_machine_id: row.author_symbol_id,
+                                    event_ordinal: count
                                 };
-                                match !closed_ok || !event.has_evaluated_configuration {
-                                    true -> DECL_OPERAND_INVALID,
-                                    false -> {
-                                        let bounded_count: u64 = match output.count <= MAX_TEST_GROUPS {
-                                            true -> output.count,
-                                            false -> MAX_TEST_GROUPS
-                                        };
-                                        match contains_group_requirement(
-                                                output,
-                                                row.primary_symbol_id,
-                                                event.has_closed_requirement,
-                                                event.closed_requirement_symbol_id,
-                                                0u64,
-                                                bounded_count
-                                            ) {
-                                            true -> DECL_DUPLICATE_TEST_GROUP,
-                                            false ->
-                                                match output.count >= MAX_TEST_GROUPS {
-                                                    true -> DECL_CAPACITY_EXCEEDED,
-                                                    false -> {
-                                                        let write_index: u64 = output.count;
-                                                        output.rows[write_index] = AdmittedTestGroupRow {
-                                                            requirement_symbol_id: row.primary_symbol_id,
-                                                            has_closed_requirement: event.has_closed_requirement,
-                                                            closed_requirement_symbol_id: event.closed_requirement_symbol_id,
-                                                            has_adapter: row.operand_count == 2u64,
-                                                            adapter_symbol_id: row.adapter_symbol_id,
-                                                            selecting_machine_id: row.author_symbol_id,
-                                                            event_ordinal: group_ordinal
-                                                        };
-                                                        output.count = write_index + 1u64;
-                                                        let next_ordinal: u64 = match group_ordinal < executed_events.length {
-                                                            true -> group_ordinal + 1u64,
-                                                            false -> group_ordinal
-                                                        };
-                                                        walk_executed_groups(
-                                                            has_valid_build_activation,
-                                                            sorted_formations,
-                                                            executed_events,
-                                                            event_index + 1u64,
-                                                            next_ordinal,
-                                                            output
-                                                        )
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
+                                walk_executed_groups(valid_activation, formations, events, index + 1, groups, count + 1)
                             }
                         }
                     }
