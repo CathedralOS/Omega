@@ -7641,6 +7641,105 @@ machine write_store_structural_field_op(
     }
 }
 
+machine write_canonical_structural_path_debug(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    match count.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            write_slice(cursor, out, "[");
+            write_canon_segs(cursor, out, reader, bytes, 0u64, count.value);
+            write_slice(cursor, out, "]");
+        }
+    }
+
+    machine write_canon_segs(
+        c: @mutable ReportCursor,
+        dst: @mutable [u8],
+        r: @mutable |wire|::WireReader,
+        b: @[u8],
+        index: u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition remaining == 0u64 || !c.ok {
+            true -> {},
+            false -> {
+                match index > 0u64 {
+                    true -> write_slice(c, dst, ", "),
+                    false -> {}
+                };
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(r, b);
+                match tag.status == |codec|::CODEC_OK {
+                    false -> {
+                        c.ok = false;
+                    },
+                    true -> {
+                        match {
+                            tag.value == 1u8 -> {
+                                let fid: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                                match fid.status == |codec|::CODEC_OK {
+                                    true -> {
+                                        write_slice(c, dst, "Field(StructuralFieldId(");
+                                        write_u64(c, dst, fid.value);
+                                        write_slice(c, dst, "))");
+                                    },
+                                    false -> {
+                                        c.ok = false;
+                                    }
+                                };
+                            },
+                            tag.value == 2u8 -> {
+                                let idx_v: |wire|::ReadU64Result = |wire|::read_u64(r, b);
+                                match idx_v.status == |codec|::CODEC_OK {
+                                    true -> {
+                                        write_slice(c, dst, "FixedIndex(");
+                                        write_u64(c, dst, idx_v.value);
+                                        write_slice(c, dst, ")");
+                                    },
+                                    false -> {
+                                        c.ok = false;
+                                    }
+                                };
+                            },
+                            tag.value == 3u8 -> {
+                                let cid: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                                match cid.status == |codec|::CODEC_OK {
+                                    true -> {
+                                        write_slice(c, dst, "Case(StructuralCaseId(");
+                                        write_u64(c, dst, cid.value);
+                                        write_slice(c, dst, "))");
+                                    },
+                                    false -> {
+                                        c.ok = false;
+                                    }
+                                };
+                            },
+                            tag.value == 4u8 -> write_slice(c, dst, "Referent"),
+                            _ -> {
+                                c.ok = false;
+                            }
+                        };
+                        match index < 18446744073709551615u64 {
+                            true -> write_canon_segs(c, dst, r, b, index + 1u64, remaining - 1u64),
+                            false -> {
+                                c.ok = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine write_structural_field_read_op(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -7660,7 +7759,7 @@ machine write_structural_field_read_op(
             };
             write_u64(cursor, out, src.value);
             write_slice(cursor, out, "), path: ");
-            write_structural_path_debug(cursor, out, reader, bytes, PATH_MODE_OPERAND);
+            write_canonical_structural_path_debug(cursor, out, reader, bytes);
             let field_id: |wire|::ReadU64Result = match cursor.ok {
                 true -> |wire|::read_id(reader, bytes),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
@@ -8105,6 +8204,44 @@ machine write_structural_op_kind(
                 }
             };
         },
+        77u8 -> {
+            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match src.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    write_slice(cursor, out, "MoveStructuralField { source: PlaceId(");
+                    write_u64(cursor, out, src.value);
+                    write_slice(cursor, out, "), path: ");
+                    write_structural_path_debug(cursor, out, reader, bytes, PATH_MODE_OPERAND);
+                    let fld: |wire|::ReadOptIdResult = match cursor.ok {
+                        true -> |wire|::read_optional_id(reader, bytes),
+                        false -> |wire|::ReadOptIdResult {
+                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                present: false,
+                                value: 0u64
+                            }
+                    };
+                    match fld.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            write_slice(cursor, out, ", field: ");
+                            match fld.present {
+                                true -> {
+                                    write_slice(cursor, out, "Some(StructuralFieldId(");
+                                    write_u64(cursor, out, fld.value);
+                                    write_slice(cursor, out, ")) }");
+                                },
+                                false -> write_slice(cursor, out, "None }")
+                            };
+                        }
+                    };
+                }
+            };
+        },
         78u8 -> write_store_structural_field_op(cursor, out, reader, bytes, false, false),
         118u8 -> write_store_structural_field_op(cursor, out, reader, bytes, false, true),
         157u8 -> write_store_structural_field_op(cursor, out, reader, bytes, true, true),
@@ -8134,6 +8271,21 @@ machine write_structural_op_kind(
                     write_u64(cursor, out, src.value);
                     write_slice(cursor, out, "), path: ");
                     write_structural_path_debug(cursor, out, reader, bytes, PATH_MODE_OPERAND);
+                    write_slice(cursor, out, " }");
+                }
+            };
+        },
+        85u8 -> {
+            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match src.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    write_slice(cursor, out, "StructuralCaseLeafCopy { source: PlaceId(");
+                    write_u64(cursor, out, src.value);
+                    write_slice(cursor, out, "), path: ");
+                    write_canonical_structural_path_debug(cursor, out, reader, bytes);
                     write_slice(cursor, out, " }");
                 }
             };
