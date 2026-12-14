@@ -249,12 +249,24 @@ public machine test_assumption_closure_beyond_prefix_and_inductive_search(
     bufs.graph.decls_len = 4u64;
 
     // Full walk (prefix=0,0): reaches BOTH assumptions 0 and 2.
-    let full_cnt: u64 = |st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 0u32, 0u32, @mutable bufs.scratch);
-    assert_check(full_cnt == 2u64);
+    let full_cnt: |st|::AssumptionClosureResult = |st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 0u32, 0u32, @mutable bufs.scratch);
+    assert_check(full_cnt.ok && full_cnt.count == 2u64);
 
     // Beyond prefix (prefix_terms=2, prefix_decls=2): skips decls 0..2, counts ONLY assumption 2.
-    let beyond_cnt: u64 = |st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 2u32, 2u32, @mutable bufs.scratch);
-    assert_check(beyond_cnt == 1u64 && bufs.scratch.assumptions[0u64] == 2u32);
+    let beyond_cnt: |st|::AssumptionClosureResult = |st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 2u32, 2u32, @mutable bufs.scratch);
+    assert_check(beyond_cnt.ok && beyond_cnt.count == 1u64 && bufs.scratch.assumptions[0u64] == 2u32);
+
+    // Negative twins for assumption closure: OOB root, OOB child, and oversized terms_len/decls_len fail closed.
+    assert_check(!|st|::st_assumption_closure_beyond_prefix(@bufs.graph, 99u32, 0u32, 0u32, @mutable bufs.scratch).ok);
+    bufs.graph.terms[3u64].child_b = 99u32;
+    assert_check(!|st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 0u32, 0u32, @mutable bufs.scratch).ok);
+    bufs.graph.terms[3u64].child_b = 2u32;
+    bufs.graph.terms_len = 65u64;
+    assert_check(!|st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 0u32, 0u32, @mutable bufs.scratch).ok);
+    bufs.graph.terms_len = 5u64;
+    bufs.graph.decls_len = 65u64;
+    assert_check(!|st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 0u32, 0u32, @mutable bufs.scratch).ok);
+    bufs.graph.decls_len = 4u64;
 
     // contains_any_inductive: term 3 contains Const(1) and Const(2).
     assert_check(|st|::st_contains_any_inductive(@bufs.graph, 3u32, 2u32, 2u32, @mutable bufs.scratch));

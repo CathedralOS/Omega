@@ -36,17 +36,6 @@ public data TransportResult [copy] {
     location: DescriptorLocation;
 }
 
-machine clamp8(
-    n: u64
-) -> u64
-    ensures result <= 8u64
-{
-    transition n <= 8u64 {
-        true -> n,
-        false -> 8u64
-    }
-}
-
 public machine seg_field(
     field_id: u64
 ) -> DescriptorPathSegment {
@@ -216,17 +205,15 @@ public machine location_contains(
     outer: DescriptorLocation,
     inner: DescriptorLocation
 ) -> bool {
-    let outer_length: u64 = clamp8(outer.path_len);
-    let inner_length: u64 = clamp8(inner.path_len);
-    transition outer.root != inner.root {
+    transition outer.path_len > 8u64 || inner.path_len > 8u64 || outer.root != inner.root {
         true -> false,
         false -> {
-            transition outer_length == 0u64 {
+            transition outer.path_len == 0u64 {
                 true -> true,
                 false -> {
-                    transition inner_length < outer_length {
+                    transition inner.path_len < outer.path_len {
                         true -> false,
-                        false -> path_eq_step(outer.path, inner.path, 0u64, outer_length)
+                        false -> path_eq_step(outer.path, inner.path, 0u64, outer.path_len)
                     }
                 }
             }
@@ -258,7 +245,10 @@ machine path_is_canonical_step(
 public machine path_is_canonical(
     loc: DescriptorLocation
 ) -> bool {
-    path_is_canonical_step(loc.path, 0u64, clamp8(loc.path_len))
+    transition loc.path_len > 8u64 {
+        true -> false,
+        false -> path_is_canonical_step(loc.path, 0u64, loc.path_len)
+    }
 }
 
 machine path_is_captured_step(
@@ -274,9 +264,11 @@ machine path_is_captured_step(
         true -> true,
         false -> {
             let segment_kind: u8 = path[segment_index].kind;
-            transition segment_kind == SEG_RUNTIME_INDEX || segment_kind == SEG_ANY_ELEMENT || segment_kind == SEG_EXTENT || segment_kind == SEG_UNKNOWN_CONTENTS {
-                true -> false,
-                false -> path_is_captured_step(path, segment_index + 1u64, segment_count)
+            let captured_kind: bool = segment_kind == SEG_FIELD || segment_kind == SEG_CASE || segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_FIXED_RANGE
+                || segment_kind == SEG_REPR_VIEW || segment_kind == SEG_REFERENT;
+            transition captured_kind {
+                false -> false,
+                true -> path_is_captured_step(path, segment_index + 1u64, segment_count)
             }
         }
     }
@@ -285,7 +277,10 @@ machine path_is_captured_step(
 public machine location_is_captured(
     loc: DescriptorLocation
 ) -> bool {
-    path_is_captured_step(loc.path, 0u64, clamp8(loc.path_len))
+    transition loc.path_len > 8u64 {
+        true -> false,
+        false -> path_is_captured_step(loc.path, 0u64, loc.path_len)
+    }
 }
 
 machine copy_suffix_step(
@@ -315,17 +310,15 @@ public machine location_transported(
     source: DescriptorLocation,
     destination: DescriptorLocation
 ) -> TransportResult {
-    transition !location_contains(source, loc) {
+    transition !location_contains(source, loc) || source.path_len > 8u64 || loc.path_len > 8u64 || destination.path_len > 8u64 || source.path_len > loc.path_len {
         true -> TransportResult { present: false, location: location_whole(0u32) },
         false -> {
-            let source_length: u64 = clamp8(source.path_len);
-            let location_length: u64 = clamp8(loc.path_len);
-            let destination_length: u64 = clamp8(destination.path_len);
-            transition source_length <= location_length {
-                false -> TransportResult { present: false, location: location_whole(0u32) },
-                true -> {
+            let suffix_length: u64 = loc.path_len - source.path_len;
+            transition destination.path_len > 8u64 - suffix_length {
+                true -> TransportResult { present: false, location: location_whole(0u32) },
+                false -> {
                     mutable output: DescriptorLocation = destination;
-                    output.path_len = copy_suffix_step(loc.path, source_length, location_length, @mutable output.path, destination_length);
+                    output.path_len = copy_suffix_step(loc.path, source.path_len, loc.path_len, @mutable output.path, destination.path_len);
                     TransportResult { present: true, location: output }
                 }
             }

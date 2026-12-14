@@ -128,18 +128,6 @@ public data TheoremModuleTable [copy] {
     applications: [TheoremApplicationRow; 32];
 }
 
-machine clamp_u64(
-    v: u64,
-    lim: u64
-) -> u64
-    ensures result <= lim
-{
-    match v > lim {
-        true -> lim,
-        _ -> v
-    }
-}
-
 machine find_machine_index(
     table: @TheoremModuleTable,
     machine_id: u64
@@ -758,20 +746,24 @@ public machine validate_theorem_supply_sites(
                         let cslot: u64 = find_logical_callee(table, slots, lc, op.callee_machine_id);
                         match cslot >= MAX_MACHINES {
                             true -> check_owner_ops(table, owner, oc, slots, lc, cc, i + 1),
-                            _ -> {
-                                let fc: u64 = clamp_u64(table.machines[cslot].proof_formal_count, MAX_PROOF_FORMALS);
-                                match op.actual_count != fc {
-                                    true -> STATUS_TELESCOPE_MISMATCH,
+                            _ ->
+                                match table.machines[cslot].proof_formal_count > MAX_PROOF_FORMALS {
+                                    true -> STATUS_CAPACITY_EXCEEDED,
                                     _ -> {
-                                        let start: u64 = citation_site_start(table, cc, owner.machine_id, op.op_id);
-                                        let end: u64 = citation_site_end(table, start, cc, owner.machine_id, op.op_id);
-                                        match match_logical_positions(table, @table.machines[cslot], fc, start, end, 0) {
-                                            true -> check_owner_ops(table, owner, oc, slots, lc, cc, i + 1),
-                                            _ -> STATUS_MISSING_PROOF_SOURCE
+                                        let fc: u64 = table.machines[cslot].proof_formal_count;
+                                        match op.actual_count != fc {
+                                            true -> STATUS_TELESCOPE_MISMATCH,
+                                            _ -> {
+                                                let start: u64 = citation_site_start(table, cc, owner.machine_id, op.op_id);
+                                                let end: u64 = citation_site_end(table, start, cc, owner.machine_id, op.op_id);
+                                                match match_logical_positions(table, @table.machines[cslot], fc, start, end, 0) {
+                                                    true -> check_owner_ops(table, owner, oc, slots, lc, cc, i + 1),
+                                                    _ -> STATUS_MISSING_PROOF_SOURCE
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
                         }
                     }
                 }
@@ -792,14 +784,17 @@ public machine validate_theorem_supply_sites(
         terminates by mc - i
     {
         transition i < mc {
-            true -> {
-                let oc: u64 = clamp_u64(table.machines[i].op_count, MAX_OPERATIONS);
-                let st: u8 = check_owner_ops(table, @table.machines[i], oc, slots, lc, cc, 0);
-                match st != STATUS_OK {
-                    true -> st,
-                    _ -> check_all_owners(table, mc, slots, lc, cc, i + 1)
-                }
-            },
+            true ->
+                match table.machines[i].op_count > MAX_OPERATIONS {
+                    true -> STATUS_CAPACITY_EXCEEDED,
+                    _ -> {
+                        let st: u8 = check_owner_ops(table, @table.machines[i], table.machines[i].op_count, slots, lc, cc, 0);
+                        match st != STATUS_OK {
+                            true -> st,
+                            _ -> check_all_owners(table, mc, slots, lc, cc, i + 1)
+                        }
+                    }
+                },
             _ -> STATUS_OK
         }
     }
@@ -878,17 +873,21 @@ public machine validate_parameters_roster(
                 match mslot >= MAX_MACHINES {
                     true -> STATUS_MISSING_CALLER,
                     _ -> {
-                        let fc: u64 = clamp_u64(table.machines[mslot].proof_formal_count, MAX_PROOF_FORMALS);
-                        match row.proof_position >= fc {
-                            true -> STATUS_MISSING_PROOF_PARAM,
-                            _ -> {
-                                let tid: u64 = table.machines[mslot].proof_formals[row.proof_position].type_identity;
-                                let cidx: u64 = find_carrier_index(table, tid);
-                                match cidx < MAX_CARRIERS && table.carriers[cidx].has_non_empty_text {
-                                    true -> check_param_rows(table, pc, i + 1),
-                                    _ -> STATUS_MISSING_CARRIER
+                        let fc: u64 = table.machines[mslot].proof_formal_count;
+                        match fc > MAX_PROOF_FORMALS {
+                            true -> STATUS_CAPACITY_EXCEEDED,
+                            _ ->
+                                match row.proof_position >= fc || row.proof_position >= MAX_PROOF_FORMALS {
+                                    true -> STATUS_MISSING_PROOF_PARAM,
+                                    _ -> {
+                                        let tid: u64 = table.machines[mslot].proof_formals[row.proof_position].type_identity;
+                                        let cidx: u64 = find_carrier_index(table, tid);
+                                        match cidx < MAX_CARRIERS && table.carriers[cidx].has_non_empty_text {
+                                            true -> check_param_rows(table, pc, i + 1),
+                                            _ -> STATUS_MISSING_CARRIER
+                                        }
+                                    }
                                 }
-                            }
                         }
                     }
                 }
@@ -1013,14 +1012,17 @@ public machine validate_parameters_roster(
         terminates by mc - i
     {
         transition i < mc {
-            true -> {
-                let fc: u64 = clamp_u64(table.machines[i].proof_formal_count, MAX_PROOF_FORMALS);
-                let st: u8 = check_machine_header(table, @table.machines[i], fc, 0, false, 0, 0, pc);
-                match st != STATUS_OK {
-                    true -> st,
-                    _ -> check_machine_headers(table, mc, pc, i + 1)
-                }
-            },
+            true ->
+                match table.machines[i].proof_formal_count > MAX_PROOF_FORMALS {
+                    true -> STATUS_CAPACITY_EXCEEDED,
+                    _ -> {
+                        let st: u8 = check_machine_header(table, @table.machines[i], table.machines[i].proof_formal_count, 0, false, 0, 0, pc);
+                        match st != STATUS_OK {
+                            true -> st,
+                            _ -> check_machine_headers(table, mc, pc, i + 1)
+                        }
+                    }
+                },
             _ -> STATUS_OK
         }
     }
@@ -1268,14 +1270,17 @@ public machine validate_application_subjects(
         terminates by ac - i
     {
         transition i < ac {
-            true -> {
-                let argc: u64 = clamp_u64(apps[i].arg_count, MAX_ARGS);
-                let st: u8 = check_args(decls, dc, dom_matrix, @apps[i], argc, 0);
-                match st != STATUS_OK {
-                    true -> st,
-                    _ -> check_apps(decls, dc, dom_matrix, apps, ac, i + 1)
-                }
-            },
+            true ->
+                match apps[i].arg_count > MAX_ARGS {
+                    true -> STATUS_CAPACITY_EXCEEDED,
+                    _ -> {
+                        let st: u8 = check_args(decls, dc, dom_matrix, @apps[i], apps[i].arg_count, 0);
+                        match st != STATUS_OK {
+                            true -> st,
+                            _ -> check_apps(decls, dc, dom_matrix, apps, ac, i + 1)
+                        }
+                    }
+                },
             _ -> STATUS_OK
         }
     }

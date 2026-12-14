@@ -643,10 +643,15 @@ machine st_push_unseen_term(
     }
 }
 
+public data AssumptionClosureResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine st_push_decl(
     scratch: @mutable ClosureScratch,
     decl: u32
-)
+) -> bool
     reaches none
 {
     let top: u64 = scratch.decl_top;
@@ -654,9 +659,10 @@ machine st_push_decl(
         true -> {
             scratch.decl_stack[top] = decl;
             scratch.decl_top = top + 1u64;
+            true
         },
-        _ -> {}
-    };
+        _ -> false
+    }
 }
 
 machine st_drain_terms(
@@ -667,51 +673,72 @@ machine st_drain_terms(
     t_len: u64,
     d_len: u64,
     steps_left: u64
-)
+) -> bool
     requires t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS
     reaches none
     terminates by steps_left
 {
     let top: u64 = scratch.term_top;
-    transition top == 0u64 || top > ST_MAX_TERMS || steps_left == 0u64 {
-        true -> {},
+    transition top == 0u64 {
+        true -> true,
         _ -> {
-            let next_top: u64 = top - 1u64;
-            scratch.term_top = next_top;
-            let term: u32 = scratch.term_stack[next_top];
-            let t_idx: u64 = term as u64;
-            transition term >= prefix_terms && t_idx < t_len {
-                true -> {
-                    let row: SimpleTermRow = graph.terms[t_idx];
-                    match row.kind == ST_TERM_CONST {
-                        true -> {
-                            let d_idx: u64 = row.declaration as u64;
-                            match row.declaration >= prefix_decls && d_idx < d_len && !scratch.visited_decls[d_idx] {
-                                true -> {
-                                    scratch.visited_decls[d_idx] = true;
-                                    st_push_decl(scratch, row.declaration);
-                                },
-                                _ -> {}
-                            };
-                        },
+            transition top > ST_MAX_TERMS || steps_left == 0u64 {
+                true -> false,
+                _ -> {
+                    let next_top: u64 = top - 1u64;
+                    scratch.term_top = next_top;
+                    let term: u32 = scratch.term_stack[next_top];
+                    let t_idx: u64 = term as u64;
+                    transition term < prefix_terms {
+                        true -> st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64),
                         _ -> {
-                            match row.has_a {
+                            transition t_idx < t_len {
+                                false -> false,
                                 true -> {
-                                    _ = st_push_unseen_term(scratch, row.child_a, prefix_terms, t_len);
-                                },
-                                _ -> {}
-                            };
-                            match row.has_b {
-                                true -> {
-                                    _ = st_push_unseen_term(scratch, row.child_b, prefix_terms, t_len);
-                                },
-                                _ -> {}
-                            };
+                                    let row: SimpleTermRow = graph.terms[t_idx];
+                                    let step_ok: bool = match row.kind == ST_TERM_CONST {
+                                        true -> {
+                                            let d_idx: u64 = row.declaration as u64;
+                                            match row.declaration < prefix_decls {
+                                                true -> true,
+                                                _ ->
+                                                    match d_idx < d_len {
+                                                        false -> false,
+                                                        true ->
+                                                            match scratch.visited_decls[d_idx] {
+                                                                true -> true,
+                                                                _ -> {
+                                                                    scratch.visited_decls[d_idx] = true;
+                                                                    st_push_decl(scratch, row.declaration)
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        },
+                                        _ -> {
+                                            let a_ok: bool = match row.has_a {
+                                                true -> st_push_unseen_term(scratch, row.child_a, prefix_terms, t_len),
+                                                _ -> true
+                                            };
+                                            match a_ok {
+                                                false -> false,
+                                                true ->
+                                                    match row.has_b {
+                                                        true -> st_push_unseen_term(scratch, row.child_b, prefix_terms, t_len),
+                                                        _ -> true
+                                                    }
+                                            }
+                                        }
+                                    };
+                                    transition step_ok {
+                                        false -> false,
+                                        true -> st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+                                    }
+                                }
+                            }
                         }
-                    };
-                    st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
-                },
-                _ -> st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+                    }
+                }
             }
         }
     }
@@ -725,46 +752,53 @@ machine st_drain_decls(
     t_len: u64,
     d_len: u64,
     steps_left: u64
-)
+) -> bool
     requires t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS
     reaches none
     terminates by steps_left
 {
     let top: u64 = scratch.decl_top;
-    transition top == 0u64 || top > ST_MAX_DECLS || steps_left == 0u64 {
-        true -> {},
+    transition top == 0u64 {
+        true -> true,
         _ -> {
-            let next_top: u64 = top - 1u64;
-            scratch.decl_top = next_top;
-            let decl: u32 = scratch.decl_stack[next_top];
-            let d_idx: u64 = decl as u64;
-            transition d_idx < d_len {
-                true -> {
-                    let row: SimpleDeclRow = graph.decls[d_idx];
-                    match row.is_assumption {
+            transition top > ST_MAX_DECLS || steps_left == 0u64 {
+                true -> false,
+                _ -> {
+                    let next_top: u64 = top - 1u64;
+                    scratch.decl_top = next_top;
+                    let decl: u32 = scratch.decl_stack[next_top];
+                    let d_idx: u64 = decl as u64;
+                    transition d_idx < d_len {
+                        false -> false,
                         true -> {
-                            let alen: u64 = scratch.assumptions_len;
-                            match alen < ST_MAX_DECLS {
+                            let row: SimpleDeclRow = graph.decls[d_idx];
+                            let rec_ok: bool = match row.is_assumption {
                                 true -> {
-                                    scratch.assumptions[alen] = decl;
-                                    scratch.assumptions_len = alen + 1u64;
+                                    let alen: u64 = scratch.assumptions_len;
+                                    match alen < ST_MAX_DECLS {
+                                        true -> {
+                                            scratch.assumptions[alen] = decl;
+                                            scratch.assumptions_len = alen + 1u64;
+                                            true
+                                        },
+                                        _ -> false
+                                    }
                                 },
-                                _ -> {}
+                                _ -> true
                             };
-                        },
-                        _ -> {}
-                    };
-                    _ = st_push_unseen_term(scratch, row.ty_term, prefix_terms, t_len);
-                    match row.has_body {
-                        true -> {
-                            _ = st_push_unseen_term(scratch, row.body_term, prefix_terms, t_len);
-                        },
-                        _ -> {}
-                    };
-                    st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
-                    st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
-                },
-                _ -> st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+                            let ty_ok: bool = rec_ok && st_push_unseen_term(scratch, row.ty_term, prefix_terms, t_len);
+                            let body_ok: bool = ty_ok && match row.has_body {
+                                true -> st_push_unseen_term(scratch, row.body_term, prefix_terms, t_len),
+                                _ -> true
+                            };
+                            let drain_ok: bool = body_ok && st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
+                            transition drain_ok {
+                                false -> false,
+                                true -> st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -777,7 +811,7 @@ public machine st_assumption_closure_beyond_prefix(
     prefix_terms: u32,
     prefix_decls: u32,
     scratch: @mutable ClosureScratch
-) -> u64
+) -> AssumptionClosureResult
     reaches none
 {
     st_clear_flags(scratch, 0u64);
@@ -788,12 +822,15 @@ public machine st_assumption_closure_beyond_prefix(
     let d_len: u64 = graph.decls_len;
     transition t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS {
         true -> {
-            _ = st_push_unseen_term(scratch, root_term, prefix_terms, t_len);
-            st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
-            st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 64u64);
-            scratch.assumptions_len
+            let root_ok: bool = st_push_unseen_term(scratch, root_term, prefix_terms, t_len);
+            let terms_ok: bool = root_ok && st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
+            let decls_ok: bool = terms_ok && st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 64u64);
+            match decls_ok {
+                true -> AssumptionClosureResult { ok: true, count: scratch.assumptions_len },
+                false -> AssumptionClosureResult { ok: false, count: 0u64 }
+            }
         },
-        _ -> 0u64
+        _ -> AssumptionClosureResult { ok: false, count: 0u64 }
     }
 }
 

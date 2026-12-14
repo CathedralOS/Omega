@@ -150,6 +150,17 @@ public machine test_identity_formations_decode_and_source_bound_verify()
     empty_bad.row_count = 0;
     empty_bad.proof_evidence_present = 1;
     require_true(|idf|::validate_identity_formations(@empty_bad) == |idf|::ERR_EMPTY_ROSTER_WITH_PROOF);
+
+    // Negative twins: oversized counts fail closed instead of clamping to MAX_ROWS / MAX_DECLS / MAX_TERMS.
+    cat.terms[5].domain_term = 0;
+    cat.row_count = |idf|::MAX_ROWS + 1;
+    require_true(|idf|::validate_identity_formations(@cat) == |idf|::ERR_CAPACITY_EXCEEDED);
+    exp.row_count = |idf|::MAX_ROWS + 2;
+    require_true(|idf|::verify_identity_formations(@cat, @exp) == |idf|::ERR_CAPACITY_EXCEEDED);
+    cat.row_count = 1;
+    exp.row_count = 1;
+    cat.signature_count = |idf|::MAX_DECLS + 1;
+    require_true(|idf|::validate_identity_formations(@cat) == |idf|::ERR_CAPACITY_EXCEEDED);
 }
 
 public machine test_mathematical_application_prepare()
@@ -248,4 +259,12 @@ public machine test_mathematical_application_prepare()
     inp.expected_result_key = 303;
     inp.context_len = 1;
     require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::ERR_APP_OPEN_CONTEXT);
+
+    // Oversized arg_count or term_count fails closed instead of clamping.
+    inp.context_len = 0;
+    inp.arg_count = |idf|::MAX_ARGS + 1;
+    require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::ERR_APP_CAPACITY_EXCEEDED);
+    inp.arg_count = 2;
+    inp.term_count = |idf|::MAX_TERMS + 1;
+    require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::ERR_APP_CAPACITY_EXCEEDED);
 }
