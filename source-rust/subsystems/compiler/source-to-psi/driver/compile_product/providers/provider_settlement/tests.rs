@@ -144,6 +144,66 @@ fn a_default_reached_only_through_another_defaults_body_is_predicted() {
     );
 }
 
+#[test]
+fn a_later_trait_member_reaches_every_requirement_in_its_provider_body() {
+    let providers = "public boundary trait Service {
+    machine first() reaches none;
+    machine go() reaches none;
+}
+public boundary trait Host {
+    machine put() reaches none;
+}
+public boundary trait Spare {
+    machine idle() reaches none;
+}
+public Native satisfies Service {
+    machine first() reaches none {}
+    machine go() reaches none {
+        Spare::idle();
+        Host::put();
+        Spare::idle();
+    }
+}
+public NativeHost satisfies Host {
+    machine put() reaches none {}
+}
+public SpareHost satisfies Spare {
+    machine idle() reaches none {}
+}
+";
+    let fixture = typed(&format!("{providers}{DEFAULTS}"), REACHES);
+    let service = default_named(&fixture, "Native");
+    let supply = super::selected_supplies(service).next().unwrap();
+    let owner = fixture
+        .typed
+        .trait_definition_by_symbol(supply.slot)
+        .unwrap();
+    let [first, go] = fixture
+        .typed
+        .trait_machine_signatures(owner)
+        .as_array()
+        .unwrap();
+    assert!(
+        supply
+            .requirements(&fixture.typed)
+            .eq([first.symbol, go.symbol])
+    );
+    let direct = crate::source_state::trait_definition::Supply {
+        slot: go.symbol,
+        ..supply
+    };
+    assert!(direct.requirements(&fixture.typed).eq([go.symbol]));
+
+    assert_eq!(
+        predict(&fixture, &[]),
+        on_every_target(&["NativeHost", "Native", "SpareHost"])
+    );
+    assert_eq!(
+        predict(&fixture, std::slice::from_ref(service)),
+        on_every_target(&["NativeHost", "SpareHost"])
+    );
+}
+
 /// The same source with an entry that calls nothing predicts no default, so
 /// no default's layout is prepared before a target chooses it.
 #[test]

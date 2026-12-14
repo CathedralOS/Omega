@@ -528,7 +528,6 @@ pub(in super::super) fn predict_default_layouts(
                         .is_err()
                         && supply
                             .requirements(program)
-                            .into_iter()
                             .any(|requirement| reached.contains(requirement))
                 });
                 if named {

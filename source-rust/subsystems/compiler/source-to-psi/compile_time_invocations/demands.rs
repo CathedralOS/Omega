@@ -53,11 +53,14 @@ pub(crate) fn demanded_declarations(
             }
         }
     }
-    let mut supplies = request.supplies.to_vec();
     for scope in scopes {
         pending.extend(scope.entry_declarations.iter().copied());
-        supplies.extend(scope.selected_supplies());
     }
+    let supplies = request.supplies.iter().copied().chain(
+        scopes
+            .iter()
+            .flat_map(super::FixedLayoutTargetScope::selected_supplies),
+    );
     from_supplied_roots(program, dependencies, pending, supplies).map_err(str::to_owned)
 }
 
