@@ -13,8 +13,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -197,6 +195,94 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
         8u64
     );
     assert_eq_u64(bad_msr.status, |cpu|::CPU_STATUS_MSR_REQUIRES_X86_64);
+
+    // Unknown arch, preemption, alternative_family, and row_kind fail closed with CPU_STATUS_INVALID_INPUT.
+    let bad_arch: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        99u64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @msr_instr[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_arch.status, |cpu|::CPU_STATUS_INVALID_INPUT);
+
+    let bad_pre: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        9u64,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @msr_instr[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_pre.status, |cpu|::CPU_STATUS_INVALID_INPUT);
+
+    let bad_fam_instr: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_NORMAL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: 99u64, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
+    let bad_fam: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @bad_fam_instr[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_fam.status, |cpu|::CPU_STATUS_INVALID_INPUT);
+
+    let bad_row_instr: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: 99u64, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
+    let bad_row: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @bad_row_instr[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_row.status, |cpu|::CPU_STATUS_INVALID_INPUT);
+
+    // Sparse machine_id >= 256 in a self-cycle deduplicates by roster_index instead of spinning to overflow.
+    let sparse_pos: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1024u64, roster_index: 0u64 }];
+    let sparse_fns: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1024u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 1u64 }];
+    let sparse_self_call: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_DIRECT_CALL, direct_callee: 1024u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
+    let sparse_ok: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1024u64,
+        @roots[..],
+        @sparse_pos[..],
+        @sparse_fns[..],
+        @sparse_self_call[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(sparse_ok.status, |cpu|::CPU_STATUS_OK);
+    assert_eq_u64(sparse_ok.visited_machines, 1u64);
 }
 
 public machine test_callable_entry_transport_selection_and_domain_guards()
