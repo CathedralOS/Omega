@@ -23,6 +23,7 @@ public const COMP_ERR_COMPETING_SCHEMA: u8 = 14u8;
 public const COMP_ERR_SCHEMA_MISMATCH: u8 = 15u8;
 public const COMP_ERR_SELECTION_FAILED: u8 = 16u8;
 public const COMP_ERR_CAPACITY: u8 = 17u8;
+public const COMP_ERR_INVALID_SPAN: u8 = 18u8;
 
 public data ServiceDeclSpec [copy] {
     service_id: u64;
@@ -323,8 +324,7 @@ machine shift_u64_right(
             arr[pos] = arr[pos - 1u64];
             shift_u64_right(arr, pos - 1u64, target)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -392,8 +392,7 @@ machine shift_entries_right(
             arr[pos] = arr[pos - 1u64];
             shift_entries_right(arr, pos - 1u64, target)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -675,15 +674,13 @@ machine push_callees_loop(
                             $stack_top = top + 1u64;
                             push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
                 _ -> push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -700,8 +697,7 @@ machine init_zero_u8_loop(
             arr[i] = 0u8;
             init_zero_u8_loop(arr, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1141,14 +1137,25 @@ machine add_req_slot(
     }
 }
 
+const SLOT_RES_NONE: u8 = 0u8;
+const SLOT_RES_UNIQUE: u8 = 1u8;
+const SLOT_RES_CONFLICT: u8 = 2u8;
+const SLOT_RES_INVALID: u8 = 3u8;
+
+data SlotResolution [copy] {
+    status: u8;
+    plan_index: u64;
+}
+
 machine resolve_slot_index_loop(
     req_slots: @[RequirementSlot],
     slot_count: u64,
+    plan_count: u64,
     req_id: u64,
     i: u64,
     has_match: bool,
     matched_plan: u64
-) -> u64
+) -> SlotResolution
     requires slot_count <= req_slots.length && i <= slot_count
     terminates by slot_count - i
 {
@@ -1157,23 +1164,28 @@ machine resolve_slot_index_loop(
             let s: RequirementSlot = req_slots[i];
             transition s.requirement_id == req_id {
                 true -> {
-                    transition !has_match {
-                        true -> resolve_slot_index_loop(req_slots, slot_count, req_id, i + 1u64, true, s.plan_index),
+                    transition s.plan_index >= plan_count {
+                        true -> SlotResolution { status: SLOT_RES_INVALID, plan_index: 0u64 },
                         _ -> {
-                            transition matched_plan == s.plan_index {
-                                true -> resolve_slot_index_loop(req_slots, slot_count, req_id, i + 1u64, true, matched_plan),
-                                _ -> 18446744073709551615u64
+                            transition !has_match {
+                                true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, true, s.plan_index),
+                                _ -> {
+                                    transition matched_plan == s.plan_index {
+                                        true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, true, matched_plan),
+                                        _ -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 }
+                                    }
+                                }
                             }
                         }
                     }
                 },
-                _ -> resolve_slot_index_loop(req_slots, slot_count, req_id, i + 1u64, has_match, matched_plan)
+                _ -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, has_match, matched_plan)
             }
         },
         _ ->
             match has_match {
-                true -> matched_plan,
-                _ -> 18446744073709551614u64
+                true -> SlotResolution { status: SLOT_RES_UNIQUE, plan_index: matched_plan },
+                _ -> SlotResolution { status: SLOT_RES_NONE, plan_index: 0u64 }
             }
     }
 }
@@ -1204,8 +1216,10 @@ machine resolve_selected_row_plan_loop(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
     req_id: u64,
-    pi: u64
-) -> u64
+    pi: u64,
+    has_match: bool,
+    matched_plan: u64
+) -> SlotResolution
     requires pi <= plans.length
     terminates by plans.length - pi
 {
@@ -1213,44 +1227,52 @@ machine resolve_selected_row_plan_loop(
         true -> {
             let p: |si|::ProviderPlanSpec = plans[pi];
             transition p.rows_start > rows.length || p.rows_len > rows.length - p.rows_start {
-                true -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64),
+                true -> SlotResolution { status: SLOT_RES_INVALID, plan_index: 0u64 },
                 _ -> {
                     transition plan_rows_match_req_loop(rows, p.rows_start, p.rows_len, req_id, 0u64) {
-                        true -> pi,
-                        _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64)
+                        true ->
+                            match has_match {
+                                true -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 },
+                                _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, true, pi)
+                            },
+                        _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, has_match, matched_plan)
                     }
                 }
             }
         },
-        _ -> plans.length
+        _ ->
+            match has_match {
+                true -> SlotResolution { status: SLOT_RES_UNIQUE, plan_index: matched_plan },
+                _ -> SlotResolution { status: SLOT_RES_NONE, plan_index: 0u64 }
+            }
     }
 }
 
-// Returns plan_index (< plans.length), 18446744073709551614u64 (None), or 18446744073709551615u64 (competing conflict).
 machine resolve_requirement_slot(
     req_slots: @[RequirementSlot],
     slot_count: u64,
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
     req_id: u64
-) -> u64
+) -> SlotResolution
     requires slot_count <= req_slots.length
 {
-    let from_idx: u64 = resolve_slot_index_loop(req_slots, slot_count, req_id, 0u64, false, 0u64);
-    transition from_idx == 18446744073709551615u64 {
-        true -> 18446744073709551615u64,
+    let from_idx: SlotResolution = resolve_slot_index_loop(req_slots, slot_count, plans.length, req_id, 0u64, false, 0u64);
+    transition from_idx.status == SLOT_RES_INVALID || from_idx.status == SLOT_RES_CONFLICT {
+        true -> from_idx,
         _ -> {
-            let from_row: u64 = resolve_selected_row_plan_loop(plans, rows, req_id, 0u64);
-            transition from_idx == 18446744073709551614u64 {
-                true ->
-                    match from_row < plans.length {
-                        true -> from_row,
-                        _ -> 18446744073709551614u64
-                    },
+            let from_row: SlotResolution = resolve_selected_row_plan_loop(plans, rows, req_id, 0u64, false, 0u64);
+            transition from_row.status == SLOT_RES_INVALID || from_row.status == SLOT_RES_CONFLICT {
+                true -> from_row,
                 _ -> {
-                    transition from_row < plans.length && from_row != from_idx {
-                        true -> 18446744073709551615u64,
-                        _ -> from_idx
+                    transition from_idx.status == SLOT_RES_NONE {
+                        true -> from_row,
+                        _ -> {
+                            transition from_row.status == SLOT_RES_UNIQUE && from_row.plan_index != from_idx.plan_index {
+                                true -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 },
+                                _ -> from_idx
+                            }
+                        }
                     }
                 }
             }
@@ -1302,30 +1324,52 @@ machine append_inventory_slots_as_targets_loop(
             transition !outgoing_ok {
                 true -> comp_err(COMP_ERR_ABSENT_OUTGOING_REQ, |si|::SYNC_OK, slot_req),
                 _ -> {
-                    let resolved: u64 = resolve_requirement_slot(req_slots, req_slot_count, plans, rows, slot_req);
-                    transition resolved == 18446744073709551615u64 {
+                    let resolved: SlotResolution = resolve_requirement_slot(req_slots, req_slot_count, plans, rows, slot_req);
+                    transition resolved.status == SLOT_RES_CONFLICT {
                         true -> comp_err(COMP_ERR_COMPETING_SELECTED_SLOTS, |si|::SYNC_OK, slot_req),
                         _ -> {
-                            transition resolved < plans.length {
-                                true -> {
-                                    let tc: u64 = $out_target_count;
-                                    transition tc >= out_targets.length {
-                                        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, slot_req),
-                                        _ -> {
-                                            let target_plan: |si|::ProviderPlanSpec = plans[resolved];
-                                            out_targets[tc] = |si|::SynchronousBoundaryTarget {
-                                                kind: |si|::TARGET_SELECTED,
-                                                declaration_id: 0u64,
-                                                has_package: false,
-                                                package_key: |si|::digest_zero(),
-                                                has_application: false,
-                                                application_id: 0u64,
-                                                plan_digest: target_plan.plan_digest,
-                                                has_requirement: true,
-                                                requirement_id: slot_req,
-                                                label_id: target_plan.name_id
-                                            };
-                                            $out_target_count = tc + 1u64;
+                            transition resolved.status == SLOT_RES_INVALID {
+                                true -> comp_err(COMP_ERR_INVALID_SPAN, |si|::SYNC_OK, slot_req),
+                                _ -> {
+                                    transition resolved.status == SLOT_RES_UNIQUE && resolved.plan_index < plans.length {
+                                        true -> {
+                                            let tc: u64 = $out_target_count;
+                                            transition tc >= out_targets.length {
+                                                true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, slot_req),
+                                                _ -> {
+                                                    let target_plan: |si|::ProviderPlanSpec = plans[resolved.plan_index];
+                                                    out_targets[tc] = |si|::SynchronousBoundaryTarget {
+                                                        kind: |si|::TARGET_SELECTED,
+                                                        declaration_id: 0u64,
+                                                        has_package: false,
+                                                        package_key: |si|::digest_zero(),
+                                                        has_application: false,
+                                                        application_id: 0u64,
+                                                        plan_digest: target_plan.plan_digest,
+                                                        has_requirement: true,
+                                                        requirement_id: slot_req,
+                                                        label_id: target_plan.name_id
+                                                    };
+                                                    $out_target_count = tc + 1u64;
+                                                    append_inventory_slots_as_targets_loop(
+                                                        inv_slots,
+                                                        inv_slot_count,
+                                                        i + 1u64,
+                                                        check_outgoing,
+                                                        outgoing,
+                                                        out_start,
+                                                        out_len,
+                                                        req_slots,
+                                                        req_slot_count,
+                                                        plans,
+                                                        rows,
+                                                        out_targets,
+                                                        out_target_count
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        _ ->
                                             append_inventory_slots_as_targets_loop(
                                                 inv_slots,
                                                 inv_slot_count,
@@ -1341,25 +1385,8 @@ machine append_inventory_slots_as_targets_loop(
                                                 out_targets,
                                                 out_target_count
                                             )
-                                        }
                                     }
-                                },
-                                _ ->
-                                    append_inventory_slots_as_targets_loop(
-                                        inv_slots,
-                                        inv_slot_count,
-                                        i + 1u64,
-                                        check_outgoing,
-                                        outgoing,
-                                        out_start,
-                                        out_len,
-                                        req_slots,
-                                        req_slot_count,
-                                        plans,
-                                        rows,
-                                        out_targets,
-                                        out_target_count
-                                    )
+                                }
                             }
                         }
                     }
@@ -2549,6 +2576,26 @@ machine build_checked_facts_all_plans_loop(
     }
 }
 
+machine validate_plan_row_spans_loop(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    pi: u64
+) -> bool
+    requires pi <= plans.length
+    terminates by plans.length - pi
+{
+    transition pi < plans.length {
+        true -> {
+            let p: |si|::ProviderPlanSpec = plans[pi];
+            transition p.rows_start > rows.length || p.rows_len > rows.length - p.rows_start {
+                true -> false,
+                _ -> validate_plan_row_spans_loop(plans, rows, pi + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
 public machine validate_provider_composition(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
@@ -2585,26 +2632,30 @@ public machine validate_provider_composition(
             init_zero_u8_loop(@mutable scratch.fused_row_has_proj[..], rows.length, 0u64);
             mutable fused_pos_count: u64 = 0u64;
             mutable req_slot_count: u64 = 0u64;
-            let idx_st: u8 = index_all_plans_slots_loop(
-                plans,
-                rows,
-                receivers,
-                receiver_reqs,
-                candidates,
-                req_groups,
-                req_instances,
-                independent,
-                ind_cands,
-                0u64,
-                @mutable scratch.sel_scratch,
-                @mutable scratch.fused_row_pos_starts[..],
-                @mutable scratch.fused_row_pos_lens[..],
-                @mutable scratch.fused_row_has_proj[..],
-                @mutable scratch.fused_positions[..],
-                @mutable fused_pos_count,
-                @mutable scratch.req_slots[..],
-                @mutable req_slot_count
-            );
+            let idx_st: u8 = match validate_plan_row_spans_loop(plans, rows, 0u64) {
+                false -> COMP_ERR_INVALID_SPAN,
+                true ->
+                    index_all_plans_slots_loop(
+                        plans,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        independent,
+                        ind_cands,
+                        0u64,
+                        @mutable scratch.sel_scratch,
+                        @mutable scratch.fused_row_pos_starts[..],
+                        @mutable scratch.fused_row_pos_lens[..],
+                        @mutable scratch.fused_row_has_proj[..],
+                        @mutable scratch.fused_positions[..],
+                        @mutable fused_pos_count,
+                        @mutable scratch.req_slots[..],
+                        @mutable req_slot_count
+                    )
+            };
             transition idx_st != COMP_OK {
                 true -> comp_err(idx_st, |si|::SYNC_OK, 0u64),
                 _ -> {
@@ -2692,8 +2743,7 @@ machine shift_digests_right(
             arr[pos] = arr[pos - 1u64];
             shift_digests_right(arr, pos - 1u64, target)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

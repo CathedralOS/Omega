@@ -95,8 +95,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -951,6 +950,77 @@ machine test_composition_cycles_and_independent_providers(
     );
     require_true(res_cyc.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
     require_true(res_cyc.sync_status == |si|::SYNC_ERR_CYCLE);
+
+    // Competing selected plans both matching the same requirement row must fail closed with COMP_ERR_COMPETING_SELECTED_SLOTS.
+    let plans_competing: [|si|::ProviderPlanSpec; 3] = [plan_a, plan_leaf_b, plan_leaf_b];
+    let res_comp: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_competing[..],
+        @rows_acyclic[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @boundary_calls[..],
+        @empty_u64[..],
+        @boundaries[..],
+        0u64,
+        2u64,
+        @empty_svcs[..],
+        0u64,
+        0u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_comp.status == |comp|::COMP_ERR_COMPETING_SELECTED_SLOTS);
+
+    // Out-of-bounds plan rows_start/rows_len must fail closed with COMP_ERR_INVALID_SPAN instead of being skipped.
+    mutable plan_bad_rows: |si|::ProviderPlanSpec = plan_leaf_b;
+    plan_bad_rows.rows_start = 99u64;
+    plan_bad_rows.rows_len = 1u64;
+    let plans_oob_rows: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_bad_rows];
+    let res_oob_rows: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_oob_rows[..],
+        @rows_acyclic[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @boundary_calls[..],
+        @empty_u64[..],
+        @boundaries[..],
+        0u64,
+        2u64,
+        @empty_svcs[..],
+        0u64,
+        0u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_oob_rows.status == |comp|::COMP_ERR_INVALID_SPAN);
 
     // Independent provider modules: acyclic accepts, missing outgoing refuses, cyclic replacement refuses.
     let ind_cands: [|comp|::IndependentCandidatePair; 3] = [
