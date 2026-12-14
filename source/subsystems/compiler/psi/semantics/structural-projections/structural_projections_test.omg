@@ -1,3 +1,4 @@
+use {psi_access_capabilities}/capabilities.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/integer_types.omg as integers;
 use static_path.omg as sp;
@@ -436,33 +437,45 @@ machine structural_window_child_origins_and_policy_test()
     path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
 
     // Field before Referent does not select a child of the referent; extra field does.
-    expect(!|sw|::structural_window_selects_child(@path[..], 2u64, false));
-    expect(|sw|::structural_window_selects_child(@path[..], 2u64, true));
-    expect(|sw|::structural_window_selects_child(@path[..], 1u64, false));
+    expect(!|sw|::structural_window_selects_child(@path[..], false));
+    expect(|sw|::structural_window_selects_child(@path[..], true));
+    expect(|sw|::structural_window_selects_child(@path[..1u64], false));
+    expect(!|sw|::structural_window_selects_child(@path[..0u64], false));
 
-    // Window origins: live storage or non-linear parameter with admitting access.
-    mutable params: [|sw|::WindowParamRow; 2];
-    params[0u64] = |sw|::WindowParamRow {
-        place_id: 1u32,
-        access: |sw|::SW_ACCESS_MUTABLE,
-        multiplicity: |sw|::SW_MULT_AFFINE
-    };
-    params[1u64] = |sw|::WindowParamRow {
-        place_id: 2u32,
-        access: |sw|::SW_ACCESS_MUTABLE,
-        multiplicity: |sw|::SW_MULT_LINEAR
-    };
-
-    mutable origins: [|sw|::WindowOriginRow; 2];
-    origins[0u64] = |sw|::WindowOriginRow { place_id: 1u32, is_live_storage: false };
-    origins[1u64] = |sw|::WindowOriginRow { place_id: 99u32, is_live_storage: true };
-
-    expect(|sw|::structural_window_origins(@params[..], @origins[..], 2u64, |sw|::SW_ACCESS_SHARED));
-    expect(!|sw|::structural_window_origins(@params[..], @origins[..], 0u64, |sw|::SW_ACCESS_SHARED));
-
-    // Linear parameter is refused even with matching access.
-    origins[0u64] = |sw|::WindowOriginRow { place_id: 2u32, is_live_storage: false };
-    expect(!|sw|::structural_window_origins(@params[..], @origins[..], 1u64, |sw|::SW_ACCESS_SHARED));
+    let high: u64 = 4294967303u64;
+    let shared: |capabilities|::StructuralAccess = |capabilities|::StructuralAccess::SharedBorrow;
+    let parameters: [|sw|::WindowParameter; 3] = [
+        |sw|::WindowParameter {
+            place: high,
+            access: |capabilities|::StructuralAccess::MutableBorrow,
+            multiplicity: |capabilities|::StructuralMultiplicity::Affine
+        },
+        |sw|::WindowParameter {
+            place: 2u64,
+            access: |capabilities|::StructuralAccess::MutableBorrow,
+            multiplicity: |capabilities|::StructuralMultiplicity::Linear
+        },
+        |sw|::WindowParameter {
+            place: 3u64,
+            access: |capabilities|::StructuralAccess::Owned,
+            multiplicity: |capabilities|::StructuralMultiplicity::Unrestricted
+        }
+    ];
+    let origins: [|sw|::WindowOrigin; 6] = [
+        |sw|::WindowOrigin { place: high, is_live_storage: false },
+        |sw|::WindowOrigin { place: 7u64, is_live_storage: true },
+        |sw|::WindowOrigin { place: 7u64, is_live_storage: false },
+        |sw|::WindowOrigin { place: 2u64, is_live_storage: false },
+        |sw|::WindowOrigin { place: 3u64, is_live_storage: false },
+        |sw|::WindowOrigin { place: 0u64, is_live_storage: true }
+    ];
+    expect(|sw|::structural_window_origins(@parameters[..], @origins[..1u64], shared));
+    expect(|sw|::structural_window_origins(@parameters[..], @origins[..2u64], shared));
+    expect(!|sw|::structural_window_origins(@parameters[..], @origins[..0u64], shared));
+    expect(!|sw|::structural_window_origins(@parameters[..], @origins[..3u64], shared));
+    expect(!|sw|::structural_window_origins(@parameters[..], @origins[3u64..4u64], shared));
+    expect(!|sw|::structural_window_origins(@parameters[..], @origins[4u64..5u64], shared));
+    expect(!|sw|::structural_window_origins(@parameters[..], @origins[5u64..], shared));
 
     // Segment policy checks.
     expect(|sw|::structural_window_step_admitted(|sp|::SP_SEG_FIXED_INDEX, |sp|::SP_SHAPE_FIXED_ARRAY, true));

@@ -1529,8 +1529,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         ],
         "the artifact codec must stay below its source and execution consumers",
     ),
-    // Both analyses consume the same loan policy. Neither supplies
-    // authority to the other or to the capability definitions.
+    // Analyses consume the same loan policy independently. Structural
+    // projections also use the foundation integer carriers for index bounds.
     (
         "source/subsystems/compiler/psi/access/capabilities",
         &["omega"],
@@ -1550,6 +1550,11 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "source/subsystems/compiler/psi/semantics/resident-references",
         &["omega", "psi_access_capabilities"],
         "resident references may only depend on omega and access capabilities",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/structural-projections",
+        &["omega", "compiler_foundation", "psi_access_capabilities"],
+        "structural projections may only depend on omega, compiler foundation and access capabilities",
     ),
     // Invocation owners belong to machines. Descriptor and access analyses
     // consume them independently and cannot depend on one another.
@@ -1744,6 +1749,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi/semantics/resident-references",
         "psi_semantics_resident_references",
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics/structural-projections",
+        "psi_semantics_structural_projections",
     ),
     (
         "source/subsystems/compiler/psi/machines/calls",
@@ -3523,6 +3532,10 @@ mod tests {
             ("descriptor-regions", "descriptor_regions"),
             ("reference-views", "psi_semantics_reference_views"),
             ("resident-references", "psi_semantics_resident_references"),
+            (
+                "structural-projections",
+                "psi_semantics_structural_projections",
+            ),
         ] {
             let owner = format!("psi/semantics/{consumer}");
             check(
@@ -3544,6 +3557,18 @@ mod tests {
                 false,
             );
         }
+        check(
+            "psi/semantics/structural-projections",
+            "compiler_foundation",
+            "../../../foundation",
+            true,
+        );
+        check(
+            "psi/semantics/structural-projections",
+            "psi_semantics_reference_views",
+            "../reference-views",
+            false,
+        );
         check(
             "psi/semantics/descriptor-regions",
             "psi_semantics_reference_views",
