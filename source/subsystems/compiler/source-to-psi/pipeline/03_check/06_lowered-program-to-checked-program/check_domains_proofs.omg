@@ -3700,18 +3700,26 @@ machine slot_in_decl_or_parent(
 
 machine resolve_machine_satisfies_sig_chk(
     prog: @|pops|::ProgramArena,
-    did: u64
+    did: u64,
+    kind: u8
 ) -> u64 {
-    transition did > 0 && did < |arena|::MAX_DECLS {
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> {
             let decl_entry: |ptab|::Decl = prog.decls[did];
             let member: u64 = decl_entry.const_val;
-            let is_sat_member: bool = decl_entry.parent_decl > 0 && decl_entry.parent_decl < |arena|::MAX_DECLS && prog.decls[decl_entry.parent_decl].kind == |arena|::DECL_SATISFIES;
-            transition decl_entry.kind == |arena|::DECL_MACHINE && (is_sat_member || decl_entry.alias_type_len > 0) && member > 0 && member < |arena|::MAX_DECLS {
-                true -> {
+            transition {
+                decl_entry.kind != |arena|::DECL_MACHINE -> 0,
+                // Inline bodies inherit each omitted contract kind from
+                // their own implementation row, just as in lowering.
+                decl_entry.alias_type_len == 0 ->
+                    match decl_entry.parent_decl > 0 && |arena|::count_decl_contracts(prog, decl_entry, kind) == 0 {
+                        true -> |arena|::inline_requirement(prog, did),
+                        _ -> 0
+                    },
+                member > 0 && member <= prog.decl_count && member < |arena|::MAX_DECLS -> {
                     let mdecl: |ptab|::Decl = prog.decls[member];
                     let owner: u64 = mdecl.parent_decl;
-                    transition mdecl.kind == |arena|::DECL_MACHINE && owner > 0 && owner < |arena|::MAX_DECLS && (prog.decls[owner].kind == |arena|::DECL_TRAIT
+                    transition mdecl.kind == |arena|::DECL_MACHINE && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && (prog.decls[owner].kind == |arena|::DECL_TRAIT
                             || prog.decls[owner].kind == |arena|::DECL_BOUNDARY) {
                         true -> member,
                         _ -> 0
@@ -3787,7 +3795,7 @@ machine slot_in_preceding_call(
                 indirect_alias > 0 -> indirect_alias,
                 _ -> indirect_sel
             };
-            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, cid);
+            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, cid, |arena|::CONTRACT_ENSURES);
             let hit: bool = cid > 0 && (slot_in_decl_or_parent(prog, cid, slot, 0) || (sig_mem > 0 && slot_in_decl_or_parent(prog, sig_mem, slot, 0))
                 || (direct_contract_cid > 0 && slot_in_decl_or_parent(prog, direct_contract_cid, slot, 0)));
             transition hit {
@@ -4407,7 +4415,7 @@ public machine check_assume_inst(
             requires slot < |arena|::MAX_CONTRACTS
         {
             let c: |ptab|::ContractSpan = prog.contracts[slot];
-            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, ir.decl_id);
+            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, ir.decl_id, c.kind);
             let own_or_sig: bool = slot_in_decl_or_parent(prog, ir.decl_id, slot, 0) || (sig_mem > 0 && slot_in_decl_or_parent(prog, sig_mem, slot, 0));
             transition {
                 c.kind == |arena|::CONTRACT_REQUIRES -> own_or_sig || data_decl_contract_authorized(prog, ir, idx, slot, cs),
@@ -9888,7 +9896,7 @@ public machine check_proof_assume_inst(
             requires slot < |arena|::MAX_CONTRACTS
         {
             let c: |ptab|::ContractSpan = prog.contracts[slot];
-            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, ir.decl_id);
+            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, ir.decl_id, c.kind);
             let own_or_sig: bool = slot_in_decl_or_parent(prog, ir.decl_id, slot, 0) || (sig_mem > 0 && slot_in_decl_or_parent(prog, sig_mem, slot, 0));
             transition {
                 c.kind == |arena|::CONTRACT_REQUIRES -> own_or_sig,
