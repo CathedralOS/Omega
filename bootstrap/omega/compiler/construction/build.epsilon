@@ -679,9 +679,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     machine products() {
         self.build.product_subject_package = self.parser.sources.units[entry_unit].package;
         let preflight: OmegaUnitPreflight = self.discover_build_demand(source, config);
-        self.parser.sources.unit_count = config;
-        self.parser.parse_demanded_designators(source, preflight);
-        self.parser.sources.unit_count = config + 1;
+        self.parser.parse_validated_products(source, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count, preflight)
             _ -> product_failure()

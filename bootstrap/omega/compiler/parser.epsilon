@@ -318,18 +318,43 @@ machine OmegaParser::parse_demanded_designators(@mutable self, source: @[u8], pr
     self.defer_free_bodies = 0;
 }
 
-machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32,
-    preflight: OmegaUnitPreflight) {
+machine OmegaParser::begin_unit_set(@mutable self, defer_free_bodies: i32) {
     self.defer_free_bodies = defer_free_bodies;
     self.streaming = 0;
     self.reset_syntax();
     self.build_type_pool_active = defer_free_bodies;
+}
+
+// The Build checker has validated the entire set before discovering demand.
+// Hiding just its last row preserves the ordered Product intervals, package
+// identities and dependency graph. Restore the Build even on a parse failure.
+machine OmegaParser::parse_validated_products(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
+    let count: i32 = self.sources.unit_count;
+    self.sources.unit_count = count - 1;
+    self.begin_unit_set(1);
+    self.parse_valid_units(source, preflight);
+    self.defer_free_bodies = 0;
+    self.sources.unit_count = count;
+}
+
+machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32,
+    preflight: OmegaUnitPreflight) {
+    self.begin_unit_set(defer_free_bodies);
     transition self.sources.valid(source) {
-        1 -> unit(0)
+        1 -> self.parse_valid_units(source, preflight)
         _ -> invalid_source_set()
     }
+    machine invalid_source_set() {
+        self.status = OmegaParserStatus::Incomplete;
+        self.incomplete_start = 0;
+        self.incomplete_end = 0;
+    }
+}
+
+machine OmegaParser::parse_valid_units(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
+    transition true { true -> unit(0) }
     machine unit(index: i32) {
-        transition defer_free_bodies { 1 -> record_start(index) _ -> available(index) }
+        transition self.defer_free_bodies { 1 -> record_start(index) _ -> available(index) }
     }
     // Include skipped units as empty ranges. The closing row also marks
     // the first import available to the separately appended Build file.
@@ -368,7 +393,7 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
         }
     }
     machine parsed(index: i32) {
-        transition defer_free_bodies {
+        transition self.defer_free_bodies {
             1 -> release_designator_roots(index)
             _ -> unit(index + 1)
         }
@@ -381,13 +406,8 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
         transition true { true -> unit(index + 1) }
     }
     machine done() {
-        self.build_file_count = defer_free_bodies * self.sources.unit_count;
+        self.build_file_count = self.defer_free_bodies * self.sources.unit_count;
         self.status = OmegaParserStatus::Complete;
-    }
-    machine invalid_source_set() {
-        self.status = OmegaParserStatus::Incomplete;
-        self.incomplete_start = 0;
-        self.incomplete_end = 0;
     }
 }
 
