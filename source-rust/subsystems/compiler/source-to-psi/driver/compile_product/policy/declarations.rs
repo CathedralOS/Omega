@@ -10,6 +10,7 @@ use crate::declaration_selection::ProductOperandRole;
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{ProductDeclarationLookup, ProductRequestAuthors};
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use semantic_vocabulary::ServiceReachId;
 use source_declarations::source_selections::TestGroupRegistration;
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -250,6 +251,33 @@ fn admit_service_audits(
     Ok(services)
 }
 
+// Reuse both buffers across authored paths. Reach IDs can include sparse
+// derived IDs, so keep just the discovered handles in sorted order.
+#[derive(Default)]
+struct ServiceClosure {
+    pending: Vec<ServiceReachId>,
+    reached: Vec<ServiceReachId>,
+}
+
+impl ServiceClosure {
+    fn collect(&mut self, typed: &TypedTrees, root: ServiceReachId) -> Option<&[ServiceReachId]> {
+        self.pending.clear();
+        self.reached.clear();
+        self.pending.push(root);
+        self.reached.push(root);
+        while let Some(id) = self.pending.pop() {
+            let service = typed.service_reaches.definition(id)?;
+            for &parent in &service.parents {
+                if let Err(position) = self.reached.binary_search(&parent) {
+                    self.reached.insert(position, parent);
+                    self.pending.push(parent);
+                }
+            }
+        }
+        Some(&self.reached)
+    }
+}
+
 /// A Build that was not supplied a dependency's file names that dependency's
 /// service as a Product declaration. Every such authored reference resolves
 /// here, once the product's dependencies are admitted, to one exact boundary
@@ -267,45 +295,34 @@ fn admit_deferred_services(
     }
     let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::BoundarySubject]);
     let mut resolved = Vec::<(String, Vec<String>)>::new();
-    let mut work = Vec::new();
-    let mut seen = Vec::new();
+    let mut closure = ServiceClosure::default();
     for formation in formations.of(BuildOperation::ServiceDescription) {
         let request = formation.request;
         let symbol = audit_service(typed, &declarations, request)?;
         // As for a supplied service, the ceiling admits the service and its
         // normalized parents.
-        work.clear();
-        seen.clear();
-        if let Some(id) = typed.service_reaches.id_for_symbol(symbol) {
-            work.push(id);
-        }
-        if work.is_empty() {
+        let Some(root) = typed.service_reaches.id_for_symbol(symbol) else {
             return Err(refuse(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,
                 "Build service names no checked boundary service",
             ));
-        }
-        let mut identities = Vec::new();
-        while let Some(id) = work.pop() {
-            if seen.contains(&id) {
-                continue;
-            }
-            seen.push(id);
+        };
+        let missing_identity = || {
+            refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "Build service lacks a portable application identity",
+            )
+        };
+        let services = closure.collect(typed, root).ok_or_else(missing_identity)?;
+        let mut identities = Vec::with_capacity(services.len());
+        for &id in services {
             identities.push(
                 typed
                     .service_reach_application_identity(id)
-                    .ok_or_else(|| {
-                        refuse(
-                            request,
-                            DriverRefusalKind::BuildRequestOperandInvalid,
-                            "Build service lacks a portable application identity",
-                        )
-                    })?,
+                    .ok_or_else(missing_identity)?,
             );
-            if let Some(row) = typed.service_reaches.definition(id) {
-                work.extend(row.parents.iter().copied());
-            }
         }
         identities.sort_unstable();
         identities.dedup();
@@ -608,6 +625,35 @@ mod tests {
     use super::admit;
     use crate::declaration_selection::{BuildOperation, ProductDeclarationRequest};
     use std::sync::Arc;
+
+    #[test]
+    fn deferred_service_closure_visits_shared_parents_once_and_resets_between_roots() {
+        let mut typed = crate::source_state::TypedTrees::default();
+        let table = &mut typed.service_reaches;
+        let mut nodes = (1..=40)
+            .map(|index| {
+                table.intern(
+                    symbols::SymbolHandle::from_parts(index, 1),
+                    &format!("S{index}"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let derived = table.push_derived(table.definition(nodes[39]).unwrap().clone());
+        nodes.push(derived);
+        table.set_parents(nodes[0], nodes[1..].to_vec());
+        for &node in &nodes[1..40] {
+            table.set_parents(node, vec![nodes[0], derived]);
+        }
+
+        let mut closure = super::ServiceClosure::default();
+        assert_eq!(closure.collect(&typed, nodes[0]).unwrap(), nodes.as_slice());
+        assert_eq!(closure.collect(&typed, derived).unwrap(), &[derived]);
+
+        typed
+            .service_reaches
+            .set_parents(derived, vec![semantic_vocabulary::ServiceReachId::NULL]);
+        assert!(closure.collect(&typed, derived).is_none());
+    }
 
     // The Product route has no wire compatibility checking yet, so Build's
     // `require_wire_compatibility` request is refused here instead of being

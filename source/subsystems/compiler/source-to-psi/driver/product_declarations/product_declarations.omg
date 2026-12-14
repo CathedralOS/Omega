@@ -1,6 +1,6 @@
 /*
 source-to-psi/driver/product_declarations/product_declarations.omg:
-1:1 Omega port of Build product declaration admission (service audits, deferred
+Omega port of Build product declaration admission (service audits, deferred
 service parent-ceiling expansion, and test group registrations) from:
 - `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declarations.rs`
 
@@ -26,10 +26,7 @@ public const DECL_CONFLICTING_DEFERRED_SERVICE: u8 = 8u8;
 public const DECL_CAPACITY_EXCEEDED: u8 = 9u8;
 
 public const MAX_SERVICE_AUDITS: u64 = 16u64;
-public const MAX_DEFERRED_IDENTITIES: u64 = 16u64;
 public const MAX_TEST_GROUPS: u64 = 16u64;
-public const MAX_REACH_PARENTS: u64 = 4u64;
-public const MAX_REACH_STACK: u64 = 32u64;
 
 public data DeclarationOccurrenceKey [copy] {
     source_id: u64;
@@ -72,10 +69,10 @@ public data ExecutedDeclarationEvent [copy] {
 
 public data ServiceReachNode [copy] {
     service_symbol_id: u64;
-    has_portable_identity: bool;
     application_identity_id: u64;
-    parent_count: u64;
-    parent_node_indices: [u64; 4];
+    // Half-open span of one-based reach handles in the shared parent table.
+    parent_start: u64;
+    parent_end: u64;
 }
 
 public data AdmittedServiceAudits [copy] {
@@ -88,7 +85,6 @@ public data DeferredServiceIdentities [copy] {
     status: u8;
     authored_path_id: u64;
     identity_count: u64;
-    identity_ids: [u64; 16];
 }
 
 public data AdmittedTestGroupRow [copy] {
@@ -360,67 +356,67 @@ public machine validate_test_group_formation(
     }
 }
 
+// A successful insertion (including a duplicate) always leaves a nonempty set.
+// Zero means there was no room for a new value.
 machine insert_sorted_unique_u64(
-    items: @mutable [u64; 16],
+    items: @mutable [u64],
     current_count: u64,
     value: u64
 ) -> u64
     reaches none
-    requires current_count <= 16u64
-    ensures result <= 17u64
+    requires current_count <= items.length
+    ensures result <= items.length
 {
-    let insert_pos: u64 = find_pos(items, current_count, 0u64, value);
-    match insert_pos < current_count && items[insert_pos] == value {
-        true -> current_count,
-        false ->
-            match current_count >= 16u64 {
-                true -> 17u64,
-                false -> {
-                    shift_right(items, current_count, insert_pos);
-                    items[insert_pos] = value;
-                    current_count + 1u64
-                }
-            }
+    let position: u64 = lower_bound(@items[..], 0, current_count, value);
+    transition {
+        position < current_count && items[position] == value -> current_count,
+        current_count < items.length -> {
+            shift_right(items, position, current_count);
+            items[position] = value;
+            current_count + 1
+        },
+        _ -> 0
     }
 
-    machine find_pos(
-        items: @[u64; 16],
-        count: u64,
-        scan_index: u64,
-        value: u64
+    machine lower_bound(
+        values: @[u64],
+        start: u64,
+        end: u64,
+        identity: u64
     ) -> u64
-        reaches none
-        requires count <= 16u64
-        requires scan_index <= count
-        ensures result <= count
-        terminates by count - scan_index
+        requires start <= end, end <= values.length
+        ensures start <= result, result <= end
+        terminates by end - start
     {
-        match scan_index == count {
-            true -> count,
-            false ->
-                match items[scan_index] >= value {
-                    true -> scan_index,
-                    false -> find_pos(items, count, scan_index + 1u64, value)
+        transition start < end {
+            false -> start,
+            true -> {
+                let middle: u64 = start + (end - start) / 2;
+                transition middle >= start && middle < end && middle - start < end - start && end - (middle + 1) < end - start {
+                    false -> start,
+                    true ->
+                        match values[middle] < identity {
+                            true -> lower_bound(values, middle + 1, end, identity),
+                            false -> lower_bound(values, start, middle, identity)
+                        }
                 }
+            }
         }
     }
 
     machine shift_right(
-        items: @mutable [u64; 16],
-        write_index: u64,
-        stop_index: u64
+        output: @mutable [u64],
+        position: u64,
+        end: u64
     )
-        reaches none
-        requires write_index < 16u64
-        requires stop_index <= write_index
-        terminates by write_index - stop_index
+        requires position <= end, end < output.length
+        terminates by end - position
     {
-        match write_index == stop_index {
-            true -> {},
-            false -> {
-                let prev_index: u64 = write_index - 1u64;
-                items[write_index] = items[prev_index];
-                shift_right(items, prev_index, stop_index)
+        transition position < end {
+            false -> {},
+            true -> {
+                output[end] = output[end - 1];
+                shift_right(output, position, end - 1)
             }
         }
     }
@@ -506,8 +502,8 @@ public machine admit_service_audits(
                                     true -> output.count,
                                     false -> MAX_SERVICE_AUDITS
                                 };
-                                let next_count: u64 = insert_sorted_unique_u64(@mutable output.service_symbol_ids, bounded_count, row.primary_symbol_id);
-                                match next_count > MAX_SERVICE_AUDITS {
+                                let next_count: u64 = insert_sorted_unique_u64(@mutable output.service_symbol_ids[..], bounded_count, row.primary_symbol_id);
+                                match next_count == 0 {
                                     true -> DECL_CAPACITY_EXCEEDED,
                                     false -> {
                                         output.count = next_count;
@@ -523,285 +519,179 @@ public machine admit_service_audits(
     }
 }
 
+data ReachQueueUpdate [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Mark each reach handle on discovery. Each node needs one mark and each
+// reachable node needs one queue slot. Consumed slots hold the sorted unique
+// identity prefix. Only that prefix is published on success.
 public machine expand_deferred_service_identities(
     service_symbol_id: u64,
     authored_path_id: u64,
     reach_nodes: @[ServiceReachNode],
-    output: @mutable DeferredServiceIdentities
-) -> u8
+    parent_ids: @[u64],
+    seen: @mutable [bool],
+    identities: @mutable [u64]
+) -> DeferredServiceIdentities
     reaches none
+    ensures result.identity_count <= identities.length
 {
-    output.status = DECL_OK;
-    output.authored_path_id = authored_path_id;
-    output.identity_count = 0u64;
-    let root_node_index: u64 = find_reach_node(reach_nodes, service_symbol_id, 0u64);
-    match root_node_index >= reach_nodes.length {
-        true -> {
-            output.status = DECL_OPERAND_INVALID;
-            DECL_OPERAND_INVALID
-        },
-        false -> {
-            mutable work_stack: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable seen_nodes: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            work_stack[0u64] = root_node_index;
-            let status: u8 = walk_graph(reach_nodes, @mutable work_stack, 1u64, @mutable seen_nodes, 0u64, output, 256u64);
-            output.status = status;
-            status
+    let root: u64 = find_reach_node(reach_nodes, service_symbol_id, 0);
+    transition {
+        service_symbol_id == 0 || authored_path_id == 0 || root >= reach_nodes.length -> failure(DECL_OPERAND_INVALID, authored_path_id),
+        seen.length < reach_nodes.length || identities.length == 0 -> failure(DECL_CAPACITY_EXCEEDED, authored_path_id),
+        _ -> {
+            clear_marks(seen, reach_nodes.length);
+            seen[root] = true;
+            identities[0] = root + 1;
+            walk_graph(reach_nodes, parent_ids, @mutable seen[0..reach_nodes.length], identities, 0, 1, 0, authored_path_id)
+        }
+    }
+
+    machine failure(
+        status: u8,
+        path: u64
+    ) -> DeferredServiceIdentities
+        ensures result.identity_count == 0
+    {
+        DeferredServiceIdentities { status: status, authored_path_id: path, identity_count: 0 }
+    }
+
+    machine clear_marks(
+        seen: @mutable [bool],
+        remaining: u64
+    )
+        requires remaining <= seen.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                seen[remaining - 1] = false;
+                clear_marks(seen, remaining - 1)
+            }
         }
     }
 
     machine find_reach_node(
-        reach_nodes: @[ServiceReachNode],
-        service_symbol_id: u64,
-        node_index: u64
+        nodes: @[ServiceReachNode],
+        symbol: u64,
+        index: u64
     ) -> u64
-        reaches none
-        requires node_index <= reach_nodes.length
-        ensures result <= reach_nodes.length
-        terminates by reach_nodes.length - node_index
+        requires index <= nodes.length
+        ensures result <= nodes.length
+        terminates by nodes.length - index
     {
-        match node_index == reach_nodes.length {
-            true -> reach_nodes.length,
-            false ->
-                match reach_nodes[node_index].service_symbol_id == service_symbol_id {
-                    true -> node_index,
-                    false -> find_reach_node(reach_nodes, service_symbol_id, node_index + 1u64)
-                }
+        transition {
+            index == nodes.length -> nodes.length,
+            nodes[index].service_symbol_id == symbol -> index,
+            _ -> find_reach_node(nodes, symbol, index + 1)
         }
     }
 
-    machine seen_contains(
-        seen_nodes: @[u64; 32],
-        seen_count: u64,
-        node_index: u64,
-        scan_index: u64
-    ) -> bool
-        reaches none
-        requires seen_count <= MAX_REACH_STACK
-        requires scan_index <= seen_count
-        terminates by seen_count - scan_index
+    machine enqueue_parents(
+        parents: @[u64],
+        index: u64,
+        end: u64,
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        count: u64
+    ) -> ReachQueueUpdate
+        requires index <= end, end <= parents.length, count <= queue.length
+        ensures result.count <= queue.length
+        terminates by end - index
     {
-        match scan_index == seen_count {
-            true -> false,
-            false ->
-                match seen_nodes[scan_index] == node_index {
-                    true -> true,
-                    false -> seen_contains(seen_nodes, seen_count, node_index, scan_index + 1u64)
-                }
-        }
-    }
-
-    machine push_parents(
-        node: ServiceReachNode,
-        reach_count: u64,
-        parent_index: u64,
-        bounded_parent_count: u64,
-        work_stack: @mutable [u64; 32],
-        stack_len: u64
-    ) -> u64
-        reaches none
-        requires bounded_parent_count <= MAX_REACH_PARENTS
-        requires parent_index <= bounded_parent_count
-        requires stack_len <= MAX_REACH_STACK
-        ensures result <= MAX_REACH_STACK
-        terminates by bounded_parent_count - parent_index
-    {
-        match parent_index == bounded_parent_count {
-            true -> stack_len,
-            false -> {
-                let parent_node: u64 = node.parent_node_indices[parent_index];
-                match parent_node < reach_count && stack_len < MAX_REACH_STACK {
-                    true -> {
-                        work_stack[stack_len] = parent_node;
-                        push_parents(node, reach_count, parent_index + 1u64, bounded_parent_count, work_stack, stack_len + 1u64)
+        transition index < end {
+            false -> ReachQueueUpdate { status: DECL_OK, count: count },
+            true -> {
+                let parent: u64 = parents[index];
+                transition {
+                    parent == 0 || parent - 1 >= seen.length -> ReachQueueUpdate { status: DECL_OPERAND_INVALID, count: 0 },
+                    seen[parent - 1] -> enqueue_parents(parents, index + 1, end, seen, queue, count),
+                    count < queue.length -> {
+                        seen[parent - 1] = true;
+                        queue[count] = parent;
+                        enqueue_parents(parents, index + 1, end, seen, queue, count + 1)
                     },
-                    false -> push_parents(node, reach_count, parent_index + 1u64, bounded_parent_count, work_stack, stack_len)
+                    _ -> ReachQueueUpdate { status: DECL_CAPACITY_EXCEEDED, count: 0 }
                 }
             }
         }
     }
 
     machine walk_graph(
-        reach_nodes: @[ServiceReachNode],
-        work_stack: @mutable [u64; 32],
-        stack_len: u64,
-        seen_nodes: @mutable [u64; 32],
-        seen_count: u64,
-        output: @mutable DeferredServiceIdentities,
-        steps_remaining: u64
-    ) -> u8
-        reaches none
-        requires stack_len <= MAX_REACH_STACK
-        requires seen_count <= MAX_REACH_STACK
-        terminates by steps_remaining
+        nodes: @[ServiceReachNode],
+        parent_ids: @[u64],
+        seen: @mutable [bool],
+        queue: @mutable [u64],
+        cursor: u64,
+        count: u64,
+        written: u64,
+        path: u64
+    ) -> DeferredServiceIdentities
+        requires written <= cursor, cursor <= queue.length, count <= queue.length
+        ensures result.identity_count <= queue.length
+        terminates by queue.length - cursor
     {
-        match stack_len == 0u64 {
-            true -> DECL_OK,
-            false ->
-                match steps_remaining == 0u64 {
-                    true -> DECL_CAPACITY_EXCEEDED,
-                    false -> {
-                        let next_stack_len: u64 = stack_len - 1u64;
-                        let current_node_index: u64 = work_stack[next_stack_len];
-                        match current_node_index >= reach_nodes.length {
-                            true -> DECL_OPERAND_INVALID,
-                            false ->
-                                match seen_contains(seen_nodes, seen_count, current_node_index, 0u64) {
-                                    true -> walk_graph(reach_nodes, work_stack, next_stack_len, seen_nodes, seen_count, output, steps_remaining - 1u64),
-                                    false ->
-                                        match seen_count >= MAX_REACH_STACK {
-                                            true -> DECL_CAPACITY_EXCEEDED,
-                                            false -> {
-                                                seen_nodes[seen_count] = current_node_index;
-                                                let current_node: ServiceReachNode = reach_nodes[current_node_index];
-                                                match !current_node.has_portable_identity {
-                                                    true -> DECL_OPERAND_INVALID,
-                                                    false -> {
-                                                        let bounded_count: u64 = match output.identity_count <= MAX_DEFERRED_IDENTITIES {
-                                                            true -> output.identity_count,
-                                                            false -> MAX_DEFERRED_IDENTITIES
-                                                        };
-                                                        let next_id_count: u64 = insert_sorted_unique_u64(
-                                                            @mutable output.identity_ids,
-                                                            bounded_count,
-                                                            current_node.application_identity_id
-                                                        );
-                                                        match next_id_count > MAX_DEFERRED_IDENTITIES {
-                                                            true -> DECL_CAPACITY_EXCEEDED,
-                                                            false -> {
-                                                                output.identity_count = next_id_count;
-                                                                let bounded_parents: u64 = match current_node.parent_count <= MAX_REACH_PARENTS {
-                                                                    true -> current_node.parent_count,
-                                                                    false -> MAX_REACH_PARENTS
-                                                                };
-                                                                let pushed_len: u64 = push_parents(
-                                                                    current_node,
-                                                                    reach_nodes.length,
-                                                                    0u64,
-                                                                    bounded_parents,
-                                                                    work_stack,
-                                                                    next_stack_len
-                                                                );
-                                                                walk_graph(
-                                                                    reach_nodes,
-                                                                    work_stack,
-                                                                    pushed_len,
-                                                                    seen_nodes,
-                                                                    seen_count + 1u64,
-                                                                    output,
-                                                                    steps_remaining - 1u64
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+        transition cursor < count {
+            false -> DeferredServiceIdentities {
+                    status: DECL_OK,
+                    authored_path_id: path,
+                    identity_count: written
+                },
+            true -> {
+                let handle: u64 = queue[cursor];
+                transition handle > 0 && handle - 1 < nodes.length {
+                    false -> failure(DECL_OPERAND_INVALID, path),
+                    true -> {
+                        let node: ServiceReachNode = nodes[handle - 1];
+                        let start: u64 = node.parent_start;
+                        let end: u64 = node.parent_end;
+                        transition node.application_identity_id != 0 && start <= end && end <= parent_ids.length {
+                            false -> failure(DECL_OPERAND_INVALID, path),
+                            true -> {
+                                let next: ReachQueueUpdate = enqueue_parents(parent_ids, start, end, seen, queue, count);
+                                transition next.status == DECL_OK {
+                                    false -> failure(next.status, path),
+                                    true -> {
+                                        let size: u64 = insert_sorted_unique_u64(@mutable queue[0..cursor + 1], written, node.application_identity_id);
+                                        walk_graph(nodes, parent_ids, seen, queue, cursor + 1, next.count, size, path)
+                                    }
                                 }
+                            }
                         }
                     }
                 }
+            }
         }
     }
 }
 
 public machine deferred_identity_sets_equal(
-    left: @DeferredServiceIdentities,
-    right: @DeferredServiceIdentities
+    left: @[u64],
+    right: @[u64]
 ) -> bool
     reaches none
 {
-    let left_count: u64 = left.identity_count;
-    let right_count: u64 = right.identity_count;
-    match left_count == right_count && left_count <= 16u64 {
-        false -> false,
-        true -> compare_items(@left.identity_ids, @right.identity_ids, left_count)
-    }
+    left.length == right.length && compare_items(left, right, left.length)
 
     machine compare_items(
-        left_ids: @[u64; 16],
-        right_ids: @[u64; 16],
+        left: @[u64],
+        right: @[u64],
         remaining: u64
     ) -> bool
-        reaches none
-        requires remaining <= 16u64
+        requires remaining <= left.length, remaining <= right.length
         terminates by remaining
     {
-        match remaining == 0u64 {
-            true -> true,
-            false -> {
-                let item_index: u64 = remaining - 1u64;
-                match left_ids[item_index] != right_ids[item_index] {
-                    true -> false,
-                    false -> compare_items(left_ids, right_ids, item_index)
+        transition remaining > 0 {
+            false -> true,
+            true ->
+                match left[remaining - 1] == right[remaining - 1] {
+                    false -> false,
+                    true -> compare_items(left, right, remaining - 1)
                 }
-            }
         }
     }
 }
