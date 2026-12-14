@@ -1,0 +1,35 @@
+use psi_core_envelope.omg as env;
+
+public trait PsiCoreEnvelopeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_psi_core_envelope()
+    satisfies PsiCoreEnvelopeTests::run
+    crashes? Trap
+{
+    let ok_res: |env|::PsiCoreEnvelopeResult = |env|::validate_psi_core_envelope(8u64);
+    require_ok(ok_res.status == |env|::PSI_CORE_OK);
+    require_ok(ok_res.alignment_valid);
+    require_ok(ok_res.checked_subpackages == 90u64);
+    require_ok(|env|::psi_core_envelope_ready());
+
+    // Negative twin: non-power-of-two alignment (3) must be refused.
+    let bad_res: |env|::PsiCoreEnvelopeResult = |env|::validate_psi_core_envelope(3u64);
+    require_ok(bad_res.status == |env|::PSI_CORE_ERR_ALIGN);
+    require_ok(!bad_res.alignment_valid);
+}
