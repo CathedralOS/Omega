@@ -119,6 +119,17 @@ public machine format_module_summary(
     format_summary(semantic, identities, summary, tables, "None", out)
 }
 
+public machine format_module_summary_selected(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    selected: @[u8],
+    out: @mutable [u8]
+) -> ReportWriteResult {
+    format_summary(semantic, identities, summary, tables, selected, out)
+}
+
 machine format_summary(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],

@@ -1,0 +1,323 @@
+// Hosted console adapter for `omega psi inspect --artifact <file>`.
+// Mirrors `source-rust/application/src/commands/inspect.rs` (`InspectTerminalArguments::Artifact`):
+// reads a saved `.psi` file bounded by `--max-psi-input-bytes`, validates the closed
+// module and `PSIOEVD\0` proof seals, and prints the canonical summary + lowercase hex
+// `psi program_fingerprint=` footer to stdout.
+// All large buffers live in OS virtual memory (`VirtualMemoryHost`) so the command
+// runs cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
+
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/module_inspection.omg as mi;
+use {psi_artifact_codec}/module_psi_report.omg as mrep;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_publication_records}/published_entry.omg as publication;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vmem;
+
+public const MAX_ARTIFACT_INPUT_BYTES: u64 = 8388608u64;
+const REPORT_BUF_BYTES: u64 = 8388608u64;
+const WRITE_CHUNK_BYTES: u64 = 16384u64;
+
+public domain InspectScratch::InspectMemory;
+
+public data InspectScratch {
+    artifact_bytes: [u8; 8388608];
+    identities: [|prefix|::IdentitySlot; 16384];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+    report_buf: [u8; 8388608];
+}
+
+data FileReadOutcome [copy] {
+    case Ok(length: u64);
+    case InvalidPath;
+    case OpenFailed;
+    case ReadFailed;
+    case ExceedsLimit;
+}
+
+machine chunk_len(
+    rem: u64,
+    cap: u64
+) -> u64
+    requires rem > 0u64, cap > 0u64
+    ensures result > 0u64, result <= rem, result <= cap
+{
+    transition rem > cap {
+        true -> cap,
+        false -> rem
+    }
+}
+
+machine read_all_bounded(
+    file: |fs|::File,
+    buf: @mutable [u8],
+    limit: u64,
+    pos: u64
+) -> FileReadOutcome
+    reaches |fsauth|::FilesystemContentRead
+    blocks?
+    terminates?
+    requires limit <= buf.length, pos <= limit
+{
+    transition pos == limit {
+        true -> {
+            mutable probe: [u8; 1];
+            match blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64) {
+                |fs|::IoResult::Ok { count } ->
+                    match count == 0u64 {
+                        true -> FileReadOutcome::Ok { length: pos },
+                        false -> FileReadOutcome::ExceedsLimit
+                    },
+                |fs|::IoResult::Error { kind as _ } -> FileReadOutcome::ReadFailed
+            }
+        },
+        false -> {
+            let remaining: u64 = limit - pos;
+            let step: u64 = chunk_len(remaining, 65536u64);
+            match blocks? |fs|::Filesystem::read(file, @mutable buf[pos..pos + step], step) {
+                |fs|::IoResult::Ok { count } -> {
+                    transition {
+                        count == 0u64 -> FileReadOutcome::Ok { length: pos },
+                        count <= step && count <= remaining -> blocks? read_all_bounded(file, buf, limit, pos + count),
+                        _ -> FileReadOutcome::ReadFailed
+                    }
+                },
+                |fs|::IoResult::Error { kind as _ } -> FileReadOutcome::ReadFailed
+            }
+        }
+    }
+}
+
+machine open_and_read_artifact(
+    path: @[u8],
+    buf: @mutable [u8],
+    limit: u64
+) -> FileReadOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path), limit <= buf.length
+{
+    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> FileReadOutcome::OpenFailed,
+        |fs|::OpenResult::Ok { file } -> {
+            let result: FileReadOutcome = blocks? read_all_bounded(file, buf, limit, 0u64);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        }
+    }
+}
+
+machine read_artifact_file(
+    path: @[u8],
+    buf: @mutable [u8],
+    limit: u64
+) -> FileReadOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires limit <= buf.length
+{
+    transition |bytes|::no_nul(path) {
+        false -> FileReadOutcome::InvalidPath,
+        true -> blocks? open_and_read_artifact(path, buf, limit)
+    }
+}
+
+machine write_stdout_chunks(
+    text: @[u8],
+    offset: u64
+)
+    reaches |process|::StandardOutput
+    requires offset <= text.length
+    terminates by text.length - offset
+{
+    transition offset < text.length {
+        false -> {},
+        true -> {
+            let rem: u64 = text.length - offset;
+            let chunk: u64 = chunk_len(rem, WRITE_CHUNK_BYTES);
+            let next_offset: u64 = offset + chunk;
+            |console|::Console::write(@text[offset..next_offset]);
+            transition next_offset <= text.length && text.length - next_offset < text.length - offset {
+                true -> write_stdout_chunks(text, next_offset),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine inspect_in_scratch(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    scratch: @mutable InspectScratch
+) -> bool
+    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let effective_limit: u64 = match has_max_bytes && max_bytes < MAX_ARTIFACT_INPUT_BYTES {
+        true -> max_bytes,
+        false -> MAX_ARTIFACT_INPUT_BYTES
+    };
+    let read_res: FileReadOutcome = blocks? read_artifact_file(path, @mutable scratch.artifact_bytes[..], effective_limit);
+    match read_res {
+        FileReadOutcome::InvalidPath -> {
+            |err|::ErrorConsole::write_line("cannot read Psi artifact: path contains a NUL byte");
+            false
+        },
+        FileReadOutcome::OpenFailed -> {
+            |err|::ErrorConsole::write_line("cannot read Psi artifact: could not open file");
+            false
+        },
+        FileReadOutcome::ReadFailed -> {
+            |err|::ErrorConsole::write_line("cannot read Psi artifact: could not read file");
+            false
+        },
+        FileReadOutcome::ExceedsLimit -> {
+            |err|::ErrorConsole::write_line("cannot read Psi artifact: input exceeds byte limit");
+            false
+        },
+        FileReadOutcome::Ok { length } -> {
+            transition length <= MAX_ARTIFACT_INPUT_BYTES {
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot read Psi artifact: input exceeds buffer capacity");
+                    false
+                },
+                true -> {
+                    let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+                    let limits: |closed|::PsiLoadLimits = match has_max_bytes {
+                        true -> |closed|::PsiLoadLimits {
+                                has_max_input_bytes: true,
+                                max_input_bytes: max_bytes,
+                                work_units: base_limits.work_units
+                            },
+                        false -> base_limits
+                    };
+                    let artifact: @[u8] = @scratch.artifact_bytes[0u64..length];
+                    // Declaration decoding finishes before formatting reuses `report_buf`.
+                    match |mi|::read(
+                            artifact,
+                            limits,
+                            @mutable scratch.identities[..],
+                            @mutable scratch.report_buf[..],
+                            @mutable scratch.metadata,
+                            @mutable scratch.tables
+                        ) {
+                        |mi|::ModuleInspection::Module { summary } -> {
+                            let sem_start: u64 = summary.sections.semantic_start;
+                            let sem_len: u64 = summary.sections.semantic_len;
+                            transition summary.matched_seal_count == summary.seal_count && sem_start <= artifact.length && sem_len <= artifact.length - sem_start {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
+                                    false
+                                },
+                                true -> {
+                                    let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
+                                        @artifact[sem_start..sem_start + sem_len],
+                                        @scratch.identities[..],
+                                        @summary,
+                                        @scratch.tables,
+                                        "artifact",
+                                        @mutable scratch.report_buf[..]
+                                    );
+                                    transition rep.ok && rep.written <= REPORT_BUF_BYTES {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: report formatting failed or exceeded buffer");
+                                            false
+                                        },
+                                        true -> {
+                                            write_stdout_chunks(@scratch.report_buf[0u64..rep.written], 0u64);
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: invalid or rejected PSIART module");
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inspect_in_scratch_slots(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    slots: @mutable [InspectScratch]
+) -> bool
+    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: inspection workspace initialization failed");
+            false
+        },
+        true -> blocks? inspect_in_scratch(path, has_max_bytes, max_bytes, @mutable slots[0u64])
+    }
+}
+
+public machine run_artifact(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64
+)
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let raw_size: u64 = size_of::<InspectScratch>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: failed to size inspection workspace");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<InspectScratch in InspectScratch::InspectMemory, InspectScratch> in |run|::Run::Live<InspectScratch in InspectScratch::InspectMemory, InspectScratch> = |run|::Run::initialize_zeroed::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(move extent);
+                    let ok: bool = blocks? inspect_in_scratch_slots(
+                        path,
+                        has_max_bytes,
+                        max_bytes,
+                        |run|::Run::as_mut_slice::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(@mutable storage)
+                    );
+                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move ext);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(1);
+                        }
+                    };
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(1);
+                }
+            }
+        }
+    }
+}
