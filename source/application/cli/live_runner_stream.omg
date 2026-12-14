@@ -967,7 +967,8 @@ machine begin_build(
     reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    let bad_stream_validator: bool = plan.validator_mask != 0 && (plan.validator_mask & ~|image_verify|::VAL_PUBLISHED_OBJECT) != 0;
+    let supported_stream_mask: u64 = |image_verify|::VAL_PUBLISHED_OBJECT | |image_verify|::VAL_STAGE_ROSTER_ALL;
+    let bad_stream_validator: bool = plan.validator_mask != 0 && (plan.validator_mask & ~supported_stream_mask) != 0;
     transition bad_stream_validator {
         true -> {
             |lr_hlp|::report_err_simple("build", path, "streaming build: requested backend validator is not supported in streaming mode");
@@ -1064,7 +1065,8 @@ machine begin_build(
                 |saved_in|::ReadResult::Loaded { buffer, used } -> {
                     let data: @[u8] = |run|::Run::as_slice::<u8 in |saved_in|::FileBytes, u8>(@buffer);
                     let valid_slice: bool = used > 0 && used <= data.length;
-                    let val_ok: bool = valid_slice && |image_verify|::run_backend_validators(eff_target, @data [0..used], validator_mask) == 0;
+                    let check_mask: u64 = validator_mask & (~|image_verify|::VAL_STAGE_ROSTER_ALL);
+                    let val_ok: bool = valid_slice && |image_verify|::run_backend_validators(eff_target, @data [0..used], check_mask) == 0;
                     |saved_in|::release(move buffer);
                     match val_ok {
                         true -> true,
@@ -1129,7 +1131,8 @@ machine link_build(
         _ -> {}
     };
     let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_WINDOWS_X86_64 || eff_target == |cli|::TGT_MACOS_X86_64;
-    let base_ok: bool = ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0;
+    let corresp_ok: bool = (plan.validator_mask & |image_verify|::VAL_STAGE_ROSTER_ALL) == 0u64 || st.pass4_machines > 0u64;
+    let base_ok: bool = ok && corresp_ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0;
     let patched: bool = base_ok && blocks? |stream_code|::patch_calls(
         code,
         @link.out_view,

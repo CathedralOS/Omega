@@ -67,7 +67,7 @@ public machine emit_body_with_plan(
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    emit_body_with_plan_opt(target, prog, ir, cs, false, plan, out)
+    emit_body_with_plan_opt(target, prog, ir, cs, true, plan, out)
 }
 
 public machine emit_body_with_plan_opt(
@@ -113,7 +113,29 @@ public machine emit_body_with_ready_plan(
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    emit_body_with_ready_plan_opt(target, prog, ir, cs, plan, false, out)
+    emit_body_with_ready_plan_opt(target, prog, ir, cs, plan, true, out)
+}
+
+machine validate_and_record_emitted_body(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool {
+    let should_validate: bool = ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && (prog.decl_proof_flags[ir.decl_id] & |arena|::FLAG_IS_THEOREM) == 0
+        && prog.decls[ir.decl_id].kind == |arena|::DECL_MACHINE;
+    transition should_validate {
+        true -> {
+            let post_hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
+            let op_corresp: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(prog, ir, post_hdr, plan, out);
+            let frame_corresp: |vbody|::BodyCorrespResult = |vbody|::verify_fixed_frame_correspondence(prog, ir, post_hdr, plan, out);
+            |obuf|::record_body_validation(out, ir.decl_id, op_corresp.ok, op_corresp.err_code, frame_corresp.ok, frame_corresp.err_code);
+            op_corresp.ok && frame_corresp.ok
+        },
+        _ -> true
+    }
 }
 
 public machine emit_body_with_ready_plan_opt(
@@ -125,7 +147,7 @@ public machine emit_body_with_ready_plan_opt(
     disable_opt: bool,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    transition target {
+    let emit_ok: bool = match target {
         1 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
         2 -> |arm64|::emit_arm64_with_ready_plan_opt(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, disable_opt, out),
         3 -> |arm64|::emit_arm64_with_ready_plan_opt(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, disable_opt, out),
@@ -133,7 +155,8 @@ public machine emit_body_with_ready_plan_opt(
         5 -> |arm64|::emit_arm64_with_ready_plan_opt(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, disable_opt, out),
         6 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_MACOS_X64, plan, out),
         _ -> false
-    }
+    };
+    emit_ok && validate_and_record_emitted_body(target, prog, ir, cs, plan, out)
 }
 
 public machine emit_body_with_ready_plan_stats(
@@ -145,7 +168,7 @@ public machine emit_body_with_ready_plan_stats(
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool {
-    emit_body_with_ready_plan_stats_opt(target, prog, ir, cs, plan, false, out, stats)
+    emit_body_with_ready_plan_stats_opt(target, prog, ir, cs, plan, true, out, stats)
 }
 
 public machine emit_body_with_ready_plan_stats_opt(
@@ -259,7 +282,7 @@ public machine emit_body_pipeline_opt_with_stats(
             $opt_stats = sel_stats;
             let selected: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, prog, ir, @mutable plan.selected);
             let allocated: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, plan);
-            let emit_ok: bool = selected.ok && selected.corresp_ok && allocated.ok && allocated.fixed_frame_ok && emit_body_with_ready_plan_stats_opt(
+            selected.ok && selected.corresp_ok && allocated.ok && allocated.fixed_frame_ok && emit_body_with_ready_plan_stats_opt(
                 target,
                 prog,
                 ir,
@@ -268,19 +291,7 @@ public machine emit_body_pipeline_opt_with_stats(
                 disable_opt,
                 out,
                 stats
-            );
-            let should_validate: bool = emit_ok && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && (prog.decl_proof_flags[ir.decl_id] & |arena|::FLAG_IS_THEOREM) == 0
-                && prog.decls[ir.decl_id].kind == |arena|::DECL_MACHINE;
-            transition should_validate {
-                true -> {
-                    let post_hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
-                    let op_corresp: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(prog, ir, post_hdr, plan, out);
-                    let frame_corresp: |vbody|::BodyCorrespResult = |vbody|::verify_fixed_frame_correspondence(prog, ir, post_hdr, plan, out);
-                    |obuf|::record_body_validation(out, ir.decl_id, op_corresp.ok, op_corresp.err_code, frame_corresp.ok, frame_corresp.err_code);
-                    op_corresp.ok && frame_corresp.ok
-                },
-                _ -> emit_ok
-            }
+            )
         },
         _ -> false
     }

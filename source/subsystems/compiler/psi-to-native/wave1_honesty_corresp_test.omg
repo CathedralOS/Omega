@@ -854,14 +854,14 @@ machine w4b_accumulated_bodies_and_reg_tamper()
     require_ok(!bad_reg.ok && bad_reg.reason == |vbody|::BODY_CORR_ERR_REG_ENCODING);
     out.corresp_records[3].dst_phys_reg = saved_reg;
 
-    // Emit ELF64 and verify `--every-validator` (`VAL_ALL_BACKEND = 63`) passes bits 0,4,5 and marks 1..3 inapplicable,
-    // while explicit `VAL_INSTALLATION_ADMISSION` fails closed, and recording an earlier body failure poisons `--every-validator`.
+    // Emit ELF64 and verify `--every-validator` (`VAL_ALL_BACKEND = 63`) fails closed when bits 1..3 tables
+    // are absent (`has_* = false`), passes when complete tables are provided, and fails when an earlier body fails.
     require_ok(|nat_drv|::patch_calls(|tp|::TARGET_LINUX_X86_64, @mutable out));
     require_ok(|elf64|::emit_elf64(@out, 1, @mutable elf_img));
     let elen: u64 = elf_img.len;
     let elf_checks_ok: bool = match elen > 32 && elen <= elf_img.bytes.length {
         true -> {
-            let every_rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
+            let every_absent_rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
                 |ov|::OV_TGT_LINUX_X86_64,
                 @elf_img.bytes[0..elen],
                 elen,
@@ -874,7 +874,28 @@ machine w4b_accumulated_bodies_and_reg_tamper()
                 @corr_t,
                 |ov|::VAL_ALL_BACKEND
             );
-            let every_ok: bool = every_rep.ok && every_rep.passed_mask == (|ov|::VAL_PUBLISHED_OBJECT | |ov|::VAL_STAGE_ROSTER_ALL) && every_rep.inapplicable_mask == (|ov|::VAL_INSTALLATION_ADMISSION | |ov|::VAL_PROVIDER_ADMISSION | |ov|::VAL_PROVIDER_CORRESPONDENCE);
+            let absent_bits: u64 = |ov|::VAL_INSTALLATION_ADMISSION | |ov|::VAL_PROVIDER_ADMISSION | |ov|::VAL_PROVIDER_CORRESPONDENCE;
+            let every_absent_fail_ok: bool = !every_absent_rep.ok && every_absent_rep.passed_mask == (|ov|::VAL_PUBLISHED_OBJECT | |ov|::VAL_STAGE_ROSTER_ALL)
+                && every_absent_rep.failed_mask == absent_bits && every_absent_rep.inapplicable_mask == absent_bits;
+
+            prov_r.cohort_sealed = true;
+            prov_r.issuer_seal = 1u64;
+            prov_r.expected_issuer_seal = 1u64;
+            prov_r.cohort_member_count = 1u8;
+            let every_complete_rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
+                |ov|::OV_TGT_LINUX_X86_64,
+                @elf_img.bytes[0..elen],
+                elen,
+                @out,
+                true,
+                @inst_t,
+                true,
+                @prov_r,
+                true,
+                @corr_t,
+                |ov|::VAL_ALL_BACKEND
+            );
+            let every_ok: bool = every_complete_rep.ok && every_complete_rep.passed_mask == |ov|::VAL_ALL_BACKEND && every_complete_rep.inapplicable_mask == 0;
 
             let inst_only: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
                 |ov|::OV_TGT_LINUX_X86_64,
@@ -898,15 +919,15 @@ machine w4b_accumulated_bodies_and_reg_tamper()
                 @elf_img.bytes[0..elen],
                 elen,
                 @out,
-                false,
+                true,
                 @inst_t,
-                false,
+                true,
                 @prov_r,
-                false,
+                true,
                 @corr_t,
                 |ov|::VAL_ALL_BACKEND
             );
-            every_ok && inst_fail_ok && !poisoned_rep.ok && poisoned_rep.failed_mask == |ov|::VAL_TARGET_OP_CORRESPONDENCE
+            every_absent_fail_ok && every_ok && inst_fail_ok && !poisoned_rep.ok && poisoned_rep.failed_mask == |ov|::VAL_TARGET_OP_CORRESPONDENCE
         },
         _ -> false
     };

@@ -18,6 +18,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {omega_source}/lexer.omg as lex;
 use test_helpers.omg as helpers;
 
 public trait Area1IdentityContractTests {
@@ -291,4 +292,173 @@ machine a1_capacity_overflow_fail_closed()
             }
     };
     |helpers|::require_true(no_silent_wrap);
+}
+
+// -----------------------------------------------------------------------------
+// A1-5: 4 generic parameters + child machine parent_slot survive eviction (F-05)
+// -----------------------------------------------------------------------------
+machine a1_gparam_eviction_and_child_machine_retention()
+    satisfies Area1IdentityContractTests::run
+    crashes? Trap
+{
+    let src: [u8; 96] = "MultiGen 'a T N U outer inner                                                                   ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    prog.gparams[1] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_LIFETIME,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: 0,
+        name_start: 9,
+        name_len: 2,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparams[2] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_TYPE,
+        prop_bound: |ptab|::BOUND_COPY,
+        const_ty_id: 0,
+        name_start: 12,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparams[3] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_CONST,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: |psi|::TY_U64,
+        name_start: 14,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparams[4] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_TYPE,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: 0,
+        name_start: 16,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparam_count = 4;
+
+    prog.decls[1].kind = |ptab|::DECL_DATA;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 8;
+    prog.decls[1].first_gparam = 1;
+    prog.decls[1].gparam_count = 4;
+    prog.decls[1].byte_size = 16;
+    prog.decls[1].align = 8;
+
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+    prog.decls[2].flags = |ptab|::FLAG_PUBLIC | |ptab|::FLAG_GENERIC_TEMPLATE;
+    prog.decls[2].file_id = 1;
+    prog.decls[2].name_start = 18;
+    prog.decls[2].name_len = 5;
+
+    prog.decls[3].kind = |ptab|::DECL_MACHINE;
+    prog.decls[3].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[3].file_id = 1;
+    prog.decls[3].parent_decl = 2;
+    prog.decls[3].name_start = 24;
+    prog.decls[3].name_len = 5;
+    prog.decl_count = 3;
+
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 42u32, true, @mutable sidx);
+    |arena|::reset_program(@mutable prog);
+
+    let mg_hash: u64 = |arena|::fnv1a_span(@src[..], 0, 8);
+    let mg_slot: u64 = |pops|::stream_decl_lookup_named(@sidx, 1u16, 42u32, mg_hash, |ptab|::DECL_DATA, true, @src[..], 0, 8);
+    let mg_ok: bool = match mg_slot > 0 && mg_slot < |ptab|::MAX_STREAM_DECLS {
+        true -> {
+            let entry: |ptab|::StreamDeclSummary = sidx.entries[mg_slot];
+            let fgp: u64 = entry.first_gparam as u64;
+            entry.gparam_count == 4u8 && fgp + 3 < |ptab|::MAX_STREAM_GPARAMS && sidx.gparams[fgp].kind == |ptab|::GPARAM_LIFETIME && sidx.gparams[fgp + 1].kind == |ptab|::GPARAM_TYPE
+                && sidx.gparams[fgp + 1].prop_bound == |ptab|::BOUND_COPY && sidx.gparams[fgp + 2].kind == |ptab|::GPARAM_CONST && sidx.gparams[fgp + 2].const_ty_id == |psi|::TY_U64
+                && sidx.gparams[fgp + 3].kind == |ptab|::GPARAM_TYPE && sidx.gparams[fgp + 3].name_byte_len == 1u16
+        },
+        _ -> false
+    };
+    |helpers|::require_true(mg_ok);
+
+    let outer_hash: u64 = |arena|::fnv1a_span(@src[..], 18, 5);
+    let inner_hash: u64 = |arena|::fnv1a_span(@src[..], 24, 5);
+    let outer_slot: u64 = |pops|::stream_decl_lookup_named(@sidx, 1u16, 42u32, outer_hash, |ptab|::DECL_MACHINE, true, @src[..], 18, 5);
+    let inner_slot: u64 = |pops|::stream_decl_lookup_named(@sidx, 1u16, 42u32, inner_hash, |ptab|::DECL_MACHINE, true, @src[..], 24, 5);
+    let child_ok: bool = outer_slot > 0 && outer_slot < |ptab|::MAX_STREAM_DECLS && inner_slot > 0 && inner_slot < |ptab|::MAX_STREAM_DECLS && (sidx.entries[inner_slot].parent_slot as u64) == outer_slot;
+    |helpers|::require_true(child_ok);
+
+    // Negative boundary: gparam table near MAX_STREAM_GPARAMS must note overflow instead of dropping silently.
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    prog.gparams[1] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_TYPE,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: 0,
+        name_start: 12,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparams[2] = prog.gparams[1];
+    prog.gparams[3] = prog.gparams[1];
+    prog.gparams[4] = prog.gparams[1];
+    prog.gparam_count = 4;
+    prog.decls[1].kind = |ptab|::DECL_DATA;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 8;
+    prog.decls[1].first_gparam = 1;
+    prog.decls[1].gparam_count = 4;
+    prog.decl_count = 1;
+    sidx.gparam_count = |ptab|::MAX_STREAM_GPARAMS - 2;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 43u32, true, @mutable sidx);
+    |helpers|::require_true(sidx.overflow_count > 0);
+}
+
+// -----------------------------------------------------------------------------
+// A1-6: Named lookup byte verification + streaming lex window boundary probe (F-07 / F-21)
+// -----------------------------------------------------------------------------
+machine a1_stream_lex_partial_window_and_named_lookup_controls()
+    satisfies Area1IdentityContractTests::run
+    crashes? Trap
+{
+    let src: [u8; 64] = "AlphaBeta AlphaBett                                             ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    prog.decls[1].kind = |ptab|::DECL_DATA;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 9;
+    prog.decl_count = 1;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 55u32, true, @mutable sidx);
+    |arena|::reset_program(@mutable prog);
+
+    // Positive control: exact byte match succeeds; near-miss name fails even if lookup is named.
+    let h_alpha: u64 = |arena|::fnv1a_span(@src[..], 0, 9);
+    let exact_slot: u64 = |pops|::stream_decl_lookup_named(@sidx, 1u16, 55u32, h_alpha, |ptab|::DECL_DATA, true, @src[..], 0, 9);
+    let spoof_slot: u64 = |pops|::stream_decl_lookup_named(@sidx, 1u16, 55u32, h_alpha, |ptab|::DECL_DATA, true, @src[..], 10, 9);
+    |helpers|::require_true(exact_slot > 0 && spoof_slot == 0);
+
+    // Demonstrate F-21 precondition: lex_slice fails with `ts.count < TOK_LAST - 4` when a block comment
+    // spans past the end of a fixed window slice (as in project_loader.omg::scan_win 128 KiB window).
+    let win: [u8; 64] = "use foo; /* comment continues across the fixed window boundary  ";
+    mutable ts: |lex|::TokenStream;
+    let lex_ok: bool = |lex|::lex_slice(@win[..], @mutable ts);
+    |helpers|::require_true(!lex_ok && ts.count < |lex|::TOK_LAST - 4);
 }

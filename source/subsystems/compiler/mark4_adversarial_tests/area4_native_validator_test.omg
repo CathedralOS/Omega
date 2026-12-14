@@ -38,6 +38,11 @@ use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg
 use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
+use {compiler_psi_to_native}/representations/verify_body.omg as vbody;
+use {compiler_psi_to_native}/representations/verify_install.omg as vinst;
+use {compiler_psi_to_native}/representations/verify_provider.omg as vprov;
+use {compiler_psi_to_native}/representations/verify_corresp.omg as vcorr;
+use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/admit.omg as adm;
 use test_helpers.omg as helpers;
 
 public trait Area4NativeValidatorTests {
@@ -463,4 +468,492 @@ machine a4_saved_psi_corrupt_and_custody()
         artifact_digest: make_digest(99u8)
     };
     |helpers|::require_true(|auth|::authorized_require_artifact(@auth_ok.artifact, @other_id) == |auth|::TRUST_ERR_ARTIFACT_MISMATCH);
+}
+
+// -----------------------------------------------------------------------------
+// Post-Wave-4 Adversarial Counterexamples (Area 4)
+// -----------------------------------------------------------------------------
+machine find_corresp_slot(
+    out: @|obuf|::OutputBuffer,
+    inst_idx: u64,
+    slot: u64
+) -> u64
+    requires slot <= out.corresp_count, out.corresp_count <= |obuf|::MAX_CORRESP_RECORDS
+    terminates by out.corresp_count - slot
+{
+    transition slot < out.corresp_count {
+        true ->
+            match (out.corresp_records[slot].inst_idx as u64) == inst_idx {
+                true -> slot,
+                _ -> find_corresp_slot(out, inst_idx, slot + 1)
+            },
+        _ -> |obuf|::MAX_CORRESP_RECORDS
+    }
+}
+
+machine write_out_byte(
+    out: @mutable |obuf|::OutputBuffer,
+    pos: u64,
+    byte_val: u8
+) {
+    transition pos < out.bytes.length {
+        true -> {
+            out.bytes[pos] = byte_val;
+        },
+        _ -> {}
+    }
+}
+
+machine fill_out_bytes(
+    out: @mutable |obuf|::OutputBuffer,
+    pos: u64,
+    end: u64,
+    byte_val: u8
+)
+    requires pos <= end, end <= out.bytes.length
+    terminates by end - pos
+{
+    transition pos < end {
+        true -> {
+            out.bytes[pos] = byte_val;
+            fill_out_bytes(out, pos + 1, end, byte_val)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_out_a64_nop(
+    out: @mutable |obuf|::OutputBuffer,
+    pos: u64,
+    end: u64
+)
+    requires pos <= end, end <= out.bytes.length
+    terminates by end - pos
+{
+    transition pos + 4 <= end {
+        true -> {
+            out.bytes[pos] = 0x1Fu8;
+            out.bytes[pos + 1] = 0x20u8;
+            out.bytes[pos + 2] = 0x03u8;
+            out.bytes[pos + 3] = 0xD5u8;
+            fill_out_a64_nop(out, pos + 4, end)
+        },
+        _ -> {}
+    }
+}
+
+machine build_two_adds(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) {
+    |arena|::reset_program(prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 2;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+    let p0: u64 = |helpers|::push_simple_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let p1: u64 = |helpers|::push_simple_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let r0: u64 = |helpers|::emit_val_op(ir, |psi|::OP_READ, |psi|::TY_U64, p0, 0, 0);
+    let r1: u64 = |helpers|::emit_val_op(ir, |psi|::OP_READ, |psi|::TY_U64, p1, 0, 0);
+    let s1: u64 = |helpers|::emit_val_op(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, r0, r1, 0);
+    let s2: u64 = |helpers|::emit_val_op(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, s1, r0, 0);
+    _ = |helpers|::emit_void_op(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, s2, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+}
+
+machine build_one_add(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) {
+    |arena|::reset_program(prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 2;
+    |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    cs.ok = true;
+    let p0: u64 = |helpers|::push_simple_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let p1: u64 = |helpers|::push_simple_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let r0: u64 = |helpers|::emit_val_op(ir, |psi|::OP_READ, |psi|::TY_U64, p0, 0, 0);
+    let r1: u64 = |helpers|::emit_val_op(ir, |psi|::OP_READ, |psi|::TY_U64, p1, 0, 0);
+    let s1: u64 = |helpers|::emit_val_op(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, r0, r1, 0);
+    _ = |helpers|::emit_void_op(ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, s1, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+}
+
+// A4-W4-1: ARM64 default `!disable_opt` sets `corresp_block_compacted[1]=1`, bypassing
+// `need_reg_check` and widening span to `[body_start..body_end]` so replacing
+// `OP_ADD_TRAP` (#4) with `NOP` (`0xD503201F`) falsely passes `verify_target_op_correspondence`.
+machine a4_w4_arm64_compacted_bypass()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out: |obuf|::OutputBuffer;
+
+    build_two_adds(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_ARM64, @prog, @mutable ir, @cs, false, @mutable plan, @mutable out));
+    let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_ARM64, @prog, @ir, @cs);
+    |helpers|::require_true(out.corresp_block_compacted[1] != 0u8);
+    transition out.corresp_count <= |obuf|::MAX_CORRESP_RECORDS {
+        true -> {
+            let slot: u64 = find_corresp_slot(@out, 4, 0);
+            transition slot < |obuf|::MAX_CORRESP_RECORDS {
+                true -> {
+                    let rec: |obuf|::NativeCorrespRecord = out.corresp_records[slot];
+                    let rstart: u64 = rec.code_start as u64;
+                    let rlen: u64 = rec.code_len as u64;
+                    transition rlen >= 4 && rstart <= out.bytes.length && rlen <= out.bytes.length - rstart {
+                        true -> {
+                            fill_out_a64_nop(@mutable out, rstart, rstart + rlen);
+                            let res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir, hdr, @plan, @out);
+                            |helpers|::require_true(!res.ok);
+                        },
+                        _ -> |helpers|::require_true(false)
+                    }
+                },
+                _ -> |helpers|::require_true(false)
+            }
+        },
+        _ -> |helpers|::require_true(false)
+    }
+}
+
+// A4-W4-2: x86-64 `x64_span_has_alu` accepts `MOV` (`0x89`/`0x8B`/`0xB8`), allowing
+// `OP_ADD_TRAP` overwritten with `mov <reg>, <reg>` to pass correspondence.
+machine a4_w4_x64_mov_impersonates_alu()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out: |obuf|::OutputBuffer;
+
+    build_one_add(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir, @cs, false, @mutable plan, @mutable out));
+    let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir, @cs);
+    transition out.corresp_count <= |obuf|::MAX_CORRESP_RECORDS {
+        true -> {
+            let slot: u64 = find_corresp_slot(@out, 3, 0);
+            transition slot < |obuf|::MAX_CORRESP_RECORDS {
+                true -> {
+                    let rec: |obuf|::NativeCorrespRecord = out.corresp_records[slot];
+                    let rstart: u64 = rec.code_start as u64;
+                    let rlen: u64 = rec.code_len as u64;
+                    transition rlen >= 3 && rstart <= out.bytes.length && rlen <= out.bytes.length - rstart && rec.dst_phys_reg < 16u8 {
+                        true -> {
+                            let hi: u8 = (rec.dst_phys_reg >> 3u8) & 1u8;
+                            let lo: u8 = rec.dst_phys_reg & 7u8;
+                            write_out_byte(@mutable out, rstart, 72u8 | (hi * 5u8));
+                            write_out_byte(@mutable out, rstart + 1, 137u8);
+                            write_out_byte(@mutable out, rstart + 2, 192u8 | (lo << 3u8) | lo);
+                            fill_out_bytes(@mutable out, rstart + 3, rstart + rlen, 144u8);
+                            let res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir, hdr, @plan, @out);
+                            |helpers|::require_true(!res.ok);
+                        },
+                        _ -> |helpers|::require_true(false)
+                    }
+                },
+                _ -> |helpers|::require_true(false)
+            }
+        },
+        _ -> |helpers|::require_true(false)
+    }
+}
+
+// A4-W4-3: `verify_inst_in_span` skips opcode/register checks for `OP_MUL_TRAP`
+// (and `DIV`/`SHL`/`CMP`/`CALL`/`LOAD`/`STORE`), accepting `NOP` bytes.
+machine a4_w4_x64_mul_replaced_by_nop()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out: |obuf|::OutputBuffer;
+
+    build_mul8(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir, @cs, true, @mutable plan, @mutable out));
+    let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir, @cs);
+    transition out.corresp_count <= |obuf|::MAX_CORRESP_RECORDS {
+        true -> {
+            let slot: u64 = find_corresp_slot(@out, 3, 0);
+            transition slot < |obuf|::MAX_CORRESP_RECORDS {
+                true -> {
+                    let rec: |obuf|::NativeCorrespRecord = out.corresp_records[slot];
+                    let rstart: u64 = rec.code_start as u64;
+                    let rlen: u64 = rec.code_len as u64;
+                    transition rlen >= 1 && rstart <= out.bytes.length && rlen <= out.bytes.length - rstart {
+                        true -> {
+                            fill_out_bytes(@mutable out, rstart, rstart + rlen, 144u8);
+                            let res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir, hdr, @plan, @out);
+                            |helpers|::require_true(!res.ok);
+                        },
+                        _ -> |helpers|::require_true(false)
+                    }
+                },
+                _ -> |helpers|::require_true(false)
+            }
+        },
+        _ -> |helpers|::require_true(false)
+    }
+}
+
+// A4-W4-4: `x64_const_encoded_in_span` on `+2147483648` (`0x00000000_80000000`) must accept
+// valid 5-byte `mov r32, imm32` and 10-byte `movabs r64, imm64`, while rejecting 7-byte
+// sign-extending `mov r64, simm32` (`48 C7 C0 00 00 00 80`, which produces `-2147483648`).
+machine a4_w4_x64_const_u32_signext_evasion()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out: |obuf|::OutputBuffer;
+
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    cs.ok = true;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let vc: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 2147483648u64);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, vc, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+
+    |obuf|::reset_output(@mutable out);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir, @cs, true, @mutable plan, @mutable out));
+    let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir, @cs);
+
+    // 1. Positive control: emitted 5-byte `mov r32, 0x80000000`.
+    let pos5_res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir, hdr, @plan, @out);
+    |helpers|::require_true(pos5_res.ok);
+
+    transition out.corresp_count <= |obuf|::MAX_CORRESP_RECORDS && out.len <= 4096 {
+        true -> {
+            let slot: u64 = find_corresp_slot(@out, 1, 0);
+            let ret_slot: u64 = find_corresp_slot(@out, 2, 0);
+            transition slot < |obuf|::MAX_CORRESP_RECORDS && ret_slot < |obuf|::MAX_CORRESP_RECORDS {
+                true -> {
+                    // 2. Positive control: 10-byte `movabs rax, 0x0000000080000000` + `ret`.
+                    let pos10_base: u64 = out.len;
+                    write_out_byte(@mutable out, pos10_base, 72u8);
+                    write_out_byte(@mutable out, pos10_base + 1, 184u8);
+                    write_out_byte(@mutable out, pos10_base + 2, 0u8);
+                    write_out_byte(@mutable out, pos10_base + 3, 0u8);
+                    write_out_byte(@mutable out, pos10_base + 4, 0u8);
+                    write_out_byte(@mutable out, pos10_base + 5, 128u8);
+                    write_out_byte(@mutable out, pos10_base + 6, 0u8);
+                    write_out_byte(@mutable out, pos10_base + 7, 0u8);
+                    write_out_byte(@mutable out, pos10_base + 8, 0u8);
+                    write_out_byte(@mutable out, pos10_base + 9, 0u8);
+                    write_out_byte(@mutable out, pos10_base + 10, 195u8);
+                    out.decl_offsets[1] = pos10_base;
+                    out.block_offsets[1] = pos10_base;
+                    out.decl_code_lengths[1] = 11u32;
+                    out.len = pos10_base + 11;
+                    out.corresp_records[slot].code_start = pos10_base as u32;
+                    out.corresp_records[slot].code_len = 10u32;
+                    out.corresp_records[ret_slot].code_start = (pos10_base + 10) as u32;
+                    out.corresp_records[ret_slot].code_len = 1u32;
+                    let pos10_res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir, hdr, @plan, @out);
+                    |helpers|::require_true(pos10_res.ok);
+
+                    // 3. Negative control: 7-byte sign-extending `mov rax, -2147483648` (`48 C7 C0 00 00 00 80`) + `ret`.
+                    let neg7_base: u64 = out.len;
+                    write_out_byte(@mutable out, neg7_base, 72u8);
+                    write_out_byte(@mutable out, neg7_base + 1, 199u8);
+                    write_out_byte(@mutable out, neg7_base + 2, 192u8);
+                    write_out_byte(@mutable out, neg7_base + 3, 0u8);
+                    write_out_byte(@mutable out, neg7_base + 4, 0u8);
+                    write_out_byte(@mutable out, neg7_base + 5, 0u8);
+                    write_out_byte(@mutable out, neg7_base + 6, 128u8);
+                    write_out_byte(@mutable out, neg7_base + 7, 195u8);
+                    out.decl_offsets[1] = neg7_base;
+                    out.block_offsets[1] = neg7_base;
+                    out.decl_code_lengths[1] = 8u32;
+                    out.len = neg7_base + 8;
+                    out.corresp_records[slot].code_start = neg7_base as u32;
+                    out.corresp_records[slot].code_len = 7u32;
+                    out.corresp_records[ret_slot].code_start = (neg7_base + 7) as u32;
+                    out.corresp_records[ret_slot].code_len = 1u32;
+                    let neg7_res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir, hdr, @plan, @out);
+                    |helpers|::require_true(!neg7_res.ok && neg7_res.reason == |vbody|::BODY_CORR_ERR_LITERAL_MISMATCH);
+                },
+                _ -> |helpers|::require_true(false)
+            }
+        },
+        _ -> |helpers|::require_true(false)
+    }
+}
+
+// A4-W4-5: `verify_x64_frame_bytes` on a frameless leaf only rejects `push rbp; mov rbp, rsp`,
+// allowing `sub rsp, 40; ret` (`48 83 EC 28 C3`) to pass frame verification.
+machine a4_w4_x64_frameless_sub_rsp()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out: |obuf|::OutputBuffer;
+
+    |arena|::reset_program(@mutable prog);
+    prog.decl_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    cs.ok = true;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let v42: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 42);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, v42, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+
+    |obuf|::reset_output(@mutable out);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir, @cs, true, @mutable plan, @mutable out));
+    let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir, @cs);
+    |helpers|::require_true(plan.is_leaf_frameless != 0u8);
+    let bstart: u64 = out.decl_offsets[1];
+    let blen: u64 = out.decl_code_lengths[1] as u64;
+    transition blen >= 5 && bstart <= out.bytes.length && blen <= out.bytes.length - bstart {
+        true -> {
+            write_out_byte(@mutable out, bstart, 72u8);
+            write_out_byte(@mutable out, bstart + 1, 131u8);
+            write_out_byte(@mutable out, bstart + 2, 236u8);
+            write_out_byte(@mutable out, bstart + 3, 40u8);
+            fill_out_bytes(@mutable out, bstart + 4, bstart + (blen - 1), 144u8);
+            write_out_byte(@mutable out, bstart + (blen - 1), 195u8);
+            let res: |vbody|::BodyCorrespResult = |vbody|::verify_fixed_frame_correspondence(@prog, @ir, hdr, @plan, @out);
+            |helpers|::require_true(!res.ok);
+        },
+        _ -> |helpers|::require_true(false)
+    }
+}
+
+// A4-W4-6: Multi-body `OutputBuffer` overwrites `corresp_active_decl`, disabling
+// `verify_target_op_correspondence` checks for earlier decls whose code is overwritten with `NOP`.
+machine a4_w4_multi_body_stale_corresp_bypass()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir1: |psi|::TerminalMachine;
+    mutable ir2: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan1: |ra|::RegAllocPlan;
+    mutable plan2: |ra|::RegAllocPlan;
+    mutable out: |obuf|::OutputBuffer;
+
+    build_one_add(@mutable prog, @mutable ir1, @mutable cs);
+    prog.decl_count = 2;
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+
+    |psi|::reset_terminal_machine(@mutable ir2);
+    ir2.ok = true;
+    ir2.decl_id = 2;
+    ir2.ret_type = |psi|::TY_U64;
+    let v7: u64 = |helpers|::emit_val_op(@mutable ir2, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 7);
+    _ = |helpers|::emit_void_op(@mutable ir2, |psi|::OP_RETURN, |psi|::TY_U64, 0, v7, 0, 0);
+    ir2.block_count = 1;
+    ir2.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 };
+
+    |obuf|::reset_output(@mutable out);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir1, @cs, false, @mutable plan1, @mutable out));
+    let hdr1: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, @prog, @ir1, @cs);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir2, @cs, false, @mutable plan2, @mutable out));
+    |helpers|::require_true(out.corresp_active_decl == 2);
+
+    let b1_start: u64 = out.decl_offsets[1];
+    let b1_len: u64 = out.decl_code_lengths[1] as u64;
+    transition b1_len >= 1 && b1_start <= out.bytes.length && b1_len <= out.bytes.length - b1_start {
+        true -> {
+            fill_out_bytes(@mutable out, b1_start, b1_start + (b1_len - 1), 144u8);
+            write_out_byte(@mutable out, b1_start + (b1_len - 1), 195u8);
+            let res: |vbody|::BodyCorrespResult = |vbody|::verify_target_op_correspondence(@prog, @ir1, hdr1, @plan1, @out);
+            |helpers|::require_true(!res.ok);
+        },
+        _ -> |helpers|::require_true(false)
+    }
+}
+
+// A4-W4-7: `VAL_ALL_BACKEND` (`obj_verify.omg`) must fail closed when Install/Provider/Corresp
+// tables are absent (`has_* = false`), rather than marking bits `1..=3` inapplicable and passing.
+machine a4_w4_val_all_backend_fail_closed()
+    satisfies Area4NativeValidatorTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable plan: |ra|::RegAllocPlan;
+    mutable out_buf: |obuf|::OutputBuffer;
+
+    build_one_add(@mutable prog, @mutable ir, @mutable cs);
+    |obuf|::reset_output(@mutable out_buf);
+    |helpers|::require_true(|nat_drv|::emit_body_pipeline_opt(|tp|::TARGET_LINUX_X86_64, @prog, @mutable ir, @cs, false, @mutable plan, @mutable out_buf));
+    |helpers|::require_true(|nat_drv|::patch_calls(|tp|::TARGET_LINUX_X86_64, @mutable out_buf));
+
+    mutable elf_img: |elf64|::Elf64Image;
+    |helpers|::require_true(|elf64|::emit_elf64(@out_buf, 1, @mutable elf_img));
+    let elf_len: u64 = elf_img.len;
+    |helpers|::require_true(elf_len > 32 && elf_len <= elf_img.bytes.length);
+
+    mutable inst_t: |vinst|::InstallHandlerTable;
+    mutable prov_r: |vprov|::ProviderAdmissionReq;
+    mutable corr_t: |vcorr|::CorrespTable;
+    let base_rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
+        |ov|::OV_TGT_LINUX_X86_64,
+        @elf_img.bytes[0..elf_len],
+        elf_len,
+        @out_buf,
+        false,
+        @inst_t,
+        false,
+        @prov_r,
+        false,
+        @corr_t,
+        |ov|::VAL_PUBLISHED_OBJECT | |ov|::VAL_STAGE_ROSTER_ALL
+    );
+    |helpers|::require_true(base_rep.ok);
+
+    let rep: |ov|::BackendValidateReport = |ov|::run_backend_validators_with_accumulated_bodies(
+        |ov|::OV_TGT_LINUX_X86_64,
+        @elf_img.bytes[0..elf_len],
+        elf_len,
+        @out_buf,
+        false,
+        @inst_t,
+        false,
+        @prov_r,
+        false,
+        @corr_t,
+        |ov|::VAL_ALL_BACKEND
+    );
+    |helpers|::require_true(!rep.ok);
 }

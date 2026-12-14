@@ -5653,11 +5653,20 @@ public machine emit_arm64_with_ready_plan_opt(
             true -> {
                 match !disable_opt {
                     true -> {
+                        let pre_opt_len: u64 = out.len;
                         let _opt_ran: bool = |pas|::optimize_a64_block_in_buffer(out, blk_start, fix_start);
                         match bi < 512 {
-                            true -> {
-                                out.corresp_block_compacted[bi] = 1u8;
-                            },
+                            true ->
+                                match out.len < pre_opt_len {
+                                    true -> {
+                                        let shift_bytes: u64 = pre_opt_len - out.len;
+                                        |obuf|::record_a64_block_shift(out, ir.decl_id, bi, shift_bytes);
+                                    },
+                                    _ -> {
+                                        out.corresp_block_compacted[bi] = 1u8;
+                                        out.corresp_block_shift[bi] = 0u32;
+                                    }
+                                },
                             _ -> {}
                         };
                     },

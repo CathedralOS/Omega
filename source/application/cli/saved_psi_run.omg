@@ -660,57 +660,62 @@ machine lower_scalar_program_to_psi_module(
     {
         let rty: u16 = map_scalar_type_to_ir(op.result.scalar_type);
         let dst: u64 = op.result.id;
-        match dst > 0u64 && dst < 1024u64 {
-            true -> {
-                map.value_types[dst] = op.result.scalar_type;
-            },
-            _ -> {}
-        };
-        let left_cmp_imm: u64 = match op.left > 0u64 && op.left < 1024u64 {
-            true -> {
-                let lt: |scalar|::ScalarType = map.value_types[op.left];
-                match lt.signed {
-                    true -> (((lt.width as u64) & 127u64) << 1u64) | 1u64,
-                    _ -> 0u64
-                }
-            },
-            _ -> 0u64
-        };
-        let widen_imm: u64 = match op.left > 0u64 && op.left < 1024u64 {
-            true -> {
-                let st: |scalar|::ScalarType = map.value_types[op.left];
-                let sig_bit: u64 = match st.signed {
-                    true -> 256u64,
+        transition dst >= 1024u64 {
+            true -> false,
+            _ -> {
+                match dst > 0u64 {
+                    true -> {
+                        map.value_types[dst] = op.result.scalar_type;
+                    },
+                    _ -> {}
+                };
+                let left_cmp_imm: u64 = match op.left > 0u64 && op.left < 1024u64 {
+                    true -> {
+                        let lt: |scalar|::ScalarType = map.value_types[op.left];
+                        match lt.signed {
+                            true -> (((lt.width as u64) & 127u64) << 1u64) | 1u64,
+                            _ -> 0u64
+                        }
+                    },
                     _ -> 0u64
                 };
-                ((st.width as u64) & 255u64) | sig_bit
-            },
-            _ -> 0u64
-        };
-        let shift_imm: u64 = |psi|::ARITH_WRAP | (((op.result.scalar_type.width as u64) & 65535u64) << 16u64);
-        transition op.kind {
-            |scalar|::INTEGER_CONSTANT -> append_psi_op(pm, |pw_cod|::P_OP_INT_CONST, rty, dst, 0u64, 0u64, op.constant),
-            |scalar|::BOOLEAN_CONSTANT -> append_psi_op(pm, |pw_cod|::P_OP_BOOL_CONST, |psi|::TY_BOOL, dst, 0u64, 0u64, op.constant & 1u64),
-            |scalar|::WRAPPING_INTEGER_ADD -> append_psi_op(pm, |pw_cod|::P_OP_ADD_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
-            |scalar|::SATURATING_INTEGER_ADD -> append_psi_op(pm, |pw_cod|::P_OP_ADD_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
-            |scalar|::WRAPPING_INTEGER_SUBTRACT -> append_psi_op(pm, |pw_cod|::P_OP_SUB_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
-            |scalar|::SATURATING_INTEGER_SUBTRACT -> append_psi_op(pm, |pw_cod|::P_OP_SUB_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
-            |scalar|::WRAPPING_INTEGER_MULTIPLY -> append_psi_op(pm, |pw_cod|::P_OP_MUL_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
-            |scalar|::SATURATING_INTEGER_MULTIPLY -> append_psi_op(pm, |pw_cod|::P_OP_MUL_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
-            |scalar|::BOOLEAN_NOT -> append_psi_op(pm, |pw_cod|::P_OP_LOG_NOT, |psi|::TY_BOOL, dst, op.left, 0u64, 0u64),
-            |scalar|::BOOLEAN_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_EQ, |psi|::TY_BOOL, dst, op.left, op.right, 0u64),
-            |scalar|::INTEGER_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_EQ, |psi|::TY_BOOL, dst, op.left, op.right, 0u64),
-            |scalar|::INTEGER_LESS_THAN -> append_psi_op(pm, |pw_cod|::P_OP_CMP_LT, |psi|::TY_BOOL, dst, op.left, op.right, left_cmp_imm),
-            |scalar|::INTEGER_LESS_OR_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_LE, |psi|::TY_BOOL, dst, op.left, op.right, left_cmp_imm),
-            |scalar|::INTEGER_BITWISE_AND -> append_psi_op(pm, |pw_cod|::P_OP_BIT_AND, rty, dst, op.left, op.right, 0u64),
-            |scalar|::INTEGER_BITWISE_OR -> append_psi_op(pm, |pw_cod|::P_OP_BIT_OR, rty, dst, op.left, op.right, 0u64),
-            |scalar|::INTEGER_BITWISE_XOR -> append_psi_op(pm, |pw_cod|::P_OP_BIT_XOR, rty, dst, op.left, op.right, 0u64),
-            |scalar|::INTEGER_BITWISE_NOT -> append_psi_op(pm, |pw_cod|::P_OP_BIT_NOT, rty, dst, op.left, 0u64, 0u64),
-            |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> append_psi_op(pm, |pw_cod|::P_OP_SHL, rty, dst, op.left, op.right, shift_imm),
-            |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> append_psi_op(pm, |pw_cod|::P_OP_SHR, rty, dst, op.left, op.right, shift_imm),
-            |scalar|::INTEGER_WIDEN -> append_psi_op(pm, |pw_cod|::P_OP_INT_WIDEN, rty, dst, op.left, 0u64, widen_imm),
-            |scalar|::SCALAR_CALL -> emit_scalar_call(op, rty, arguments, pm),
-            _ -> false
+                let widen_imm: u64 = match op.left > 0u64 && op.left < 1024u64 {
+                    true -> {
+                        let st: |scalar|::ScalarType = map.value_types[op.left];
+                        let sig_bit: u64 = match st.signed {
+                            true -> 256u64,
+                            _ -> 0u64
+                        };
+                        ((st.width as u64) & 255u64) | sig_bit
+                    },
+                    _ -> 0u64
+                };
+                let shift_imm: u64 = |psi|::ARITH_WRAP | (((op.result.scalar_type.width as u64) & 65535u64) << 16u64);
+                transition op.kind {
+                    |scalar|::INTEGER_CONSTANT -> append_psi_op(pm, |pw_cod|::P_OP_INT_CONST, rty, dst, 0u64, 0u64, op.constant),
+                    |scalar|::BOOLEAN_CONSTANT -> append_psi_op(pm, |pw_cod|::P_OP_BOOL_CONST, |psi|::TY_BOOL, dst, 0u64, 0u64, op.constant & 1u64),
+                    |scalar|::WRAPPING_INTEGER_ADD -> append_psi_op(pm, |pw_cod|::P_OP_ADD_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
+                    |scalar|::SATURATING_INTEGER_ADD -> append_psi_op(pm, |pw_cod|::P_OP_ADD_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
+                    |scalar|::WRAPPING_INTEGER_SUBTRACT -> append_psi_op(pm, |pw_cod|::P_OP_SUB_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
+                    |scalar|::SATURATING_INTEGER_SUBTRACT -> append_psi_op(pm, |pw_cod|::P_OP_SUB_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
+                    |scalar|::WRAPPING_INTEGER_MULTIPLY -> append_psi_op(pm, |pw_cod|::P_OP_MUL_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_WRAP),
+                    |scalar|::SATURATING_INTEGER_MULTIPLY -> append_psi_op(pm, |pw_cod|::P_OP_MUL_TRAP, rty, dst, op.left, op.right, |psi|::ARITH_SAT),
+                    |scalar|::BOOLEAN_NOT -> append_psi_op(pm, |pw_cod|::P_OP_LOG_NOT, |psi|::TY_BOOL, dst, op.left, 0u64, 0u64),
+                    |scalar|::BOOLEAN_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_EQ, |psi|::TY_BOOL, dst, op.left, op.right, 0u64),
+                    |scalar|::INTEGER_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_EQ, |psi|::TY_BOOL, dst, op.left, op.right, 0u64),
+                    |scalar|::INTEGER_LESS_THAN -> append_psi_op(pm, |pw_cod|::P_OP_CMP_LT, |psi|::TY_BOOL, dst, op.left, op.right, left_cmp_imm),
+                    |scalar|::INTEGER_LESS_OR_EQUAL -> append_psi_op(pm, |pw_cod|::P_OP_CMP_LE, |psi|::TY_BOOL, dst, op.left, op.right, left_cmp_imm),
+                    |scalar|::INTEGER_BITWISE_AND -> append_psi_op(pm, |pw_cod|::P_OP_BIT_AND, rty, dst, op.left, op.right, 0u64),
+                    |scalar|::INTEGER_BITWISE_OR -> append_psi_op(pm, |pw_cod|::P_OP_BIT_OR, rty, dst, op.left, op.right, 0u64),
+                    |scalar|::INTEGER_BITWISE_XOR -> append_psi_op(pm, |pw_cod|::P_OP_BIT_XOR, rty, dst, op.left, op.right, 0u64),
+                    |scalar|::INTEGER_BITWISE_NOT -> append_psi_op(pm, |pw_cod|::P_OP_BIT_NOT, rty, dst, op.left, 0u64, 0u64),
+                    |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> append_psi_op(pm, |pw_cod|::P_OP_SHL, rty, dst, op.left, op.right, shift_imm),
+                    |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> append_psi_op(pm, |pw_cod|::P_OP_SHR, rty, dst, op.left, op.right, shift_imm),
+                    |scalar|::INTEGER_WIDEN -> append_psi_op(pm, |pw_cod|::P_OP_INT_WIDEN, rty, dst, op.left, 0u64, widen_imm),
+                    |scalar|::SCALAR_CALL -> emit_scalar_call(op, rty, arguments, pm),
+                    _ -> false
+                }
+            }
         }
     }
 

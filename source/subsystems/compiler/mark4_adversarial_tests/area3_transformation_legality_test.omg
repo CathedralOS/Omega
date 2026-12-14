@@ -359,3 +359,112 @@ machine a3_loop_edge_progress_invalidation()
     |helpers|::require_true(!|chk|::verify_program_termination(@mutable prog, @mutable cs));
     |helpers|::require_true(cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
+
+// -----------------------------------------------------------------------------
+// A3-6a (F-24): OP_RECAST PlaceId/ValId collision misclassifies PlaceId as ValId
+// -----------------------------------------------------------------------------
+machine a3_recast_place_val_collision()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    mutable ir: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.ret_type = |psi|::TY_U64;
+
+    // PlaceId 1 is a local struct/non-borrow place; ValId 1 happens to be a borrow value.
+    // OP_RECAST(arg0 = PlaceId 1) uses PlaceId 1 (not ValId 1), so machine_inst_arg0_uses_val
+    // MUST NOT misclassify PlaceId 1 as a ValId use and rewrite it to another ValId during opt!
+    let p1: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_LOCAL, |psi|::TY_U64, |psi|::TY_NONE, 1u8, 1, 1);
+    let v1_borrow: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_BORROW, |psi|::TY_BORROW, p1, 0, 0);
+    |helpers|::require_true(p1 == 1 && v1_borrow == 1);
+    let recast_inst: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_RECAST,
+        type_id: |psi|::TY_BORROW,
+        dst: 2,
+        arg0: p1,
+        arg1: 0,
+        imm: 0,
+        src_tok: 0
+    };
+    // Spec-required: OP_RECAST arg0=1 when places[1] is a valid non-borrow PlaceId must not be
+    // treated as a ValId just because unrelated vals[1] happens to have a borrow TypeId!
+    |helpers|::require_true(!|psi|::machine_inst_arg0_uses_val(@ir, recast_inst));
+}
+
+// -----------------------------------------------------------------------------
+// A3-6b (F-25): OP_SIMD_PACKED pure vs interpreter trap parity (pk = 16)
+// -----------------------------------------------------------------------------
+machine a3_simd_packed_pure_vs_exec_parity()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    // F-25: OP_SIMD_PACKED(pk = 16) is accepted by `simd_packed_is_valid_pure` (`simd_pk_shape(16) == 1`)
+    // and marked `inst_can_trap == false` / `op_is_dce_eliminable_inst == true`, yet
+    // `psi_wire_exec.omg::do_simd_packed` rejects pk=16 as an unsupported runtime trap!
+    // Spec-required: unimplemented packed kernel pk=16 must NOT be classified as non-trapping pure!
+    let simd_pk16: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_SIMD_PACKED,
+        type_id: |psi|::TY_U64,
+        dst: 3,
+        arg0: 1,
+        arg1: 0,
+        imm: 16,
+        src_tok: 0
+    };
+    |helpers|::require_true(!|psi|::simd_packed_is_valid_pure(simd_pk16) && |psi|::inst_can_trap(simd_pk16));
+}
+
+// -----------------------------------------------------------------------------
+// A3-7 (F-03 / F-08 / F-13 verification): Proof elision & SCCP MUL_TRAP overflow guard
+// -----------------------------------------------------------------------------
+machine a3_proof_elision_and_sccp_overflow_controls()
+    satisfies Area3TransformationLegalityTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 0, len: 6 };
+    prog.contracts[2] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 7, len: 6 };
+    prog.contract_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 2;
+    prog.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let xp: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let xv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, xp, 0, 0);
+    let c4: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 4);
+    let c0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let c_true: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, c0, xv, 0);
+    ir.has_proof_elide_op = 1;
+    // Preserve contracted OP_ASSERT_REQ and OP_ASSERT_ENS across proof_elision (F-08)!
+    let req_idx: u64 = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_REQ, |psi|::TY_NONE, 0, c_true, 0, 0);
+    let ens_idx: u64 = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, c_true, 0, 0);
+    match req_idx > 0 && req_idx < 1024 && ens_idx > 0 && ens_idx < 1024 {
+        true -> {
+            ir.inst_contract[req_idx] = 1;
+            ir.inst_contract[ens_idx] = 2;
+        },
+        _ -> {}
+    };
+    let masked: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_BIT_AND, |psi|::TY_U64, xv, c4, 0);
+    let prod: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, masked, c4, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, prod, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 9, term_inst: 9 };
+
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+    let stats: |popt|::PsiOptStats = |popt|::optimize_checked_ir(@mutable prog, @mutable ir, @mutable cs, |popt|::OPT_SUPPORTED_MASK, 0u64);
+    |helpers|::require_true(stats.ok);
+    |helpers|::require_true(req_idx > 0 && req_idx < 1024 && (ir.inst_flags[req_idx] & |psi|::INST_ERASED) == 0);
+    |helpers|::require_true(ens_idx > 0 && ens_idx < 1024 && (ir.inst_flags[ens_idx] & |psi|::INST_ERASED) == 0);
+    |helpers|::require_true(|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}

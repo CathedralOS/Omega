@@ -498,3 +498,408 @@ machine a2_proof_step_budget_exhaustion()
     |helpers|::require_true(cs.err_kind == |cst|::CHK_KERNEL_STEP_CEILING);
     |helpers|::require_true(cs.err_kind != |cst|::CHK_THEOREM_UNPROVED);
 }
+
+// -----------------------------------------------------------------------------
+// A2-7 (F-14): Uncontracted alias machine must NOT authorize OP_ASSUME (`inh_sig`)
+// -----------------------------------------------------------------------------
+machine a2_uncontracted_alias_machine_assume_bypass()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 10, len: 5 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].contract_count = 0;
+    prog.decls[1].alias_type_len = 8;
+    prog.decls[1].param_count = 1;
+    prog.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let x_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let x_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, x_p, 0, 0);
+    let c0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let c10: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 10);
+    let x_gt0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, c0, x_v, 0);
+    // Forged OP_ASSUME claiming provenance from prog.contracts[1] inside an uncontracted alias decl!
+    let assume_idx: u64 = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, x_gt0, 0, 0);
+    match assume_idx > 0 && assume_idx < 1024 {
+        true -> {
+            ir.inst_contract[assume_idx] = 1;
+        },
+        _ -> {}
+    };
+    let q: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, c10, x_v, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, q, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 };
+
+    // Spec-required: OP_ASSUME has NO legitimate provenance here -> MUST be rejected!
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-8 (F-15 / F-16): Compound domain leaf smuggling & 0==0 OP_ADMIT_DOMAIN bypass
+// -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
+// A2-8a (F-15): Compound OP_LOG_AND domain smuggling into OP_ASSUME
+// -----------------------------------------------------------------------------
+machine a2_compound_domain_assume_smuggling()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // Part A (F-15): OP_ASSUME on `(idx > 0) && (x == x)` where only `x` has domain `d_ty`
+    // must NOT narrow unconstrained `idx: u64` to prove `OP_DIV_TRAP(10, idx)`!
+    |arena|::reset_program(@mutable prog);
+    prog.domains[4] = |ptab|::DomainEntry {
+        decl_id: 2,
+        carrier_ty: |psi|::TY_U64,
+        parent_bit: 0u8,
+        is_alias: 0u8,
+        ancestor_mask: 1u64 << 4,
+        pred_start: 10,
+        pred_len: 5,
+        cleanup_decl: 0,
+        carrier_start: 0,
+        carrier_len: 3,
+        parent_start: 0,
+        parent_len: 0,
+        cleanup_start: 0,
+        cleanup_len: 0,
+        alias_start: 0,
+        alias_len: 0
+    };
+    prog.domain_count = 5;
+    prog.qual_types[1] = |ptab|::QualTypeEntry {
+        base_ty: |psi|::TY_U64,
+        domain_mask: 1u64 << 4,
+        cleanup_decl: 0
+    };
+    let d_ty: u16 = |psi|::TY_QUAL_BASE + 1u16;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 2;
+    prog.decls[2].kind = |ptab|::DECL_DOMAIN;
+    prog.decl_count = 2;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let x_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, d_ty, |psi|::TY_NONE, 0u8, 1, 1);
+    let idx_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let x_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, d_ty, x_p, 0, 0);
+    let idx_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, idx_p, 0, 0);
+    let idx_cast: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CAST, |psi|::TY_U64, idx_v, 0, 0);
+    let c0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let c10: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 10);
+    let idx_gt0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, c0, idx_cast, 0);
+    let x_eq_x: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, x_v, x_v, 0);
+    let both: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_LOG_AND, |psi|::TY_BOOL, idx_gt0, x_eq_x, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSUME, |psi|::TY_NONE, 0, both, 0, 4);
+    let q: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, c10, idx_cast, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, q, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 11, term_inst: 11 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-8b (F-16): 0==0 equality + OP_ASSERT_ENS in 1-block machine bypasses OP_ADMIT_DOMAIN
+// -----------------------------------------------------------------------------
+machine a2_admit_domain_tautology_bypass()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // 0 == 0 equality + OP_ASSERT_ENS in a 1-block machine must NOT authorize OP_ADMIT_DOMAIN!
+    |arena|::reset_program(@mutable prog);
+    prog.domains[4] = |ptab|::DomainEntry {
+        decl_id: 1,
+        carrier_ty: |psi|::TY_U64,
+        parent_bit: 0u8,
+        is_alias: 0u8,
+        ancestor_mask: 1u64 << 4,
+        pred_start: 10,
+        pred_len: 5,
+        cleanup_decl: 0,
+        carrier_start: 0,
+        carrier_len: 3,
+        parent_start: 0,
+        parent_len: 0,
+        cleanup_start: 0,
+        cleanup_len: 0,
+        alias_start: 0,
+        alias_len: 0
+    };
+    prog.domain_count = 5;
+    prog.qual_types[1] = |ptab|::QualTypeEntry {
+        base_ty: |psi|::TY_U64,
+        domain_mask: 1u64 << 4,
+        cleanup_decl: 0
+    };
+    prog.decls[1].kind = |ptab|::DECL_DOMAIN;
+    prog.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 0;
+    ir.ret_type = |psi|::TY_U64;
+    let raw_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let raw_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, raw_p, 0, 0);
+    let z0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let taut_eq: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, z0, z0, 0);
+    let adm: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADMIT_DOMAIN, |psi|::TY_QUAL_BASE + 1u16, raw_v, taut_eq, 1u64 << 4);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, taut_eq, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, adm, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 6, term_inst: 6 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-9 (F-17 / F-18): Untagged tautology `0 <= ret` & omitted indirect-call reqs
+// -----------------------------------------------------------------------------
+machine a2_untagged_tautology_and_indirect_call_contract_bypasses()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // Part A (F-17): Machine has CONTRACT_ENSURES (`result < 10`), returns unconstrained `x: u64`,
+    // emits untagged `OP_ASSERT_ENS(0 <= x, imm=0)`. Spec requires rejection!
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 0, len: 11 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let xp: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let xv: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, xp, 0, 0);
+    let c0: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    let taut_le: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, c0, xv, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_ASSERT_ENS, |psi|::TY_NONE, 0, taut_le, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, xv, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-9b (F-18): Omitted OP_ASSERT_REQ across OP_CALL_INDIRECT
+// -----------------------------------------------------------------------------
+machine a2_indirect_call_omitted_requires_bypass()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+
+    // Callee `decl 1` has `CONTRACT_REQUIRES`, caller invokes via
+    // `OP_SELECT_MACHINE(1)` + `OP_CALL_INDIRECT` without any `OP_ASSERT_REQ`. Spec requires rejection!
+    |arena|::reset_program(@mutable prog);
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 0, len: 10 };
+    prog.contract_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 1;
+    prog.decls[2].kind = |ptab|::DECL_MACHINE;
+    prog.decl_count = 2;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 2;
+    ir.ret_type = |psi|::TY_U64;
+    let fn_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_SELECT_MACHINE, |psi|::TY_CALLABLE_BASE + 1u16, 1, 0, 0);
+    let res_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CALL_INDIRECT, |psi|::TY_U64, fn_v, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, res_v, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 };
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-10 (F-20): Nested OP_DEREF_FIELD_READ reads sibling `hdr.q` instead of `inner.x`
+// -----------------------------------------------------------------------------
+machine a2_nested_deref_field_read_wrong_slot_bounds()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    let pair_ty: u16 = setup_pair_data(@mutable prog);
+    // Decl 3: Inner { x: u64, y: u64 }
+    prog.members[3] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 0
+    };
+    prog.members[4] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 0,
+        name_len: 1,
+        type_start: 0,
+        type_len: 3,
+        byte_offset: 8
+    };
+    prog.decls[3].kind = |ptab|::DECL_DATA;
+    prog.decls[3].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[3].copy_kind = |ptab|::COPY_COPY;
+    prog.decls[3].first_member = 3;
+    prog.decls[3].member_count = 2;
+    prog.decls[3].byte_size = 16;
+    prog.decls[3].align = 8;
+    let inner_ty: u16 = |psi|::TY_DATA_BASE + 3u16;
+    // Decl 4: Outer { hdr: Pair, inner: Inner } (4 leaf slots total: hdr={0,1}, inner={2,3})
+    prog.members[5] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: pair_ty,
+        name_start: 0,
+        name_len: 3,
+        type_start: 0,
+        type_len: 4,
+        byte_offset: 0
+    };
+    prog.members[6] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: inner_ty,
+        name_start: 0,
+        name_len: 5,
+        type_start: 0,
+        type_len: 5,
+        byte_offset: 16
+    };
+    prog.member_count = 6;
+    prog.decls[4].kind = |ptab|::DECL_DATA;
+    prog.decls[4].flags = |ptab|::FLAG_PUBLIC;
+    prog.decls[4].copy_kind = |ptab|::COPY_COPY;
+    prog.decls[4].first_member = 5;
+    prog.decls[4].member_count = 2;
+    prog.decls[4].byte_size = 32;
+    prog.decls[4].align = 8;
+    let outer_ty: u16 = |psi|::TY_DATA_BASE + 4u16;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 1;
+    prog.decl_count = 4;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let outer_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, outer_ty, |psi|::TY_NONE, 1u8, 1, 4);
+    let rhdr_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_LOCAL, |psi|::TY_BORROW_MUT, pair_ty, 1u8, 5, 2);
+    let rinn_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_LOCAL, |psi|::TY_BORROW, inner_ty, 1u8, 6, 2);
+
+    // 1..=2: constant 1
+    let c1: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    // 3..=5: borrow &mut outer.hdr -> set outer.hdr.q = 1 (leaf slot 2 == 1)
+    let rhdr_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_BORROW_FIELD, |psi|::TY_BORROW_MUT, outer_p, 0, |psi|::ACCESS_MUT << 32);
+    match rhdr_v > 0 && rhdr_v < 1024 {
+        true -> {
+            ir.val_elem_types[rhdr_v] = pair_ty;
+        },
+        _ -> {}
+    };
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_STORE, |psi|::TY_BORROW_MUT, rhdr_p, rhdr_v, 0, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_DEREF_FIELD_WRITE, |psi|::TY_U64, rhdr_p, c1, 1, 8);
+    // 6..=7: shared borrow &outer.inner (leaf slots 3,4 remain unknown u64 params!)
+    let rinn_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_BORROW_FIELD, |psi|::TY_BORROW, outer_p, 1, |psi|::ACCESS_SHARED << 32);
+    match rinn_v > 0 && rinn_v < 1024 {
+        true -> {
+            ir.val_elem_types[rinn_v] = inner_ty;
+        },
+        _ -> {}
+    };
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_STORE, |psi|::TY_BORROW, rinn_p, rinn_v, 0, 0);
+    // 8..=10: read *rinn.x (unknown, can be 0!) and divide 1 / *rinn.x -> MUST REJECT div by zero!
+    let x_read: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_DEREF_FIELD_READ, |psi|::TY_U64, rinn_p, 0, 0);
+    let q_div: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_DIV_TRAP, |psi|::TY_U64, c1, x_read, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, q_div, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 9, term_inst: 9 };
+
+    |helpers|::require_true(!|chk|::check_machine(@mutable prog, @ir, @mutable cs));
+}
+
+// -----------------------------------------------------------------------------
+// A2-11 (F-11 verification): --floor-only blocks multi-term linear identity, allows floor-only
+// -----------------------------------------------------------------------------
+machine a2_floor_only_multi_term_control()
+    satisfies Area2CheckerSoundnessTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    |arena|::reset_program(@mutable prog);
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].param_count = 2;
+    prog.decl_count = 1;
+
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let a_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let b_p: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 2, 1);
+    let a_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, a_p, 0, 0);
+    let b_v: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, b_p, 0, 0);
+    let ab: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, a_v, b_v, |psi|::ARITH_WRAP);
+    let ba: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, b_v, a_v, |psi|::ARITH_WRAP);
+    let eq_id: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, ab, ba, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_PROOF_ASSERT, |psi|::TY_NONE, 0, eq_id, eq_id, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, ab, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 7, term_inst: 7 };
+
+    // Negative control: --floor-only rejects multi-term identity with CHK_PROOF_FLOOR_ONLY.
+    |chk|::reset_check_state(@mutable cs);
+    |chk|::apply_floor_only_flag(@mutable cs, true);
+    |helpers|::require_true(!|chk|::check_floor_only_machine(@ir, @mutable cs));
+    |helpers|::require_true(cs.err_kind == |cst|::CHK_PROOF_FLOOR_ONLY);
+
+    // Positive control: floor-only allows trivial identity `a == a`.
+    |psi|::reset_terminal_machine(@mutable ir);
+    ir.ok = true;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    let a_p2: u64 = |helpers|::push_simple_place(@mutable ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8, 1, 1);
+    let a_v2: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_READ, |psi|::TY_U64, a_p2, 0, 0);
+    let triv_eq: u64 = |helpers|::emit_val_op(@mutable ir, |psi|::OP_CMP_EQ, |psi|::TY_BOOL, a_v2, a_v2, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_PROOF_ASSERT, |psi|::TY_NONE, 0, triv_eq, triv_eq, 0);
+    _ = |helpers|::emit_void_op(@mutable ir, |psi|::OP_RETURN, |psi|::TY_U64, 0, a_v2, 0, 0);
+    ir.block_count = 1;
+    ir.blocks[1] = |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 };
+    |chk|::reset_check_state(@mutable cs);
+    |chk|::apply_floor_only_flag(@mutable cs, true);
+    |helpers|::require_true(|chk|::check_floor_only_machine(@ir, @mutable cs));
+}

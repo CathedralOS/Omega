@@ -350,15 +350,36 @@ public machine check_call_indirect_inst(
             bad_term -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, idx, ins.src_tok),
             !check_indirect_args(ir, ins.arg1, argc, 0, f_oid, idx, ins.src_tok, cs) -> false,
             _ -> {
-                // Only a declared unit result rules out a returned loan here.
-                // No concrete write frame is assumed for an indirect target.
-                match al > 0 && al < |arena|::MAX_DECLS && prog.callables.ret_ty[al] == |psi|::TY_UNIT && ins.type_id == |psi|::TY_UNIT {
-                    true -> {
-                        |ccal|::release_call_loans(prog, ir, idx, 0, ins.arg1, argc, 0, cs);
-                    },
-                    _ -> {}
-                };
-                finish_ci(prog, ins, req_reach, req_crash, req_susp, req_blk, req_must, c_term, cs)
+                let alias_has_contracts: bool = al > 0 && al < |arena|::MAX_DECLS && prog.decls[al].contract_count > 0;
+                let al_ok: bool = !(al > 0 && al < |arena|::MAX_DECLS) || |ccal|::check_req_clauses_satisfied(prog, ir, prog.decls[al], ins.arg1, argc, cs);
+                let tgt_ok: bool = !(known_tgt > 0 && known_tgt < |arena|::MAX_DECLS) || alias_has_contracts || |ccal|::check_req_clauses_satisfied(
+                    prog,
+                    ir,
+                    prog.decls[known_tgt],
+                    ins.arg1,
+                    argc,
+                    cs
+                );
+                let req_assert_ok: bool = al_ok && tgt_ok;
+                cs.req_assert_since_call = 0;
+                cs.req_slot_count = 0;
+                cs.req_untagged_count = 0;
+                cs.proof_req_assert_since_call = 0;
+                cs.proof_req_slot_count = 0;
+                transition !req_assert_ok {
+                    true -> |cint|::reject(cs, |cst|::CHK_CALL_PRECOND, idx, ins.src_tok),
+                    _ -> {
+                        // Only a declared unit result rules out a returned loan here.
+                        // No concrete write frame is assumed for an indirect target.
+                        match al > 0 && al < |arena|::MAX_DECLS && prog.callables.ret_ty[al] == |psi|::TY_UNIT && ins.type_id == |psi|::TY_UNIT {
+                            true -> {
+                                |ccal|::release_call_loans(prog, ir, idx, 0, ins.arg1, argc, 0, cs);
+                            },
+                            _ -> {}
+                        };
+                        finish_ci(prog, ins, req_reach, req_crash, req_susp, req_blk, req_must, c_term, cs)
+                    }
+                }
             }
         }
     }

@@ -1760,7 +1760,7 @@ machine lower_contract_plain_leaf(
                 let m: |ptab|::Member = prog.members[mslot];
                 let eq: bool = |lcor|::spans_equal(src, m.name_start, m.name_len, pos, len);
                 let pty: u16 = match m.type_id != |psi|::TY_NONE {
-                    true -> m.type_id,
+                    true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
                     _ -> |llfp|::resolve_type_in_file(src, prog, 0, m.type_start, m.type_len)
                 };
                 let binder: u64 = match eq && pty != |psi|::TY_NONE && ir.contract_leaf_base == 0 && ir.contract_off_base == 0 {
@@ -2657,7 +2657,7 @@ machine lower_contract_plain_leaf(
             let m: |ptab|::Member = prog.members[mslot];
             let eq: bool = |lcor|::spans_equal(src, m.name_start, m.name_len, fs, fl);
             let pty: u16 = match m.type_id != |psi|::TY_NONE {
-                true -> m.type_id,
+                true -> |lcor|::arena_tid_to_ir_tid(prog, m.type_id),
                 _ -> |llfp|::resolve_type_in_file(src, prog, 0, m.type_start, m.type_len)
             };
             let pvid: u64 = match eq && pty != |psi|::TY_NONE {

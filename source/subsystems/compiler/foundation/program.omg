@@ -3709,8 +3709,12 @@ public machine stream_decl_record_batch(
                 },
             _ -> 0
         };
-        let d_gpc: u8 = match d.kind == |ptab|::DECL_DATA && (d.flags & |ptab|::FLAG_GENERIC_TEMPLATE) != 0 && d.gparam_count > 0 && d.gparam_count <= 2 {
-            true -> (d.gparam_count as u8),
+        let d_gpc: u8 = match d.kind == |ptab|::DECL_DATA && (d.flags & |ptab|::FLAG_GENERIC_TEMPLATE) != 0 && d.gparam_count > 0 {
+            true ->
+                match d.gparam_count <= 255 {
+                    true -> (d.gparam_count as u8),
+                    _ -> 255u8
+                },
             _ -> 0
         };
         let d_gmask: u8 = match d_gpc > 0 {

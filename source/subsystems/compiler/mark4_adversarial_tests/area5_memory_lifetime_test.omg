@@ -262,3 +262,141 @@ machine a5_stream_decl_bounds()
     |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 4u32, true, @mutable sidx);
     |helpers|::require_true(sidx.overflow_count > 0);
 }
+
+// -----------------------------------------------------------------------------
+// Post-Wave-4 Adversarial Counterexamples (Area 5 / StreamDeclIndex Capacity & Metadata)
+// -----------------------------------------------------------------------------
+machine a5_w4_overflow_rollback()
+    satisfies Area5MemoryLifetimeTests::run
+    crashes? Trap
+{
+    let src: [u8; 64] = "rollfn  T   p1  c1  c2                                          ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        lifetime_id: 0u8,
+        name_start: 12,
+        name_len: 2,
+        type_start: 12,
+        type_len: 2
+    };
+    prog.param_count = 1;
+    prog.gparams[1] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_TYPE,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: 0u16,
+        name_start: 8,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparam_count = 1;
+    prog.contracts[1] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_REQUIRES, start: 16, len: 2 };
+    prog.contracts[2] = |ptab|::ContractSpan { kind: |ptab|::CONTRACT_ENSURES, start: 20, len: 2 };
+    prog.contract_count = 2;
+    prog.decls[1].kind = |ptab|::DECL_MACHINE;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC | |ptab|::FLAG_GENERIC_TEMPLATE;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 6;
+    prog.decls[1].first_param = 1;
+    prog.decls[1].param_count = 1;
+    prog.decls[1].first_gparam = 1;
+    prog.decls[1].gparam_count = 1;
+    prog.decls[1].first_contract = 1;
+    prog.decls[1].contract_count = 2;
+    prog.decl_count = 1;
+
+    sidx.name_bytes_len = 10;
+    sidx.param_ty_count = 5;
+    sidx.gparam_count = 2;
+    sidx.contract_count = |ptab|::MAX_STREAM_CONTRACTS - 1;
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 1u32, true, @mutable sidx);
+
+    |helpers|::require_true(sidx.overflow_count > 0);
+    |helpers|::require_true(sidx.count == 0);
+    |helpers|::require_true(sidx.name_bytes_len == 10);
+    |helpers|::require_true(sidx.param_ty_count == 5);
+    |helpers|::require_true(sidx.gparam_count == 2);
+    |helpers|::require_true(sidx.contract_count == |ptab|::MAX_STREAM_CONTRACTS - 1);
+}
+
+// A5-W4-2: `DECL_DATA` with `FLAG_GENERIC_TEMPLATE` and `gparam_count = 3` records
+// `gparam_count == 3`, yet `program.omg:3712` silently caps `d_gpc` at `<= 2`,
+// writing `ret_valid == 0` instead of preserving `3` (or failing closed).
+machine a5_w4_data_gparam3_inconsistency()
+    satisfies Area5MemoryLifetimeTests::run
+    crashes? Trap
+{
+    let src: [u8; 64] = "Box3    A   B   C   f                                           ";
+    mutable prog: |pops|::ProgramArena;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |arena|::reset_program(@mutable prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+
+    prog.gparams[1] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_TYPE,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: 0u16,
+        name_start: 8,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparams[2] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_TYPE,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: 0u16,
+        name_start: 12,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparams[3] = |ptab|::GenericParam {
+        kind: |ptab|::GPARAM_TYPE,
+        prop_bound: |ptab|::BOUND_NONE,
+        const_ty_id: 0u16,
+        name_start: 16,
+        name_len: 1,
+        trait_decl_id: 0,
+        trait_args_start: 0,
+        trait_args_len: 0
+    };
+    prog.gparam_count = 3;
+    prog.members[1] = |ptab|::Member {
+        kind: |ptab|::MEMBER_FIELD,
+        type_id: |psi|::TY_U64,
+        name_start: 20,
+        name_len: 1,
+        type_start: 20,
+        type_len: 1,
+        byte_offset: 0
+    };
+    prog.member_count = 1;
+    prog.decls[1].kind = |ptab|::DECL_DATA;
+    prog.decls[1].flags = |ptab|::FLAG_PUBLIC | |ptab|::FLAG_GENERIC_TEMPLATE;
+    prog.decls[1].file_id = 1;
+    prog.decls[1].name_start = 0;
+    prog.decls[1].name_len = 4;
+    prog.decls[1].first_member = 1;
+    prog.decls[1].member_count = 1;
+    prog.decls[1].first_gparam = 1;
+    prog.decls[1].gparam_count = 3;
+    prog.decls[1].byte_size = 8;
+    prog.decls[1].align = 8;
+    prog.decl_count = 1;
+
+    |arena|::stream_decl_record_batch(@src[..], @prog, 1u16, 1u32, true, @mutable sidx);
+    let h_box: u64 = |arena|::fnv1a_span(@src[..], 0, 4);
+    let slot: u64 = |pops|::stream_decl_lookup(@sidx, 1u16, 1u32, h_box, |ptab|::DECL_DATA, true);
+    |helpers|::require_true(slot > 0 && slot < |ptab|::MAX_STREAM_DECLS);
+    |helpers|::require_true(sidx.entries[slot].gparam_count == 3u8);
+    |helpers|::require_true(sidx.entries[slot].ret_valid == 3u8);
+}

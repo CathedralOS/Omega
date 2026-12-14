@@ -2731,11 +2731,11 @@ public machine os_handle_packages(
                 report_err_simple(
                     "packages audit",
                     proj_dir,
-                    "restricted authority (Unsafe / ForeignCodeExecution / bind_native) requires --dangerously-accept-all"
+                    "restricted authority (Unsafe / ForeignCodeExecution / RawMemory* / BorrowMutabilityUpgrade / NativeLibraryLoad / bind_native) requires --dangerously-accept-all"
                 );
                 1
             },
-            _ -> blocks? check_lockfile(proj_dir, plan, deps.count, graph.node_count, graph.edge_count, snap_dig, buf, ls, pbuf)
+            _ -> blocks? check_lockfile(proj_dir, plan, deps.count, graph.node_count, graph.edge_count, snap_dig, scan.restricted_reqs, buf, ls, pbuf)
         }
     }
 
@@ -3295,7 +3295,7 @@ public machine os_handle_packages(
                     true -> {
                         |lex|::reset_tokens(ts);
                         let lex_ok: bool = |lex|::lex_slice(@data [body_start..body_start + body_len], ts) && ts.ok && ts.count < |lex|::TOK_LAST;
-                        let tok_ok: bool = lex_ok && validate_body_tokens(ts, 1, 0, false, false);
+                        let tok_ok: bool = lex_ok && validate_body_tokens(ts, 1, false, false);
                         |lex|::reset_tokens(ts);
                         tok_ok
                     },
@@ -3326,9 +3326,10 @@ public machine os_handle_packages(
             ) -> bool
                 terminates?
             {
-                kind == |lex|::TOK_EQ || kind == |lex|::TOK_EQ2 || kind == |lex|::TOK_NEQ || kind == |lex|::TOK_LE || kind == |lex|::TOK_GE || kind == |lex|::TOK_AMP2
-                    || kind == |lex|::TOK_PIPE2 || kind == |lex|::TOK_SLASH || kind == |lex|::TOK_PERCENT || kind == |lex|::TOK_CARET || kind == |lex|::TOK_SHL
-                    || (kind >= |lex|::TOK_PLUS_PCT && kind <= |lex|::TOK_SHR_BANG)
+                kind == |lex|::TOK_PLUS || kind == |lex|::TOK_AMP || kind == |lex|::TOK_EQ || kind == |lex|::TOK_EQ2 || kind == |lex|::TOK_NEQ
+                    || kind == |lex|::TOK_LE || kind == |lex|::TOK_GE || kind == |lex|::TOK_AMP2 || kind == |lex|::TOK_PIPE2 || kind == |lex|::TOK_SLASH
+                    || kind == |lex|::TOK_PERCENT || kind == |lex|::TOK_CARET || kind == |lex|::TOK_SHL || kind == |lex|::TOK_SHR || (kind >= |lex|::TOK_PLUS_PCT
+                    && kind <= |lex|::TOK_SHR_BANG)
             }
 
             machine is_bad_before_binary(
@@ -3353,11 +3354,9 @@ public machine os_handle_packages(
             machine validate_body_tokens(
                 ts: @|lex|::TokenStream,
                 tok_idx: u64,
-                asm_depth: i64,
                 in_nested_header: bool,
                 after_dot_or_colon2: bool
             ) -> bool
-                requires asm_depth >= 0, asm_depth <= |lex|::TOK_CAP
                 terminates?
             {
                 transition tok_idx <= ts.count && tok_idx < |lex|::TOK_CAP {
@@ -3371,43 +3370,33 @@ public machine os_handle_packages(
                             true -> ts.tokens[tok_idx + 1].kind,
                             _ -> |lex|::TOK_EOF
                         };
-                        transition asm_depth > 0 {
-                            true ->
-                                match tok_k == |lex|::TOK_LBRACE && asm_depth >= |lex|::TOK_CAP {
-                                    true -> false,
-                                    _ -> {
-                                        let next_asm: i64 = match tok_k {
-                                            |lex|::TOK_LBRACE -> asm_depth + 1,
-                                            |lex|::TOK_RBRACE -> asm_depth - 1,
-                                            _ -> asm_depth
-                                        };
-                                        validate_body_tokens(ts, tok_idx + 1, next_asm, in_nested_header, false)
-                                    }
-                                },
-                            _ -> {
-                                let enter_asm: bool = tok_k == |lex|::TOK_ASM && next_k == |lex|::TOK_LBRACE;
-                                let enter_nested: bool = in_nested_header || tok_k == |lex|::TOK_MACHINE;
-                                let leave_nested: bool = in_nested_header && (tok_k == |lex|::TOK_LBRACE || tok_k == |lex|::TOK_SEMI);
-                                let next_nested: bool = enter_nested && !leave_nested;
-                                let step_ok: bool = match {
-                                    enter_asm -> true,
-                                    tok_k == |lex|::TOK_HASH -> false,
-                                    tok_k == |lex|::TOK_AT && !is_valid_after_at(next_k) -> false,
-                                    tok_k == |lex|::TOK_DOLLAR && !(next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_LPAREN) -> false,
-                                    !in_nested_header && !after_dot_or_colon2 && is_value_atom(prev_k) && is_value_atom(tok_k) -> false,
-                                    is_strict_binary_op(tok_k) && (is_bad_before_binary(prev_k) || is_bad_after_binary(next_k)) -> false,
-                                    _ -> true
-                                };
-                                let next_dot_or_c2: bool = tok_k == |lex|::TOK_DOT || tok_k == |lex|::TOK_COLON2;
-                                transition {
-                                    enter_asm -> validate_body_tokens(ts, tok_idx + 2, 1, false, false),
-                                    step_ok -> validate_body_tokens(ts, tok_idx + 1, asm_depth, next_nested, next_dot_or_c2),
-                                    _ -> false
-                                }
-                            }
+                        let enter_nested: bool = in_nested_header || tok_k == |lex|::TOK_MACHINE;
+                        let leave_nested: bool = in_nested_header && (tok_k == |lex|::TOK_LBRACE || tok_k == |lex|::TOK_SEMI);
+                        let next_nested: bool = enter_nested && !leave_nested;
+                        let step_ok: bool = match {
+                            tok_k == |lex|::TOK_ASM -> false,
+                            tok_k == |lex|::TOK_HASH -> false,
+                            tok_k == |lex|::TOK_AT && !is_valid_after_at(next_k) -> false,
+                            tok_k == |lex|::TOK_DOLLAR && !(next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_LPAREN) -> false,
+                            (tok_k == |lex|::TOK_LET || tok_k == |lex|::TOK_MUTABLE) && (next_k == |lex|::TOK_SEMI || next_k == |lex|::TOK_EOF || next_k == |lex|::TOK_RBRACE) ->
+                                false,
+                            !in_nested_header && !after_dot_or_colon2 && is_value_atom(prev_k) && is_value_atom(tok_k) -> false,
+                            is_strict_binary_op(tok_k) && (is_bad_before_binary(prev_k) || is_bad_after_binary(next_k)) -> false,
+                            (tok_k == |lex|::TOK_MINUS || tok_k == |lex|::TOK_STAR || tok_k == |lex|::TOK_LT || tok_k == |lex|::TOK_PIPE) && is_bad_after_binary(next_k) ->
+                                false,
+                            tok_k == |lex|::TOK_GT && is_bad_before_binary(prev_k) -> false,
+                            tok_k == |lex|::TOK_ARROW && (is_bad_before_binary(prev_k) || is_bad_after_binary(next_k) || prev_k == |lex|::TOK_ARROW) -> false,
+                            is_strict_binary_op(prev_k) && (tok_k == |lex|::TOK_STAR || tok_k == |lex|::TOK_LT || tok_k == |lex|::TOK_GT || tok_k == |lex|::TOK_ARROW) ->
+                                false,
+                            _ -> true
+                        };
+                        let next_dot_or_c2: bool = tok_k == |lex|::TOK_DOT || tok_k == |lex|::TOK_COLON2;
+                        transition step_ok {
+                            true -> validate_body_tokens(ts, tok_idx + 1, next_nested, next_dot_or_c2),
+                            _ -> false
                         }
                     },
-                    _ -> asm_depth == 0
+                    _ -> tok_idx > ts.count
                 }
             }
         }
@@ -3424,8 +3413,9 @@ public machine os_handle_packages(
             requires tok_idx <= 4096, braces >= 0, braces <= 4096, parens >= 0, parens <= 4096, brackets >= 0, brackets <= 4096
             terminates?
         {
-            transition tok_idx <= ts.count && tok_idx < 4096 {
-                true -> step(data, ts, scan, tok_idx, braces, parens, brackets),
+            transition {
+                tok_idx >= 4096 && tok_idx <= ts.count -> false,
+                tok_idx <= ts.count && tok_idx < 4096 -> step(data, ts, scan, tok_idx, braces, parens, brackets),
                 _ -> braces == 0 && parens == 0 && brackets == 0
             }
             machine step(
@@ -3456,8 +3446,12 @@ public machine os_handle_packages(
                     |lex|::TOK_RBRACKET -> brackets - 1,
                     _ -> brackets
                 };
-                match tok.kind == |lex|::TOK_IDENT && tok.start <= data.length && tok.len <= data.length - tok.start {
-                    true -> record_audit_ident(@data [tok.start..tok.start + tok.len], scan),
+                match {
+                    tok.kind == |lex|::TOK_IDENT && tok.start <= data.length && tok.len <= data.length - tok.start ->
+                        record_audit_ident(@data [tok.start..tok.start + tok.len], scan),
+                    tok.kind == |lex|::TOK_ASM -> {
+                        scan.restricted_reqs = scan.restricted_reqs | 1u64;
+                    },
                     _ -> {}
                 };
                 transition next_br >= 0 && next_br <= 4096 && next_pa >= 0 && next_pa <= 4096 && next_bk >= 0 && next_bk <= 4096 {
@@ -3504,7 +3498,7 @@ public machine os_handle_packages(
                 slice_eq(ident, "Network") -> {
                     scan.reach_mask = scan.reach_mask | |prev|::CRIT_NETWORK;
                 },
-                slice_eq(ident, "Unsafe") || slice_eq(ident, "ForeignCodeExecution") || slice_eq(ident, "bind_native") -> {
+                slice_eq(ident, "Unsafe") || slice_eq(ident, "ForeignCodeExecution") || slice_eq(ident, "bind_native") || slice_eq(ident, "RawMemoryRead") || slice_eq(ident, "RawMemoryWrite") || slice_eq(ident, "BorrowMutabilityUpgrade") || slice_eq(ident, "NativeLibraryLoad") -> {
                     scan.restricted_reqs = scan.restricted_reqs | 1u64;
                 },
                 _ -> {}
@@ -3579,6 +3573,7 @@ public machine os_handle_packages(
         node_count: u64,
         edge_count: u64,
         snap_dig: |pkey|::Digest32,
+        restricted_reqs: u64,
         buf: @mutable [u8],
         ls: @mutable |plock|::LockState,
         pbuf: @mutable [u8]
@@ -3589,8 +3584,8 @@ public machine os_handle_packages(
     {
         let llen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
         transition llen > 0 && llen <= pbuf.length {
-            true -> blocks? try_read_lock(proj_dir, llen, plan, dep_count, node_count, edge_count, snap_dig, buf, ls, pbuf),
-            _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, false)
+            true -> blocks? try_read_lock(proj_dir, llen, plan, dep_count, node_count, edge_count, snap_dig, restricted_reqs, buf, ls, pbuf),
+            _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, restricted_reqs, false)
         }
     }
 
@@ -3602,6 +3597,7 @@ public machine os_handle_packages(
         node_count: u64,
         edge_count: u64,
         snap_dig: |pkey|::Digest32,
+        restricted_reqs: u64,
         buf: @mutable [u8],
         ls: @mutable |plock|::LockState,
         pbuf: @mutable [u8]
@@ -3612,7 +3608,7 @@ public machine os_handle_packages(
         terminates?
     {
         transition {
-            _ -> blocks? check_lock_path(proj_dir, @pbuf[0..llen], plan, dep_count, node_count, edge_count, snap_dig, buf, ls)
+            _ -> blocks? check_lock_path(proj_dir, @pbuf[0..llen], plan, dep_count, node_count, edge_count, snap_dig, restricted_reqs, buf, ls)
         }
         machine check_lock_path(
             proj_dir: @[u8],
@@ -3622,6 +3618,7 @@ public machine os_handle_packages(
             node_count: u64,
             edge_count: u64,
             snap_dig: |pkey|::Digest32,
+            restricted_reqs: u64,
             buf: @mutable [u8],
             ls: @mutable |plock|::LockState
         ) -> i32
@@ -3641,14 +3638,14 @@ public machine os_handle_packages(
                         _ -> 65537
                     };
                     transition sz_ok && count <= CLI_SRC_CAP && count <= buf.length && count == (meta.length as u64) {
-                        true -> validate_lock(proj_dir, count, plan, dep_count, node_count, edge_count, snap_dig, buf, ls),
+                        true -> validate_lock(proj_dir, count, plan, dep_count, node_count, edge_count, snap_dig, restricted_reqs, buf, ls),
                         _ -> {
                             report_err_simple("packages audit", proj_dir, "omega.lock exceeds 64 KiB limit or cannot be read");
                             1
                         }
                     }
                 },
-                _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, false)
+                _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, restricted_reqs, false)
             }
         }
         machine stat_path(
@@ -3671,6 +3668,7 @@ public machine os_handle_packages(
         node_count: u64,
         edge_count: u64,
         snap_dig: |pkey|::Digest32,
+        restricted_reqs: u64,
         buf: @[u8],
         ls: @mutable |plock|::LockState
     ) -> i32
@@ -3679,7 +3677,7 @@ public machine os_handle_packages(
     {
         let ok: bool = count <= CLI_SRC_CAP && count <= buf.length && |plock|::parse_lockfile_v4(@buf[0..count], ls);
         transition ok {
-            true -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, true),
+            true -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, restricted_reqs, true),
             _ -> {
                 report_err_simple("packages audit", proj_dir, "invalid omega.lock (expected version = 4, LF-only)");
                 1
@@ -3694,9 +3692,10 @@ public machine os_handle_packages(
         node_count: u64,
         edge_count: u64,
         snap_dig: |pkey|::Digest32,
+        restricted_reqs: u64,
         has_lock: bool
     ) -> i32
-        reaches |process_authority|::StandardOutput
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         terminates?
     {
         |console|::Console::write("packages audit: ");
@@ -3713,7 +3712,10 @@ public machine os_handle_packages(
             true -> |console|::Console::write_line("lockfile: v4 ok"),
             _ -> |console|::Console::write_line("lockfile: none (unlocked)")
         };
-        |console|::Console::write_line("security: ok");
+        match restricted_reqs == 0u64 {
+            true -> |console|::Console::write_line("security: ok"),
+            _ -> |console|::Console::write_line("security: suppressed by --dangerously-accept-all")
+        };
         |console|::Console::write("snapshot: ");
         write_hex_digest(snap_dig);
         |console|::Console::write_line("");
@@ -3721,7 +3723,18 @@ public machine os_handle_packages(
             true -> |console|::Console::write_line("offline: true"),
             _ -> |console|::Console::write_line("offline: false")
         };
-        0
+        match !has_lock {
+            true -> report_err_simple("packages audit", proj_dir, "missing omega.lock"),
+            _ -> {}
+        };
+        match restricted_reqs != 0u64 {
+            true -> report_err_simple("packages audit", proj_dir, "restricted authority suppressed by --dangerously-accept-all"),
+            _ -> {}
+        };
+        transition has_lock && restricted_reqs == 0u64 {
+            true -> 0,
+            _ -> 1
+        }
     }
 }
 

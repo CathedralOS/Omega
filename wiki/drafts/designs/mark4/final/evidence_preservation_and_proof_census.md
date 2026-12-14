@@ -1,7 +1,8 @@
 # Evidence Preservation, Mark IV Corpus Audit, and Exact-Role Proof Census
 
-**Date:** 2026-12-13  
-**Scope:** Independent audit of `mark-iv.tgz` (extracted read-only), the `exact-roles/` proof census (`21,980` missing exact-operation occurrences), strict three-way separation of optimization guarantees across the experimental Omega compiler (`worker-92` at `cfa113d07ad`) and the Rust baseline (`fact_transport_inventory.md` at `280c23b9`), and an architectural feasibility analysis and concrete data-design proposal for direct proof-identity survival in `source/`.  
+**Date:** 2026-12-13 (Updated 2026-12-14 post-Wave-5 review)  
+**Scope:** Independent audit of `mark-iv.tgz` (extracted read-only), the `exact-roles/` proof census (`21,980` missing exact-operation occurrences), strict three-way separation of optimization guarantees across the experimental Omega compiler (`worker-92` baseline `cfa113d07ad` and post-Wave-5 state) and the Rust baseline (`fact_transport_inventory.md` at `280c23b9`), and an architectural feasibility analysis and concrete data-design proposal for direct proof-identity survival in `source/`.  
+**Post-Wave-5 Verification State:** `PSIOEVD\0` in `canonical_publish.omg:1655–1685` remains **`0` seals** (verified directly in `worker-92`). Per the post-Wave-5 verification packet (`aa64f916-288c-460b-8648-1071872bebf6` / `review_6b_post_remediation.md`), `psi` (`19/19`), `interpreter` (`45/45`), and `mark4_adversarial_tests` (`41/41`, including Area 3 `a3_recast_place_val_collision` and `a3_simd_packed_pure_vs_exec_parity`) pass, while live `PSIOEVD\0` seal emission and Stage-06-to-native `ProofId` survival remain unimplemented (`0%` Guarantee 3 in emitted artifacts).  
 **Preservation Guarantee:** Zero modifications were made to `mark-iv.tgz`, `exact-roles/`, `source-rust/`, or `source/`. Note: `mark_iv_corpus/README.md` does not exist in the extracted archive; `mark_iv_corpus/base/` holds only a 41-byte `base` file while the 91 clean captures reside in `combined/`.
 
 ---
@@ -177,14 +178,15 @@ Because Omega compiles with bounded static/arena tables (`MAX_INSTS = 1024`, `MA
      - `ProofSeal [copy] { inst_idx: u16; obligation_kind: u8; arith_mode: u8; conjunct_id: u32; digest_lo: u64; subject_val0: u16; subject_val1: u16; }`
    - Every exact/checked op `i` in `[1..=ir.inst_count]` has a dense `1..N` immutable `ProofId` index in `[0..MAX_PROOFS]` (e.g., `MAX_PROOFS = 2048`) anchored by `digest_lo` (BLAKE3/SipHash of canonical semantic op + conjunct + type) and explicit `(subject_val0, subject_val1)` so even duplicate constants/subjects remain distinguishable (`ambiguous` `12` deficits eliminated).
 2. **Additive `NativeProofLedger` Side-Table in `TargetProgram` (`00_admit -> 03_emit`):**
-   - Instead of only `MachineValueRanges` + `admit_value_ranges` (`value_ranges_extract.omg`), `00_admit` populates a flat ZII-compatible ledger carried beside `TerminalMachine`:
+   - Instead of only `MachineValueRanges` + `admit_value_ranges` (`value_ranges_extract.omg`), `00_admit` populates a flat ZII-compatible ledger carried beside `TerminalMachine`. Crucially (per Challenger 6B, `review_6b_post_remediation.md` Area 6 §2), **provenance tags MUST NOT be conflated with behavioral-equivalence proofs**: live rewrites such as `ExactAdd -> WrappingAddI64Immediate` (`exact-roles/README.md:16, 40`) depend on Stage-06 non-overflow/non-trap side conditions, so recording a rewrite tag alone establishes **Guarantee 2 (Reconstructed Provenance)** rather than **Guarantee 1 (Behavioral Equivalence)** or **Guarantee 3 (Original Proof Preservation)** unless the lowered verifier discharges the original trap/overflow obligation on the rewritten form.
      - **Disposition codes (`PROOF_DISP_*`):**
        - `0 = UNACCOUNTED` (fail-closed!)
-       - `1 = PRESERVED_1TO1` (surviving lowered op still directly executes the original checked semantics)
-       - `2 = REWRITTEN_EQUIV` (e.g., `OP_MUL_TRAP -> OP_SHL`, `ExactAdd -> AddShiftedLeftI64` / `WrappingAddI64Immediate`: original `ProofId` attached to surviving `SelectedInstId` + rewrite witness rule ID)
-       - `3 = FUSED_MULTI` (`N` original `ProofId`s attached via `(head, count)` / small edge slice to one surviving fused op like `AE_MADD` / `AE_ADD_SHIFTED_LEFT`, closing the `44` same-computation multiplicity drops!)
-       - `4 = FOLDED_CONST_OR_IDENTITY` (`const`/`identity`/`zero` algebraic simplification with `const_word` / `copied_val` witness, closing all `2,069 + 2,248 + 12 = 4,329` fold/id cases cleanly!)
-       - `5 = DEAD_ELIMINATED` (verified `use_count == 0` and `is_pure_non_side_effecting`, accounting explicitly for all `16,683` DCE drops so `absent` / `hidden` cannot spoof DCE!).
+       - `1 = PRESERVED_1TO1` (surviving lowered op still directly executes the original checked semantics with matching trap/overflow domain)
+       - `2 = REWRITTEN_PROVENANCE` (**Guarantee 2 only:** original `ProofId` + `rewrite_rule` tag attached to surviving `SelectedInstId` for provenance tracing—e.g., `ExactAdd -> AddShiftedLeftI64` or `WrappingAddI64Immediate`—without yet discharging the original trap/overflow side conditions on the lowered form)
+       - `3 = REWRITTEN_DISCHARGED` (**Guarantee 1 + Guarantee 3:** original `ProofId` + `rewrite_rule` tag *plus* verified discharge of the Stage-06 non-trap/non-overflow side conditions and semantic equivalence on the rewritten form, e.g., `OP_MUL_TRAP -> OP_SHL` or `ExactAdd -> WrappingAddI64Immediate` verified by `verify_body.omg`)
+       - `4 = FUSED_MULTI` (`N` original `ProofId`s attached via `(head, count)` / intrusive chain to one surviving fused op like `AE_MADD` / `AE_ADD_SHIFTED_LEFT`, closing the `44` same-computation multiplicity drops; promotes from Guarantee 2 to Guarantee 1+3 only when every absorbed obligation's non-trap condition is discharged on the fused sequence)
+       - `5 = FOLDED_CONST_OR_IDENTITY` (`const`/`identity`/`zero` algebraic simplification with `const_word` / `copied_val` witness, closing all `2,069 + 2,248 + 12 = 4,329` fold/id cases cleanly)
+       - `6 = DEAD_ELIMINATED` (verified `use_count == 0` and `is_pure_non_side_effecting`, accounting explicitly for all `16,683` DCE drops so `absent` / `hidden` cannot spoof DCE!).
    - Struct sketch (`~24` KiB fixed or arena-backed per function, zero `HashMap`/`BTreeMap`):
      ```omega
      public const MAX_PROOF_LINKS: u64 = 4096;
@@ -203,12 +205,12 @@ Because Omega compiles with bounded static/arena tables (`MAX_INSTS = 1024`, `MA
      - **On ingestion (`ae_ingest`):** push `orig_inst = i` onto the node's origin list.
      - **On e-class union / CSE (`ae_merge` / duplicate e-node):** concatenate the absorbed `AeNode`'s `AeOriginNode` chain onto the canonical node's chain instead of discarding the duplicate `orig_inst`.
      - **On `materialize_scalar_best` (`2416–2501`):**
-       - For `AE_OPAQUE`/`AE_CONST`/`AE_SHL`/`AE_MADD`/`AE_ADD_SHIFTED_LEFT`, transfer the winning node's `AeOriginNode` chain (plus absorbed child nodes on `AE_MADD`/`AE_ADD_SHIFTED_LEFT`) into `NativeProofLedger` with `PROOF_DISP_REWRITTEN_EQUIV` or `PROOF_DISP_FUSED_MULTI` (or `PROOF_DISP_FOLDED_CONST_OR_IDENTITY`).
+       - For `AE_OPAQUE`/`AE_CONST`/`AE_SHL`/`AE_MADD`/`AE_ADD_SHIFTED_LEFT`, transfer the winning node's `AeOriginNode` chain (plus absorbed child nodes on `AE_MADD`/`AE_ADD_SHIFTED_LEFT`) into `NativeProofLedger` with `PROOF_DISP_REWRITTEN_PROVENANCE` (upgradable to `PROOF_DISP_REWRITTEN_DISCHARGED` only once non-trap/non-overflow obligations are verified) or `PROOF_DISP_FUSED_MULTI` / `PROOF_DISP_FOLDED_CONST_OR_IDENTITY`.
        - For unreachable/eliminated nodes, run a single linear post-pass over `proof_id`s `[1..=proof_count]`: mark any remaining `UNACCOUNTED` pure unused proof `DEAD_ELIMINATED` iff `use_count == 0` and pure; **fail closed in `verify_body.omg` if any non-pure or still-referenced `ProofId` has `disposition == UNACCOUNTED`**.
 4. **`verify_body.omg` & `regalloc_plan.omg` Closure Check (O(P + I), Zero Replay):**
    - `verify_body.omg` asserts:
      1. Every `proof_id in 1..=proof_count` has `disposition != 0` (`UNACCOUNTED`) — structurally impossible for `absent` or `hidden` to pass.
-     2. Every `PRESERVED_1TO1` / `REWRITTEN_EQUIV` / `FUSED_MULTI` link points to a live non-erased instruction with matching semantic witness.
+     2. Every `PRESERVED_1TO1` / `REWRITTEN_DISCHARGED` / `FUSED_MULTI` link points to a live non-erased instruction whose rewritten target form explicitly discharges the original Stage-06 trap/overflow obligations (while `REWRITTEN_PROVENANCE` is explicitly flagged as Guarantee-2 provenance only, never treated as Guarantee 1 equivalence or Guarantee 3 preservation).
      3. Register allocation (`regalloc_plan.omg`) only needs to remap `final_inst` across `DAGMAPINST1` compaction and verify any move/reload preserves operand identity (`final_scalar`).
 
 ### 4.3 Summary Comparison: Replay vs. Direct Proof-Identity Preservation
@@ -217,7 +219,7 @@ Because Omega compiles with bounded static/arena tables (`MAX_INSTS = 1024`, `MA
 | --- | --- | --- |
 | `16,683` dead exact ops | Marked `zero_reads`, `7,879` empty rewrites | Explicit `PROOF_DISP_DEAD_ELIMINATED` with `use_count == 0 && is_pure` check |
 | `4,329` constant / identity / zero folds | External-path word evaluation fails on `81` unreachable & `19` unsigned neg | Explicit `PROOF_DISP_FOLDED_CONST_OR_IDENTITY` at exact rewrite site (CFG-reachability independent) |
-| `968` live strength reductions & fusions | Missing from exact-op audit (`AddShiftedLeftI64`, `WrappingAddI64Immediate`, etc.) | Explicit `PROOF_DISP_REWRITTEN_EQUIV` / `FUSED_MULTI` carrying original `ProofId` + rewrite witness |
+| `968` live strength reductions & fusions | Missing from exact-op audit (`AddShiftedLeftI64`, `WrappingAddI64Immediate`, etc.) | Explicit `PROOF_DISP_REWRITTEN_PROVENANCE` (G2) / `REWRITTEN_DISCHARGED` (G1+G3 once trap/overflow obligation is discharged) / `FUSED_MULTI` |
 | `44` same-computation CSE multiplicity drops | Lost by 1:1 survivor matching | Preserved `N:1` via `inst_proof_head[final_inst]` intrusive chain |
 | `12` ambiguous duplicate-subject deficits | Unresolvable without disambiguating ID | Disambiguated natively by unique Stage-06 `proof_id` & `(subject_val0, subject_val1)` |
 | `PSIOEVD\0` / `2/21` Rust vs `0` Omega seals | External instrumentation (`7,880` `DAGBYTES4` lines) | Native in-artifact `ProofSeal`s + `NativeProofLedger` (`verify_body.omg` O(P+I) closure) |

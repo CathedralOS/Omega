@@ -59,6 +59,7 @@ public const OUT_BUF_CAP: u64 = 65536;
 public const X64_CODE_CAP: u64 = 131072;
 public const OUT_MAX_FIXUPS: u64 = 2048;
 public const MAX_CORRESP_RECORDS: u64 = 1024;
+public const MAX_CORRESP_ARCHIVE: u64 = 4096;
 public const CORRESP_FLAG_HAS_REG: u8 = 1u8;
 public const CORRESP_FLAG_ERASED: u8 = 2u8;
 public const CORRESP_FLAG_TAIL: u8 = 4u8;
@@ -101,6 +102,14 @@ public data OutputBuffer {
     corresp_overflow: bool;
     corresp_active_decl: u64;
     corresp_block_compacted: [u8; 512];
+    corresp_block_shift: [u32; 512];
+    // Archived per-decl correspondence records preserved across multi-body emission.
+    corresp_archive: [NativeCorrespRecord; 4096];
+    corresp_archive_count: u64;
+    corresp_archive_overflow: bool;
+    decl_corresp_first: [u16; 4096];
+    decl_corresp_count: [u16; 4096];
+    decl_corresp_overflow: [bool; 4096];
     // Cumulative per-body correspondence verification results across all emitted bodies.
     validated_body_count: u64;
     body_op_corresp_failed: bool;
@@ -165,6 +174,8 @@ public machine reset_output(
     out.corresp_count = 0;
     out.corresp_overflow = false;
     out.corresp_active_decl = 0;
+    out.corresp_archive_count = 0;
+    out.corresp_archive_overflow = false;
     out.validated_body_count = 0;
     out.body_op_corresp_failed = false;
     out.body_frame_corresp_failed = false;
@@ -212,6 +223,9 @@ public machine reset_output(
         out.decl_needs_result_issuer[i] = false;
         out.decl_fixup_first[i] = 0;
         out.decl_fixup_end[i] = 0;
+        out.decl_corresp_first[i] = 0;
+        out.decl_corresp_count[i] = 0;
+        out.decl_corresp_overflow[i] = false;
         transition {
             _ -> clear_decls(out, i + 1, lim)
         }
@@ -225,6 +239,22 @@ public machine begin_body_corresp(
     output.corresp_count = 0;
     output.corresp_overflow = false;
     output.corresp_active_decl = decl_id;
+    match decl_id > 0 && decl_id < |arena|::MAX_DECLS {
+        true -> {
+            let start_arch: u64 = output.corresp_archive_count;
+            output.decl_corresp_first[decl_id] = match start_arch < MAX_CORRESP_ARCHIVE {
+                true -> start_arch as u16,
+                _ -> 0u16
+            };
+            output.decl_corresp_count[decl_id] = 0u16;
+            output.decl_corresp_overflow[decl_id] = start_arch >= MAX_CORRESP_ARCHIVE;
+            output.dirty_decl_max = match decl_id > output.dirty_decl_max {
+                true -> decl_id,
+                _ -> output.dirty_decl_max
+            };
+        },
+        _ -> {}
+    };
     clear_compacted(output, 0);
 
     machine clear_compacted(
@@ -237,6 +267,7 @@ public machine begin_body_corresp(
         transition block_index < 512 {
             true -> {
                 output.corresp_block_compacted[block_index] = 0u8;
+                output.corresp_block_shift[block_index] = 0u32;
                 clear_compacted(output, block_index + 1)
             },
             _ -> {}
@@ -260,7 +291,21 @@ public machine push_corresp_record(
         true -> write_record(output, slot, instruction_index, block_id, op, dst_phys_reg, flags, code_start, code_len),
         _ -> {
             output.corresp_overflow = true;
+            mark_archive_overflow(output);
         }
+    }
+
+    machine mark_archive_overflow(
+        output: @mutable OutputBuffer
+    ) {
+        let did: u64 = output.corresp_active_decl;
+        output.corresp_archive_overflow = true;
+        match did > 0 && did < |arena|::MAX_DECLS {
+            true -> {
+                output.decl_corresp_overflow[did] = true;
+            },
+            _ -> {}
+        };
     }
 
     machine write_record(
@@ -276,7 +321,7 @@ public machine push_corresp_record(
     )
         requires slot < MAX_CORRESP_RECORDS, instruction_index <= 65535u64, block_id <= 65535u64, code_start <= X64_CODE_CAP, code_len <= X64_CODE_CAP
     {
-        output.corresp_records[slot] = NativeCorrespRecord {
+        let rec: NativeCorrespRecord = NativeCorrespRecord {
             inst_idx: instruction_index as u16,
             op: op,
             dst_phys_reg: dst_phys_reg,
@@ -286,7 +331,114 @@ public machine push_corresp_record(
             code_start: code_start as u32,
             code_len: code_len as u32
         };
+        output.corresp_records[slot] = rec;
         output.corresp_count = slot + 1;
+        let did: u64 = output.corresp_active_decl;
+        match did > 0 && did < |arena|::MAX_DECLS && !output.decl_corresp_overflow[did] {
+            true -> {
+                let arch_slot: u64 = output.corresp_archive_count;
+                let cnt: u64 = output.decl_corresp_count[did] as u64;
+                match arch_slot < MAX_CORRESP_ARCHIVE && cnt < 65535u64 {
+                    true -> {
+                        output.corresp_archive[arch_slot] = rec;
+                        output.corresp_archive_count = arch_slot + 1;
+                        output.decl_corresp_count[did] = (cnt + 1) as u16;
+                    },
+                    _ -> {
+                        output.corresp_archive_overflow = true;
+                        output.decl_corresp_overflow[did] = true;
+                    }
+                };
+            },
+            _ -> {}
+        };
+    }
+}
+
+public machine record_a64_block_shift(
+    output: @mutable OutputBuffer,
+    decl_id: u64,
+    block_id: u64,
+    shift_bytes: u64
+) {
+    let shift_words: u64 = shift_bytes >> 2u64;
+    let enc_pad: u8 = match shift_words <= 254u64 {
+        true -> shift_words as u8,
+        _ -> 255u8
+    };
+    match block_id < 512 {
+        true -> {
+            output.corresp_block_compacted[block_id] = 2u8;
+            output.corresp_block_shift[block_id] = match shift_bytes <= 4294967295u64 {
+                true -> shift_bytes as u32,
+                _ -> 4294967295u32
+            };
+        },
+        _ -> {}
+    };
+    let active_lim: u64 = match output.corresp_count <= MAX_CORRESP_RECORDS {
+        true -> output.corresp_count,
+        _ -> MAX_CORRESP_RECORDS
+    };
+    tag_active(output, block_id, enc_pad, active_lim, 0);
+    match decl_id > 0 && decl_id < |arena|::MAX_DECLS && !output.decl_corresp_overflow[decl_id] {
+        true -> {
+            let first: u64 = output.decl_corresp_first[decl_id] as u64;
+            let count: u64 = output.decl_corresp_count[decl_id] as u64;
+            match first <= MAX_CORRESP_ARCHIVE && count <= MAX_CORRESP_ARCHIVE - first {
+                true -> tag_archive(output, block_id, enc_pad, first + count, first),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+
+    machine tag_active(
+        output: @mutable OutputBuffer,
+        block_id: u64,
+        enc_pad: u8,
+        lim: u64,
+        slot: u64
+    )
+        requires lim <= MAX_CORRESP_RECORDS, slot <= lim
+        terminates by lim - slot
+    {
+        transition slot < lim {
+            true -> {
+                match (output.corresp_records[slot].blk_id as u64) == block_id {
+                    true -> {
+                        output.corresp_records[slot].pad = enc_pad;
+                    },
+                    _ -> {}
+                };
+                tag_active(output, block_id, enc_pad, lim, slot + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine tag_archive(
+        output: @mutable OutputBuffer,
+        block_id: u64,
+        enc_pad: u8,
+        end_slot: u64,
+        slot: u64
+    )
+        requires end_slot <= MAX_CORRESP_ARCHIVE, slot <= end_slot
+        terminates by end_slot - slot
+    {
+        transition slot < end_slot {
+            true -> {
+                match (output.corresp_archive[slot].blk_id as u64) == block_id {
+                    true -> {
+                        output.corresp_archive[slot].pad = enc_pad;
+                    },
+                    _ -> {}
+                };
+                tag_archive(output, block_id, enc_pad, end_slot, slot + 1)
+            },
+            _ -> {}
+        }
     }
 }
 

@@ -770,7 +770,9 @@ machine load_and_index_queued_files(
                     |lex|::reset_tokens(ts);
                     let lex_ok: bool = |lex|::lex_slice(@pool.buf[win_base..win_end], ts);
                     let hit_cap: bool = !lex_ok && ts.count >= |lex|::TOK_LAST - 4;
-                    let toks_ok: bool = lex_ok || hit_cap;
+                    let split_comment_or_str: bool = !eof_now && !lex_ok && !hit_cap && ts.err_pos > 0 && ts.err_pos < valid && win_base + ts.err_pos < win_end
+                        && (pool.buf[win_base + ts.err_pos] == 34 || (ts.err_pos + 1 < valid && pool.buf[win_base + ts.err_pos] == 47 && pool.buf[win_base + ts.err_pos + 1] == 42));
+                    let toks_ok: bool = lex_ok || hit_cap || split_comment_or_str;
                     match toks_ok && ts.count > 0 {
                         true -> {
                             |pl_pool|::shift_toks(ts, win_base);
@@ -784,26 +786,30 @@ machine load_and_index_queued_files(
                             match last_top > win_base && last_top <= win_end {
                                 true -> last_top,
                                 _ ->
-                                    match ts.count > 0 && ts.count < |lex|::TOK_CAP {
-                                        true -> {
-                                            let lt: |lex|::Token = ts.tokens[ts.count];
-                                            match lt.start > win_base && lt.start < win_end {
-                                                true -> lt.start,
-                                                _ ->
-                                                    match lt.start <= win_end && lt.len <= win_end - lt.start && lt.start <= |pl_pool|::POOL_CAP
-                                                            && lt.len <= |pl_pool|::POOL_CAP - lt.start {
-                                                        true -> {
-                                                            let lt_end: u64 = lt.start + lt.len;
-                                                            match lt_end > win_base {
-                                                                true -> lt_end,
+                                    match split_comment_or_str && ts.err_pos < valid && win_base + ts.err_pos > win_base && win_base + ts.err_pos < win_end {
+                                        true -> win_base + ts.err_pos,
+                                        _ ->
+                                            match ts.count > 0 && ts.count < |lex|::TOK_CAP {
+                                                true -> {
+                                                    let lt: |lex|::Token = ts.tokens[ts.count];
+                                                    match lt.start > win_base && lt.start < win_end {
+                                                        true -> lt.start,
+                                                        _ ->
+                                                            match lt.start <= win_end && lt.len <= win_end - lt.start && lt.start <= |pl_pool|::POOL_CAP
+                                                                    && lt.len <= |pl_pool|::POOL_CAP - lt.start {
+                                                                true -> {
+                                                                    let lt_end: u64 = lt.start + lt.len;
+                                                                    match lt_end > win_base {
+                                                                        true -> lt_end,
+                                                                        _ -> win_end
+                                                                    }
+                                                                },
                                                                 _ -> win_end
                                                             }
-                                                        },
-                                                        _ -> win_end
                                                     }
+                                                },
+                                                _ -> win_end
                                             }
-                                        },
-                                        _ -> win_end
                                     }
                             }
                         }

@@ -127,6 +127,12 @@ public machine check_admit_domain_inst(
         let src_mask: u64 = |psi|::type_domain_mask(prog, eff_ty);
         let add_m: u64 = ins.imm;
         let is_flt: bool = |psi|::is_float_type(base_ty);
+        let by_call: bool = |cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m);
+        let by_content: bool = content_conservation_admits(prog, ir, add_m);
+        let by_transfer: bool = counted_transfer_obligation(prog, ir, idx, dst, a0, add_m, ins.arg1);
+        let policy_ok: bool = |cown|::check_issuance_change(prog, ir.decl_id, src_mask, add_m) || by_call || by_content || by_transfer;
+        let arg1_ok: bool = ins.arg1 == 0 || by_transfer;
+        let preds_ok: bool = by_call || by_content || by_transfer || (idx < |psi|::MAX_INSTS && admit_domain_preds_proved(prog, ir, idx, add_m, 4));
         transition {
             cs.val_known[a0] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             is_flt && (add_m & |arena|::DOM_MASK_WRAPPING) != 0 -> |cint|::reject(cs, |cst|::CHK_FLOAT_WRAP_FORBIDDEN, idx, ins.src_tok),
@@ -134,24 +140,431 @@ public machine check_admit_domain_inst(
                 |cint|::reject(cs, |cst|::CHK_FLOAT_NOT_FINITE, idx, ins.src_tok),
             (src_mask & add_m) != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             |arena|::has_policy_conflict(src_mask | add_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
-            !|cown|::check_issuance_change(prog, ir.decl_id, src_mask, add_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) && !content_conservation_admits(prog, ir, add_m) && !counted_transfer_obligation(ir, idx, ins.arg1) ->
-                |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            !policy_ok || !arg1_ok -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            !preds_ok -> |cint|::reject(cs, |cst|::CHK_DOMAIN_PREDICATE, idx, ins.src_tok),
             _ -> copy_facts(dst, a0, add_m, cs)
         }
     }
+    machine admit_domain_preds_proved(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        idx: u64,
+        add_mask: u64,
+        bit: u64
+    ) -> bool
+        requires idx < |psi|::MAX_INSTS, bit >= 4, bit <= 64
+        terminates by 64u64 - bit
+    {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> {
+                let active: bool = (add_mask & |arena|::bit_u64(bit as u8)) != 0;
+                let has_pred: bool = active && prog.domains[bit].pred_len > 0;
+                let ok: bool = !has_pred || has_prior_domain_assert(ir, idx, bit);
+                transition ok {
+                    true -> admit_domain_preds_proved(prog, ir, idx, add_mask, bit + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+        machine has_prior_domain_assert(
+            ir: @|psi|::TerminalMachine,
+            cursor: u64,
+            bit: u64
+        ) -> bool
+            requires cursor <= |psi|::MAX_INSTS
+            terminates by cursor
+        {
+            transition cursor > 1 && cursor - 1 <= ir.inst_count && cursor - 1 < |psi|::MAX_INSTS {
+                true -> {
+                    let prev: u64 = cursor - 1;
+                    let ki: |psi|::Inst = ir.insts[prev];
+                    let is_term: bool = ki.op == |psi|::OP_BRANCH || ki.op == |psi|::OP_JUMP || ki.op == |psi|::OP_RETURN || ki.op == |psi|::OP_UNREACHABLE;
+                    transition {
+                        ki.op == |psi|::OP_DOMAIN_ASSERT && (ki.imm & 63) == bit -> true,
+                        is_term -> false,
+                        _ -> has_prior_domain_assert(ir, prev, bit)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
     // An entry-to-result transfer must be proved on this very return path.
-    // A caller assumption or an unused equality cannot authorize issuance.
+    // A caller assumption or an unused/tautological equality cannot authorize issuance.
     machine counted_transfer_obligation(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         index: u64,
+        dst: u64,
+        a0: u64,
+        add_mask: u64,
         predicate: u64
     ) -> bool {
         let proof: u64 = |psi|::defining_inst(ir, predicate, |psi|::MAX_INSTS);
-        match ir.block_count == 1 && index < proof && proof < |psi|::MAX_INSTS - 1 && proof < ir.inst_count && ir.inst_count < |psi|::MAX_INSTS {
-            true ->
-                ir.insts[proof].op == |psi|::OP_CMP_EQ && ir.insts[proof + 1].op == |psi|::OP_ASSERT_ENS && ir.insts[proof + 1].arg0 == predicate
-                    && ir.insts[ir.inst_count].op == |psi|::OP_RETURN,
+        transition ir.block_count == 1 && index < proof && proof < |psi|::MAX_INSTS - 1 && proof < ir.inst_count && ir.inst_count < |psi|::MAX_INSTS {
+            true -> {
+                let cmp_ins: |psi|::Inst = ir.insts[proof];
+                let tail_ok: bool = cmp_ins.op == |psi|::OP_CMP_EQ && ir.insts[proof + 1].op == |psi|::OP_ASSERT_ENS && ir.insts[proof + 1].arg0 == predicate
+                    && ir.insts[ir.inst_count].op == |psi|::OP_RETURN;
+                let lhs: u64 = cmp_ins.arg0;
+                let rhs: u64 = cmp_ins.arg1;
+                transition tail_ok && lhs > 0 && lhs < |psi|::MAX_VALS && rhs > 0 && rhs < |psi|::MAX_VALS && lhs != rhs {
+                    true -> verify_transfer(prog, ir, dst, a0, add_mask, proof, lhs, rhs),
+                    _ -> false
+                }
+            },
             _ -> false
+        }
+        machine verify_transfer(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            dst: u64,
+            a0: u64,
+            add_mask: u64,
+            before_end: u64,
+            lhs: u64,
+            rhs: u64
+        ) -> bool {
+            let l_const: bool = is_const_or_zero(ir, lhs, before_end);
+            let r_const: bool = is_const_or_zero(ir, rhs, before_end);
+            let same_root: bool = unwrap_root_val(ir, lhs, before_end, 0) == unwrap_root_val(ir, rhs, before_end, 0);
+            let l_place: u64 = direct_place_of(ir, lhs, before_end);
+            let r_place: u64 = direct_place_of(ir, rhs, before_end);
+            let same_place: bool = l_place > 0 && l_place == r_place;
+            let touches_admit: bool = val_mentions_any(ir, lhs, dst, a0, before_end, 0) || val_mentions_any(ir, rhs, dst, a0, before_end, 0);
+            let has_param_src: bool = val_mentions_param_place(ir, lhs, before_end, 0) || val_mentions_param_place(ir, rhs, before_end, 0);
+            let has_dom_src: bool = expr_has_domain_mask(prog, ir, lhs, add_mask, before_end, 0) || expr_has_domain_mask(prog, ir, rhs, add_mask, before_end, 0)
+                || machine_has_domain_param(prog, ir, add_mask, 1);
+            !l_const && !r_const && !same_root && !same_place && touches_admit && has_param_src && has_dom_src
+        }
+        machine is_const_or_zero(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64
+        ) -> bool {
+            let di: u64 = |psi|::defining_inst(ir, vid, before_end);
+            di == 0 || di >= |psi|::MAX_INSTS || ir.insts[di].op == |psi|::OP_CONST_INT || ir.insts[di].op == |psi|::OP_CONST_FLOAT
+        }
+        machine unwrap_root_val(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64,
+            depth: u64
+        ) -> u64
+            requires depth <= 16
+            terminates by 16u64 - depth
+        {
+            transition depth < 16 && vid > 0 && vid < |psi|::MAX_VALS {
+                true -> {
+                    let di: u64 = |psi|::defining_inst(ir, vid, before_end);
+                    transition di > 0 && di < |psi|::MAX_INSTS {
+                        true -> {
+                            let ins: |psi|::Inst = ir.insts[di];
+                            transition ins.op == |psi|::OP_ADMIT_DOMAIN || ins.op == |psi|::OP_STRIP_DOMAIN || ins.op == |psi|::OP_CAST {
+                                true -> unwrap_root_val(ir, ins.arg0, di, depth + 1),
+                                _ -> vid
+                            }
+                        },
+                        _ -> vid
+                    }
+                },
+                _ -> vid
+            }
+        }
+        machine direct_place_of(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64
+        ) -> u64 {
+            let root_v: u64 = unwrap_root_val(ir, vid, before_end, 0);
+            let di: u64 = |psi|::defining_inst(ir, root_v, before_end);
+            match di > 0 && di < |psi|::MAX_INSTS && (ir.insts[di].op == |psi|::OP_READ || ir.insts[di].op == |psi|::OP_MOVE) {
+                true -> ir.insts[di].arg0,
+                _ -> 0
+            }
+        }
+        machine val_mentions_any(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            target_a: u64,
+            target_b: u64,
+            before_end: u64,
+            depth: u64
+        ) -> bool {
+            mutable st_vid: [u64; 32];
+            mutable st_before: [u64; 32];
+            mutable st_depth: [u64; 32];
+            st_vid[0] = vid;
+            st_before[0] = before_end;
+            st_depth[0] = depth;
+            walk_any(ir, target_a, target_b, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64)
+
+            machine walk_any(
+                ir: @|psi|::TerminalMachine,
+                target_a: u64,
+                target_b: u64,
+                st_vid: @mutable [u64; 32],
+                st_before: @mutable [u64; 32],
+                st_depth: @mutable [u64; 32],
+                sp: u64,
+                steps: u64
+            ) -> bool
+                requires sp <= 32, steps <= 128u64
+                terminates by 128u64 - steps
+            {
+                transition sp > 0 && sp <= 32 && steps < 128u64 {
+                    true -> {
+                        let cur_sp: u64 = sp - 1;
+                        let cur_v: u64 = st_vid[cur_sp];
+                        let cur_b: u64 = st_before[cur_sp];
+                        let cur_d: u64 = st_depth[cur_sp];
+                        transition {
+                            cur_v == 0 || cur_v >= |psi|::MAX_VALS || cur_d >= 12 ->
+                                walk_any(ir, target_a, target_b, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                            cur_v == target_a || cur_v == target_b -> true,
+                            _ -> {
+                                let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+                                transition di > 0 && di < |psi|::MAX_INSTS {
+                                    true -> {
+                                        let ins: |psi|::Inst = ir.insts[di];
+                                        let want_a0: bool = ins.op != |psi|::OP_READ && ins.op != |psi|::OP_MOVE && ins.op != |psi|::OP_CONST_INT
+                                            && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && cur_d + 1 < 12;
+                                        let want_a1: bool = (ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_ADD_WRAP
+                                            || ins.op == |psi|::OP_SUB_WRAP || ins.op == |psi|::OP_MUL_TRAP) && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS
+                                            && cur_d + 1 < 12;
+                                        let sp1: u64 = match want_a1 && cur_sp < 32 {
+                                            true -> {
+                                                st_vid[cur_sp] = ins.arg1;
+                                                st_before[cur_sp] = di;
+                                                st_depth[cur_sp] = cur_d + 1;
+                                                cur_sp + 1
+                                            },
+                                            _ -> cur_sp
+                                        };
+                                        let sp2: u64 = match want_a0 && sp1 < 32 {
+                                            true -> {
+                                                st_vid[sp1] = ins.arg0;
+                                                st_before[sp1] = di;
+                                                st_depth[sp1] = cur_d + 1;
+                                                sp1 + 1
+                                            },
+                                            _ -> sp1
+                                        };
+                                        transition sp2 <= 32 {
+                                            true -> walk_any(ir, target_a, target_b, st_vid, st_before, st_depth, sp2, steps + 1),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> walk_any(ir, target_a, target_b, st_vid, st_before, st_depth, cur_sp, steps + 1)
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+        machine val_mentions_param_place(
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            before_end: u64,
+            depth: u64
+        ) -> bool {
+            mutable st_vid: [u64; 32];
+            mutable st_before: [u64; 32];
+            mutable st_depth: [u64; 32];
+            st_vid[0] = vid;
+            st_before[0] = before_end;
+            st_depth[0] = depth;
+            walk_param(ir, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64)
+
+            machine walk_param(
+                ir: @|psi|::TerminalMachine,
+                st_vid: @mutable [u64; 32],
+                st_before: @mutable [u64; 32],
+                st_depth: @mutable [u64; 32],
+                sp: u64,
+                steps: u64
+            ) -> bool
+                requires sp <= 32, steps <= 128u64
+                terminates by 128u64 - steps
+            {
+                transition sp > 0 && sp <= 32 && steps < 128u64 {
+                    true -> {
+                        let cur_sp: u64 = sp - 1;
+                        let cur_v: u64 = st_vid[cur_sp];
+                        let cur_b: u64 = st_before[cur_sp];
+                        let cur_d: u64 = st_depth[cur_sp];
+                        transition cur_v == 0 || cur_v >= |psi|::MAX_VALS || cur_d >= 12 {
+                            true -> walk_param(ir, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                            _ -> {
+                                let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+                                transition di > 0 && di < |psi|::MAX_INSTS {
+                                    true -> {
+                                        let ins: |psi|::Inst = ir.insts[di];
+                                        let is_place: bool = ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_FIELD_READ;
+                                        transition {
+                                            is_place && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES && ir.places[ins.arg0].kind == |psi|::PLACE_PARAM -> true,
+                                            is_place || ins.op == |psi|::OP_CONST_INT || ins.op == |psi|::OP_CONST_FLOAT ->
+                                                walk_param(ir, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                                            _ -> {
+                                                let want_a0: bool = ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && cur_d + 1 < 12;
+                                                let want_a1: bool = (ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_ADD_WRAP
+                                                    || ins.op == |psi|::OP_SUB_WRAP) && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && cur_d + 1 < 12;
+                                                let sp1: u64 = match want_a1 && cur_sp < 32 {
+                                                    true -> {
+                                                        st_vid[cur_sp] = ins.arg1;
+                                                        st_before[cur_sp] = di;
+                                                        st_depth[cur_sp] = cur_d + 1;
+                                                        cur_sp + 1
+                                                    },
+                                                    _ -> cur_sp
+                                                };
+                                                let sp2: u64 = match want_a0 && sp1 < 32 {
+                                                    true -> {
+                                                        st_vid[sp1] = ins.arg0;
+                                                        st_before[sp1] = di;
+                                                        st_depth[sp1] = cur_d + 1;
+                                                        sp1 + 1
+                                                    },
+                                                    _ -> sp1
+                                                };
+                                                transition sp2 <= 32 {
+                                                    true -> walk_param(ir, st_vid, st_before, st_depth, sp2, steps + 1),
+                                                    _ -> false
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> walk_param(ir, st_vid, st_before, st_depth, cur_sp, steps + 1)
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+        machine expr_has_domain_mask(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            vid: u64,
+            mask: u64,
+            before_end: u64,
+            depth: u64
+        ) -> bool {
+            transition mask == 0 {
+                true -> false,
+                _ -> {
+                    mutable st_vid: [u64; 32];
+                    mutable st_before: [u64; 32];
+                    mutable st_depth: [u64; 32];
+                    st_vid[0] = vid;
+                    st_before[0] = before_end;
+                    st_depth[0] = depth;
+                    walk_dom(prog, ir, mask, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64)
+                }
+            }
+
+            machine walk_dom(
+                prog: @|pops|::ProgramArena,
+                ir: @|psi|::TerminalMachine,
+                mask: u64,
+                st_vid: @mutable [u64; 32],
+                st_before: @mutable [u64; 32],
+                st_depth: @mutable [u64; 32],
+                sp: u64,
+                steps: u64
+            ) -> bool
+                requires sp <= 32, steps <= 128u64
+                terminates by 128u64 - steps
+            {
+                transition sp > 0 && sp <= 32 && steps < 128u64 {
+                    true -> {
+                        let cur_sp: u64 = sp - 1;
+                        let cur_v: u64 = st_vid[cur_sp];
+                        let cur_b: u64 = st_before[cur_sp];
+                        let cur_d: u64 = st_depth[cur_sp];
+                        transition cur_v == 0 || cur_v >= |psi|::MAX_VALS || cur_d >= 12 {
+                            true -> walk_dom(prog, ir, mask, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                            _ -> {
+                                let direct_hit: bool = (|psi|::type_domain_mask(prog, ir.vals[cur_v].type_id) & mask) == mask;
+                                let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+                                transition {
+                                    direct_hit -> true,
+                                    di > 0 && di < |psi|::MAX_INSTS -> {
+                                        let ins: |psi|::Inst = ir.insts[di];
+                                        let is_place: bool = ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_FIELD_READ;
+                                        let place_hit: bool = is_place && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES && ((|psi|::type_domain_mask(
+                                            prog,
+                                            ir.places[ins.arg0].type_id
+                                        ) & mask) == mask || (|psi|::type_domain_mask(prog, ir.places[ins.arg0].elem_type) & mask) == mask);
+                                        transition {
+                                            place_hit -> true,
+                                            is_place || ins.op == |psi|::OP_CONST_INT || ins.op == |psi|::OP_CONST_FLOAT ->
+                                                walk_dom(prog, ir, mask, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                                            _ -> {
+                                                let want_a0: bool = ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && cur_d + 1 < 12;
+                                                let want_a1: bool = (ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_ADD_WRAP
+                                                    || ins.op == |psi|::OP_SUB_WRAP) && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && cur_d + 1 < 12;
+                                                let sp1: u64 = match want_a1 && cur_sp < 32 {
+                                                    true -> {
+                                                        st_vid[cur_sp] = ins.arg1;
+                                                        st_before[cur_sp] = di;
+                                                        st_depth[cur_sp] = cur_d + 1;
+                                                        cur_sp + 1
+                                                    },
+                                                    _ -> cur_sp
+                                                };
+                                                let sp2: u64 = match want_a0 && sp1 < 32 {
+                                                    true -> {
+                                                        st_vid[sp1] = ins.arg0;
+                                                        st_before[sp1] = di;
+                                                        st_depth[sp1] = cur_d + 1;
+                                                        sp1 + 1
+                                                    },
+                                                    _ -> sp1
+                                                };
+                                                transition sp2 <= 32 {
+                                                    true -> walk_dom(prog, ir, mask, st_vid, st_before, st_depth, sp2, steps + 1),
+                                                    _ -> false
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> walk_dom(prog, ir, mask, st_vid, st_before, st_depth, cur_sp, steps + 1)
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+        machine machine_has_domain_param(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            mask: u64,
+            place_idx: u64
+        ) -> bool
+            requires place_idx <= |psi|::MAX_PLACES
+            terminates by |psi|::MAX_PLACES - place_idx
+        {
+            transition place_idx <= ir.place_count && place_idx < |psi|::MAX_PLACES && mask != 0 {
+                true -> {
+                    let pl: |psi|::Place = ir.places[place_idx];
+                    let hit: bool = pl.kind == |psi|::PLACE_PARAM && ((|psi|::type_domain_mask(prog, pl.type_id) & mask) == mask || (|psi|::type_domain_mask(
+                        prog,
+                        pl.elem_type
+                    ) & mask) == mask);
+                    transition hit {
+                        true -> true,
+                        _ -> machine_has_domain_param(prog, ir, mask, place_idx + 1)
+                    }
+                },
+                _ -> false
+            }
         }
     }
     machine content_conservation_admits(
@@ -242,6 +655,93 @@ public machine check_domain_assert_inst(
         transition cs.val_known[a0] == 1 && cs.val_lo_neg[a0] == 0 && cs.val_hi_neg[a0] == 0 && cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1 {
             true -> true,
             _ -> |cint|::reject(cs, |cst|::CHK_DOMAIN_PREDICATE, idx, pos)
+        }
+    }
+}
+
+machine resolve_loan_root_leaf_base(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    root: u64,
+    rplace: u64,
+    rfidx: u64
+) -> u64 {
+    transition rfidx >= 65535 {
+        true -> 0,
+        _ -> {
+            let root_ty: u16 = match root > 0 && root < |psi|::MAX_PLACES {
+                true -> |psi|::strip_domains(prog, ir.places[root].type_id),
+                _ -> 0
+            };
+            let elem_ty: u16 = match rplace > 0 && rplace < |psi|::MAX_PLACES {
+                true -> |psi|::strip_domains(prog, ir.places[rplace].elem_type),
+                _ -> 0
+            };
+            let root_did: u64 = |psi|::data_decl_id(root_ty);
+            transition |psi|::is_data_type(root_ty) && |psi|::is_data_type(elem_ty) && root_did > 0 && root_did < |arena|::MAX_DECLS {
+                true -> inspect_root_members(prog, root_did, elem_ty, rfidx),
+                _ -> rfidx
+            }
+        }
+    }
+    machine inspect_root_members(
+        prog: @|pops|::ProgramArena,
+        root_did: u64,
+        elem_ty: u16,
+        rfidx: u64
+    ) -> u64
+        requires root_did < |arena|::MAX_DECLS
+    {
+        let decl_entry: |ptab|::Decl = prog.decls[root_did];
+        let fm: u64 = decl_entry.first_member;
+        let mc: u64 = decl_entry.member_count;
+        transition fm < |arena|::MAX_MEMBERS && mc <= 64 && mc <= |arena|::MAX_MEMBERS - fm {
+            true -> scan_m(prog, fm, fm + mc, elem_ty, rfidx, 0, 0, false, 0, false),
+            _ -> rfidx
+        }
+        machine scan_m(
+            prog: @|pops|::ProgramArena,
+            cur_m: u64,
+            end_m: u64,
+            elem_ty: u16,
+            rfidx: u64,
+            mem_idx: u64,
+            leaf_acc: u64,
+            mem_hit: bool,
+            mem_leaf_base: u64,
+            leaf_hit: bool
+        ) -> u64
+            requires cur_m <= end_m, end_m <= |arena|::MAX_MEMBERS, mem_idx <= 64, leaf_acc <= 4096
+            terminates by end_m - cur_m
+        {
+            transition cur_m < end_m {
+                true -> {
+                    let mem: |ptab|::Member = prog.members[cur_m];
+                    transition mem.kind == |arena|::MEMBER_FIELD {
+                        true -> {
+                            let mty: u16 = |cown|::member_type_to_data_ty(prog, mem.type_id);
+                            let mspan: u64 = |cown|::data_leaf_count_chk(prog, mty);
+                            let new_mem_hit: bool = mem_hit || (mem_idx == rfidx && mty == elem_ty);
+                            let new_mem_base: u64 = match mem_idx == rfidx && mty == elem_ty {
+                                true -> leaf_acc,
+                                _ -> mem_leaf_base
+                            };
+                            let new_leaf_hit: bool = leaf_hit || (leaf_acc == rfidx && mty == elem_ty);
+                            match mem_idx < 64 && mspan <= 64 && leaf_acc <= 4096 - mspan {
+                                true -> scan_m(prog, cur_m + 1, end_m, elem_ty, rfidx, mem_idx + 1, leaf_acc + mspan, new_mem_hit, new_mem_base, new_leaf_hit),
+                                _ -> rfidx
+                            }
+                        },
+                        _ -> scan_m(prog, cur_m + 1, end_m, elem_ty, rfidx, mem_idx, leaf_acc, mem_hit, mem_leaf_base, leaf_hit)
+                    }
+                },
+                _ ->
+                    match {
+                        mem_hit && leaf_hit && mem_leaf_base != rfidx -> 65534,
+                        mem_hit && mem_leaf_base != rfidx -> mem_leaf_base,
+                        _ -> rfidx
+                    }
+            }
         }
     }
 }
@@ -418,12 +918,19 @@ public machine check_deref_field_read_inst(
             true -> cs.loan_root_fidx[lid] as u64,
             _ -> 65535
         };
-        let eff_rf: u64 = match rfidx < 65535 {
-            true -> rfidx,
+        let raw_eff_rf: u64 = match root > 0 && root < |psi|::MAX_PLACES && rfidx < 65535 && cs.loan_root_is_recast[lid] == 0 {
+            true -> resolve_loan_root_leaf_base(prog, ir, root, pid, rfidx),
+            _ -> rfidx
+        };
+        let ambig_rf: bool = raw_eff_rf == 65534;
+        let eff_rf: u64 = match {
+            ambig_rf -> 0,
+            raw_eff_rf < 65535 -> raw_eff_rf,
             _ -> 0
         };
-        let rbase: u64 = match root > 0 && root <= ir.place_count && root < 128 && root != pid && cs.loan_root_is_recast[lid] == 0 && ir.places[root].type_id != |psi|::TY_ARRAY
-                && ir.places[root].type_id != |psi|::TY_SLICE && ir.places[root].field_count <= 16 && (ir.place_flags[root] & |psi|::PLACE_COLLAPSE_SLOTS) == 0 {
+        let rbase: u64 = match !ambig_rf && root > 0 && root <= ir.place_count && root < 128 && root != pid && cs.loan_root_is_recast[lid] == 0
+                && ir.places[root].type_id != |psi|::TY_ARRAY && ir.places[root].type_id != |psi|::TY_SLICE && ir.places[root].field_count <= 16
+                && (ir.place_flags[root] & |psi|::PLACE_COLLAPSE_SLOTS) == 0 {
             true -> |cint|::place_slot(ir, root),
             _ -> 0
         };
@@ -1382,6 +1889,373 @@ machine slice_access_width(
     }
 }
 
+machine erased_place_val(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    pid: u64,
+    before: u64
+) -> u64
+    requires pid < |psi|::MAX_PLACES, before <= |psi|::MAX_INSTS
+{
+    let direct: u64 = cs.place_val[pid];
+    transition direct > 0 {
+        true -> direct,
+        _ ->
+            match pid > 0 && cs.place_state[pid] == |cst|::PSTATE_INIT {
+                true -> scan_store(ir, pid, before),
+                _ -> 0
+            }
+    }
+    machine scan_store(
+        ir: @|psi|::TerminalMachine,
+        pid: u64,
+        cursor: u64
+    ) -> u64
+        requires pid < |psi|::MAX_PLACES, cursor <= |psi|::MAX_INSTS
+        terminates by cursor
+    {
+        transition cursor > 1 && cursor - 1 <= ir.inst_count && cursor - 1 < |psi|::MAX_INSTS {
+            true -> {
+                let prev: u64 = cursor - 1;
+                let ins: |psi|::Inst = ir.insts[prev];
+                let is_term: bool = ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_RETURN || ins.op == |psi|::OP_UNREACHABLE;
+                let is_er_store: bool = (ir.inst_flags[prev] & |psi|::INST_ERASED) != 0 && ins.op == |psi|::OP_STORE && ins.dst == pid;
+                let is_other_write: bool = ins.dst == pid && (ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_DEREF_FIELD_WRITE
+                    || ins.op == |psi|::OP_INDEX_WRITE || ins.op == |psi|::OP_SLICE_WRITE);
+                transition {
+                    is_term -> 0,
+                    is_er_store -> ins.arg0,
+                    is_other_write -> 0,
+                    _ -> scan_store(ir, pid, prev)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+machine same_erased_place(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    before: u64,
+    p1: u64,
+    p2: u64,
+    depth: u64
+) -> bool
+    requires before <= |psi|::MAX_INSTS, depth <= 6
+    terminates by 6u64 - depth
+{
+    transition {
+        p1 == 0 || p2 == 0 || p1 >= |psi|::MAX_PLACES || p2 >= |psi|::MAX_PLACES -> false,
+        p1 == p2 -> true,
+        depth >= 6 -> false,
+        _ -> {
+            let v1: u64 = erased_place_val(ir, cs, p1, before);
+            let v2: u64 = erased_place_val(ir, cs, p2, before);
+            transition {
+                v1 > 0 && v1 == v2 -> true,
+                v1 > 0 && v1 < |psi|::MAX_VALS && v2 > 0 && v2 < |psi|::MAX_VALS -> {
+                    let k1: u16 = cs.val_key[v1];
+                    let k2: u16 = cs.val_key[v2];
+                    let d1: u64 = ir.vals[v1].def_inst;
+                    let d2: u64 = ir.vals[v2].def_inst;
+                    transition {
+                        k1 != 0 && k1 == k2 -> true,
+                        d1 > 0 && d1 < |psi|::MAX_INSTS && d2 > 0 && d2 < |psi|::MAX_INSTS -> {
+                            let i1: |psi|::Inst = ir.insts[d1];
+                            let i2: |psi|::Inst = ir.insts[d2];
+                            transition {
+                                (i1.op == |psi|::OP_FIELD_READ || i1.op == |psi|::OP_DEREF_FIELD_READ) && i1.op == i2.op && i1.arg1 == i2.arg1 ->
+                                    same_erased_place(ir, cs, before, i1.arg0, i2.arg0, depth + 1),
+                                i1.op == |psi|::OP_CASE_PAYLOAD && i2.op == |psi|::OP_CASE_PAYLOAD && i1.arg1 == i2.arg1 && i1.imm == i2.imm ->
+                                    same_erased_place(ir, cs, before, i1.arg0, i2.arg0, depth + 1),
+                                (i1.op == |psi|::OP_READ || i1.op == |psi|::OP_DEREF_READ) && i1.op == i2.op ->
+                                    same_erased_place(ir, cs, before, i1.arg0, i2.arg0, depth + 1),
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine find_erased_slice_len_val(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    before: u64,
+    pid: u64,
+    k: u64
+) -> u64
+    requires before <= |psi|::MAX_INSTS, pid < |psi|::MAX_PLACES, k <= |psi|::MAX_PLACES
+    terminates by |psi|::MAX_PLACES - k
+{
+    transition k <= ir.place_count && k < |psi|::MAX_PLACES {
+        true -> {
+            let lv: u64 = cs.slice_len_val[k];
+            let ldi: u64 = match lv > 0 && lv < |psi|::MAX_VALS {
+                true -> ir.vals[lv].def_inst,
+                _ -> 0
+            };
+            let ver_ok: bool = lv > 0 && lv < |psi|::MAX_VALS && (ldi == 0 || ldi >= |psi|::MAX_INSTS || ir.insts[ldi].op != |psi|::OP_SLICE_LEN
+                || cs.val_key[lv] == |cown|::place_val_key(ir, cs, k));
+            transition ver_ok && same_erased_place(ir, cs, before, pid, k, 0) {
+                true -> lv,
+                _ -> find_erased_slice_len_val(ir, cs, before, pid, k + 1)
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine erased_slice_read_is_len_guarded_ex(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    idx: u64,
+    dst: u64,
+    pid: u64,
+    idx_v: u64,
+    width: u64
+) -> bool
+    requires idx < |psi|::MAX_INSTS, pid < |psi|::MAX_PLACES, idx_v < |psi|::MAX_VALS
+{
+    mutable taint: [u64; 8];
+    taint[0] = dst;
+    scan(ir, cs, idx, idx + 1, pid, idx_v, width, @mutable taint, 1, false)
+    machine has_taint(
+        t: @[u64; 8],
+        cnt: u64,
+        v: u64,
+        i: u64
+    ) -> bool
+        requires i <= 8
+        terminates by 8u64 - i
+    {
+        transition {
+            v == 0 || i >= cnt || i >= 8 -> false,
+            t[i] == v -> true,
+            _ -> has_taint(t, cnt, v, i + 1)
+        }
+    }
+    machine is_slice_len_of(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        before: u64,
+        lv: u64,
+        pid: u64
+    ) -> bool
+        requires before <= |psi|::MAX_INSTS
+    {
+        let d: u64 = match lv > 0 && lv < |psi|::MAX_VALS {
+            true -> ir.vals[lv].def_inst,
+            _ -> 0
+        };
+        transition d > 0 && d < |psi|::MAX_INSTS {
+            true -> {
+                let ins: |psi|::Inst = ir.insts[d];
+                ins.op == |psi|::OP_SLICE_LEN && same_erased_place(ir, cs, before, ins.arg0, pid, 0)
+            },
+            _ -> false
+        }
+    }
+    machine bound_covers_idx(
+        cs: @|cst|::CheckState,
+        bv: u64,
+        idx_v: u64,
+        width: u64
+    ) -> bool
+        requires idx_v < |psi|::MAX_VALS
+    {
+        transition bv > 0 && bv < |psi|::MAX_VALS {
+            true ->
+                (cs.val_known[bv] == 1 && cs.val_lo_neg[bv] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo[bv] >= width && cs.val_lo[bv] - width >= cs.val_hi[idx_v]),
+            _ -> false
+        }
+    }
+    machine strict_covers_idx(
+        cs: @|cst|::CheckState,
+        bv: u64,
+        idx_v: u64,
+        width: u64
+    ) -> bool
+        requires idx_v < |psi|::MAX_VALS
+    {
+        transition width == 1 && bv > 0 && bv < |psi|::MAX_VALS {
+            true -> (bv == idx_v || (cs.val_known[bv] == 1 && cs.val_lo_neg[bv] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo[bv] >= cs.val_hi[idx_v])),
+            _ -> false
+        }
+    }
+    machine expr_checks_len(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        before: u64,
+        root_v: u64,
+        want_neg: bool,
+        pid: u64,
+        idx_v: u64,
+        width: u64
+    ) -> bool
+        requires before <= |psi|::MAX_INSTS, idx_v < |psi|::MAX_VALS
+    {
+        mutable wl: [u64; 16];
+        mutable neg: [u8; 16];
+        wl[0] = root_v;
+        neg[0] = match want_neg {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        pop_wl(ir, cs, before, @mutable wl, @mutable neg, 1, 0, pid, idx_v, width)
+        machine pop_wl(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            before: u64,
+            wl: @mutable [u64; 16],
+            neg: @mutable [u8; 16],
+            top: u64,
+            steps: u64,
+            pid: u64,
+            idx_v: u64,
+            width: u64
+        ) -> bool
+            requires before <= |psi|::MAX_INSTS, top <= 16, steps <= 32, idx_v < |psi|::MAX_VALS
+            terminates by 32u64 - steps
+        {
+            transition top > 0 && steps < 32 {
+                true -> {
+                    let ntop: u64 = top - 1;
+                    let v: u64 = wl[ntop];
+                    let is_neg: bool = neg[ntop] != 0;
+                    let d: u64 = match v > 0 && v < |psi|::MAX_VALS {
+                        true -> ir.vals[v].def_inst,
+                        _ -> 0
+                    };
+                    transition d > 0 && d < |psi|::MAX_INSTS {
+                        true -> {
+                            let i0: |psi|::Inst = ir.insts[d];
+                            transition {
+                                !is_neg && i0.op == |psi|::OP_CMP_LE && is_slice_len_of(ir, cs, before, i0.arg1, pid) && bound_covers_idx(cs, i0.arg0, idx_v, width) ->
+                                    true,
+                                !is_neg && i0.op == |psi|::OP_CMP_LT && is_slice_len_of(ir, cs, before, i0.arg1, pid) && strict_covers_idx(cs, i0.arg0, idx_v, width) ->
+                                    true,
+                                !is_neg && i0.op == |psi|::OP_CMP_EQ && ((is_slice_len_of(ir, cs, before, i0.arg0, pid) && bound_covers_idx(cs, i0.arg1, idx_v, width)) || (is_slice_len_of(ir, cs, before, i0.arg1, pid) && bound_covers_idx(cs, i0.arg0, idx_v, width))) ->
+                                    true,
+                                is_neg && i0.op == |psi|::OP_CMP_LT && is_slice_len_of(ir, cs, before, i0.arg0, pid) && bound_covers_idx(cs, i0.arg1, idx_v, width) ->
+                                    true,
+                                is_neg && i0.op == |psi|::OP_CMP_LE && is_slice_len_of(ir, cs, before, i0.arg0, pid) && strict_covers_idx(cs, i0.arg1, idx_v, width) ->
+                                    true,
+                                ((!is_neg && i0.op == |psi|::OP_LOG_AND) || (is_neg && i0.op == |psi|::OP_LOG_OR)) && ntop + 2 <= 16 -> {
+                                    let nf: u8 = match is_neg {
+                                        true -> 1u8,
+                                        _ -> 0u8
+                                    };
+                                    wl[ntop] = i0.arg0;
+                                    neg[ntop] = nf;
+                                    wl[ntop + 1] = i0.arg1;
+                                    neg[ntop + 1] = nf;
+                                    pop_wl(ir, cs, before, wl, neg, ntop + 2, steps + 1, pid, idx_v, width)
+                                },
+                                i0.op == |psi|::OP_LOG_NOT && ntop + 1 <= 16 -> {
+                                    wl[ntop] = i0.arg0;
+                                    neg[ntop] = match is_neg {
+                                        true -> 0u8,
+                                        _ -> 1u8
+                                    };
+                                    pop_wl(ir, cs, before, wl, neg, ntop + 1, steps + 1, pid, idx_v, width)
+                                },
+                                _ -> pop_wl(ir, cs, before, wl, neg, ntop, steps + 1, pid, idx_v, width)
+                            }
+                        },
+                        _ -> pop_wl(ir, cs, before, wl, neg, ntop, steps + 1, pid, idx_v, width)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+    machine is_term_op(
+        op: u8
+    ) -> bool {
+        op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP || op == |psi|::OP_RETURN || op == |psi|::OP_UNREACHABLE
+    }
+    machine is_pure_er_op(
+        op: u8
+    ) -> bool {
+        op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR
+            || op == |psi|::OP_LOG_NOT || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_CAST
+    }
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        before: u64,
+        k: u64,
+        pid: u64,
+        idx_v: u64,
+        width: u64,
+        t: @mutable [u64; 8],
+        cnt: u64,
+        guarded: bool
+    ) -> bool
+        requires before <= |psi|::MAX_INSTS, k <= |psi|::MAX_INSTS, idx_v < |psi|::MAX_VALS, cnt <= 8
+        terminates by |psi|::MAX_INSTS - k
+    {
+        transition k <= ir.inst_count && k < |psi|::MAX_INSTS {
+            true -> {
+                let i0: |psi|::Inst = ir.insts[k];
+                transition is_term_op(i0.op) {
+                    true -> guarded,
+                    _ -> {
+                        let u0: bool = has_taint(t, cnt, i0.arg0, 0);
+                        let u1: bool = has_taint(t, cnt, i0.arg1, 0);
+                        transition u0 || u1 {
+                            true -> {
+                                let is_er: bool = (ir.inst_flags[k] & |psi|::INST_ERASED) != 0;
+                                transition is_er {
+                                    true -> {
+                                        let and_ok: bool = i0.op == |psi|::OP_LOG_AND && ((u1 && !u0 && expr_checks_len(
+                                            ir,
+                                            cs,
+                                            before,
+                                            i0.arg0,
+                                            false,
+                                            pid,
+                                            idx_v,
+                                            width
+                                        )) || (u0 && !u1 && expr_checks_len(ir, cs, before, i0.arg1, false, pid, idx_v, width)));
+                                        let or_ok: bool = i0.op == |psi|::OP_LOG_OR && ((u1 && !u0 && expr_checks_len(
+                                            ir,
+                                            cs,
+                                            before,
+                                            i0.arg0,
+                                            true,
+                                            pid,
+                                            idx_v,
+                                            width
+                                        )) || (u0 && !u1 && expr_checks_len(ir, cs, before, i0.arg1, true, pid, idx_v, width)));
+                                        transition {
+                                            and_ok || or_ok -> scan(ir, cs, before, k + 1, pid, idx_v, width, t, cnt, true),
+                                            i0.dst > 0 && is_pure_er_op(i0.op) && cnt < 8 -> {
+                                                t[cnt] = i0.dst;
+                                                scan(ir, cs, before, k + 1, pid, idx_v, width, t, cnt + 1, guarded)
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> scan(ir, cs, before, k + 1, pid, idx_v, width, t, cnt, guarded)
+                        }
+                    }
+                }
+            },
+            _ -> guarded
+        }
+    }
+}
+
 public machine check_slice_read_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -1408,7 +2282,14 @@ public machine check_slice_read_inst(
     {
         let p: |psi|::Place = ir.places[pid];
         let width: u64 = slice_access_width(prog, p.elem_type, ins.type_id, ins.imm);
-        let len_v: u64 = cs.slice_len_val[pid];
+        let len_v: u64 = match cs.slice_len_val[pid] > 0 {
+            true -> cs.slice_len_val[pid],
+            _ ->
+                match idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 {
+                    true -> find_erased_slice_len_val(ir, cs, idx, pid, 1),
+                    _ -> 0
+                }
+        };
         let flen: u64 = slice_place_fixed_len(ir, pid, cs);
         let in_b_base: bool = width >= 1 && width <= 8 && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && ((len_v > 0 && |crel|::has_rel_add_le(
             ir,
@@ -1418,7 +2299,15 @@ public machine check_slice_read_inst(
             len_v
         )) || (flen >= width && cs.val_hi_neg[idx_v] == 0 && cs.val_hi[idx_v] <= flen - width));
         let in_b: bool = in_b_base || (idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 && width >= 1 && width <= 8 && cs.val_known[idx_v] == 1
-            && cs.val_lo_neg[idx_v] == 0 && |cmem|::erased_slice_read_is_len_guarded(ir, cs, idx, dst, pid, idx_v, width));
+            && cs.val_lo_neg[idx_v] == 0 && (|cmem|::erased_slice_read_is_len_guarded(ir, cs, idx, dst, pid, idx_v, width) || erased_slice_read_is_len_guarded_ex(
+            ir,
+            cs,
+            idx,
+            dst,
+            pid,
+            idx_v,
+            width
+        )));
         let res_ty: u16 = match width > 1 {
             true -> ins.type_id,
             _ -> p.elem_type
@@ -1470,7 +2359,14 @@ public machine check_slice_write_inst(
     {
         let p: |psi|::Place = ir.places[pid];
         let width: u64 = slice_access_width(prog, p.elem_type, ins.type_id, ins.imm);
-        let len_v: u64 = cs.slice_len_val[pid];
+        let len_v: u64 = match cs.slice_len_val[pid] > 0 {
+            true -> cs.slice_len_val[pid],
+            _ ->
+                match idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 {
+                    true -> find_erased_slice_len_val(ir, cs, idx, pid, 1),
+                    _ -> 0
+                }
+        };
         let flen: u64 = slice_place_fixed_len(ir, pid, cs);
         let in_b: bool = width >= 1 && width <= 8 && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && ((len_v > 0 && |crel|::has_rel_add_le(
             ir,
@@ -1743,7 +2639,7 @@ public machine check_deref_field_write_inst(
         let lid: u64 = cs.place_loan_id[pid] as u64;
         let mask: u64 = |cown|::field_span_mask(prog, ins.type_id, f_idx);
         let root: u64 = restoration_root(ir, cs, pid, lid);
-        let root_mask: u64 = restoration_root_mask(prog, cs, lid, ins.type_id, f_idx, root);
+        let root_mask: u64 = restoration_root_mask(prog, ir, cs, lid, ins.type_id, f_idx, pid, root);
         let vlo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
         let vhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let tbase: u16 = |psi|::strip_domains(prog, ins.type_id);
@@ -1916,19 +2812,29 @@ public machine check_deref_field_write_inst(
     }
     machine restoration_root_mask(
         prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         lid: u64,
         ty: u16,
         f_idx: u64,
+        rplace: u64,
         root: u64
     ) -> u64 {
-        let base: u64 = match root > 0 && lid > 0 && lid < 32 {
+        let raw_base: u64 = match root > 0 && lid > 0 && lid < 32 {
             true ->
                 match cs.loan_root_fidx[lid] == 65535 {
                     true -> 0,
-                    _ -> cs.loan_root_fidx[lid] as u64
+                    _ ->
+                        match cs.loan_root_is_recast[lid] == 0 {
+                            true -> resolve_loan_root_leaf_base(prog, ir, root, rplace, cs.loan_root_fidx[lid] as u64),
+                            _ -> cs.loan_root_fidx[lid] as u64
+                        }
                 },
             _ -> 65535
+        };
+        let base: u64 = match raw_base == 65534 {
+            true -> 65535,
+            _ -> raw_base
         };
         let mask: u64 = match base < 63 && f_idx < 63 - base {
             true -> |cown|::field_span_mask(prog, ty, base + f_idx),
@@ -1950,93 +2856,6 @@ public machine check_deref_field_write_inst(
         requires pid < |psi|::MAX_PLACES
     {
         (cs.place_rest_mask[pid] & mask) != 0 || (root_mask != 0 && root > 0 && root < |psi|::MAX_PLACES && (cs.place_rest_mask[root] & root_mask) == root_mask)
-    }
-    machine resolve_loan_root_leaf_base(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        root: u64,
-        rplace: u64,
-        rfidx: u64
-    ) -> u64 {
-        transition rfidx >= 65535 {
-            true -> 0,
-            _ -> {
-                let root_ty: u16 = match root > 0 && root < |psi|::MAX_PLACES {
-                    true -> |psi|::strip_domains(prog, ir.places[root].type_id),
-                    _ -> 0
-                };
-                let elem_ty: u16 = match rplace > 0 && rplace < |psi|::MAX_PLACES {
-                    true -> |psi|::strip_domains(prog, ir.places[rplace].elem_type),
-                    _ -> 0
-                };
-                let root_did: u64 = |psi|::data_decl_id(root_ty);
-                transition |psi|::is_data_type(root_ty) && |psi|::is_data_type(elem_ty) && root_did > 0 && root_did < |arena|::MAX_DECLS {
-                    true -> inspect_root_members(prog, root_did, elem_ty, rfidx),
-                    _ -> rfidx
-                }
-            }
-        }
-        machine inspect_root_members(
-            prog: @|pops|::ProgramArena,
-            root_did: u64,
-            elem_ty: u16,
-            rfidx: u64
-        ) -> u64
-            requires root_did < |arena|::MAX_DECLS
-        {
-            let decl_entry: |ptab|::Decl = prog.decls[root_did];
-            let fm: u64 = decl_entry.first_member;
-            let mc: u64 = decl_entry.member_count;
-            transition fm < |arena|::MAX_MEMBERS && mc <= 64 && mc <= |arena|::MAX_MEMBERS - fm {
-                true -> scan_m(prog, fm, fm + mc, elem_ty, rfidx, 0, 0, false, 0, false),
-                _ -> rfidx
-            }
-            machine scan_m(
-                prog: @|pops|::ProgramArena,
-                cur_m: u64,
-                end_m: u64,
-                elem_ty: u16,
-                rfidx: u64,
-                mem_idx: u64,
-                leaf_acc: u64,
-                mem_hit: bool,
-                mem_leaf_base: u64,
-                leaf_hit: bool
-            ) -> u64
-                requires cur_m <= end_m, end_m <= |arena|::MAX_MEMBERS, mem_idx <= 64, leaf_acc <= 4096
-                terminates by end_m - cur_m
-            {
-                transition cur_m < end_m {
-                    true -> {
-                        let mem: |ptab|::Member = prog.members[cur_m];
-                        transition mem.kind == |arena|::MEMBER_FIELD {
-                            true -> {
-                                let mty: u16 = |cown|::member_type_to_data_ty(prog, mem.type_id);
-                                let mspan: u64 = |cown|::data_leaf_count_chk(prog, mty);
-                                let new_mem_hit: bool = mem_hit || (mem_idx == rfidx && mty == elem_ty);
-                                let new_mem_base: u64 = match mem_idx == rfidx && mty == elem_ty {
-                                    true -> leaf_acc,
-                                    _ -> mem_leaf_base
-                                };
-                                let new_leaf_hit: bool = leaf_hit || (leaf_acc == rfidx && mty == elem_ty);
-                                match mem_idx < 64 && mspan <= 64 && leaf_acc <= 4096 - mspan {
-                                    true ->
-                                        scan_m(prog, cur_m + 1, end_m, elem_ty, rfidx, mem_idx + 1, leaf_acc + mspan, new_mem_hit, new_mem_base, new_leaf_hit),
-                                    _ -> rfidx
-                                }
-                            },
-                            _ -> scan_m(prog, cur_m + 1, end_m, elem_ty, rfidx, mem_idx, leaf_acc, mem_hit, mem_leaf_base, leaf_hit)
-                        }
-                    },
-                    _ ->
-                        match {
-                            mem_hit && leaf_hit && mem_leaf_base != rfidx -> 65534,
-                            mem_hit && mem_leaf_base != rfidx -> mem_leaf_base,
-                            _ -> rfidx
-                        }
-                }
-            }
-        }
     }
     machine update_local_root_slot(
         prog: @|pops|::ProgramArena,
@@ -3286,6 +4105,32 @@ machine slot_in_decl_or_parent(
     }
 }
 
+machine resolve_machine_satisfies_sig_chk(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> u64 {
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let decl_entry: |ptab|::Decl = prog.decls[did];
+            let member: u64 = decl_entry.const_val;
+            let is_sat_member: bool = decl_entry.parent_decl > 0 && decl_entry.parent_decl < |arena|::MAX_DECLS && prog.decls[decl_entry.parent_decl].kind == |arena|::DECL_SATISFIES;
+            transition decl_entry.kind == |arena|::DECL_MACHINE && (is_sat_member || decl_entry.alias_type_len > 0) && member > 0 && member < |arena|::MAX_DECLS {
+                true -> {
+                    let mdecl: |ptab|::Decl = prog.decls[member];
+                    let owner: u64 = mdecl.parent_decl;
+                    transition mdecl.kind == |arena|::DECL_MACHINE && owner > 0 && owner < |arena|::MAX_DECLS && (prog.decls[owner].kind == |arena|::DECL_TRAIT
+                            || prog.decls[owner].kind == |arena|::DECL_BOUNDARY) {
+                        true -> member,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine slot_in_preceding_call(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -3298,24 +4143,66 @@ machine slot_in_preceding_call(
         true -> {
             let prev: u64 = cursor - 1;
             let p_ins: |psi|::Inst = ir.insts[prev];
-            let is_call: bool = p_ins.op == |psi|::OP_CALL || p_ins.op == |psi|::OP_LEMMA_CALL;
-            let hit: bool = is_call && p_ins.arg0 > 0 && p_ins.arg0 < |arena|::MAX_DECLS && (slot_in_decl_or_parent(prog, p_ins.arg0, slot, 0)
-                || callee_uses_inh_sig(prog, p_ins.arg0));
+            let is_direct: bool = p_ins.op == |psi|::OP_CALL || p_ins.op == |psi|::OP_LEMMA_CALL;
+            let direct_cid: u64 = match is_direct && p_ins.arg0 > 0 && p_ins.arg0 < |arena|::MAX_DECLS {
+                true -> p_ins.arg0,
+                _ -> 0
+            };
+            let direct_contract_cid: u64 = match is_direct && prev < |psi|::MAX_INSTS {
+                true -> {
+                    let raw_cid: u64 = ir.inst_contract[prev];
+                    match raw_cid > 0 && raw_cid < |arena|::MAX_DECLS && direct_cid > 0 && direct_cid < |arena|::MAX_DECLS && prog.decls[raw_cid].kind == |arena|::DECL_MACHINE {
+                        true -> {
+                            let c_owner: u64 = prog.decls[raw_cid].parent_decl;
+                            let d_parent: u64 = prog.decls[direct_cid].parent_decl;
+                            let sat_ok: bool = c_owner > 0 && c_owner < |arena|::MAX_DECLS && (prog.decls[c_owner].kind == |arena|::DECL_TRAIT
+                                || prog.decls[c_owner].kind == |arena|::DECL_BOUNDARY) && d_parent > 0 && d_parent < |arena|::MAX_DECLS && prog.decls[d_parent].kind == |arena|::DECL_SATISFIES
+                                && prog.decls[d_parent].const_val == c_owner;
+                            match sat_ok {
+                                true -> raw_cid,
+                                _ -> 0
+                            }
+                        },
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            };
+            let indirect_alias: u64 = match p_ins.op == |psi|::OP_CALL_INDIRECT {
+                true -> {
+                    let alias_id: u64 = p_ins.imm >> 8;
+                    match alias_id > 0 && alias_id < |arena|::MAX_DECLS {
+                        true -> alias_id,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            };
+            let indirect_sel: u64 = match p_ins.op == |psi|::OP_CALL_INDIRECT && indirect_alias == 0 && p_ins.arg0 > 0 && p_ins.arg0 < |psi|::MAX_VALS {
+                true -> {
+                    let fdi: u64 = |psi|::defining_inst(ir, p_ins.arg0, prev);
+                    match fdi > 0 && fdi < prev && fdi < |psi|::MAX_INSTS && ir.insts[fdi].op == |psi|::OP_SELECT_MACHINE && ir.insts[fdi].arg0 > 0
+                            && ir.insts[fdi].arg0 < |arena|::MAX_DECLS {
+                        true -> ir.insts[fdi].arg0,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            };
+            let cid: u64 = match {
+                direct_cid > 0 -> direct_cid,
+                indirect_alias > 0 -> indirect_alias,
+                _ -> indirect_sel
+            };
+            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, cid);
+            let hit: bool = cid > 0 && (slot_in_decl_or_parent(prog, cid, slot, 0) || (sig_mem > 0 && slot_in_decl_or_parent(prog, sig_mem, slot, 0))
+                || (direct_contract_cid > 0 && slot_in_decl_or_parent(prog, direct_contract_cid, slot, 0)));
             transition hit {
                 true -> true,
                 _ -> slot_in_preceding_call(prog, ir, prev, slot)
             }
         },
         _ -> false
-    }
-    machine callee_uses_inh_sig(
-        prog: @|pops|::ProgramArena,
-        cid: u64
-    ) -> bool
-        requires cid < |arena|::MAX_DECLS
-    {
-        let cd: |ptab|::Decl = prog.decls[cid];
-        cd.kind == |arena|::DECL_MACHINE && cd.contract_count == 0 && cd.alias_type_len > 0
     }
 }
 
@@ -3507,9 +4394,14 @@ machine direct_src_has_domain(
     let direct_v: bool = type_has_domain_bit(prog, ir.vals[vid].type_id, dom_bit, 0) || type_has_domain_bit(prog, ir.val_elem_types[vid], dom_bit, 0)
         || (ir.val_is_accessor[vid] != 0 && (ir.val_acc_dom[vid] as u64) == dom_bit);
     let di: u64 = |psi|::defining_inst(ir, vid, before);
-    let src_ok: bool = di > 0 && di < |psi|::MAX_INSTS && ((type_has_domain_bit(prog, ir.insts[di].type_id, dom_bit, 0)) || ((ir.insts[di].op == |psi|::OP_STRIP_DOMAIN
-        || ir.insts[di].op == |psi|::OP_ADMIT_DOMAIN) && ((ir.insts[di].imm & bit) != 0 || (ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |psi|::MAX_VALS
-        && type_has_domain_bit(prog, ir.vals[ir.insts[di].arg0].type_id, dom_bit, 0)))) || ((ir.insts[di].op == |psi|::OP_READ || ir.insts[di].op == |psi|::OP_REBORROW
+    let src_ok: bool = di > 0 && di < |psi|::MAX_INSTS && ((type_has_domain_bit(prog, ir.insts[di].type_id, dom_bit, 0)) || (ir.insts[di].op == |psi|::OP_ADMIT_DOMAIN
+        && ((ir.insts[di].imm & bit) != 0 || (ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |psi|::MAX_VALS && type_has_domain_bit(
+        prog,
+        ir.vals[ir.insts[di].arg0].type_id,
+        dom_bit,
+        0
+    )))) || (ir.insts[di].op == |psi|::OP_STRIP_DOMAIN && (ir.insts[di].imm & bit) == 0 && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |psi|::MAX_VALS
+        && type_has_domain_bit(prog, ir.vals[ir.insts[di].arg0].type_id, dom_bit, 0)) || ((ir.insts[di].op == |psi|::OP_READ || ir.insts[di].op == |psi|::OP_REBORROW
         || ir.insts[di].op == |psi|::OP_BORROW || ir.insts[di].op == |psi|::OP_BORROW_FIELD) && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |psi|::MAX_PLACES
         && (type_has_domain_bit(prog, ir.places[ir.insts[di].arg0].type_id, dom_bit, 0) || type_has_domain_bit(
         prog,
@@ -3575,117 +4467,220 @@ machine val_tree_carries_domain(
     requires dom_bit < 64, depth <= 24
     terminates?
 {
-    mutable st_vid: [u64; 32];
-    mutable st_before: [u64; 32];
-    mutable st_depth: [u64; 32];
-    st_vid[0] = vid;
-    st_before[0] = before;
-    st_depth[0] = depth;
-    walk(prog, ir, dom_bit, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64)
+    mutable req_vid: [u64; 32];
+    mutable req_before: [u64; 32];
+    mutable req_depth: [u64; 32];
+    req_vid[0] = vid;
+    req_before[0] = before;
+    req_depth[0] = depth;
+    conj_walk(prog, ir, dom_bit, @mutable req_vid, @mutable req_before, @mutable req_depth, 1u64, 0u64)
 
-    machine walk(
+    machine conj_walk(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         dom_bit: u64,
-        st_vid: @mutable [u64; 32],
-        st_before: @mutable [u64; 32],
-        st_depth: @mutable [u64; 32],
+        req_vid: @mutable [u64; 32],
+        req_before: @mutable [u64; 32],
+        req_depth: @mutable [u64; 32],
         sp: u64,
         steps: u64
     ) -> bool
-        requires dom_bit < 64, sp <= 32, steps <= 4096u64
-        terminates by 2u64 * (4096u64 - steps) + 1u64
+        requires dom_bit < 64, sp <= 32, steps <= 256u64
+        terminates by 256u64 - steps
     {
-        transition sp > 0 && sp <= 32 && steps < 4096u64 {
-            true -> {
+        transition {
+            sp == 0 -> true,
+            sp > 32 || steps >= 256u64 -> false,
+            _ -> {
                 let cur_sp: u64 = sp - 1;
-                let cur_v: u64 = st_vid[cur_sp];
-                let cur_b: u64 = st_before[cur_sp];
-                let cur_d: u64 = st_depth[cur_sp];
+                let cur_v: u64 = req_vid[cur_sp];
+                let cur_b: u64 = req_before[cur_sp];
+                let cur_d: u64 = req_depth[cur_sp];
                 transition cur_d >= 24 || cur_v == 0 || cur_v >= |psi|::MAX_VALS {
-                    true -> walk(prog, ir, dom_bit, st_vid, st_before, st_depth, cur_sp, steps + 1),
-                    _ -> step_v(prog, ir, dom_bit, st_vid, st_before, st_depth, cur_sp, cur_v, cur_b, cur_d, steps)
+                    true -> false,
+                    _ -> {
+                        let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+                        let is_def: bool = di > 0 && di < |psi|::MAX_INSTS;
+                        let op: u8 = match is_def {
+                            true -> ir.insts[di].op,
+                            _ -> 0
+                        };
+                        let is_bool_comb: bool = is_def && (op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR || ((op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR)
+                            && |psi|::strip_domains(prog, ir.insts[di].type_id) == |psi|::TY_BOOL));
+                        let is_log_not: bool = is_def && op == |psi|::OP_LOG_NOT;
+                        transition {
+                            is_bool_comb -> {
+                                let ins: |psi|::Inst = ir.insts[di];
+                                transition ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && cur_d + 1 < 24
+                                        && cur_sp + 1 < 32 {
+                                    true -> {
+                                        req_vid[cur_sp] = ins.arg1;
+                                        req_before[cur_sp] = di;
+                                        req_depth[cur_sp] = cur_d + 1;
+                                        req_vid[cur_sp + 1] = ins.arg0;
+                                        req_before[cur_sp + 1] = di;
+                                        req_depth[cur_sp + 1] = cur_d + 1;
+                                        conj_walk(prog, ir, dom_bit, req_vid, req_before, req_depth, cur_sp + 2, steps + 1)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            is_log_not -> {
+                                let ins: |psi|::Inst = ir.insts[di];
+                                transition ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && cur_d + 1 < 24 && cur_sp < 32 {
+                                    true -> {
+                                        req_vid[cur_sp] = ins.arg0;
+                                        req_before[cur_sp] = di;
+                                        req_depth[cur_sp] = cur_d + 1;
+                                        conj_walk(prog, ir, dom_bit, req_vid, req_before, req_depth, cur_sp + 1, steps + 1)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                let leaf_ok: bool = single_tree_carries_domain(prog, ir, cur_v, cur_b, dom_bit, cur_d);
+                                transition leaf_ok {
+                                    true -> conj_walk(prog, ir, dom_bit, req_vid, req_before, req_depth, cur_sp, steps + 1),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 
-    machine step_v(
+    machine single_tree_carries_domain(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        vid: u64,
+        before: u64,
         dom_bit: u64,
-        st_vid: @mutable [u64; 32],
-        st_before: @mutable [u64; 32],
-        st_depth: @mutable [u64; 32],
-        cur_sp: u64,
-        cur_v: u64,
-        cur_b: u64,
-        cur_d: u64,
-        steps: u64
+        depth: u64
     ) -> bool
-        requires dom_bit < 64, cur_sp < 32, cur_v > 0, cur_v < |psi|::MAX_VALS, cur_d < 24, steps < 4096u64
-        terminates by 2u64 * (4096u64 - steps)
+        requires dom_bit < 64, depth <= 24
+        terminates?
     {
-        let bit: u64 = |arena|::bit_u64(dom_bit as u8);
-        let direct_v: bool = type_has_domain_bit(prog, ir.vals[cur_v].type_id, dom_bit, 0) || type_has_domain_bit(prog, ir.val_elem_types[cur_v], dom_bit, 0)
-            || (ir.val_is_accessor[cur_v] != 0 && (ir.val_acc_dom[cur_v] as u64) == dom_bit);
-        let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
-        transition {
-            direct_v -> true,
-            di == 0 || di >= |psi|::MAX_INSTS -> walk(prog, ir, dom_bit, st_vid, st_before, st_depth, cur_sp, steps + 1),
-            _ -> {
-                let ins: |psi|::Inst = ir.insts[di];
-                let op: u8 = ins.op;
-                let inst_ty_hit: bool = type_has_domain_bit(prog, ins.type_id, dom_bit, 0);
-                let dom_imm_hit: bool = (op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN) && (ins.imm & bit) != 0;
-                let place_op: bool = op == |psi|::OP_READ || op == |psi|::OP_MOVE || op == |psi|::OP_FIELD_READ || op == |psi|::OP_INDEX_READ
-                    || op == |psi|::OP_SLICE_READ || op == |psi|::OP_DEREF_READ || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_BORROW
-                    || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW || op == |psi|::OP_SLICE_LEN;
-                let place_hit: bool = place_op && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES && cur_d + 1 <= 8 && place_or_fields_have_domain(
-                    prog,
-                    ir,
-                    ins.arg0,
-                    dom_bit,
-                    di,
-                    cur_d + 1
-                );
-                let fb_hit: bool = (ir.field_borrows[di].domains & bit) != 0;
-                transition inst_ty_hit || dom_imm_hit || place_hit || fb_hit {
-                    true -> true,
-                    _ -> {
-                        let arg0_val_op: bool = !place_op && op != |psi|::OP_CONST_INT && op != |psi|::OP_CONST_FLOAT && op != |psi|::OP_CALL
-                            && op != |psi|::OP_LEMMA_CALL && op != |psi|::OP_CALL_INDIRECT && op != |psi|::OP_IO_CALL && op != |psi|::OP_FOREIGN_CALL
-                            && op != |psi|::OP_MATH_APP;
-                        let arg1_val_op: bool = op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_DIV_TRAP
-                            || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE
-                            || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR || op == |psi|::OP_BIT_AND
-                            || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR || op == |psi|::OP_SHL || op == |psi|::OP_SHR || op == |psi|::OP_SELECT
-                            || op == |psi|::OP_MATH_BINOP;
-                        let want_a0: bool = (arg0_val_op || op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS
-                            && cur_d + 1 < 24;
-                        let want_a1: bool = arg1_val_op && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && cur_d + 1 < 24;
-                        let sp1: u64 = match want_a1 && cur_sp < 32 {
-                            true -> {
-                                st_vid[cur_sp] = ins.arg1;
-                                st_before[cur_sp] = di;
-                                st_depth[cur_sp] = cur_d + 1;
-                                cur_sp + 1
-                            },
-                            _ -> cur_sp
-                        };
-                        let sp2: u64 = match want_a0 && sp1 < 32 {
-                            true -> {
-                                st_vid[sp1] = ins.arg0;
-                                st_before[sp1] = di;
-                                st_depth[sp1] = cur_d + 1;
-                                sp1 + 1
-                            },
-                            _ -> sp1
-                        };
-                        transition sp2 <= 32 {
-                            true -> walk(prog, ir, dom_bit, st_vid, st_before, st_depth, sp2, steps + 1),
-                            _ -> false
+        mutable st_vid: [u64; 32];
+        mutable st_before: [u64; 32];
+        mutable st_depth: [u64; 32];
+        st_vid[0] = vid;
+        st_before[0] = before;
+        st_depth[0] = depth;
+        walk(prog, ir, dom_bit, @mutable st_vid, @mutable st_before, @mutable st_depth, 1u64, 0u64)
+
+        machine walk(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            dom_bit: u64,
+            st_vid: @mutable [u64; 32],
+            st_before: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            sp: u64,
+            steps: u64
+        ) -> bool
+            requires dom_bit < 64, sp <= 32, steps <= 4096u64
+            terminates by 2u64 * (4096u64 - steps) + 1u64
+        {
+            transition sp > 0 && sp <= 32 && steps < 4096u64 {
+                true -> {
+                    let cur_sp: u64 = sp - 1;
+                    let cur_v: u64 = st_vid[cur_sp];
+                    let cur_b: u64 = st_before[cur_sp];
+                    let cur_d: u64 = st_depth[cur_sp];
+                    transition cur_d >= 24 || cur_v == 0 || cur_v >= |psi|::MAX_VALS {
+                        true -> walk(prog, ir, dom_bit, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                        _ -> step_v(prog, ir, dom_bit, st_vid, st_before, st_depth, cur_sp, cur_v, cur_b, cur_d, steps)
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine step_v(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            dom_bit: u64,
+            st_vid: @mutable [u64; 32],
+            st_before: @mutable [u64; 32],
+            st_depth: @mutable [u64; 32],
+            cur_sp: u64,
+            cur_v: u64,
+            cur_b: u64,
+            cur_d: u64,
+            steps: u64
+        ) -> bool
+            requires dom_bit < 64, cur_sp < 32, cur_v > 0, cur_v < |psi|::MAX_VALS, cur_d < 24, steps < 4096u64
+            terminates by 2u64 * (4096u64 - steps)
+        {
+            let bit: u64 = |arena|::bit_u64(dom_bit as u8);
+            let direct_v: bool = type_has_domain_bit(prog, ir.vals[cur_v].type_id, dom_bit, 0) || type_has_domain_bit(
+                prog,
+                ir.val_elem_types[cur_v],
+                dom_bit,
+                0
+            ) || (ir.val_is_accessor[cur_v] != 0 && (ir.val_acc_dom[cur_v] as u64) == dom_bit);
+            let di: u64 = |psi|::defining_inst(ir, cur_v, cur_b);
+            transition {
+                direct_v -> true,
+                di == 0 || di >= |psi|::MAX_INSTS -> walk(prog, ir, dom_bit, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                _ -> {
+                    let ins: |psi|::Inst = ir.insts[di];
+                    let op: u8 = ins.op;
+                    let inst_ty_hit: bool = type_has_domain_bit(prog, ins.type_id, dom_bit, 0);
+                    let admit_imm_hit: bool = op == |psi|::OP_ADMIT_DOMAIN && (ins.imm & bit) != 0;
+                    let stripped_dom: bool = op == |psi|::OP_STRIP_DOMAIN && (ins.imm & bit) != 0;
+                    let is_bool_comb: bool = op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR || ((op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR)
+                        && |psi|::strip_domains(prog, ins.type_id) == |psi|::TY_BOOL);
+                    let place_op: bool = op == |psi|::OP_READ || op == |psi|::OP_MOVE || op == |psi|::OP_FIELD_READ || op == |psi|::OP_INDEX_READ
+                        || op == |psi|::OP_SLICE_READ || op == |psi|::OP_DEREF_READ || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_BORROW
+                        || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW || op == |psi|::OP_SLICE_LEN;
+                    let place_hit: bool = place_op && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES && cur_d + 1 <= 8 && place_or_fields_have_domain(
+                        prog,
+                        ir,
+                        ins.arg0,
+                        dom_bit,
+                        di,
+                        cur_d + 1
+                    );
+                    let fb_hit: bool = (ir.field_borrows[di].domains & bit) != 0;
+                    transition {
+                        inst_ty_hit || admit_imm_hit || place_hit || fb_hit -> true,
+                        stripped_dom || is_bool_comb -> walk(prog, ir, dom_bit, st_vid, st_before, st_depth, cur_sp, steps + 1),
+                        _ -> {
+                            let arg0_val_op: bool = !place_op && op != |psi|::OP_CONST_INT && op != |psi|::OP_CONST_FLOAT && op != |psi|::OP_CALL
+                                && op != |psi|::OP_LEMMA_CALL && op != |psi|::OP_CALL_INDIRECT && op != |psi|::OP_IO_CALL && op != |psi|::OP_FOREIGN_CALL
+                                && op != |psi|::OP_MATH_APP;
+                            let arg1_val_op: bool = op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_DIV_TRAP
+                                || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_CMP_LT
+                                || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR
+                                || op == |psi|::OP_BIT_XOR || op == |psi|::OP_SHL || op == |psi|::OP_SHR || op == |psi|::OP_SELECT || op == |psi|::OP_MATH_BINOP;
+                            let want_a0: bool = (arg0_val_op || op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN) && ins.arg0 > 0
+                                && ins.arg0 < |psi|::MAX_VALS && cur_d + 1 < 24;
+                            let want_a1: bool = arg1_val_op && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && cur_d + 1 < 24;
+                            let sp1: u64 = match want_a1 && cur_sp < 32 {
+                                true -> {
+                                    st_vid[cur_sp] = ins.arg1;
+                                    st_before[cur_sp] = di;
+                                    st_depth[cur_sp] = cur_d + 1;
+                                    cur_sp + 1
+                                },
+                                _ -> cur_sp
+                            };
+                            let sp2: u64 = match want_a0 && sp1 < 32 {
+                                true -> {
+                                    st_vid[sp1] = ins.arg0;
+                                    st_before[sp1] = di;
+                                    st_depth[sp1] = cur_d + 1;
+                                    sp1 + 1
+                                },
+                                _ -> sp1
+                            };
+                            transition sp2 <= 32 {
+                                true -> walk(prog, ir, dom_bit, st_vid, st_before, st_depth, sp2, steps + 1),
+                                _ -> false
+                            }
                         }
                     }
                 }
@@ -3722,15 +4717,31 @@ public machine check_assume_inst(
             true -> ir.inst_contract[idx],
             _ -> 0
         };
-        let has_contract: bool = slot_authorized_for_assume(prog, ir, idx, slot);
+        let has_contract: bool = slot_authorized_for_assume(prog, ir, idx, slot, cs);
         let has_domain: bool = prog.domain_count > 3 && ins.imm >= 4 && ins.imm <= prog.domain_count && ins.imm < 64 && prog.domains[ins.imm].pred_len > 0
             && match field {
             true ->
                 ins.arg1 > 0 && ins.arg1 <= ir.place_count && ins.arg1 < |psi|::MAX_PLACES && place_or_fields_have_domain(prog, ir, ins.arg1, ins.imm, idx, 0),
             _ -> val_tree_carries_domain(prog, ir, ins.arg0, idx, ins.imm, 0)
         };
-        let asm_header_ok: bool = ir.has_m18_ops != 0 && cs.asm_active != 0 && in_asm_cycle_header_block(ir, idx);
+        let asm_header_ok: bool = ir.has_m18_ops != 0 && has_asm_begin_inst(ir, 1) && in_asm_cycle_header_block(ir, idx);
         in_formation || has_contract || has_domain || asm_header_ok
+    }
+    machine has_asm_begin_inst(
+        ir: @|psi|::TerminalMachine,
+        k: u64
+    ) -> bool
+        requires k <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - k
+    {
+        transition k <= ir.inst_count && k < |psi|::MAX_INSTS {
+            true ->
+                match ir.insts[k].op == |psi|::OP_ASM_BEGIN {
+                    true -> true,
+                    _ -> has_asm_begin_inst(ir, k + 1)
+                },
+            _ -> false
+        }
     }
     machine in_asm_cycle_header_block(
         ir: @|psi|::TerminalMachine,
@@ -3763,27 +4774,102 @@ public machine check_assume_inst(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         idx: u64,
-        slot: u64
+        slot: u64,
+        cs: @|cst|::CheckState
     ) -> bool {
         transition slot > 0 && slot <= prog.contract_count && slot < |arena|::MAX_CONTRACTS && prog.contracts[slot].len > 0 {
-            true -> chk_slot(prog, ir, idx, slot),
+            true -> chk_slot(prog, ir, idx, slot, cs),
             _ -> false
         }
         machine chk_slot(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             idx: u64,
-            slot: u64
+            slot: u64,
+            cs: @|cst|::CheckState
         ) -> bool
             requires slot < |arena|::MAX_CONTRACTS
         {
             let c: |ptab|::ContractSpan = prog.contracts[slot];
-            let own_machine: bool = ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS;
-            let inh_sig: bool = own_machine && prog.decls[ir.decl_id].kind == |arena|::DECL_MACHINE && prog.decls[ir.decl_id].contract_count == 0
-                && prog.decls[ir.decl_id].alias_type_len > 0;
+            let sig_mem: u64 = resolve_machine_satisfies_sig_chk(prog, ir.decl_id);
+            let own_or_sig: bool = slot_in_decl_or_parent(prog, ir.decl_id, slot, 0) || (sig_mem > 0 && slot_in_decl_or_parent(prog, sig_mem, slot, 0));
             transition {
-                c.kind == |arena|::CONTRACT_REQUIRES -> slot_in_decl_or_parent(prog, ir.decl_id, slot, 0) || inh_sig,
-                c.kind == |arena|::CONTRACT_ENSURES -> slot_in_decl_or_parent(prog, ir.decl_id, slot, 0) || slot_in_preceding_call(prog, ir, idx, slot),
+                c.kind == |arena|::CONTRACT_REQUIRES -> own_or_sig || data_decl_contract_authorized(prog, ir, idx, slot, cs),
+                c.kind == |arena|::CONTRACT_ENSURES -> own_or_sig || slot_in_preceding_call(prog, ir, idx, slot),
+                _ -> false
+            }
+        }
+        machine data_type_owns_slot(
+            prog: @|pops|::ProgramArena,
+            ty: u16,
+            slot: u64
+        ) -> bool {
+            let base: u16 = |psi|::strip_domains(prog, ty);
+            let did: u64 = |psi|::data_decl_id(base);
+            did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DATA && slot_in_decl_or_parent(prog, did, slot, 0)
+        }
+        machine data_decl_contract_authorized(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            idx: u64,
+            slot: u64,
+            cs: @|cst|::CheckState
+        ) -> bool {
+            cs.blk_dead == 0 && (scan_params(prog, ir, slot, cs, 1) || scan_call_ret_data(prog, ir, idx, slot))
+        }
+        machine scan_params(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            slot: u64,
+            cs: @|cst|::CheckState,
+            p: u64
+        ) -> bool
+            requires p <= |psi|::MAX_PLACES
+            terminates by |psi|::MAX_PLACES - p
+        {
+            transition p <= ir.place_count && p < |psi|::MAX_PLACES {
+                true -> {
+                    let pl: |psi|::Place = ir.places[p];
+                    let ps: u64 = |cint|::place_slot(ir, p);
+                    let unmodified: bool = (ps == 0 || ps >= |psi|::MAX_PLACES || cs.place_ver[ps] == 0) && (p >= 32 || cs.param_field_written[p] == 0);
+                    let hit: bool = pl.kind == |psi|::PLACE_PARAM && unmodified && (data_type_owns_slot(prog, pl.type_id, slot) || data_type_owns_slot(
+                        prog,
+                        pl.elem_type,
+                        slot
+                    ));
+                    transition hit {
+                        true -> true,
+                        _ -> scan_params(prog, ir, slot, cs, p + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine scan_call_ret_data(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cursor: u64,
+            slot: u64
+        ) -> bool
+            terminates by cursor
+        {
+            transition ir.inst_count < |psi|::MAX_INSTS && cursor > 1 && cursor <= ir.inst_count + 1 && cursor <= |psi|::MAX_INSTS {
+                true -> {
+                    let prev: u64 = cursor - 1;
+                    let pins: |psi|::Inst = ir.insts[prev];
+                    let is_call: bool = pins.op == |psi|::OP_CALL || pins.op == |psi|::OP_CALL_INDIRECT;
+                    let ret_elem: u16 = match is_call && pins.dst > 0 && pins.dst < |psi|::MAX_VALS {
+                        true -> ir.val_elem_types[pins.dst],
+                        _ -> |psi|::TY_NONE
+                    };
+                    let call_hit: bool = is_call && (data_type_owns_slot(prog, pins.type_id, slot) || data_type_owns_slot(prog, ret_elem, slot));
+                    let is_blk_end: bool = pins.op == |psi|::OP_BRANCH || pins.op == |psi|::OP_JUMP || pins.op == |psi|::OP_RETURN || pins.op == |psi|::OP_UNREACHABLE;
+                    transition {
+                        call_hit -> true,
+                        is_blk_end -> false,
+                        _ -> scan_call_ret_data(prog, ir, prev, slot)
+                    }
+                },
                 _ -> false
             }
         }
@@ -4700,7 +5786,7 @@ public machine check_assert_inst(
     let is_req: bool = ins.op == |psi|::OP_ASSERT_REQ;
     transition {
         ins.op == |psi|::OP_PROOF_ASSERT -> check_proof(prog, ir, ins, idx, err_code, cs),
-        is_req && ins.imm == |psi|::EST_PROBE_BEGIN -> do_probe_begin(prog, ir, ins.dst, ins.arg0, ins.arg1, cs),
+        is_req && ins.imm == |psi|::EST_PROBE_BEGIN && ins.dst > 0 && ins.arg0 <= 1 -> do_probe_begin(prog, ir, ins.dst, ins.arg0, ins.arg1, cs),
         is_req && ins.imm == |psi|::EST_PROBE_COMMIT -> do_probe_commit(prog, ir, ins.arg0, ins.arg1, ins.dst, cs),
         ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> verify(prog, ir, ins, idx, ins.arg0, err_code, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
@@ -5414,8 +6500,8 @@ public machine check_assert_inst(
                         cs,
                         cv
                     ) || proves_live_integer_order(prog, ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
-                        || proves_float_bits_round_trip(ir, cs, cv, idx) || proves_wrapping_equality(prog, ir, cs, cv, idx) || (allow_beyond_floor
-                        && ((is_req && proves_product_premise(prog, ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
+                        || proves_float_bits_round_trip(ir, cs, cv, idx) || (allow_beyond_floor && (proves_wrapping_equality(prog, ir, cs, cv, idx)
+                        || (is_req && proves_product_premise(prog, ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
                         ir,
                         cs,
                         cv,
@@ -6715,7 +7801,146 @@ public machine check_assert_inst(
         requires di < |psi|::MAX_INSTS
     {
         let ci: |psi|::Inst = ir.insts[di];
-        ci.op == |psi|::OP_CMP_EQ && |crel|::vals_struct_equiv(ir, cs, ci.arg0, ci.arg1)
+        ci.op == |psi|::OP_CMP_EQ && safe_vals_struct_equiv(ir, cs, ci.arg0, ci.arg1)
+    }
+}
+
+machine safe_vals_struct_equiv(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u64,
+    right: u64
+) -> bool {
+    transition |crel|::vals_struct_equiv(ir, cs, left, right) {
+        true -> keys_consistent(ir, cs, left, right),
+        _ -> false
+    }
+    machine keys_consistent(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        left: u64,
+        right: u64
+    ) -> bool {
+        mutable stack_a: [u64; 16];
+        mutable stack_b: [u64; 16];
+        stack_a[0] = left;
+        stack_b[0] = right;
+        walk_equiv(ir, cs, @mutable stack_a, @mutable stack_b, 1u64, 0u64)
+    }
+    machine read_pair_fresh(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        x: u64,
+        y: u64
+    ) -> bool
+        requires x < |psi|::MAX_VALS, y < |psi|::MAX_VALS
+    {
+        let px: u64 = |cint|::val_read_place(ir, x);
+        let py: u64 = |cint|::val_read_place(ir, y);
+        let sl: u64 = match px > 0 && px < |psi|::MAX_PLACES {
+            true -> |cint|::place_slot(ir, px),
+            _ -> 0
+        };
+        match cs.val_key[x] != 0 || cs.val_key[y] != 0 {
+            true -> cs.val_key[x] != 0 && cs.val_key[x] == cs.val_key[y],
+            _ -> px == py && sl > 0 && sl < |psi|::MAX_PLACES && cs.place_ver[sl] == 0
+        }
+    }
+    machine walk_equiv(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        stack_a: @mutable [u64; 16],
+        stack_b: @mutable [u64; 16],
+        sp: u64,
+        steps: u64
+    ) -> bool
+        requires sp <= 16, steps <= 48
+        terminates by 48u64 - steps
+    {
+        transition {
+            sp == 0 -> true,
+            sp > 16 || steps >= 48 -> false,
+            _ -> {
+                let nsp: u64 = sp - 1;
+                let a: u64 = stack_a[nsp];
+                let b: u64 = stack_b[nsp];
+                transition {
+                    a == b && a > 0 -> walk_equiv(ir, cs, stack_a, stack_b, nsp, steps + 1),
+                    a == 0 || a >= |psi|::MAX_VALS || b == 0 || b >= |psi|::MAX_VALS -> false,
+                    |cint|::is_const_int_val(ir, cs, a) && |cint|::is_const_int_val(ir, cs, b) -> walk_equiv(ir, cs, stack_a, stack_b, nsp, steps + 1),
+                    cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b] -> walk_equiv(ir, cs, stack_a, stack_b, nsp, steps + 1),
+                    _ -> step_defs(ir, cs, a, b, stack_a, stack_b, nsp, steps)
+                }
+            }
+        }
+    }
+    machine step_defs(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        stack_a: @mutable [u64; 16],
+        stack_b: @mutable [u64; 16],
+        nsp: u64,
+        steps: u64
+    ) -> bool
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS, nsp <= 15, steps < 48
+        terminates by 48u64 - (steps + 1)
+    {
+        let pa: u64 = |cint|::val_read_place(ir, a);
+        let pb: u64 = |cint|::val_read_place(ir, b);
+        let da: u64 = ir.vals[a].def_inst;
+        let db: u64 = ir.vals[b].def_inst;
+        transition {
+            pa > 0 || pb > 0 ->
+                match read_pair_fresh(ir, cs, a, b) {
+                    true -> walk_equiv(ir, cs, stack_a, stack_b, nsp, steps + 1),
+                    _ -> false
+                },
+            da > 0 && da < |psi|::MAX_INSTS && db > 0 && db < |psi|::MAX_INSTS -> {
+                let ia: |psi|::Inst = ir.insts[da];
+                let ib: |psi|::Inst = ir.insts[db];
+                let is_rd_a: bool = ia.op == |psi|::OP_FIELD_READ || ia.op == |psi|::OP_DEREF_READ;
+                let is_rd_b: bool = ib.op == |psi|::OP_FIELD_READ || ib.op == |psi|::OP_DEREF_READ;
+                let same_bin: bool = ia.op == ib.op && (ia.op == |psi|::OP_ADD_TRAP || ia.op == |psi|::OP_SUB_TRAP || ia.op == |psi|::OP_MUL_TRAP
+                    || ia.op == |psi|::OP_BIT_AND || ia.op == |psi|::OP_BIT_OR || ia.op == |psi|::OP_BIT_XOR || ia.op == |psi|::OP_MATH_BINOP);
+                transition {
+                    ia.op == |psi|::OP_EMBED -> {
+                        stack_a[nsp] = ia.arg0;
+                        stack_b[nsp] = b;
+                        walk_equiv(ir, cs, stack_a, stack_b, nsp + 1, steps + 1)
+                    },
+                    ib.op == |psi|::OP_EMBED -> {
+                        stack_a[nsp] = a;
+                        stack_b[nsp] = ib.arg0;
+                        walk_equiv(ir, cs, stack_a, stack_b, nsp + 1, steps + 1)
+                    },
+                    is_rd_a || is_rd_b ->
+                        match is_rd_a && is_rd_b && ia.op == ib.op && ia.arg0 == ib.arg0 && ia.arg1 == ib.arg1 && read_pair_fresh(ir, cs, a, b) {
+                            true -> walk_equiv(ir, cs, stack_a, stack_b, nsp, steps + 1),
+                            _ -> false
+                        },
+                    same_bin && nsp + 2 <= 16 -> {
+                        let comm: bool = ia.op == |psi|::OP_ADD_TRAP || ia.op == |psi|::OP_MUL_TRAP || ia.op == |psi|::OP_BIT_AND || ia.op == |psi|::OP_BIT_OR
+                            || ia.op == |psi|::OP_BIT_XOR || (ia.op == |psi|::OP_MATH_BINOP && (ia.imm == |psi|::MATH_OP_ADD || ia.imm == |psi|::MATH_OP_MUL));
+                        let swap: bool = comm && !|crel|::vals_struct_equiv(ir, cs, ia.arg0, ib.arg0) && |crel|::vals_struct_equiv(ir, cs, ia.arg0, ib.arg1);
+                        stack_a[nsp] = ia.arg0;
+                        stack_b[nsp] = match swap {
+                            true -> ib.arg1,
+                            _ -> ib.arg0
+                        };
+                        stack_a[nsp + 1] = ia.arg1;
+                        stack_b[nsp + 1] = match swap {
+                            true -> ib.arg0,
+                            _ -> ib.arg1
+                        };
+                        walk_equiv(ir, cs, stack_a, stack_b, nsp + 2, steps + 1)
+                    },
+                    _ -> walk_equiv(ir, cs, stack_a, stack_b, nsp, steps + 1)
+                }
+            },
+            _ -> walk_equiv(ir, cs, stack_a, stack_b, nsp, steps + 1)
+        }
     }
 }
 
@@ -8299,13 +9524,13 @@ machine check_prop_atom(
         let numeric: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1 && ir.vals[b].type_id == ty && (|psi|::int_bit_width(ty) > 0 || ty == |psi|::TY_INT
             || ty == |psi|::TY_NAT);
         transition cmp {
-            1 -> (|crel|::vals_struct_equiv(ir, cs, a, b) || (numeric && |cint|::sm_eq(alo, ahi) && |cint|::sm_eq(blo, bhi) && |cint|::sm_eq(alo, blo))), // CMP_EQ
+            1 -> (safe_vals_struct_equiv(ir, cs, a, b) || (numeric && |cint|::sm_eq(alo, ahi) && |cint|::sm_eq(blo, bhi) && |cint|::sm_eq(alo, blo))), // CMP_EQ
             2 -> (numeric && (|cint|::sm_lt(ahi, blo) || |cint|::sm_lt(bhi, alo))), // CMP_NEQ
             3 -> prove_val_lt(cs, ir, a, b), // CMP_LT
             4 -> prove_val_le(cs, ir, a, b), // CMP_LE
             5 -> prove_val_lt(cs, ir, b, a), // CMP_GT
             6 -> prove_val_le(cs, ir, b, a), // CMP_GE
-            7 -> |crel|::vals_struct_equiv(ir, cs, a, b), // CMP_ID
+            7 -> safe_vals_struct_equiv(ir, cs, a, b), // CMP_ID
             _ -> false
         }
     }
@@ -8859,7 +10084,7 @@ machine proof_assertion_holds(
         cs,
         ins.arg1,
         idx
-    ) || proves_entry_identity(ir, cs, ins.arg1, idx)
+    ) || proves_entry_identity(ir, cs, ins.arg1, idx) || proves_wrapping_equality(prog, ir, cs, ins.arg1, idx)
     machine chk_bool_val(
         cs: @|cst|::CheckState,
         cv: u64

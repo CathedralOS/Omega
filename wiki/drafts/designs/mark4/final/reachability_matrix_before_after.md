@@ -5,33 +5,32 @@
 1. **Phase 0 Baseline:** `f9eac5c732d` (`wiki/drafts/designs/mark4/phase0/reachability_matrix.md`)
 2. **Phase 1 Independent Audit:** `9d46a15a536` + untracked `mark4_adversarial_tests/` (`PHASE1_REACHABILITY_AUDIT.md`, verified via `reachability_audit.omg`)
 3. **Post-Wave-1–2 Convergence:** `cfa113d07ad` (`PHASE2_REACHABILITY_AFTER.txt`)
-4. **Live Wave 4 `worker-92` Check:** verified via read-only `git ls-files source` and single-level directory inspection (`2026-12-13`)
+4. **Live Wave 5 `worker-92` (`bcfceb50847` + Wave 5 CLI/test edits):** verified via read-only `git ls-files source` and single-level directory inspection (`2026-12-14`)
 
 ---
 
-## 1. End-to-End Reconciliation (Phase 0 -> Phase 1 -> Post-Wave 4)
+## 1. End-to-End Reconciliation (Phase 0 -> Phase 1 -> `cfa113d07ad` -> Live Wave 5)
 
-A read-only check in `worker-92` confirms exact 1:1 agreement between `PHASE2_REACHABILITY_AFTER.txt` (`cfa113d07ad`) and the live tracked repository state (`git ls-files source`):
-- `git ls-files source/subsystems/compiler` $\rightarrow$ **`983` `.omg` files**, **`148` `build.omg` manifests** (exact match to `PHASE2_REACHABILITY_AFTER.txt:236-237`).
-- `git ls-files source` (entire `source/` tree) $\rightarrow$ **`2,269` `.omg` files**, **`322` `build.omg` manifests**.
-- **Untracked on-disk addition (`mark4_bench/`):** `2` additional `build.omg` manifests exist untracked on disk in `worker-92` (`source/subsystems/compiler/mark4_bench/build.omg` and `source/subsystems/compiler/mark4_bench/probe/build.omg`), bringing on-disk compiler `build.omg` count to `150` while tracked manifests remain **`148`**.
+A live check in `worker-92` confirms `PHASE2_REACHABILITY_AFTER.txt` (`cfa113d07ad`) matches the non-bench compiler graph and reflects the `mark4_bench/` commit in `bcfceb50847`:
+- `git ls-files source/subsystems/compiler` $\rightarrow$ **`988` `.omg` files**, **`150` `build.omg` manifests** (`983` / `148` from `PHASE2_REACHABILITY_AFTER.txt` + `mark4_bench/`'s `5` `.omg` files & `2` `build.omg` manifests committed in `bcfceb50847`: `mark4_bench/{build,mark4_bench_test,memory_layout}.omg` and `mark4_bench/probe/{build,main}.omg`).
+- `git ls-files source` (entire `source/` tree) $\rightarrow$ **`2,274` `.omg` files**, **`324` `build.omg` manifests** (`2,269` / `322` prior + `5` / `2` `mark4_bench/`).
 
-| Metric | Phase 0 (`f9eac5c732d`) | Phase 1 Live (`9d46a15a536` + Adv) | Post-Convergence (`cfa113d07ad` / `worker-92`) | Exact Delta (`Phase 1 -> Post`) |
-| --- | ---: | ---: | ---: | --- |
-| Tracked `source/subsystems/compiler/` `build.omg` packages | `1,162` | `1,174` | **`148`** | **`-1,026`** (`-87.4%`) |
-| Tracked `source/subsystems/compiler/` `.omg` files | — | `5,176` | **`983`** | **`-4,193`** net (`4,204` deleted, `+11` net added) |
-| Compiler packages imported by `product.omg` | `22` *(23 w/ Exp A)* | `23` | **`24`** | **`+1`** (`psi/artifact/authorization` wired) |
-| Total transitive `build.omg` roots (`product.omg`) | `33` + `system` | `34` + `system` | **`35`** (`24` compiler + `11` external) | **`+1`** (`psi/artifact/authorization`) |
-| Compiler packages reached via relative `use` (`main.omg`) | `12` | `12` | **`12`** | `0` (unchanged) |
-| Unreachable from `main.omg` (`phase0_unreachable_from_main`) | `1,128` | `1,139` | **`112`** | **`-1,027`** |
-| Reached **ONLY** via `product.omg` `self_tests/*.omg` | `0` pkgs | `0` pkgs (`3` files) | **`0` pkgs (`2` files)** | `x64_test_fixture.omg`, `arm64_test_fixture.omg` *(note: `bounded_proof.omg` also imported by `cli/build_checks.omg`)* |
-| Reached **ONLY** via imported `build.omg --tests` | — | `2` pkgs (`221` files) | **`2` pkgs (`225` files)** | `psi/artifact/wire/{structural_place_wire, storage_operations}` |
-| Completely unreachable (`completely_unreachable_safe_to_retire`) | — | `1,137` (`1,125` + `1` repro + `11` adv) | **`110`** (`98` non-Mark IV + `12` Mark IV) | **`-1,027`** (`1,026` deleted + `1` wired) |
-| `prod_main_use_closure_files` | `317` | `317` | **`323`** | **`+6`** (`psi/artifact/authorization/*` + Wave 1–2 files) |
-| `prod_unresolved_use_count` | `0` | `0` | **`0`** | **`0`** (zero broken imports) |
-| `product_self_tests_use_closure_files` | — | `343` | **`346`** | `+3` |
-| `subsystem_tests_use_closure_files` | — | `460` | **`469`** | `+9` |
-| `overflow_error` | — | `0` | **`0`** | `0` |
+| Metric | Phase 0 (`f9eac5c732d`) | Phase 1 Live (`9d46a15a536` + Adv) | Wave 1–2 (`cfa113d07ad`) | Live Wave 5 (`bcfceb50847`+) | Exact Delta (`Phase 1 -> Wave 5`) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Tracked `source/subsystems/compiler/` `build.omg` packages | `1,162` | `1,174` | `148` | **`150`** (`148` + `2` `mark4_bench`) | **`-1,026`** retired (`+2` `mark4_bench`) |
+| Tracked `source/subsystems/compiler/` `.omg` files | — | `5,176` | `983` | **`988`** (`983` + `5` `mark4_bench`) | **`-4,188`** net (`4,204` deleted, `+16` added) |
+| Compiler packages imported by `product.omg` | `22` *(23 w/ Exp A)* | `23` | `24` | **`24`** | **`+1`** (`psi/artifact/authorization` wired) |
+| Total transitive `build.omg` roots (`product.omg`) | `33` + `system` | `34` + `system` | `35` | **`35`** (`24` compiler + `11` external) | **`+1`** (`psi/artifact/authorization`) |
+| Compiler packages reached via relative `use` (`main.omg`) | `12` | `12` | `12` | **`12`** | `0` (unchanged) |
+| Unreachable from `main.omg` (`phase0_unreachable_from_main`) | `1,128` | `1,139` | `112` | **`114`** (`112` + `2` `mark4_bench`) | **`-1,025`** |
+| Reached **ONLY** via `product.omg` `self_tests/*.omg` | `0` pkgs | `0` pkgs (`3` files) | `0` pkgs (`2` files) | **`0` pkgs (`2` files)** | `x64_test_fixture.omg`, `arm64_test_fixture.omg` *(note: `bounded_proof.omg` also imported by `cli/build_checks.omg`)* |
+| Reached **ONLY** via imported `build.omg --tests` | — | `2` pkgs (`221` files) | `2` pkgs (`225` files) | **`2` pkgs (`225` files)** | `psi/artifact/wire/{structural_place_wire, storage_operations}` |
+| Completely unreachable (`completely_unreachable_safe_to_retire`) | — | `1,137` (`1,125` + `1` repro + `11` adv) | `110` (`98` + `12` M4) | **`112`** (`98` non-Mark IV + `14` Mark IV) | **`-1,025`** (`1,026` deleted, `1` wired, `+2` `mark4_bench`) |
+| `prod_main_use_closure_files` | `317` | `317` | `323` | **`323`** | **`+6`** (`psi/artifact/authorization/*` + Wave 1–2 files) |
+| `prod_unresolved_use_count` | `0` | `0` | `0` | **`0`** | **`0`** (zero broken imports) |
+| `product_self_tests_use_closure_files` | — | `343` | `346` | **`346`** | `+3` |
+| `subsystem_tests_use_closure_files` | — | `460` | `469` | **`469`** | `+9` |
+| `overflow_error` | — | `0` | `0` | **`0`** | `0` |
 
 ---
 
@@ -64,9 +63,10 @@ Reconciled from `PHASE1_REACHABILITY_AUDIT.md §5` (Before) and `PHASE2_REACHABI
 | `psi-to-native/representations` | `61 = 2 + 1 + 0 + 58` | `4 = 2 + 1 + 0 + 1` | `57` | **Retain** `jump_threading`, `selected-instructions/operations` (`2` imp), `operation-evidence` (`1` `rel_main`); **`1` remaining** (`operation-evidence/boundary-applications`) classified **Integrate** |
 | `psi-to-native/verification` | `39 = 0 + 0 + 0 + 39` | `1 = 0 + 0 + 0 + 1` | `38` | `38` mirrors retired; **`1` remaining** (`verification/published-objects`) classified **Research-only** |
 | `psi-to-native/wasm` | `5 = 0 + 0 + 0 + 5` | `0 = 0 + 0 + 0 + 0` | `5` | **Retired** (consolidated onto `03_emit/05/.../wasm/` + `cli/wasm_emit.omg`) |
-| `mark4_phase0_repro` | `1 = 0 + 0 + 0 + 1` | `1 = 0 + 0 + 0 + 1` | `0` | **Research-only** (permanent Phase 0->Wave 4 regression suite) |
-| `mark4_adversarial_tests` | `11 = 0 + 0 + 0 + 11` | `11 = 0 + 0 + 0 + 11` | `0` | **Research-only** (independent adversarial test suite + `cli_01..09`) |
-| **TOTAL (Tracked)** | **`1,174 = 23 + 12 + 2 + 1,137`** | **`148 = 24 + 12 + 2 + 110`** | **`1,026`** | **`24` Imp + `12` Rel + `2` Tests + `12` M4 + `98` Rem (`70 Retire`, `24 Integrate`, `4 Research-only`)** |
+| `mark4_phase0_repro` | `1 = 0 + 0 + 0 + 1` | `1 = 0 + 0 + 0 + 1` | `0` | **Research-only** (Phase 0->Wave 5 regression suite: **`9/9` PASS**) |
+| `mark4_adversarial_tests` | `11 = 0 + 0 + 0 + 11` | `11 = 0 + 0 + 0 + 11` | `0` | **Research-only** (independent adversarial test suite: **`41/41` PASS**) |
+| `mark4_bench` *(committed `bcfceb50847`)* | `0` | `2 = 0 + 0 + 0 + 2` | `0` | **Research-only** (Mark IV benchmark suite + `probe/`: **`4/4` PASS**) |
+| **TOTAL (Tracked Live)** | **`1,174 = 23 + 12 + 2 + 1,137`** | **`150 = 24 + 12 + 2 + 112`** | **`1,026` del (`+2` bench)** | **`24` Imp + `12` Rel + `2` Tests + `14` M4 + `98` Rem (`70 Retire`, `24 Integrate`, `4 Research-only`)** |
 
 ---
 
@@ -118,7 +118,7 @@ Per `capability_conservation_matrix.md §2`, the `98` non-Mark IV packages in `P
 ## 4. Capability Conservation Summary
 
 Cross-referencing `capability_conservation_matrix.md`:
-1. **Zero Lost Production or Test Capabilities:** Every single one of the `1,026` deleted `build.omg` packages had `0` callers across `product.omg`, `main.omg`, `self_tests/*.omg`, all `24` imported `build.omg --tests` suites, and all `20` `source/application/tests/*.py` scripts. All active frontend, foundation, math-kernel, portable Psi, and native/Wasm backend modules (`03_emit/05/.../wasm/`) were preserved intact.
+1. **Zero Lost Production or Test Capabilities & Wave 5 Verification:** Every single one of the `1,026` deleted `build.omg` packages had `0` callers across `product.omg`, `main.omg`, `self_tests/*.omg`, all `24` imported `build.omg --tests` suites, and all `20` `source/application/tests/*.py` scripts. All active frontend, foundation (`73/73` PASS), math-kernel, portable Psi (`19/19` PASS), interpreter (`45/45` PASS), and native/Wasm backend (`psi-to-native` `46/46` PASS; `03_emit/05/.../wasm/`) modules were preserved intact. Dead unsound `opt_pass_simd_fusion` and `opt_pass_inline_leaf_call` were cleanly retired (`psi_opt.omg:2830-2831`). Gate 1 Part A passed **`54/54`** (`mark4_adversarial_tests` `41/41`, `mark4_phase0_repro` `9/9`, `mark4_bench` `4/4`, `fmt --check` `rc=0`, `check-boundary` `0` new violations), with Gate 1 Part B (`omega.exe --check source/application/build.omg`) **PASSED** (`rc=0`, `1,479.821 s`, `610` files) and post-Wave-5 `omega-win` Stage-1 rebuild pending.
 2. **Unwired Live-Tree Capabilities (Still Present in `worker-92`, Missing Production Callers):**
    - `00_admit/00/admit.omg:333` (`admit_fuse_counted_loops`, tested in `loop_fusion_test.omg`)
    - `01_select/01/auto_vectorize.omg:1550` (`auto_vectorize_counted_loops`, tested in `auto_vectorize_test.omg`)

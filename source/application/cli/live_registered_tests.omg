@@ -1212,8 +1212,12 @@ public machine os_handle_registered_tests(
             };
             transition {
                 status != 0 -> status,
-                execution_mode == TEST_EXEC_COMPARE -> {
-                    |stderr_svc|::ErrorConsole::write_line("error: native test comparison unavailable (no native test runner or runnable tests)");
+                pool.test_group_count == 0 -> {
+                    |stderr_svc|::ErrorConsole::write_line("error: no registered test groups found in build.omg");
+                    2
+                },
+                roster.count == 0 -> {
+                    |stderr_svc|::ErrorConsole::write_line("error: no runnable registered tests matched (all groups disabled or 0 candidates)");
                     2
                 },
                 _ -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0)

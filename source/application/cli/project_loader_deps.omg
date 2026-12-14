@@ -2238,7 +2238,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let pkg_ok: bool = d.file_id > 0 && d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == want_pkg;
             let file_ok: bool = want_fhash == 0 || |pops|::decl_scope_fhash(src, prog, k) == want_fhash;
             let pub_ok: bool = !require_pub || (d.flags & |arena|::FLAG_PUBLIC) != 0;
-            let name_ok: bool = want_nl == 0 || d.name_len == 0 || |pops|::stream_bytes_equal(src, d.name_start, d.name_len, want_src, want_ns, want_nl);
+            let name_ok: bool = want_nl == 0 || (d.name_len > 0 && |pops|::stream_bytes_equal(src, d.name_start, d.name_len, want_src, want_ns, want_nl));
             transition d.kind == |arena|::DECL_DATA && pkg_ok && file_ok && pub_ok && nh == want_hash && name_ok {
                 true -> k,
                 _ -> find_decl_by_hash(src, prog, want_pkg, want_fhash, require_pub, want_hash, want_src, want_ns, want_nl, k + 1)
@@ -2255,18 +2255,35 @@ public machine materialize_stream_stubs_for_file_ex(
     ) -> u64
         terminates?
     {
-        transition k <= prog.decl_count && k < |arena|::MAX_DECLS {
-            true -> step_dhf(src, prog, want_fid, want_hash, k),
+        transition want_fid > 0 {
+            true -> find_unique_dhf(src, prog, want_fid, want_hash, k, 0),
             _ -> 0
+        }
+        machine find_unique_dhf(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            want_fid: u64,
+            want_hash: u64,
+            k: u64,
+            found: u64
+        ) -> u64
+            requires want_fid > 0
+            terminates?
+        {
+            transition k <= prog.decl_count && k < |arena|::MAX_DECLS {
+                true -> step_dhf(src, prog, want_fid, want_hash, k, found),
+                _ -> found
+            }
         }
         machine step_dhf(
             src: @[u8],
             prog: @|pops|::ProgramArena,
             want_fid: u64,
             want_hash: u64,
-            k: u64
+            k: u64,
+            found: u64
         ) -> u64
-            requires k < |arena|::MAX_DECLS
+            requires want_fid > 0, k < |arena|::MAX_DECLS
             terminates?
         {
             let d: |ptab|::Decl = prog.decls[k];
@@ -2274,9 +2291,11 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> |arena|::fnv1a_span(src, d.name_start, d.name_len),
                 _ -> d.name_start
             };
-            transition d.kind == |arena|::DECL_DATA && (want_fid == 0 || d.file_id == want_fid) && nh == want_hash {
-                true -> k,
-                _ -> find_decl_by_hash_in_file(src, prog, want_fid, want_hash, k + 1)
+            let hit: bool = d.kind == |arena|::DECL_DATA && d.file_id == want_fid && nh == want_hash && d.name_len > 0;
+            transition {
+                hit && found > 0 -> 0,
+                hit -> find_unique_dhf(src, prog, want_fid, want_hash, k + 1, k),
+                _ -> find_unique_dhf(src, prog, want_fid, want_hash, k + 1, found)
             }
         }
     }
@@ -2533,11 +2552,31 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 _ -> 0
             };
+            let cur_slot: u64 = match !require_target && cur_fid > 0 && cur_fid < |arena|::MAX_FILES && cur_fh != 0 {
+                true -> lookup_unique_data_slot(sidx, cur_pkg, cur_fh, want_hash),
+                _ -> 0
+            };
             let empty_b: [u8; 0] = [];
             transition {
                 slot > 0 && slot < |arena|::MAX_STREAM_DECLS && target_fid > 0 && target_fid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 ->
                     mat_into(src, prog, sidx, target_fid, want_hash, slot),
-                !require_target -> find_or_mat_data_by_hash(src, prog, sidx, cur_fid, cur_pkg, cur_fh, false, want_hash, @empty_b[..], 0, 0),
+                !require_target && cur_slot > 0 && cur_slot < |arena|::MAX_STREAM_DECLS -> {
+                    let ce: |ptab|::StreamDeclSummary = sidx.entries[cur_slot];
+                    find_or_mat_data_by_hash(
+                        src,
+                        prog,
+                        sidx,
+                        cur_fid,
+                        cur_pkg,
+                        cur_fh,
+                        false,
+                        want_hash,
+                        @sidx.name_bytes[..],
+                        ce.name_off as u64,
+                        ce.name_len as u64
+                    )
+                },
+                !require_target && cur_fh != 0 -> find_or_mat_data_by_hash(src, prog, sidx, cur_fid, cur_pkg, cur_fh, false, want_hash, @empty_b[..], 0, 0),
                 _ -> 0
             }
         }
@@ -2558,8 +2597,58 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> 0
             };
             match fhash != 0 {
-                true -> |arena|::stream_decl_lookup(sidx, pkg_id, fhash, want_hash, |arena|::DECL_DATA, false),
+                true -> lookup_unique_data_slot(sidx, pkg_id, fhash, want_hash),
                 _ -> 0
+            }
+        }
+        machine lookup_unique_data_slot(
+            sidx: @|pops|::StreamDeclIndex,
+            pkg_id: u16,
+            fhash: u32,
+            want_hash: u64
+        ) -> u64
+            terminates?
+        {
+            let bucket: u64 = want_hash & |arena|::STREAM_DECL_BUCKETS_MASK;
+            transition sidx.active != 0 && want_hash != 0 && fhash != 0 && bucket < |arena|::STREAM_DECL_BUCKETS {
+                true -> walk_u(sidx, pkg_id, fhash, want_hash, sidx.buckets[bucket] as u64, 0, 0),
+                _ -> 0
+            }
+            machine walk_u(
+                sidx: @|pops|::StreamDeclIndex,
+                pkg_id: u16,
+                fhash: u32,
+                want_hash: u64,
+                cur: u64,
+                steps: u64,
+                found: u64
+            ) -> u64
+                terminates?
+            {
+                transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
+                    true -> step_u(sidx, pkg_id, fhash, want_hash, cur, steps, found),
+                    _ -> found
+                }
+            }
+            machine step_u(
+                sidx: @|pops|::StreamDeclIndex,
+                pkg_id: u16,
+                fhash: u32,
+                want_hash: u64,
+                cur: u64,
+                steps: u64,
+                found: u64
+            ) -> u64
+                requires cur > 0, cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
+                terminates?
+            {
+                let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
+                let hit: bool = e.kind == |arena|::DECL_DATA && e.pkg_id == pkg_id && e.file_path_hash == fhash && e.name_hash == want_hash && e.name_len > 0;
+                transition {
+                    hit && found > 0 -> 0,
+                    hit -> walk_u(sidx, pkg_id, fhash, want_hash, sidx.next_chain[cur] as u64, steps + 1, cur),
+                    _ -> walk_u(sidx, pkg_id, fhash, want_hash, sidx.next_chain[cur] as u64, steps + 1, found)
+                }
             }
         }
         machine mat_into(
@@ -4268,12 +4357,23 @@ public machine materialize_stream_stubs_for_file_ex(
     )
         terminates?
     {
-        let bnd_did: u64 = match bnd_l > 0 && op_l > 0 {
-            true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, bnd_s, bnd_l),
+        let imp: u64 = match as_l > 0 && bnd_l > 0 && op_l > 0 {
+            true -> |arena|::find_file_import(src, prog, cur_fid, as_s, as_l),
             _ -> 0
         };
-        let imp: u64 = match bnd_did > 0 && bnd_did < |arena|::MAX_DECLS && as_l > 0 {
-            true -> |arena|::find_file_import(src, prog, cur_fid, as_s, as_l),
+        let bnd_did: u64 = match imp > 0 && imp < |arena|::MAX_IMPORTS {
+            true -> {
+                let tgt_pkg: u16 = resolve_imp_pkg(src, prog, cur_pkg, imp);
+                let fhash: u32 = resolve_imp_fhash(src, prog, cur_fid, cur_pkg, imp);
+                let tfid: u64 = match tgt_pkg != |arena|::PKG_INVALID && fhash != 0 {
+                    true -> find_scope_fid_in_prog(src, prog, 0, tgt_pkg, fhash),
+                    _ -> 0
+                };
+                match tfid > 0 && tfid < |arena|::MAX_FILES {
+                    true -> |arena|::lookup_decl_scoped(src, prog, 0, tfid, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg, bnd_s, bnd_l),
+                    _ -> 0
+                }
+            },
             _ -> 0
         };
         transition imp > 0 && imp < |arena|::MAX_IMPORTS && bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {

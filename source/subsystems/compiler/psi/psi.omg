@@ -4241,14 +4241,18 @@ public machine eval_int_bit_op(
 // `158..=159`, and `> 180`).
 // =========================================================================
 
-// True when `OP_SIMD_PACKED` encodes a valid, non-memory, non-trapping kernel.
+// True when `OP_SIMD_PACKED` encodes a valid, implemented, non-trapping kernel
+// matching `psi_wire_exec.omg::do_simd_packed` (`{1..=8, 10, 12, 13, 21, 33, 53, 54, 55, 59, 131, 132}`).
 public machine simd_packed_is_valid_pure(
     instruction: Inst
 ) -> bool {
     let packed_kind: u64 = instruction.imm & 255;
     let aux_value: u64 = instruction.imm >> 8;
     let shape: u64 = simd_pk_shape(packed_kind);
-    let shape_ok: bool = packed_kind <= 183 && shape > 0 && !simd_pk_is_mem(packed_kind);
+    let implemented_kind: bool = (packed_kind >= SIMD_PK_VPADDW && packed_kind <= SIMD_PK_VPABSW) || packed_kind == SIMD_PK_VPMULLW || packed_kind == SIMD_PK_VPOR
+        || packed_kind == SIMD_PK_VPADDD_I32 || packed_kind == SIMD_PK_VPSRAW || packed_kind == SIMD_PK_VPADDD || packed_kind == SIMD_PK_BSL || packed_kind == SIMD_PK_MLA_I32
+        || packed_kind == SIMD_PK_SQRSHRN_PAIR || packed_kind == SIMD_PK_VPMOVMSKB || packed_kind == SIMD_PK_SQSHRUN_PAIR || packed_kind == SIMD_PK_SQSHRUN_LOW8;
+    let shape_ok: bool = implemented_kind && shape > 0 && !simd_pk_is_mem(packed_kind);
     let sqrshrn_ok: bool = packed_kind != SIMD_PK_SQRSHRN_PAIR || (aux_value >= 1 && aux_value <= 16);
     let sqshrun_ok: bool = (packed_kind != SIMD_PK_SQSHRUN_PAIR && packed_kind != SIMD_PK_SQSHRUN_LOW8) || (aux_value >= 1 && aux_value <= 8);
     shape_ok && sqrshrn_ok && sqshrun_ok
@@ -4301,7 +4305,10 @@ public machine machine_inst_arg0_uses_val(
                     match arg0 <= body.place_count && arg0 < MAX_PLACES && body.places[arg0].kind != PLACE_NONE {
                         true -> {
                             let val_type: u16 = body.vals[arg0].type_id;
-                            is_borrow_type(val_type) || val_type == TY_SLICE || val_type == TY_ADDRESS || is_ptr_type(val_type) || is_qual_type(val_type)
+                            let access_ok: bool = (instruction.imm & 255) >= ACCESS_SHARED && (instruction.imm & 255) <= ACCESS_WRITE;
+                            let val_operands_ok: bool = instruction.arg1 > 0 && access_ok;
+                            val_operands_ok && (is_borrow_type(val_type) || val_type == TY_SLICE || val_type == TY_ADDRESS || is_ptr_type(val_type)
+                                || is_qual_type(val_type))
                         },
                         _ -> true
                     },

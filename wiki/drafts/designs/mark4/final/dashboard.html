@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mark IV Final Research Dashboard — Omega Self-Hosted Compiler</title>
+<style>
+  :root {
+    --bg: #0b0f14; --card: #131922; --card2: #1a2230; --border: #2b3545;
+    --fg: #e6edf3; --muted: #8b98a9; --accent: #58a6ff; --accent2: #39c5cf;
+    --ok: #3fb950; --warn: #d29922; --err: #f85149; --purple: #bc8cff;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fa; --card: #ffffff; --card2: #eef2f6; --border: #d0d7de;
+      --fg: #1f2328; --muted: #59636e; --accent: #0969da; --accent2: #0e7c86;
+      --ok: #1a7f37; --warn: #9a6700; --err: #cf222e; --purple: #8250df;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  .wrap { max-width: 1360px; margin: 0 auto; padding: 20px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 16px; }
+  h1 { margin: 0 0 4px; font-size: 21px; letter-spacing: -0.01em; }
+  h2, h3 { margin: 0 0 10px; }
+  .meta { font-size: 12px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .verdict { border-left: 4px solid var(--accent); padding: 14px 18px; background: var(--card); border-top: 1px solid var(--border); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); border-radius: 0 10px 10px 0; margin-bottom: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; }
+  .kpi .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+  .kpi .val { font-size: 23px; font-weight: 700; margin: 4px 0 3px; font-variant-numeric: tabular-nums; }
+  .kpi .sub { font-size: 12px; color: var(--muted); }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 16px; padding-bottom: 8px; }
+  .tab { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; white-space: nowrap; transition: background .12s, color .12s; }
+  .tab:hover { color: var(--fg); background: var(--card2); }
+  .tab.active { color: var(--fg); background: var(--card); border-color: var(--border); }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
+  input[type=search], select, button.btn { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 13px; }
+  input[type=search] { min-width: 220px; flex: 1; max-width: 380px; }
+  button.btn { cursor: pointer; font-weight: 600; }
+  button.btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 700; background: var(--card2); position: sticky; top: 0; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; max-height: 540px; overflow-y: auto; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .b-ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .b-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .b-err { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err); }
+  .b-info { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .b-purple { background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--purple); }
+  .b-muted { background: var(--card2); color: var(--muted); }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; background: color-mix(in srgb, var(--card2) 70%, transparent); padding: 1px 4px; border-radius: 4px; }
+  .note { border: 1px solid var(--border); background: var(--card2); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: var(--muted); }
+  .note strong { color: var(--fg); }
+  svg text { fill: var(--fg); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  svg .muted-txt { fill: var(--muted); }
+  @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Mark IV Final Research Dashboard — Omega Self-Hosted Compiler</h1>
+      <div class="meta">branch: work/docs-mark4-rfc · base: 9d46a15a536 &rarr; Wave 1-2: cfa113d07ad &rarr; Wave 4: bcfceb508470 + Wave 5 Lanes 5A-5D · Rust control: 8c6bed13ff4 / ea3c39c1645 / ca145107200</div>
+    </div>
+    <div class="pill-row">
+      <span class="badge b-info">VERDICT #3: MARK IV ARCHITECTURAL REVISION</span>
+      <span class="badge b-ok">GATE 1 PASS (54/54 + --CHECK EXIT 0)</span>
+      <span class="badge b-warn">EXPERIMENT ONLY · STAGE-1 REBUILD / STAGE-2 OPEN</span>
+    </div>
+  </header>
+
+  <div class="verdict">
+    <strong>Executive Verdict (Option 3 of 5 — Mark IV Architectural Revision):</strong> Empirical evaluation across Strategies A, B, and C demonstrates that Omega's converged flat-arena streaming compiler (<code>1,174 &rarr; 148</code> packages, <code>0</code> active capabilities lost) requires targeted cross-stage architectural mechanisms rather than pure owner-local repairs or a fundamental redesign. Specifically: <strong>Targeted C1 (GO)</strong> retains generic headers across package eviction; <strong>C2 <code>PsiEditMap</code> (NO-GO)</strong> loses to mandatory Stage-06 replay (<code>+0.64 ms</code> median, <code>-53.5%</code> code size); <strong>Targeted C3 (GO)</strong> enforces per-body native correspondence; and <strong>Wave 4D (GO)</strong> centralizes canonical <code>psi.omg</code> opcode metadata (<code>0..=180</code>). Remaining Phase C/D work — <code>PSIOEVD\0</code> proof seals (<code>0</code> today), paged <code>ProjectPool</code> past <code>357</code> files, Stage-2 self-hosting unblocks, and <code>2&times;2</code> <code>.psi</code> marker <code>323</code> alignment — is staged cleanly across Phases A–D.
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="label">Compiler Packages</div><div class="val" style="color:var(--ok)">1,174 &rarr; 150</div><div class="sub">1,026 retired (148 + 2 mark4_bench; 988 .omg) · 0 capabilities lost · 98 non-M4 rem</div></div>
+    <div class="kpi"><div class="label">Strategy A / B / C</div><div class="val" style="color:var(--accent)">C1·C3·4D GO</div><div class="sub">C2 PsiEditMap NO-GO · Firewall A replay +0.64 ms (+9.8%) · -53.5% code</div></div>
+    <div class="kpi"><div class="label">omega-mac floor (N=5)</div><div class="val" style="color:var(--ok)">17.36&times; / 9.36&times;</div><div class="sub">6.14 ms vs 106.67 ms · 23.34 MiB vs 218.53 MiB RSS (separate host cohort)</div></div>
+    <div class="kpi"><div class="label">Stage-2 Reach (Win)</div><div class="val" style="color:var(--accent2)">114 &rarr; 357</div><div class="sub">3.13&times; file reach (17.94 MiB, 36 pkgs) · blocked at x86_64.omg IO &amp; levels/jump</div></div>
+    <div class="kpi"><div class="label">Gate 1 &amp; Audit (40)</div><div class="val" style="color:var(--ok)">54 / 54 PASS</div><div class="sub">adv 41/41 · repro 9/9 · bench 4/4 · --check 610 files rc=0 · Soundness 19/20 (case35)</div></div>
+    <div class="kpi"><div class="label">3-Way Proof Census</div><div class="val" style="color:var(--purple)">21,980 Gaps</div><div class="sub">968 live rewrites · 91 mark-iv.tgz captures · 0 Omega PSIOEVD\0 seals (2/21 Rust)</div></div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="arch">1. Architecture &amp; Strategy A/B/C</button>
+    <button class="tab" data-tab="findings">2. Findings (40) &amp; Stubs (S-01..31)</button>
+    <button class="tab" data-tab="hosts">3. Host Cohorts &amp; Live Memory</button>
+    <button class="tab" data-tab="proofs">4. 3-Way Proof Census</button>
+    <button class="tab" data-tab="stage2">5. Stage-2 Frontier &amp; Blockers</button>
+    <button class="tab" data-tab="migration">6. Migration Roadmap (A–D)</button>
+  </div>
+
+  <!-- TAB 1: ARCHITECTURE & STRATEGY -->
+  <section id="tab-arch" class="panel active">
+    <div class="grid2">
+      <div class="card">
+        <h3>Package Convergence Across Compiler Families (1,174 &rarr; 150)</h3>
+        <div id="conv-svg"></div>
+        <div class="note" style="margin-top:8px">
+          <strong>Tracked Totals (<code>worker-92</code> Live Wave 5):</strong> <code>150</code> tracked <code>build.omg</code> (<code>988</code> <code>.omg</code> files, down from <code>5,176</code>; <code>4,204</code> deleted, <code>+16</code> added; <code>148</code> / <code>983</code> at <code>cfa113d07ad</code> + <code>2</code> / <code>5</code> <code>mark4_bench/</code> committed in <code>bcfceb508470</code>) = <code>24</code> imported by <code>product.omg</code> + <code>12</code> relative-<code>use</code> + <code>2</code> <code>--tests</code>-only + <code>14</code> Mark IV + <code>98</code> non-Mark IV unreachable (<code>70 Retire</code>, <code>24 Integrate</code>, <code>4 Research-only</code>).
+        </div>
+      </div>
+      <div class="card">
+        <h3>Empirical Strategy A vs. B vs. C Matrix</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Mechanism</th><th>Verdict</th><th>Empirical Result &amp; Exact Basis</th></tr></thead>
+            <tbody>
+              <tr><td><strong>C1: Eviction Identity &amp; Generic Headers</strong></td><td><span class="badge b-ok">GO (Targeted)</span></td><td>Strategy B (<code>104 B</code> nibble packing) failed <code>100%</code> of evicted <code>&gt;2</code> <code>DECL_DATA</code> &amp; generic <code>DECL_MACHINE</code> probes (<code>err=25</code>). Targeted C1 (<code>StreamGenericParam</code>, <code>d_gpc &lt;= 255</code>, <code>insert_one</code> rollback, <code>9.52 MiB</code> <code>StreamDeclIndex</code>) keeps <code>ProjectPool</code> at <code>1.47 MiB</code> and preserves generics.</td></tr>
+              <tr><td><strong>C2: <code>PsiEditMap</code> Selective Replay</strong></td><td><span class="badge b-err">NO-GO</span></td><td>Mandatory full Stage-06 replay (<code>recheck_opt_ir_prov</code>) + 7 <code>psi_opt</code> passes + native range extraction adds only <code>+0.64 ms</code> median (<code>6.50 &rarr; 7.14 ms</code>, <code>+9.8%</code>) on <code>c2_bench</code> and <code>~1-2 ms</code> on <code>315 KiB</code> streaming while shrinking code <code>-53.5%</code> (<code>2,028 &rarr; 943 B</code>). <strong>Firewall A retained.</strong></td></tr>
+              <tr><td><strong>C3: Native Correspondence Witness</strong></td><td><span class="badge b-ok">GO (Targeted)</span></td><td>Strategy B's dummy post-loop <code>RegAllocPlan</code> missed multi-body &amp; <code>optimize_target_ir</code> edits. Targeted C3 (<code>NativeCorrespRecord</code>, <code>corresp_archive[4096]</code>, <code>verify_body.omg</code> x64/ARM64 opcode+GPR+64-bit const+frame checks) passes <code>psi-to-native</code> <code>46/46</code> (Win).</td></tr>
+              <tr><td><strong>Wave 4D: Canonical <code>psi.omg</code> Metadata</strong></td><td><span class="badge b-ok">GO</span></td><td>Single source of truth (<code>psi.omg:4236-4468</code>, <code>0..=180</code>) + <code>op_defines_val</code> guards fixed <code>OP_CALL_INDIRECT</code> clobber drop, <code>OP_RECAST</code> <code>PlaceId</code>/<code>ValId</code> collision (<code>F-24</code>), and 19-kernel <code>simd_packed_is_valid_pure</code> parity (<code>F-25</code>; <code>psi</code> <code>19/19</code>, <code>interp</code> <code>45/45</code>).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>R2 Ownership &amp; Capability Conservation Map (All 25 Families / 34 Subfamilies)</h3>
+      <div class="controls">
+        <input id="own-q" type="search" placeholder="Filter family, owner file, or capability notes..." />
+        <select id="own-cls">
+          <option value="">All R2 Classifications</option>
+          <option>Retain</option>
+          <option>Integrate</option>
+          <option>Consolidate</option>
+          <option>Retire</option>
+          <option>Research-only</option>
+          <option>Unresolved</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table id="own-tbl"><thead><tr><th>Family / Area</th><th>Pre &rarr; Post (Del)</th><th>Classification</th><th>Authoritative Owner &amp; Conservation Notes</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: FINDINGS & STUBS -->
+  <section id="tab-findings" class="panel">
+    <div class="card">
+      <div class="controls">
+        <button class="btn active" id="mode-adv">40 Adversarial Findings (Waves 3 &amp; 5)</button>
+        <button class="btn" id="mode-stubs">Canonical S-01..S-31 Honesty Surfaces</button>
+      </div>
+
+      <div id="adv-box">
+        <div class="controls">
+          <input id="f-q" type="search" placeholder="Search ID, symbol, counterexample, or file..." />
+          <select id="f-wave">
+            <option value="">All Waves</option>
+            <option>Wave 3</option>
+            <option>Wave 5</option>
+          </select>
+          <select id="f-cls">
+            <option value="">All Root-Cause Classes</option>
+            <option value="(a)">(a) Localized defect</option>
+            <option value="(b)">(b) Incomplete stage contract</option>
+            <option value="(c)">(c) Representation deficiency</option>
+            <option value="(d)">(d) Missing architectural invariant</option>
+          </select>
+          <select id="f-tier">
+            <option value="">All Verification Tiers</option>
+            <option value="Gate 1 PASS">Gate 1 PASS (Post-All-Edits)</option>
+            <option value="Tier (i)">Tier (i) Unit-Test Verified</option>
+            <option value="Wave 4 Verified">Wave 4 Verified</option>
+            <option value="Tier (ii)">Tier (ii) --check PASS / Stage-1 Pending</option>
+            <option value="Tier (iii)">Tier (iii) Open Boundary</option>
+          </select>
+        </div>
+        <div class="table-wrap"><table id="f-tbl"><thead><tr><th>ID</th><th>Wave</th><th>Class</th><th>Tier</th><th>Counterexample &amp; Remediation</th></tr></thead><tbody></tbody></table></div>
+      </div>
+
+      <div id="stub-box" style="display:none">
+        <div class="controls">
+          <input id="s-q" type="search" placeholder="Search S-01..S-31, file, or status..." />
+          <select id="s-cat">
+            <option value="">All Status Categories</option>
+            <option>Fixed</option>
+            <option>Fail-Closed</option>
+            <option>Stage-1</option>
+          </select>
+        </div>
+        <div class="table-wrap"><table id="s-tbl"><thead><tr><th>ID</th><th>Surface</th><th>Wave 4/5 Mechanism (`file:line`)</th><th>Verification Status</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: HOST COHORTS & MEMORY -->
+  <section id="tab-hosts" class="panel">
+    <div class="card">
+      <div class="controls">
+        <span class="meta"><strong>Strict Host Cohort Isolation:</strong></span>
+        <select id="host-sel">
+          <option value="mac">macos_arm64 — omega-mac LAN VM (Wave 5, N=5 Paired)</option>
+          <option value="win_vm">windows_x86_64 — omega-win LAN VM (Wave 5 Single-Shot)</option>
+          <option value="win_desk">windows_x86_64 — Local Desktop worker-82 (Wave 3, N=5 Paired)</option>
+          <option value="lin">linux_x86_64 — omega-linux LAN VM (Wave 5, N=5 Rust0 Control)</option>
+        </select>
+      </div>
+      <div id="host-note" class="note" style="margin-bottom:12px"></div>
+      <div class="grid2">
+        <div>
+          <h3>Compile Wall Time &amp; Peak Memory Comparison</h3>
+          <div id="host-svg"></div>
+        </div>
+        <div>
+          <h3>Cohort Telemetry Table (Exact Measurements + 95% CI)</h3>
+          <div class="table-wrap"><table id="host-tbl"><thead><tr><th>Workload</th><th>Compiler</th><th>Exit</th><th>Mean Wall / Range</th><th>Peak RSS / WS</th><th>Notes</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Allocated Capacity vs. Actual Live Memory (`mark4_bench/probe`, `resolve_layouts_match=1`)</h3>
+      <div class="grid2">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Structure</th><th>Base A (`9d46a15`)</th><th>Wave 5 (`bcfceb5`)</th><th>Actual Live (`floor` / Probe)</th></tr></thead>
+            <tbody>
+              <tr><td><code>TerminalMachine</code></td><td>161,544 B</td><td>161,544 B</td><td><strong>144 B</strong> (<code>0.08%</code> util_bps=8)</td></tr>
+              <tr><td><code>OutputBuffer</code></td><td>236,432 B</td><td>236,432 B</td><td><strong>7 B</strong> (<code>&lt;0.01%</code> util_bps=0)</td></tr>
+              <tr><td><code>StreamDeclIndex</code></td><td>5,980,216 B</td><td><strong>9,519,176 B</strong> (+59.18%)</td><td><strong>891 B</strong> (3-pkg 30-decl eviction, aux=6)</td></tr>
+              <tr><td><code>StreamDeclSummary</code></td><td>56 B</td><td><strong>104 B</strong> (+85.71%)</td><td>Retains C1 generic &amp; contract headers</td></tr>
+              <tr><td><code>CheckState</code> + <code>CfgStates</code></td><td>1,322,744 B</td><td>1,322,744 B</td><td>Stack frame path: <strong>16.16 MiB &gt; 8 MiB</strong> Mac limit</td></tr>
+              <tr><td><code>ProjectPool</code> cap</td><td>1,474,560 B</td><td>1,474,560 B</td><td>Includes <code>RETAINED_CAP</code> 1,179,648 B; Stage-2 cap</td></tr>
+              <tr><td><code>ExtentLedger</code></td><td>—</td><td>Dynamic slab ledger</td><td>Granted <code>81,920 B</code> · Peak <code>65,536 B</code> · Released <code>81,920 B</code> (<strong>0 leaked</strong>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <div class="note" style="margin-bottom:10px">
+            <strong>Live Utilization vs Static Capacity:</strong> In-process probes on <code>omega-win</code> show <code>0.08%</code> live utilization on <code>TerminalMachine</code> and <code>0</code> leaked extent bytes, while <code>StreamDeclIndex</code> expanded <code>+3.54 MiB</code> inside heap-allocated <code>ProjectWorkspace</code> to support Targeted C1. On <code>omega-mac</code>, placing <code>StreamDeclIndex</code> + <code>CheckState</code> + <code>CfgStates</code> on the probe stack triggered the <code>8 MiB</code> Mach-O loader-stack limit (<code>16,163,264 B &gt; 8,388,608 B</code>), identifying heap/arena relocation as a Phase D prerequisite.
+          </div>
+          <div class="note">
+            <strong>In-Process Kernel Timings (<code>omega-win</code> 50 iters, <code>bcfceb5</code>):</strong><br>
+            • <code>check_machine_floor</code>: <code>276,700 ns</code> (<code>5,534 ns/iter</code>)<br>
+            • <code>emit_pipeline_opt_floor</code>: <code>1,025,000 ns</code> (<code>20,500 ns/iter</code>)<br>
+            • <code>reset_program</code>: <code>8,100 ns</code> (<code>162 ns/iter</code>)<br>
+            • <code>stream_decl_record_3x10</code>: <code>43,000 ns</code> (1 iter, <code>aux=6</code>)
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: 3-WAY PROOF CENSUS -->
+  <section id="tab-proofs" class="panel">
+    <div class="grid2">
+      <div class="card">
+        <h3><code>exact-roles/</code> Census: 21,980 Missing Exact-Op Pairs</h3>
+        <div id="proof-svg"></div>
+        <div class="note" style="margin-top:8px">
+          Audited <code>308,177</code> exact-op occurrences across <code>64</code> captures (<code>20,338</code> regions; <code>286,197</code> retained; <code>23,769</code> checked inputs &rarr; <code>1,789</code> retained &rarr; <strong><code>21,980</code> missing</strong>: <code>16,781</code> <code>X86_64</code>, <code>5,199</code> <code>Aarch64</code>). Four structural replay failures: <strong><code>44</code> <code>same-computation</code></strong> CSE drops, <strong><code>12</code> <code>ambiguous</code></strong> duplicate-subject deficits (of <code>72</code>), <strong><code>81</code> <code>unreachable</code></strong> blocks, and <strong><code>69</code> <code>negative-differences</code></strong> (<code>19</code> unsigned unreachable).
+        </div>
+      </div>
+      <div class="card">
+        <h3><code>mark-iv.tgz</code> Corpus &amp; <code>968</code> Residual Live Rewrites</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Artifact / Category</th><th>Exact Verified Counts</th><th>Implication for Architecture</th></tr></thead>
+            <tbody>
+              <tr><td><code>mark-iv.tgz</code> (<code>combined/</code>)</td><td><code>116/116</code> SHA-256 ok · <code>91</code> <code>Aarch64</code> captures · <code>118</code> <code>DAGREUSE1</code> (<code>100</code> Different, <code>16</code> Transport, <code>2</code> Scratch) · <code>7,880</code> <code>DAGBYTES4</code></td><td>Strictly covers post-regalloc <code>MaterializeI64</code> literal CSE (<code>obligations: []</code>, <code>&lt;= 32</code> insts). Proves trace audits need explicit pre/post origin &amp; bijection checks (<code>24</code> mutations in <code>mutations/</code>).</td></tr>
+              <tr><td><code>exact-roles/</code> <code>other_live</code> (<code>968</code>)</td><td><code>535</code> internal + <code>433</code> direct output: <code>240</code> <code>AddShiftedLeftI64</code>, <code>111</code> <code>ShiftLeftI64Immediate</code>, <code>55</code> <code>CopyI64</code>, <code>25</code> <code>WrappingAddI64Immediate</code>, <code>1</code> <code>MultiplyAddI64</code>, <code>1</code> <code>MaterializeI64</code></td><td>Rewriting exact ops to target/wrapping opcodes strips non-overflow proof identity unless an additive <code>N:1</code> <code>NativeProofLedger</code> carries <code>ProofId</code>s + discharged Guarantee 1 side conditions.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Strict Three-Way Guarantee Separation</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>System / Layer</th><th>Guarantee 1: Behavioral Equivalence</th><th>Guarantee 2: Reconstructed Provenance</th><th>Guarantee 3: Original Proof Preservation</th></tr></thead>
+          <tbody>
+            <tr><td><strong><code>mark-iv.tgz</code></strong> (<code>visits/reuse.rs</code>)</td><td>Strictly narrow: <code>MaterializeI64</code> 64-bit <code>word == bits</code> &amp; signedness; excludes arithmetic/folds/obligations.</td><td>Trace-instrumented local replay across 11 record families + 24 single-invariant mutations.</td><td><strong><code>0</code> obligation links</strong> (<code>obligations: []</code> on all 118 literal-CSE sites).</td></tr>
+            <tr><td><strong><code>source-rust/</code></strong> (Control)</td><td>Typed opcodes &amp; ABI checks; no general translation validator for <code>968</code> <code>other_live</code> rewrites (<code>aegraph</code> replay <code>#[cfg(test)]</code>-only).</td><td>Strong <code>G1–G6</code> &amp; backward replay on <code>21,899</code> reachable ops; breaks on <code>81</code> unreachable, <code>69</code> neg-diff, <code>12</code> ambiguous, <code>44</code> CSE.</td><td><strong>Partial (<code>2/21</code> <code>ObligationKind</code>):</strong> <code>7</code> discard sites yield <code>21,980</code> missing exact-op links.</td></tr>
+            <tr><td><strong>Experimental Omega</strong> (<code>bcfceb508470</code>)</td><td><strong>Firewall A + Wave 4D:</strong> Stage-07 uses canonical <code>psi.omg</code> tables + <code>recheck_opt_ir_prov</code>; post-08 <code>aegraph_dp</code> lacks formal rewrite proofs.</td><td><strong>Strong in Stage 06 &amp; C3 <code>verify_body.omg</code>:</strong> Re-proves post-opt IR (<code>+0.64 ms</code>); C3 verifies post-<code>aegraph_dp</code> IR &harr; machine bytes.</td><td><strong><code>0%</code> realized past Stage 08:</strong> <code>canonical_publish.omg:1655-1685</code> emits <strong><code>0</code> seals in <code>PSIOEVD\0</code></strong>; <code>AeNode</code> drops <code>N:1</code> chains.</td></tr>
+            <tr><td><strong>Phase C Target</strong> (<code>NativeProofLedger</code>)</td><td><code>REWRITTEN_DISCHARGED</code> (G1+G3) MUST verify non-overflow/trap discharge; <code>REWRITTEN_PROVENANCE</code> stays G2 only.</td><td>Keep Firewall A (<code>06 &rarr; psi_opt &rarr; 06</code>) as mandatory Guarantee 2 re-verification.</td><td>Emit <code>ProofSeal</code>s in <code>PSIOEVD\0</code> + ZII <code>NativeProofLedger</code> (<code>inst_proof_head[1024]</code> + <code>AeOriginNode</code> <code>N:1</code> chains).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: STAGE-2 FRONTIER & BLOCKERS -->
+  <section id="tab-stage2" class="panel">
+    <div class="grid2">
+      <div class="card">
+        <h3>Wave 5 Unit Suites &amp; Gate 1 Sync Status</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Suite / Check</th><th>Result</th><th>Host / Notes</th></tr></thead>
+            <tbody>
+              <tr><td><code>psi --tests</code></td><td><span class="badge b-ok">19 / 19 PASS</span></td><td>Wave 5 Lane 5B (<code>F-24</code>, <code>F-25</code> fixed in <code>psi.omg</code>)</td></tr>
+              <tr><td><code>interpreter --tests</code></td><td><span class="badge b-ok">45 / 45 PASS</span></td><td>Wave 5 Lane 5B (SIMD parity synced)</td></tr>
+              <tr><td><code>psi-to-native --tests</code></td><td><span class="badge b-ok">46 / 46 Win</span> <span class="badge b-warn">45 / 46 Mac</span></td><td>Lane 5C Windows PASS; Mac fails <code>product_combine_arm64_emit</code> (native SIGSEGV)</td></tr>
+              <tr><td><code>foundation --tests</code></td><td><span class="badge b-ok">73 / 73 PASS</span></td><td>Lane 5C (15 groups + <code>A5-W4-6</code> <code>d_gpc &lt;= 255</code>)</td></tr>
+              <tr><td><code>SignedNonzeroTests</code></td><td><span class="badge b-ok">13 / 13 PASS</span></td><td>Wave 5 verified in <code>source-to-psi</code></td></tr>
+              <tr><td><code>SoundnessTests</code></td><td><span class="badge b-warn">19 / 20</span></td><td><code>case1..34, 36..37</code> pass; <code>case35</code> isolated to pre-existing <code>9279d6ec507</code> (<code>lower_indexing.omg</code> fixed)</td></tr>
+              <tr><td><strong>Gate 1: <code>mark4_adversarial_tests</code></strong></td><td><span class="badge b-ok">41 / 41 PASS</span></td><td>Post-all-edits (<code>94.833 s</code>): <code>Area1</code> 5/5, <code>Area2</code> 13/13, <code>Area3</code> 8/8, <code>Area4</code> 11/11, <code>Area5</code> 4/4</td></tr>
+              <tr><td><strong>Gate 1: <code>repro</code> + <code>bench</code> + <code>fmt</code> + <code>--check</code></strong></td><td><span class="badge b-ok">PASS (54 / 54)</span></td><td><code>repro</code> <code>9/9</code> (<code>68.315 s</code>) · <code>bench</code> <code>4/4</code> (<code>62.734 s</code>) · <code>fmt --check</code> <code>26/26</code> · <code>--check application</code> <code>rc=0</code> (<code>1,479.821 s</code>, <code>610</code> files) · <code>0</code> new boundary errors · Post-Wave-5 Stage-1 rebuild open</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Stage-0 &rarr; Stage-1 &rarr; Stage-2 &amp; <code>2&times;2</code> <code>.psi</code> Interchange</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Host</th><th>Stage-0 &rarr; Stage-1</th><th>Stage-1 &rarr; Stage-2 Reach</th><th><code>2&times;2</code> <code>.psi</code> Interchange</th></tr></thead>
+            <tbody>
+              <tr><td><code>omega-win</code></td><td><span class="badge b-ok">PASS</span> <code>7,799,808 B</code> (<code>675.06 s</code>, <code>8.96 GiB</code> WS)</td><td><code>114 &rarr; 357</code> files (<code>17.94 MiB</code>, <code>36</code> pkgs); hits <code>x86_64.omg</code> IO; <code>math-kernel</code> hits <code>levels.omg:109:16</code></td><td><code>Rust0</code> <code>r0_floor.psi</code> <code>134,942 B</code>; <code>Stage1</code> <code>s1_floor.psi</code> <code>2,000 B</code>; <code>--emit-psi generics_heavy</code> hits <code>fold_ring8</code> <code>err=7</code></td></tr>
+              <tr><td><code>omega-mac</code></td><td><span class="badge b-ok">PASS</span> <code>6,550,208 B</code> (<code>303.09 s</code>, <code>5.78 GiB</code> RSS)</td><td><code>floor</code> <code>5/5</code> PASS; <code>math-kernel</code> hits <code>levels.omg:74:13</code>; multi-pkg hits <code>unresolved package dependency</code>; <code>probe</code> &gt; <code>8 MiB</code> stack</td><td><code>Rust0&times;Rust0</code> <code>rc=0/0</code>; <code>Stage1</code> self-inspects <code>s1_floor.psi</code> (<code>rc=0</code>), fails <code>run</code>; <code>Rust0</code> rejects <code>s1_floor.psi</code> (<code>Marker(323)</code>); <code>Stage1</code> rejects <code>r0_floor.psi</code></td></tr>
+              <tr><td><code>omega-linux</code></td><td><span class="badge b-err">FAIL</span> <code>Rust0_8c6</code> panics <code>guided.rs:2316:51</code> (<code>min=4090, max=4088</code>)</td><td>Blocked behind Stage-0 <code>guided.rs</code> panic (even with <code>--no-opt</code>)</td><td>Wave 3 <code>Rust0_8c6 &times; Rust0_branch</code> passed <code>4/4</code> (<code>161,089 B</code> <code>floor.psi</code>, <code>1,185,434 B</code> <code>gen.psi</code>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Unresolved Blockers &amp; Pre-Existing Rust Baseline Bugs (Reproduction + Next Action)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Blocker &amp; Origin</th><th>First Divergent Stage / Diagnostic</th><th>Exact Reproduction &amp; Next Highest-Leverage Action</th></tr></thead>
+          <tbody>
+            <tr><td><strong>B-1</strong></td><td>Stage-2 <code>x86_64.omg</code> IO &amp; <code>ProjectPool</code> cap</td><td><code>357</code> files loaded, then <code>error: io ... cannot read source file</code> on <code>language/core/hardware/x86_64.omg</code>; <code>mark4_adversarial_tests</code> hits <code>1.47 MiB</code> cap at <code>121/167</code></td><td><code>omega_w4_stage1.exe build source\application\build.omg</code> &rarr; Page <code>ProjectPool</code> via <code>VirtualMemoryHost</code> &amp; debug loader IO at 357 files.</td></tr>
+            <tr><td><strong>B-2</strong></td><td><code>math-kernel</code> <code>levels.omg</code></td><td><code>stage=emit, err=6: malformed lowered IR</code> at <code>levels.omg:109:16</code> (Win) / <code>74:13</code> (Mac) after clearing <code>11/11</code> index</td><td><code>omega_w4_stage1.exe build source\subsystems\compiler\math-kernel\build.omg</code> &rarr; Extract 1-file reproducer &amp; diff IR vs <code>Rust0</code>.</td></tr>
+            <tr><td><strong>B-3</strong></td><td><code>jump_threading.omg</code> index</td><td><code>stage=index, err=6, pos=1247337</code> (<code>mark4_phase0_repro</code> <code>89/99</code>, <code>mark4_bench</code> <code>81/102</code>)</td><td><code>omega_w4_stage1.exe build --tests source\subsystems\compiler\mark4_phase0_repro\build.omg</code> &rarr; Fix <code>index*.omg</code> construct at <code>pos=1247337</code>.</td></tr>
+            <tr><td><strong>B-4</strong></td><td><code>generics_heavy</code> lex / check / SIGSEGV</td><td><code>stage=lex err=6</code> (Win), <code>SIGSEGV</code> (Mac); <code>--emit-psi</code> hits <code>stage=check err=7</code> (<code>fold_ring8</code> <code>main.omg:211:19</code>)</td><td><code>omega_w4_stage1_mac build --emit-psi /tmp/gen.psi tools/bench/workloads/generics_heavy/build.omg</code> &rarr; Debug <code>fold_ring8</code> &amp; Mac lowering crash.</td></tr>
+            <tr><td><strong>B-5</strong></td><td><code>SoundnessTests</code> <code>case35</code></td><td><code>SoundnessTests</code> <strong>19/20</strong> (<code>case1..34, 36..37</code> pass; <code>case35</code> isolated to pre-existing <code>9279d6ec507</code>, <code>lower_indexing.omg:1760,2657</code> fixed)</td><td>Run <code>--group soundness_test::SoundnessTests::run</code> directly &amp; isolate <code>case35</code>.</td></tr>
+            <tr><td><strong>B-6</strong></td><td><code>PSIOEVD\0</code> 0 seals &amp; <code>NativeProofLedger</code></td><td><code>canonical_publish.omg:1655-1685</code> writes <code>0</code> seals; <code>AeNode</code> drops <code>N:1</code> multiplicity</td><td>Implement <code>ProofSeal</code> + ZII <code>NativeProofLedger</code> + <code>AeOriginNode</code> chaining in Migration Phase C.</td></tr>
+            <tr><td><strong>B-7</strong></td><td><strong>Pre-existing Rust:</strong> <code>guided.rs:2316</code></td><td><code>Rust0_8c6</code> panics <code>min = 4090, max = 4088</code> on Linux <code>source/application/build.omg</code> (even <code>--no-opt</code>)</td><td>Land upstream <code>source-rust/</code> <code>guided.rs</code> clamp fix on <code>main</code> (or cross-bootstrap Linux Stage-1).</td></tr>
+            <tr><td><strong>B-8</strong></td><td><code>omega-mac</code> stack, dep path &amp; <code>45/46</code></td><td><code>probe</code> <code>16.16 MiB &gt; 8 MiB</code> stack; <code>unresolved package dependency</code>; <code>product_combine_arm64_emit</code> SIGSEGV</td><td>Move large structs off leaf stacks; fix POSIX dep path resolution; inspect ARM64 emit with <code>otool -tV</code>.</td></tr>
+            <tr><td><strong>B-9</strong></td><td><strong>Pre-existing / Shared:</strong> <code>Marker(323)</code> &amp; Rust bugs</td><td><code>Rust0</code> rejects <code>s1_floor.psi</code> (<code>UnsupportedFormatMarker(323)</code>); Rust CLI <code>A5-W4-0</code> 0-test exit <code>0</code>; <code>u8x16::store_slice</code> Psi decode; <code>2/21</code> <code>ObligationKind</code></td><td>Align <code>canonical_module.omg</code> + <code>psi/artifact/wire/</code> against <code>wire/encoding.md</code> (<code>spec_tag_tables</code>); land targeted Rust fixes separately on <code>main</code>.</td></tr>
+            <tr><td><strong>B-10</strong></td><td><code>omega-win</code> Step 5 lock &amp; Wave 5 <code>Stage-1</code> rebuild</td><td><code>win-audio-gui-v4</code> held <code>omega-win</code> <code>heavy.lock</code>; Gate 1 (<code>54/54</code> + <code>--check</code> <code>rc=0</code>) passed; Wave 5 <code>Stage-1</code> binary rebuild open</td><td>Rebuild Wave 5 <code>Stage-1</code> for live <code>cli_01..09</code> probes &amp; complete <code>N=5</code> <code>omega-win</code> pairs once lock clears.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 6: MIGRATION ROADMAP -->
+  <section id="tab-migration" class="panel">
+    <div class="card">
+      <div class="controls">
+        <select id="mig-phase">
+          <option value="">All Migration Phases (A–D)</option>
+          <option>Phase A</option>
+          <option>Phase B</option>
+          <option>Phase C</option>
+          <option>Phase D</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table id="mig-tbl"><thead><tr><th>Phase</th><th>Risk</th><th>Scope &amp; Exact Target Modules</th><th>Validation Gate &amp; Rollback Trigger</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const CONV_DATA = [
+  { name: "psi/", pre: 356, imp: 11, rel: 9, tst: 2, rem: 1, del: 333 },
+  { name: "source-to-psi/", pre: 419, imp: 2, rel: 2, tst: 0, rem: 51, del: 364 },
+  { name: "psi-to-native/", pre: 334, imp: 3, rel: 1, tst: 0, rem: 2, del: 328 },
+  { name: "build/", pre: 54, imp: 5, rel: 0, tst: 0, rem: 44, del: 5 },
+  { name: "foundation+math+facade", pre: 3, imp: 2, rel: 0, tst: 0, rem: 0, del: 1 },
+  { name: "mark4_* (research)", pre: 12, imp: 0, rel: 0, tst: 0, rem: 14, del: 0 }
+];
+
+const OWN_DATA = [
+  ["foundation", "1 -> 1 (0)", "Retain", "foundation/program*.omg, check_state.omg, pipeline_ir.omg, arena_slab.omg (ProgramView/TokenStreamView retired), 13 sub-libs"],
+  ["math-kernel", "1 -> 1 (0)", "Retain", "whnf.omg, typing.omg, inductive.omg (100% conserved; 22/22 tests on Rust0)"],
+  ["source-to-psi (root)", "1 -> 1 (0)", "Retain", "Live 2-pass direct frontend: driver.omg, 00/01 index*, 02/05 lower*, 03/06 check*, 07/psi_opt, 08/publish"],
+  ["source-to-psi/driver & compile_time", "51 -> 0 (51)", "Retire", "Root driver.omg, plan_eval.omg, integer_constants.omg retained; 51 0-caller mirrors retired"],
+  ["source-to-psi/00_ingest", "58 -> 28 (30)", "Retain / Retire", "00/literals (1 rel) + flat 01/index* retained; 30 02/ retired; 27 nested parser subpkgs remain Retire"],
+  ["source-to-psi/01_analyze & 02_lower", "120 -> 0 (120)", "Retire", "All 34 flat 02_lower/05/*.omg files kept in root; 120 disconnected subpkgs retired"],
+  ["source-to-psi/03_check", "55 -> 7 (48)", "Consolidate", "Active 06/check*, 07/psi_opt, 08/publish kept; 48 mirrors retired (06_lowered-program UNSUP=1); 3 Research-only, 4 Retire"],
+  ["source-to-psi/representations", "130 -> 19 (111)", "Retain / Retire", "custody (imp), prepared-source (rel), mono*.omg retained; 111 retired; 17 HandleKey mirrors remain Retire"],
+  ["psi/*", "356 -> 23 (333)", "Retain / Integrate", "psi.omg (Wave 4D metadata 0..=180), authorization, codec, wire, semantics retained; 1 rem (proofs/bounded) Integrate"],
+  ["build/{inputs,planning,settings}", "34 -> 34 (0)", "Retain / Retire", "5 imported roots kept (Exp A build/settings); 22 duplicate inputs/planning remain Retire; 7 custody inputs Integrate"],
+  ["build/{providers,evaluation}", "15 -> 15 (0)", "Integrate / Unresolved", "acceptance.omg (32B digests) & coroutine evaluation/ (15 pkgs) await structural redesign; CLI fails closed (S-28)"],
+  ["build/{build-time,model,proj,pub}", "5 -> 0 (5)", "Retire", "Superseded by cli/standalone_build.omg & cli/live_runner*.omg (restore coords recorded)"],
+  ["psi-to-native (root + targets)", "13 -> 2 (11)", "Retain", "Root psi-to-native + targets/target kept; 11 target subpkgs retired"],
+  ["psi-to-native/00..03 & driver", "216 -> 0 (216)", "Retire / Integrate", "Flat stage files kept (Exp B optimize_target_ir + C3 verify_body/obj_verify); 216 mirror subpkgs retired; loop_fusion/vec/ipra unwired"],
+  ["psi-to-native/representations", "61 -> 4 (57)", "Retain / Integrate", "jump_threading, selected-instructions, operation-evidence, verify_body, output_buffer kept; 1 Integrate (boundary-applications)"],
+  ["psi-to-native/verification & wasm", "44 -> 1 (43)", "Retire / Research-only", "Live Wasm in 03_emit/05/wasm/; 38 verification + 5 wasm dups retired; published-objects Research-only"],
+  ["facade/", "1 -> 0 (1)", "Retire", "CLI drives source-to-psi + psi-to-native directly"],
+  ["mark4_* (repro, adv, bench)", "12 -> 14 (0)", "Research-only", "Permanent Phase 0->Wave 5 suites (repro 9/9, adv 41/41, bench 4/4; +2 mark4_bench committed in bcfceb5)"]
+];
+
+const FINDINGS = [
+  ["F-01","Wave 3","(b)","Gate 1 PASS","Forged OP_ASSUME/OP_PROOF_ASSUME heuristics -> bound to inst_contract[idx] + F-14/F-16 Lane 5A (Area2 13/13 PASS)"],
+  ["F-02","Wave 3","(b)+(c)","Gate 1 PASS","Count-only ASSERT_REQ/ENS, >32 silent 0, CFG zeroing -> req_slots[64]/ens_slots[64] + F-17/F-18 (Area2 13/13 PASS)"],
+  ["F-03","Wave 3","(c)+(a)","Gate 1 PASS","OP_CALL_INDIRECT clobber drop & OP_MUL_TRAP->OP_SHL -> psi.omg/psi_opt.omg (Area3 8/8 PASS)"],
+  ["F-04","Wave 3","(b)+(a)","Gate 1 PASS","Nested OP_DEREF_FIELD_WRITE & local OP_INDEX_WRITE stale root bounds -> resolve_loan_root_leaf_base + F-20 (Area2 13/13 PASS)"],
+  ["F-05","Wave 3","(c)","Gate 1 PASS","DECL_DATA >2 gparams & gp.kind strip -> Targeted C1 + A5-W4-6 (Area1 5/5, Area5 4/4, foundation 73/73 PASS)"],
+  ["F-06","Wave 3","(b)","Tier (ii)","discover_uses 64 KiB / 64-use cap -> 131 KiB stream_all_uses + 256-entry list + F-21 (--check 610 files rc=0; Stage-1 probe pending)"],
+  ["F-07","Wave 3","(b)","Gate 1 PASS","Hash-only lookups & FLAG_IS_SUM/FLAG_PUBLIC bypass -> stream_decl_lookup_named/_exact + F-22 (Area1 5/5 PASS; Stage-1 pending)"],
+  ["F-08","Wave 3","(a)","Gate 1 PASS","opt_pass_proof_elision deleting contracted asserts -> decl_id==0 && !has_call (Area3 8/8 PASS)"],
+  ["F-09","Wave 3","(c)+(d)","Gate 1 PASS","OP_RECAST/OP_ATOMIC_*/OP_SIMD_PACKED metadata mismatches -> Wave 4D psi.omg:4236-4468 + F-24/F-25 (Area3 8/8, psi 19/19, interp 45/45)"],
+  ["F-10","Wave 3","(a)","Gate 1 PASS","LICM interior exit blocks & shift_mid_blocks -> compute_loop_body_mask (Area3 8/8 PASS)"],
+  ["F-11","Wave 3","(a)","Gate 1 PASS","Incomplete --floor-only -> check_add/sub + multi-term + F-23 mul/shift (Area2 13/13 PASS)"],
+  ["F-12","Wave 3","(a)","Wave 4 Verified","Unsound unwired opt_pass_simd_fusion & opt_pass_inline_leaf_call -> retired from psi_opt.omg"],
+  ["F-13","Wave 3","(a)","Gate 1 PASS","find_slot_write, preopt_summary cap_ok, post-SCCP CFG cleanup -> fixed (Area3 8/8 PASS)"],
+  ["CRITICAL-1","Wave 3","(b)+(c)","Gate 1 PASS","validate_hosted_with_body dummy RegAllocPlan & --every-validator -> Targeted C3 per-body emit/validate (Area4 11/11, native 46/46)"],
+  ["CRITICAL-2","Wave 3","(a)+(b)","Gate 1 PASS","verify_body.omg alignment tautology & x64/ARM64 blind spots -> Targeted C3 + A4-W4-1..6 fixes (Area4 11/11, native 46/46)"],
+  ["CRITICAL-3","Wave 3","(b)+(d)","Tier (ii)","saved_psi_run.omg --trusted-artifact bypass, byte_count=1 placebo, HOST_CAP_ALL -> read_with_custody + A5-W4-2..4 (--check rc=0; Stage-1 pending)"],
+  ["CRITICAL-4","Wave 3","(c)+(d)","Tier (ii)","omega packages audit S-25 false security: ok -> index::scan_file + A5-W4-1 lockfile/asm/4096 fixes (--check rc=0; Stage-1 pending)"],
+  ["HIGH-1","Wave 3","(a)+(b)","Tier (ii)","128 KiB stack cap in validate_staged_image & shallow --emit-psi --verify -> VM read + scalar_inspect + stream widen (--check rc=0; Stage-1 pending)"],
+  ["HIGH-2","Wave 3","(d)","Gate 1 PASS","Isolated helper tests missed CLI paths -> Area1..5 41/41 + w4b_* + cli_01..09 fixtures"],
+  ["HIGH-3","Wave 3","(d)","Wave 4 Verified","110 remaining unreachable pkgs -> 98 non-M4 audited (70 Retire, 24 Integrate, 4 Research-only)"],
+  ["MEDIUM-1","Wave 3","(a)","Gate 1 PASS","StreamDeclIndex insert_one partial overflow mutation -> atomic rollback (Area5 4/4 PASS)"],
+  ["MEDIUM-2","Wave 3","(a)+(b)","Tier (i) / (ii)","--every-validator UX & retired test/fmt/doc parsing -> direct EXIT_USAGE_ERROR 64 + obj_verify/A5-W4-5 (Area4 11/11; Stage-1 pending)"],
+  ["F-14","Wave 5","(b)","Gate 1 PASS","inh_sig forged OP_ASSUME on uncontracted alias DECL_MACHINE -> resolve_machine_satisfies_sig_chk (Area2 13/13 PASS)"],
+  ["F-15","Wave 5","(d)","Gate 1 PASS / (iii)","val_tree_carries_domain OP_LOG_AND/OP_STRIP_DOMAIN hardened in Lane 5A (Area2 13/13 PASS; full lattice open)"],
+  ["F-16","Wave 5","(a)","Gate 1 PASS","counted_transfer_obligation accepted 0==0 for OP_ADMIT_DOMAIN -> verify_transfer tightened (Area2 13/13 PASS)"],
+  ["F-17","Wave 5","(c)","Gate 1 PASS","Untagged contract tautology fallback (0 <= u64) -> blocked when slots exist + is_carrier_tautology (Area2 13/13 PASS)"],
+  ["F-18","Wave 5","(b)","Gate 1 PASS","check_call_indirect_inst omitted check_req_clauses_satisfied -> enforces alias & known_tgt reqs (Area2 13/13 PASS)"],
+  ["F-20","Wave 5","(a)","Gate 1 PASS","read_dfr_bounds nested-struct read regression -> uniform resolve_loan_root_leaf_base (Area2 13/13 PASS)"],
+  ["F-21","Wave 5","(a)+(b)","Tier (ii)","scan_win split comment/string at 131,072 B -> split_comment_or_str window resume (Area1 5/5 + --check rc=0; Stage-1 probe pending)"],
+  ["F-22","Wave 5","(b)","Tier (ii)","Residual hash-only project_loader_deps.omg callers -> lookup_unique_data_slot / find_unique_dhf (--check rc=0; Stage-1 probe pending)"],
+  ["F-23","Wave 5","(a)","Gate 1 PASS","--floor-only bypass in check_mul_inst & check_shift_inst -> floor_only_mode gated (Area2 13/13 PASS)"],
+  ["F-24","Wave 5","(c)","Gate 1 PASS","OP_RECAST(PlaceId) ValId collision -> gated on arg1>0 & ACCESS_* (Area3 8/8, psi 19/19, interp 45/45 PASS)"],
+  ["F-25","Wave 5","(d)","Gate 1 PASS","simd_packed_is_valid_pure vs do_simd_packed parity -> restricted to 19 implemented kernels (Area3 8/8, psi 19/19, interp 45/45 PASS)"],
+  ["A4-W4-1","Wave 5","(b)+(a)","Gate 1 PASS","ARM64 blk_compacted bypassed reg/span checks -> record_a64_block_shift (Area4 11/11, native 46/46 PASS)"],
+  ["A4-W4-2","Wave 5","(a)","Gate 1 PASS","x64_span_has_alu accepted MOV 0x89/0x8B/0xB8 -> removed MOV/0x0F (Area4 11/11, native 46/46 PASS)"],
+  ["A4-W4-3","Wave 5","(a)","Gate 1 PASS","mov32_match ignored preceding REX prefix -> checks REX byte (Area4 11/11, native 46/46 PASS)"],
+  ["A4-W4-4","Wave 5","(c)+(b)","Gate 1 PASS","verify_inst_in_span skipped MUL/DIV/SHL/CMP/CALL/LOAD/STORE -> full opcode/GPR helpers (Area4 11/11, native 46/46 PASS)"],
+  ["A4-W4-5","Wave 5","(a)","Gate 1 PASS","x64 sign-extending mov -2147483648 passed for +2147483648 -> split u32/simm32/movabs checks (Area4 11/11, native 46/46 PASS)"],
+  ["A4-W4-6","Wave 5","(a)+(b)","Gate 1 PASS","x64 frameless sub rsp & ARM64 frame order/size holes -> exact prologue/epilogue decoding (Area4 11/11, native 46/46 PASS)"],
+  ["A4-W4-7","Wave 5","(c)+(d)","Gate 1 PASS","OutputBuffer multi-body overwrite of corresp_active_decl -> corresp_archive[4096] (Area4 11/11, native 46/46 PASS)"],
+  ["A4-W4-8","Wave 5","(a)+(b)","Gate 1 PASS / (ii)","VAL_ALL_BACKEND fail-open on absent bits 1..=3 & legacy driver.omg wrappers -> fail-closed + stream widen (Area4 11/11, --check rc=0; Stage-1 pending)"],
+  ["A5-W4-0..6","Wave 5","(a)-(d)","Gate 1 / (ii) / (iii)","A5-W4-0 Rust 0-test exit 0 (open in Rust); A5-W4-1..5 CLI fixes (--check rc=0, Stage-1 pending); A5-W4-6 d_gpc<=255 (Area5 4/4, found 73/73 PASS)"],
+  ["Area 6","Wave 5","(c)+(d)","Tier (iii)","Doc sync + REWRITTEN_PROVENANCE vs REWRITTEN_DISCHARGED fixed; PSIOEVD\\0 0 seals & Stage-1 rebuild open"]
+];
+
+const STUBS = [
+  ["S-01","VAL bits 1..=3 (obj_verify.omg:1352,1745)","Fail closed when tables absent; VAL_ALL_BACKEND fails closed (A4-W4-8)","Fixed (Gate 1 Area4 11/11)"],
+  ["S-02","VAL bits 4..=5 (verify_body.omg:332-1443)","Targeted C3 per-body NativeCorrespRecord + x64/ARM64 op/GPR/frame decode","Fixed (Gate 1 Area4 11/11, native 46/46)"],
+  ["S-03","Streaming --validator (live_runner_stream.omg:970)","Explicitly refuses unsupported bits or allows VAL_STAGE_ROSTER_ALL (Lane 5D)","Fixed (--check rc=0; Stage-1 pending)"],
+  ["S-04","Post-build --verify (live_runner.omg:1126, stream:1050)","VM-backed read_file removes 128 KiB cap; --emit-psi calls scalar_inspect::read","Fixed (--check rc=0; Stage-1 pending)"],
+  ["S-05","01_select/02/opt.omg:21-41","Summary stub honest opt_applied=false; real opts in optimize_target_ir + op_defines_val","Fixed"],
+  ["S-06","02_allocate/04/opt.omg:9-28","Summary helper returns honest opt_applied=false","Fixed"],
+  ["S-07","optimization_selection.omg:97-111","Retains bit 55, drops tags 57-58 atomically w/ product.omg, splits native_opt_disabled","Fixed (--check rc=0; Stage-1 pending)"],
+  ["S-08","driver.omg disable_opt","emit_body_pipeline_opt_with_stats threads disable_opt; legacy wrappers default true","Fixed (Wave 3+4)"],
+  ["S-09","emit_arm64.omg:5654-5665","Gates optimize_a64_block_in_buffer on !disable_opt","Fixed"],
+  ["S-10..S-12","project_loader*.omg error resets","Removed prog.ok=true resets; propagates sidx.overflow_count != 0","Fixed (Area5 4/4, --check rc=0)"],
+  ["S-13..S-14","apply_dep_cfg & finish_all","Propagates dep_rc/dep_t.overflowed & cli_stream_patch_calls","Fixed (cli_04 live)"],
+  ["S-15","discover_uses (project_loader.omg:595-911)","131 KiB stream_all_uses + F-21 split comment/string fix + 256-entry list","Fixed (--check rc=0; Stage-1 pending)"],
+  ["S-16","standalone.omg:4404 block_count >= 256","Removed silent bypass of optimize_and_publish_checked_ir","Fixed"],
+  ["S-17..S-22","CLI caps & silent truncations","Fail-closed on >16 excl targets (cli_02), >512B batch line (cli_03), --dump-psi/test/fmt/tsv","Fixed (cli_02/03 live)"],
+  ["S-23..S-24","Host default target & target_mask_bit","Uses HostTargetIdentity::target_id(); target_mask_bit returns 0 for ID > 6","Fixed"],
+  ["S-25","omega packages audit (live_runner_helpers.omg)","Uses index::scan_file + validate_program_bodies + restricted_reqs + has_lock (A5-W4-1)","Fixed (--check rc=0; Stage-1 cli_05 pending)"],
+  ["S-26","--dump-* flags (live_runner_policy.omg:2044)","Prints real AST/symbols/types/specs + --dump-psi on passing checks; rc=2 on unimpl","Fixed (--check rc=0; Stage-1 pending)"],
+  ["S-27","--compare-tests & 0-test --tests (A5-W4-5)","Fails closed rc=2 when 0 tests/groups exist; lets valid --compare-tests proceed","Fail-Closed (--check rc=0; Stage-1 pending)"],
+  ["S-28","--allow Network / --keep (live_runner_helpers:1734)","Fail-closed rc=2 with named unsupported diagnostics (cli_06)","Fail-Closed (cli_06 live)"],
+  ["S-29","--floor-only (check_arith.omg + runners)","Threaded across check/stream/build/run/emit-psi + mul/shift (F-23)","Fixed (Gate 1 Area2 13/13)"],
+  ["S-30","Wasm & UEFI targets (driver.omg, wasm_emit.omg)","Wasm lowers via 03_emit/05/wasm/* (156 B / 499 B); uefi_x86_64 fails closed rc=1","Fixed / Fail-Closed"],
+  ["S-31","Retired commands & --help (command_spec.omg:1489)","test/fmt/doc/source rewrite set EXIT_USAGE_ERROR 64 directly; honest --help","Fail-Closed (live)"]
+];
+
+const HOSTS = {
+  mac: {
+    note: "<strong>macos_arm64 (omega-mac LAN VM, 10 cores, 16 GiB RAM, Wave 5 bcfceb508470, N=5 paired):</strong> Stage1_mac compiled floor <strong>17.36&times; faster</strong> (6.143 ms vs 106.671 ms) at <strong>9.36&times; lower Max RSS</strong> (23.34 MiB vs 218.53 MiB). generics_heavy (SIGSEGV) and math_kernel (emit err=6) aborted — abort times are never credited as speedups.",
+    bars: [
+      { label: "floor compile Rust0_ca1", val: 106.671, max: 110, unit: "ms", color: "var(--muted)" },
+      { label: "floor compile Stage1_mac", val: 6.143, max: 110, unit: "ms", color: "var(--ok)" },
+      { label: "floor Max RSS Rust0_ca1", val: 218.525, max: 230, unit: "MiB", color: "var(--muted)" },
+      { label: "floor Max RSS Stage1_mac", val: 23.344, max: 230, unit: "MiB", color: "var(--ok)" },
+      { label: "floor Mach-O run Rust0", val: 5.135, max: 10, unit: "ms", color: "var(--accent)" },
+      { label: "floor Mach-O run Stage1", val: 5.173, max: 10, unit: "ms", color: "var(--accent2)" }
+    ],
+    rows: [
+      ["floor (compile)", "Rust0_ca1", "0", "106.671 [105.660, 107.683] ms", "218.525 MiB", "33,056 B Mach-O"],
+      ["floor (compile)", "Stage1_mac", "0", "6.143 [5.706, 6.580] ms", "23.344 MiB", "66,168 B Mach-O (17.36x faster, 9.36x lower RSS)"],
+      ["floor (Mach-O run)", "Rust0_ca1 / Stage1_mac", "0 / 0", "5.135 / 5.173 ms", "—", "Indistinguishable within noise"],
+      ["generics_heavy", "Rust0_ca1", "0", "238.753 [230.125, 247.381] ms", "286.569 MiB", "33,056 B Mach-O (run 5.262 ms)"],
+      ["generics_heavy", "Stage1_mac", "-11", "5.910 ms (SIGSEGV abort)", "24.391 MiB", "Crashes in multi-module lowering"],
+      ["math_kernel", "Rust0_ca1", "0", "58,349.381 ms", "1,900.241 MiB", "Library build ok (22/22 --tests 186.96 s)"],
+      ["math_kernel", "Stage1_mac", "1", "62.417 ms (emit err=6 abort)", "26.484 MiB", "Clears 11/11 index, fails levels.omg:74:13"]
+    ]
+  },
+  win_vm: {
+    note: "<strong>windows_x86_64 (omega-win LAN VM, 16 cores, 11.9 GiB RAM, Wave 5 bcfceb508470, single-shot):</strong> Steps 1–4 completed cleanly; Step 5 N=5 paired runs were blocked by unrelated win-audio-gui-v4 heavy.lock contention.",
+    bars: [
+      { label: "Stage-1 build (Rust0_ea3)", val: 675.058, max: 700, unit: "s", color: "var(--accent)" },
+      { label: "Stage-1 Peak WS", val: 9177.8, max: 9500, unit: "MiB", color: "var(--warn)" },
+      { label: "floor Stage-2 (Stage1_w4_win)", val: 40.956, max: 100, unit: "ms", color: "var(--ok)" },
+      { label: "floor Stage-2 Peak WS", val: 1.85, max: 30, unit: "MiB", color: "var(--ok)" }
+    ],
+    rows: [
+      ["source/application/build.omg (Stage-1)", "Rust0_ea3", "0", "675,057.72 ms", "9,177.8 MiB (8.96 GiB)", "Emitted 7,799,808 B omega_w4_stage1.exe"],
+      ["floor (Stage-2)", "Stage1_w4_win", "0", "40.956 ms (exec 48.371 ms)", "1.85 MiB (exec 2.01 MiB)", "Clean PE64 compile + execution"],
+      ["source/application/build.omg (Stage-2)", "Stage1_w4_win", "fail", "1,058.701 ms", "22.82 MiB", "Loaded 357 files (17.94 MiB, 36 pkgs) -> x86_64.omg IO"],
+      ["math-kernel", "Stage1_w4_win", "fail", "1,732.798 ms", "27.16 MiB", "Cleared 11/11 index (1,619 decls) -> levels.omg:109:16 emit err=6"],
+      ["generics_heavy", "Stage1_w4_win", "fail", "477.195 ms (1,910.6 --emit-psi)", "24.95 MiB (26.89 MiB)", "build: lex err=6; --emit-psi: check err=7 fold_ring8"],
+      ["mark4_adversarial_tests --tests", "Rust0_ea3", "0", "83,307.471 ms", "6,217.0 MiB", "20/20 Psi+native (Stage1 reached 121/167 files)"]
+    ]
+  },
+  win_desk: {
+    note: "<strong>windows_x86_64 (Local Desktop worker-82, Wave 3 cfa113d07ad, N=5 paired):</strong> Controlled baseline on contended desktop (kept strictly separate from omega-win LAN VM).",
+    bars: [
+      { label: "floor compile Rust0_w82", val: 253.759, max: 280, unit: "ms", color: "var(--muted)" },
+      { label: "floor compile Stage1_B_win", val: 20.103, max: 280, unit: "ms", color: "var(--ok)" },
+      { label: "floor Peak WS Rust0_w82", val: 213.2, max: 230, unit: "MiB", color: "var(--muted)" },
+      { label: "floor Peak WS Stage1_B_win", val: 21.1, max: 230, unit: "MiB", color: "var(--ok)" }
+    ],
+    rows: [
+      ["floor (compile)", "Rust0_w82", "0", "253.759 [235.096, 272.422] ms", "213.2 MiB", "1,024 B"],
+      ["floor (compile)", "Stage1_B_win", "0", "20.103 [15.219, 24.987] ms", "21.1 MiB", "66,560 B (12.62x faster, 10.13x lower WS)"],
+      ["floor (PE64 run)", "Rust0_w82 / Stage1_B_win", "0 / 0", "5.224 / 5.294 ms", "—", "Runtime parity within noise"],
+      ["generics_heavy", "Rust0_w82 / Stage1_B_win", "0 / fail", "673.576 / 20.483 (abort) ms", "—", "Stage1_B_win aborted at stage=lex err=6"],
+      ["math_kernel", "Rust0_w82 / Stage1_B_win", "0 / fail", "91,409.674 / 49.0 (abort) ms", "—", "Stage1_B_win hit ProjectPool cap"]
+    ]
+  },
+  lin: {
+    note: "<strong>linux_x86_64 (omega-linux LAN VM, 16 cores, 11 GiB RAM + 4 GiB swap, Wave 5, N=5 paired):</strong> Linux Stage-1 ELF64 did not emit due to pre-existing origin/main Rust guided.rs:2316:51 panic (min=4090, max=4088). Pairs compare Rust0_8c6 vs Rust0_br against Wave 4 source/library/.",
+    bars: [
+      { label: "floor Rust0_8c6", val: 261.4, max: 700, unit: "ms", color: "var(--muted)" },
+      { label: "floor Rust0_br", val: 191.4, max: 700, unit: "ms", color: "var(--accent)" },
+      { label: "generics_heavy Rust0_8c6", val: 682.0, max: 700, unit: "ms", color: "var(--muted)" },
+      { label: "generics_heavy Rust0_br", val: 670.8, max: 700, unit: "ms", color: "var(--accent)" }
+    ],
+    rows: [
+      ["floor (compile)", "Rust0_8c6 / Rust0_br", "0 / 0", "261.400 / 191.400 ms", "538.87 / 503.36 MiB", "4,152 B ELF64 (exec 2,754 / 2,843 us)"],
+      ["generics_heavy (compile)", "Rust0_8c6 / Rust0_br", "0 / 0", "682.000 / 670.800 ms", "625.59 / 637.47 MiB", "7,944 B ELF64 (exec 2,739 / 2,525 us)"],
+      ["math_kernel (compile)", "Rust0_8c6 / Rust0_br", "0 / 0", "101,173.4 / 99,322.2 ms", "2,442.2 / 2,425.0 MiB", "Library build ok (22/22 --tests 275.96 s)"],
+      ["source/application/build.omg", "Rust0_8c6 (--no-opt too)", "101", "5:36.39 (3:43.89 --no-opt)", "9.89 GiB (9.80 GiB)", "PANIC guided.rs:2316:51 (min=4090, max=4088)"]
+    ]
+  }
+};
+
+const MIG_DATA = [
+  ["Phase A", "Low (Zero-TCB)", "Canonical psi.omg:4236-4468 (F-09/24/25); Targeted C1 StreamGenericParam + rollback + d_gpc<=255; VAL_ALL_BACKEND fail-closed; CLI custody/audit/0-test fixes (S-01..S-31); retire remaining 70 dead mirror pkgs (148 -> 78)", "check-boundary=0; fmt --check=0; foundation 73/73, psi 19/19, interp 45/45, Area1+5, Stage-1 rebuild + cli_01..09 live. Rollback on any broken import or cli false-success."],
+  ["Phase B", "Medium (Checker)", "Stage-06 provenance/contract/alias/floor-only fixes (F-01..F-04, F-11, F-14..F-20, F-23); Stage-07 psi_opt.omg + Firewall A; streaming use split-window fixes (F-06, F-21, F-22); integrate psi/semantics/proofs/bounded", "mark4_phase0_repro 9/9, mark4_adversarial_tests 26/26, scoped source-to-psi --tests, math-kernel 22/22, zero sample-gate regressions. Rollback on any Area1..3 false-accept."],
+  ["Phase C", "Medium-High (Arch)", "Targeted C3 (verify_body.omg, output_buffer.omg, emit_arm64 shift); PSIOEVD\\0 ProofSeal + ZII NativeProofLedger + AeOriginNode (N:1 + Guarantee 1 side-condition guardrail); integrate 22 build/{eval,providers,inputs} + boundary-applications; wire dormant backend opts", "psi-to-native 46/46, Area4 11/11, PSIOEVD\\0 seal_count>0 & 0 UNACCOUNTED ProofIds, 100% N:1 CSE/ambiguous retention, 100% rejection of mark-iv.tgz trace mutations."],
+  ["Phase D", "High (Stage-2 & .psi)", "Page ProjectPool via VirtualMemoryHost past 357 files; fix x86_64.omg IO & Mac dep path; move large frames off 8 MiB Mac stack; fix levels.omg & jump_threading.omg err=6 + generics_heavy + product_combine_arm64_emit; land Linux guided.rs fix; align Marker(323) in canonical_module.omg", "Stage-0->1->2->3 byte-exact fixed-point sha256(Stage-2)==sha256(Stage-3) across Win/Mac/Linux, 4/4 Rust0xStage2 .psi interchange, >=10x compile & >=8x RSS advantage."]
+];
+
+function badge(t) {
+  const s = String(t).toLowerCase();
+  if (s.includes("gate 1 pass") || s.includes("tier (i)") || s.includes("wave 4 verified") || s.includes("retain") || s === "fixed" || s.includes("pass")) return `<span class="badge b-ok">${t}</span>`;
+  if (s.includes("retire") || s.includes("fail-closed") || s.includes("no-go")) return `<span class="badge b-err">${t}</span>`;
+  if (s.includes("tier (ii)") || s.includes("pending") || s.includes("consolidate") || s.includes("unresolved")) return `<span class="badge b-warn">${t}</span>`;
+  if (s.includes("research") || s.includes("tier (iii)")) return `<span class="badge b-purple">${t}</span>`;
+  return `<span class="badge b-info">${t}</span>`;
+}
+
+function renderConvSvg() {
+  const W = 620, H = 225, padL = 175, barH = 18, gap = 14;
+  let y = 16, out = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:240px">`;
+  CONV_DATA.forEach(d => {
+    const scale = 390 / 430;
+    const impW = d.imp * scale, relW = d.rel * scale, tstW = d.tst * scale, remW = d.rem * scale, delW = d.del * scale;
+    const x0 = padL;
+    out += `<text x="${padL - 8}" y="${y + 13}" text-anchor="end" font-size="11">${d.name}</text>`;
+    let cx = x0;
+    const segs = [[impW,"#3fb950"],[relW,"#58a6ff"],[tstW,"#39c5cf"],[remW,"#d29922"],[delW,"#2b3545"]];
+    segs.forEach(([w, c]) => { if (w > 0) { const rw = Math.max(w, 2.5); out += `<rect x="${cx.toFixed(1)}" y="${y}" width="${rw.toFixed(1)}" height="${barH}" fill="${c}" rx="2"/>`; cx += rw; } });
+    const post = d.imp + d.rel + d.tst + d.rem;
+    out += `<text x="${(cx + 6).toFixed(1)}" y="${y + 13}" font-size="11" class="muted-txt">${d.pre} &rarr; ${post} (-${d.del})</text>`;
+    y += barH + gap;
+  });
+  out += `<g transform="translate(${padL},${H - 16})" font-size="10">
+    <rect x="0" y="-9" width="10" height="10" fill="#3fb950"/><text x="14" y="0" class="muted-txt">Imported(24)</text>
+    <rect x="92" y="-9" width="10" height="10" fill="#58a6ff"/><text x="106" y="0" class="muted-txt">Rel-use(12)</text>
+    <rect x="178" y="-9" width="10" height="10" fill="#39c5cf"/><text x="192" y="0" class="muted-txt">Tests(2)</text>
+    <rect x="248" y="-9" width="10" height="10" fill="#d29922"/><text x="262" y="0" class="muted-txt">Unreach(110)</text>
+    <rect x="336" y="-9" width="10" height="10" fill="#2b3545"/><text x="350" y="0" class="muted-txt">Retired(1,026)</text>
+  </g></svg>`;
+  document.getElementById("conv-svg").innerHTML = out;
+}
+
+function renderProofSvg() {
+  const parts = [
+    ["dead (zero_reads)", 16683, "#58a6ff"],
+    ["identity (+0/-0/*1)", 2248, "#3fb950"],
+    ["constant fold", 2069, "#39c5cf"],
+    ["other_live rewrites", 968, "#f85149"],
+    ["zero (*0)", 12, "#bc8cff"]
+  ];
+  const W = 580, H = 195, padL = 160, barH = 20, gap = 12;
+  let y = 14, out = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:210px">`;
+  parts.forEach(([lbl, val, col]) => {
+    const w = Math.max((val / 16683) * 330, 3);
+    const pct = ((val / 21980) * 100).toFixed(1);
+    out += `<text x="${padL - 8}" y="${y + 14}" text-anchor="end" font-size="11">${lbl}</text>`;
+    out += `<rect x="${padL}" y="${y}" width="${w.toFixed(1)}" height="${barH}" fill="${col}" rx="3"/>`;
+    out += `<text x="${(padL + w + 8).toFixed(1)}" y="${y + 14}" font-size="11">${val.toLocaleString()} (${pct}%)</text>`;
+    y += barH + gap;
+  });
+  out += `</svg>`;
+  document.getElementById("proof-svg").innerHTML = out;
+}
+
+function renderHost() {
+  const key = document.getElementById("host-sel").value;
+  const h = HOSTS[key];
+  document.getElementById("host-note").innerHTML = h.note;
+  document.querySelector("#host-tbl tbody").innerHTML = h.rows.map(r => `<tr><td><strong>${r[0]}</strong></td><td><code>${r[1]}</code></td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td></tr>`).join("");
+  const W = 560, H = h.bars.length * 32 + 16, padL = 195;
+  let y = 12, out = `<svg viewBox="0 0 ${W} ${H}" width="100%">`;
+  h.bars.forEach(b => {
+    const w = Math.max((b.val / b.max) * 260, 4);
+    out += `<text x="${padL - 8}" y="${y + 14}" text-anchor="end" font-size="11">${b.label}</text>`;
+    out += `<rect x="${padL}" y="${y}" width="${w.toFixed(1)}" height="18" fill="${b.color}" rx="3"/>`;
+    out += `<text x="${(padL + w + 8).toFixed(1)}" y="${y + 14}" font-size="11">${b.val} ${b.unit}</text>`;
+    y += 32;
+  });
+  out += `</svg>`;
+  document.getElementById("host-svg").innerHTML = out;
+}
+
+function renderOwn() {
+  const q = document.getElementById("own-q").value.toLowerCase();
+  const c = document.getElementById("own-cls").value;
+  document.querySelector("#own-tbl tbody").innerHTML = OWN_DATA
+    .filter(r => (!c || r[2].includes(c)) && (!q || r.join(" ").toLowerCase().includes(q)))
+    .map(r => `<tr><td><code>${r[0]}</code></td><td>${r[1]}</td><td>${badge(r[2])}</td><td>${r[3]}</td></tr>`).join("");
+}
+
+function renderFindings() {
+  const q = document.getElementById("f-q").value.toLowerCase();
+  const w = document.getElementById("f-wave").value;
+  const c = document.getElementById("f-cls").value;
+  const t = document.getElementById("f-tier").value;
+  document.querySelector("#f-tbl tbody").innerHTML = FINDINGS
+    .filter(r => (!w || r[1] === w) && (!c || r[2].includes(c)) && (!t || r[3].includes(t)) && (!q || r.join(" ").toLowerCase().includes(q)))
+    .map(r => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td><code>${r[2]}</code></td><td>${badge(r[3])}</td><td>${r[4]}</td></tr>`).join("");
+}
+
+function renderStubs() {
+  const q = document.getElementById("s-q").value.toLowerCase();
+  const c = document.getElementById("s-cat").value;
+  document.querySelector("#s-tbl tbody").innerHTML = STUBS
+    .filter(r => (!c || r[3].includes(c)) && (!q || r.join(" ").toLowerCase().includes(q)))
+    .map(r => `<tr><td><strong>${r[0]}</strong></td><td><code>${r[1]}</code></td><td>${r[2]}</td><td>${badge(r[3])}</td></tr>`).join("");
+}
+
+function renderMig() {
+  const p = document.getElementById("mig-phase").value;
+  document.querySelector("#mig-tbl tbody").innerHTML = MIG_DATA
+    .filter(r => !p || r[0] === p)
+    .map(r => `<tr><td><strong>${r[0]}</strong></td><td>${badge(r[1])}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("");
+}
+
+document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+}));
+
+document.getElementById("mode-adv").addEventListener("click", () => {
+  document.getElementById("mode-adv").classList.add("active");
+  document.getElementById("mode-stubs").classList.remove("active");
+  document.getElementById("adv-box").style.display = "block";
+  document.getElementById("stub-box").style.display = "none";
+});
+document.getElementById("mode-stubs").addEventListener("click", () => {
+  document.getElementById("mode-stubs").classList.add("active");
+  document.getElementById("mode-adv").classList.remove("active");
+  document.getElementById("stub-box").style.display = "block";
+  document.getElementById("adv-box").style.display = "none";
+});
+
+["own-q", "own-cls"].forEach(id => document.getElementById(id).addEventListener("input", renderOwn));
+["f-q", "f-wave", "f-cls", "f-tier"].forEach(id => document.getElementById(id).addEventListener("input", renderFindings));
+["s-q", "s-cat"].forEach(id => document.getElementById(id).addEventListener("input", renderStubs));
+document.getElementById("host-sel").addEventListener("change", renderHost);
+document.getElementById("mig-phase").addEventListener("change", renderMig);
+
+renderConvSvg(); renderProofSvg(); renderOwn(); renderFindings(); renderStubs(); renderHost(); renderMig();
+</script>
+</body>
+</html>
