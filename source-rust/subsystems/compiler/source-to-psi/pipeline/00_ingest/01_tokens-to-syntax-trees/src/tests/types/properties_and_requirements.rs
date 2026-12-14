@@ -168,6 +168,31 @@ fn multiplicity_property_lists_accept_trailing_commas() {
 }
 
 #[test]
+fn property_diagnostics_resume_after_trivia_except_at_retired_carry() {
+    for (properties, message, at) in [
+        (
+            "copy, copy /* gap */",
+            "duplicate type property `copy`",
+            "]",
+        ),
+        ("linear, linear", "duplicate type property `linear`", "]"),
+        ("linear, copy", "`linear` was already declared", "]"),
+        ("copy, linear", "`copy` was already declared", "]"),
+        ("carry", "not a valid type property", "carry"),
+        ("if", "unknown type property", "]"),
+    ] {
+        let source = format!("data Bad [{}{properties}] {{}}", " ".repeat(520));
+        let error = crate::tests::parse_error(&source);
+        assert!(error.message.contains(message), "{error:?}");
+        assert_eq!(
+            error.source_span.span.start,
+            source.find(at).unwrap(),
+            "{properties}"
+        );
+    }
+}
+
+#[test]
 fn copy_and_linear_properties_are_mutually_exclusive() {
     for source in ["data Bad [copy, linear] {}", "data Bad [linear, copy] {}"] {
         let error = crate::tests::parse_error(source);

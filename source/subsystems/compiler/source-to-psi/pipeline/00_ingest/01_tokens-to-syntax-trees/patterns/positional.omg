@@ -4,10 +4,7 @@
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
-use {source_parser_token_input}/token_input.omg as ti;
-
-public const POS_MAX_COMPONENTS: u64 = 16u64;
-public const POS_MAX_SOURCE_BYTES: u64 = 512u64;
+use {psi_tokens}/delimiters.omg;
 
 public const KW_IF: u8 = |cm|::KEYWORD_BASE + |keywords|::KW_IF;
 public const PUNCT_ARROW: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
@@ -40,84 +37,51 @@ public data PositionalFieldRow [copy] {
     written: |cm|::TokenSpan;
 }
 
-public data PositionalPatternResult {
+public data PositionalPatternResult [copy] {
     status: u8;
     // First semantic token after the pattern on success, refusal site otherwise.
     next_pos: u64;
     has_rest: bool;
     row_len: u64;
-    rows: [PositionalFieldRow; 16];
-}
-
-machine span_is_underscore(
-    src: @[u8; 512],
-    s: u32,
-    e: u32
-) -> bool {
-    let su: u64 = s as u64;
-    let eu: u64 = e as u64;
-    match su < POS_MAX_SOURCE_BYTES && eu == su + 1u64 {
-        true -> src[su] == 95u8,
-        _ -> false
-    }
-}
-
-machine span_is_bool_literal(
-    src: @[u8; 512],
-    s: u32,
-    e: u32
-) -> bool {
-    let su: u64 = s as u64;
-    let eu: u64 = e as u64;
-    let is_true: bool = match su <= POS_MAX_SOURCE_BYTES - 4u64 && eu == su + 4u64 {
-        true -> src[su] == 116u8 && src[su + 1u64] == 114u8 && src[su + 2u64] == 117u8 && src[su + 3u64] == 101u8,
-        _ -> false
-    };
-    let is_false: bool = match su <= POS_MAX_SOURCE_BYTES - 5u64 && eu == su + 5u64 {
-        true -> src[su] == 102u8 && src[su + 1u64] == 97u8 && src[su + 2u64] == 108u8 && src[su + 3u64] == 115u8 && src[su + 4u64] == 101u8,
-        _ -> false
-    };
-    is_true || is_false
 }
 
 machine has_duplicate_binding(
-    source: @[u8; 512],
-    pattern: @PositionalPatternResult,
-    row_index: u64,
-    row_count: u64,
+    source: @[u8],
+    rows: @[PositionalFieldRow],
+    index: u64,
     written: |cm|::TokenSpan
 ) -> bool
-    requires row_index <= row_count && row_count <= POS_MAX_COMPONENTS
-    terminates by row_count - row_index
+    requires index <= rows.length
+    terminates by rows.length - index
 {
-    transition row_index < row_count {
+    transition index < rows.length {
+        false -> false,
         true -> {
-            let row: PositionalFieldRow = pattern.rows[row_index];
-            transition row.action_kind == ACTION_BIND && |cm|::same_spelling(@source[..], row.written, written) {
+            let row: PositionalFieldRow = rows[index];
+            transition row.action_kind == ACTION_BIND && |cm|::same_spelling(source, row.written, written) {
                 true -> true,
-                _ -> has_duplicate_binding(source, pattern, row_index + 1u64, row_count, written)
+                false -> has_duplicate_binding(source, rows, index + 1u64, written)
             }
-        },
-        _ -> false
+        }
     }
 }
 
 machine is_opener_code(
     code: u8
 ) -> bool {
-    code == |ti|::PUNCT_LEFT_PAREN || code == |ti|::PUNCT_LEFT_BRACKET || code == |ti|::PUNCT_LEFT_BRACE
+    code == |delimiters|::LEFT_PAREN || code == |delimiters|::LEFT_BRACKET || code == |delimiters|::LEFT_BRACE
 }
 
 machine is_closer_code(
     code: u8
 ) -> bool {
-    code == |ti|::PUNCT_RIGHT_PAREN || code == |ti|::PUNCT_RIGHT_BRACKET || code == |ti|::PUNCT_RIGHT_BRACE
+    code == |delimiters|::RIGHT_PAREN || code == |delimiters|::RIGHT_BRACKET || code == |delimiters|::RIGHT_BRACE
 }
 
 machine is_arm_follow_code(
     code: u8
 ) -> bool {
-    code == PUNCT_ARROW || code == |ti|::PUNCT_COMMA || code == |ti|::PUNCT_RIGHT_PAREN || code == KW_IF
+    code == PUNCT_ARROW || code == |delimiters|::COMMA || code == |delimiters|::RIGHT_PAREN || code == KW_IF
 }
 
 data GroupContents [copy] {
@@ -133,7 +97,7 @@ public machine starts_positional_arm(
     kinds: @[u8]
 ) -> bool {
     let opening: u64 = |cm|::next_semantic(kinds, 0u64);
-    transition opening < kinds.length && kinds[opening] == |ti|::PUNCT_LEFT_PAREN {
+    transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
         true -> scan(kinds, opening + 1u64, 0u64, GroupContents::Empty),
         false -> false
     }
@@ -157,7 +121,7 @@ public machine starts_positional_arm(
                         let following: u64 = |cm|::next_semantic(kinds, index + 1u64);
                         !(contents in GroupContents::Grouped) && (following == kinds.length || is_arm_follow_code(kinds[following]))
                     },
-                    code == |ti|::PUNCT_COMMA && depth == 0u64 -> scan(kinds, index + 1u64, depth, GroupContents::Separated),
+                    code == |delimiters|::COMMA && depth == 0u64 -> scan(kinds, index + 1u64, depth, GroupContents::Separated),
                     code == PUNCT_DOT_DOT && (contents in GroupContents::Empty) -> scan(kinds, index + 1u64, depth, GroupContents::OnlyRest),
                     _ -> {
                         let next_contents: GroupContents = match contents {
@@ -177,81 +141,91 @@ public machine starts_positional_arm(
     }
 }
 
-// Mirrors `patterns/positional.rs::parse_positional_pattern`.
+// Write the pattern directly into the caller's free row span. Only the
+// returned prefix belongs to this pattern. Refusals publish no rows.
 public machine parse_positional_pattern(
     stream: @|cm|::CompactTokenStream,
-    source: @[u8; 512],
-    start_pos: u64,
-    out: @mutable PositionalPatternResult
-) {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
-    let open_pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
-    out.status = POS_ERR_EXPECTED_OPEN;
-    out.next_pos = open_pos;
-    out.has_rest = false;
-    out.row_len = 0u64;
-    transition open_pos < limit && stream.kinds[open_pos] == |ti|::PUNCT_LEFT_PAREN {
-        true -> parse_components(stream, source, open_pos + 1u64, limit, 0u64, out),
-        _ -> {}
+    source: @[u8],
+    start: u64,
+    end: u64,
+    rows: @mutable [PositionalFieldRow]
+) -> PositionalPatternResult
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let opening: u64 = |cm|::next_semantic(kinds, start);
+    transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
+        true -> parse_components(stream, source, kinds, opening, opening + 1u64, rows, 0u64),
+        false -> refuse(POS_ERR_EXPECTED_OPEN, opening)
     }
 
-    // Only a comma continues the scan. A close immediately after the first
-    // name is grouping, while a close after a comma ends a valid pattern.
     machine parse_components(
         stream: @|cm|::CompactTokenStream,
-        source: @[u8; 512],
+        source: @[u8],
+        kinds: @[u8],
+        opening: u64,
         start: u64,
-        limit: u64,
-        row_count: u64,
-        out: @mutable PositionalPatternResult
-    )
-        requires start <= limit && limit <= |cm|::COMPACT_MAX_TOKENS && row_count <= POS_MAX_COMPONENTS
-        terminates by POS_MAX_COMPONENTS - row_count
+        rows: @mutable [PositionalFieldRow],
+        count: u64
+    ) -> PositionalPatternResult
+        requires start <= kinds.length && count <= rows.length && count <= start && kinds.length <= |cm|::COMPACT_MAX_TOKENS
+        terminates by rows.length - count
     {
-        let position: u64 = |ti|::skip_trivia_within(stream, start, limit);
-        transition position < limit {
-            false -> refuse(out, POS_ERR_EXPECTED_CLOSE, position),
+        let position: u64 = |cm|::next_semantic(kinds, start);
+        transition position < kinds.length {
+            false -> refuse(POS_ERR_EXPECTED_CLOSE, position),
             true -> {
-                let code: u8 = stream.kinds[position];
-                let following: u64 = |ti|::skip_trivia_within(stream, position + 1u64, limit);
-                transition code == |ti|::PUNCT_RIGHT_PAREN {
-                    true -> {
-                        out.status = POS_OK;
-                        out.next_pos = following;
-                    },
-                    false -> {
-                        transition code == PUNCT_DOT_DOT {
-                            true -> finish_rest(stream, position, following, limit, row_count, out),
-                            false -> {
-                                let status: u8 = append_component(stream, source, position, following, limit, row_count, out);
-                                transition status == POS_OK {
-                                    false -> {
-                                        let refused_pos: u64 = match status == POS_ERR_EXPECTED_COMMA_OR_CLOSE {
-                                            true -> following,
-                                            _ -> position
-                                        };
-                                        refuse(out, status, refused_pos);
+                let code: u8 = kinds[position];
+                let following: u64 = |cm|::next_semantic(kinds, position + 1u64);
+                let written: |cm|::TokenSpan = |cm|::stream_span(stream, position);
+                let first: u64 = written.start as u64;
+                let limit: u64 = written.end as u64;
+                transition {
+                    code == |delimiters|::RIGHT_PAREN -> finish(following, count, false),
+                    code == PUNCT_DOT_DOT ->
+                        match {
+                            following == kinds.length || kinds[following] != |delimiters|::RIGHT_PAREN -> refuse(POS_ERR_REST_NOT_LAST, following),
+                            count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
+                            _ -> {
+                                rows[count] = PositionalFieldRow {
+                                    selector_kind: SELECTOR_REST,
+                                    position: 0u32,
+                                    action_kind: ACTION_WAIVE,
+                                    written: written
+                                };
+                                finish(|cm|::next_semantic(kinds, following + 1u64), count + 1u64, true)
+                            }
+                        },
+                    code != |cm|::KIND_IDENTIFIER || first >= limit || limit > source.length -> refuse(POS_ERR_INVALID_COMPONENT, position),
+                    _ -> {
+                        let spelling: @[u8] = @source[first..limit];
+                        let waived: bool = |keywords|::lexeme_equals(spelling, "_");
+                        let comma: bool = following < kinds.length && kinds[following] == |delimiters|::COMMA;
+                        let close: bool = following < kinds.length && kinds[following] == |delimiters|::RIGHT_PAREN;
+                        transition {
+                            |keywords|::lexeme_equals(spelling, "true") || |keywords|::lexeme_equals(spelling, "false") ->
+                                refuse(POS_ERR_INVALID_COMPONENT, position),
+                            !comma && !close ->
+                                match waived {
+                                    true -> refuse(POS_ERR_EXPECTED_COMMA_OR_CLOSE, following),
+                                    false -> refuse(POS_ERR_INVALID_COMPONENT, position)
+                                },
+                            count == rows.length -> refuse(POS_ERR_TOO_MANY_COMPONENTS, position),
+                            !waived && has_duplicate_binding(source, @rows[0u64..count], 0u64, written) -> refuse(POS_ERR_DUPLICATE_BINDING, position),
+                            close && count == 0u64 -> refuse(POS_ERR_SINGLE_NAME_NO_COMMA, opening),
+                            _ -> {
+                                rows[count] = PositionalFieldRow {
+                                    selector_kind: SELECTOR_POSITION,
+                                    position: count as u32,
+                                    action_kind: match waived {
+                                        true -> ACTION_WAIVE,
+                                        false -> ACTION_BIND
                                     },
-                                    true -> {
-                                        transition stream.kinds[following] == |ti|::PUNCT_COMMA {
-                                            true -> parse_components(stream, source, following + 1u64, limit, row_count + 1u64, out),
-                                            false -> {
-                                                transition row_count == 0u64 {
-                                                    true -> {
-                                                        // next_pos still points at the opening parenthesis.
-                                                        out.status = POS_ERR_SINGLE_NAME_NO_COMMA;
-                                                    },
-                                                    false -> {
-                                                        out.status = POS_OK;
-                                                        out.next_pos = |ti|::skip_trivia_within(stream, following + 1u64, limit);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    written: written
+                                };
+                                transition comma {
+                                    true -> parse_components(stream, source, kinds, opening, following + 1u64, rows, count + 1u64),
+                                    false -> finish(|cm|::next_semantic(kinds, following + 1u64), count + 1u64, false)
                                 }
                             }
                         }
@@ -262,100 +236,27 @@ public machine parse_positional_pattern(
     }
 
     machine refuse(
-        out: @mutable PositionalPatternResult,
         status: u8,
         position: u64
-    ) {
-        out.status = status;
-        out.next_pos = position;
-    }
-
-    machine finish_rest(
-        stream: @|cm|::CompactTokenStream,
-        position: u64,
-        following: u64,
-        limit: u64,
-        row_count: u64,
-        out: @mutable PositionalPatternResult
-    )
-        requires position < limit && following <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
-    {
-        transition following < limit && stream.kinds[following] == |ti|::PUNCT_RIGHT_PAREN {
-            false -> refuse(out, POS_ERR_REST_NOT_LAST, following),
-            true -> {
-                transition row_count < POS_MAX_COMPONENTS {
-                    false -> refuse(out, POS_ERR_TOO_MANY_COMPONENTS, position),
-                    true -> {
-                        out.rows[row_count] = PositionalFieldRow {
-                            selector_kind: SELECTOR_REST,
-                            position: 0u32,
-                            action_kind: ACTION_WAIVE,
-                            written: |cm|::TokenSpan {
-                                start: stream.starts[position],
-                                end: stream.starts[position + 1u64]
-                            }
-                        };
-                        out.row_len = row_count + 1u64;
-                        out.has_rest = true;
-                        out.status = POS_OK;
-                        out.next_pos = |ti|::skip_trivia_within(stream, following + 1u64, limit);
-                    }
-                }
-            }
+    ) -> PositionalPatternResult {
+        PositionalPatternResult {
+            status: status,
+            next_pos: position,
+            has_rest: false,
+            row_len: 0u64
         }
     }
 
-    machine append_component(
-        stream: @|cm|::CompactTokenStream,
-        source: @[u8; 512],
-        position: u64,
-        following: u64,
-        limit: u64,
-        row_count: u64,
-        out: @mutable PositionalPatternResult
-    ) -> u8
-        requires position < limit && following <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
-        ensures result != POS_OK || (following < limit && row_count < POS_MAX_COMPONENTS)
-    {
-        let written: |cm|::TokenSpan = |cm|::TokenSpan {
-            start: stream.starts[position],
-            end: stream.starts[position + 1u64]
-        };
-        let waived: bool = span_is_underscore(source, written.start, written.end);
-        transition stream.kinds[position] == |cm|::KIND_IDENTIFIER && !span_is_bool_literal(source, written.start, written.end) {
-            false -> POS_ERR_INVALID_COMPONENT,
-            true -> {
-                transition following < limit && (stream.kinds[following] == |ti|::PUNCT_COMMA || stream.kinds[following] == |ti|::PUNCT_RIGHT_PAREN) {
-                    false ->
-                        match waived {
-                            true -> POS_ERR_EXPECTED_COMMA_OR_CLOSE,
-                            _ -> POS_ERR_INVALID_COMPONENT
-                        },
-                    true -> {
-                        transition row_count < POS_MAX_COMPONENTS {
-                            false -> POS_ERR_TOO_MANY_COMPONENTS,
-                            true -> {
-                                transition !waived && has_duplicate_binding(source, out, 0u64, row_count, written) {
-                                    true -> POS_ERR_DUPLICATE_BINDING,
-                                    false -> {
-                                        out.rows[row_count] = PositionalFieldRow {
-                                            selector_kind: SELECTOR_POSITION,
-                                            position: row_count as u32,
-                                            action_kind: match waived {
-                                                true -> ACTION_WAIVE,
-                                                _ -> ACTION_BIND
-                                            },
-                                            written: written
-                                        };
-                                        out.row_len = row_count + 1u64;
-                                        POS_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    machine finish(
+        next: u64,
+        count: u64,
+        has_rest: bool
+    ) -> PositionalPatternResult {
+        PositionalPatternResult {
+            status: POS_OK,
+            next_pos: next,
+            has_rest: has_rest,
+            row_len: count
         }
     }
 }

@@ -3,12 +3,13 @@
 use compact.omg as tokens;
 use punctuation.omg;
 
-const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
-const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
-const LEFT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
-const RIGHT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
-const LEFT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
-const RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
+public const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+public const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
+public const LEFT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
+public const RIGHT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
+public const LEFT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
+public const RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
+public const COMMA: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
 
 public data ScanScope [copy] {
     case Input;
