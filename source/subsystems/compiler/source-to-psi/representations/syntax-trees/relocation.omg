@@ -21,6 +21,13 @@ public data SyntaxSourceSpan [copy] {
     span: SyntaxSpan;
 }
 
+public machine same_source_span(
+    left: SyntaxSourceSpan,
+    right: SyntaxSourceSpan
+) -> bool {
+    left.source_id == right.source_id && left.span.start == right.span.start && left.span.end == right.span.end
+}
+
 public data PageRelocation [copy] {
     from_generation: u32;
     generation: u32;

@@ -1,3 +1,5 @@
+use {syntax_trees_text}/relocation.omg;
+
 public data ActualTypeKind [copy] {
     case Named;
     case Generic;
@@ -18,8 +20,7 @@ public data StaticArgKind [copy] {
 }
 
 public data NameSubstitutionRow [copy] {
-    site_start: u32;
-    site_end: u32;
+    site: |relocation|::SyntaxSourceSpan;
     spelling_id: u32;
     actual_ref: u32;
 }
@@ -48,26 +49,25 @@ public machine classify_actual_type_for_static_arg(
     }
 }
 
-machine find_exact_name_sub(
-    subs: @[NameSubstitutionRow],
-    site_start: u32,
-    site_end: u32,
+machine find_exact_name_substitution(
+    substitutions: @[NameSubstitutionRow],
+    site: |relocation|::SyntaxSourceSpan,
     spelling_id: u32,
-    idx: u64
+    index: u64
 ) -> RemapDecision
-    requires idx <= subs.length
-    terminates by subs.length - idx
+    requires index <= substitutions.length
+    terminates by substitutions.length - index
 {
-    match idx < subs.length {
-        false -> RemapDecision { kind: StaticArgKind::KeepOriginal, actual_ref: 0u32 },
+    match index < substitutions.length {
+        false -> RemapDecision { .. },
         true -> {
-            let row: NameSubstitutionRow = subs[idx];
-            match row.site_start == site_start && row.site_end == site_end && row.spelling_id == spelling_id {
+            let row: NameSubstitutionRow = substitutions[index];
+            match row.spelling_id == spelling_id && |relocation|::same_source_span(row.site, site) {
                 true -> RemapDecision {
                         kind: StaticArgKind::TypeReference,
                         actual_ref: row.actual_ref
                     },
-                false -> find_exact_name_sub(subs, site_start, site_end, spelling_id, idx + 1u64)
+                false -> find_exact_name_substitution(substitutions, site, spelling_id, index + 1u64)
             }
         }
     }
@@ -76,21 +76,21 @@ machine find_exact_name_sub(
 machine find_scoped_binder(
     scoped: @[ScopedBinderRow],
     spelling_id: u32,
-    idx: u64
+    index: u64
 ) -> RemapDecision
-    requires idx <= scoped.length
-    terminates by scoped.length - idx
+    requires index <= scoped.length
+    terminates by scoped.length - index
 {
-    match idx < scoped.length {
-        false -> RemapDecision { kind: StaticArgKind::KeepOriginal, actual_ref: 0u32 },
+    match index < scoped.length {
+        false -> RemapDecision { .. },
         true -> {
-            let row: ScopedBinderRow = scoped[idx];
+            let row: ScopedBinderRow = scoped[index];
             match row.binder_id == spelling_id {
                 true -> RemapDecision {
                         kind: classify_actual_type_for_static_arg(row.actual_kind),
                         actual_ref: row.actual_ref
                     },
-                false -> find_scoped_binder(scoped, spelling_id, idx + 1u64)
+                false -> find_scoped_binder(scoped, spelling_id, index + 1u64)
             }
         }
     }
@@ -98,25 +98,18 @@ machine find_scoped_binder(
 
 public machine decide_static_arg_remap(
     is_bare_single_name: bool,
-    site_start: u32,
-    site_end: u32,
+    site: |relocation|::SyntaxSourceSpan,
     spelling_id: u32,
-    exact_subs: @[NameSubstitutionRow],
+    exact_substitutions: @[NameSubstitutionRow],
     scoped_binders: @[ScopedBinderRow]
 ) -> RemapDecision {
     match is_bare_single_name {
-        false -> RemapDecision { kind: StaticArgKind::KeepOriginal, actual_ref: 0u32 },
+        false -> RemapDecision { .. },
         true -> {
-            let exact: RemapDecision = find_exact_name_sub(exact_subs, site_start, site_end, spelling_id, 0u64);
-            let ek: StaticArgKind = exact.kind;
-            match ek {
-                StaticArgKind::TypeReference -> exact,
+            let exact: RemapDecision = find_exact_name_substitution(exact_substitutions, site, spelling_id, 0u64);
+            match exact.kind {
                 StaticArgKind::KeepOriginal -> find_scoped_binder(scoped_binders, spelling_id, 0u64),
-                StaticArgKind::NamedPath -> exact,
-                StaticArgKind::GenericApplication -> exact,
-                StaticArgKind::CopiedStaticSelection -> exact,
-                StaticArgKind::ConstLiteral -> exact,
-                StaticArgKind::ConstNamePath -> exact
+                _ -> exact
             }
         }
     }
