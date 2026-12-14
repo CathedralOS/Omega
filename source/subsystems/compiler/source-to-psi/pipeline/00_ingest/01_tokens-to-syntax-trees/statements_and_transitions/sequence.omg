@@ -8,6 +8,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -214,31 +215,45 @@ machine expression_statement(
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             let id: u64 = handle.arena_index as u64;
-            transition |dispatch|::classify_statement_tail(code, false) {
-                |dispatch|::StatementTail::BareValue -> {
-                    transition id > 0 && id <= table.expressions.spans.length {
-                        false -> ExpressionStep::Stop { result: Result::Incomplete },
-                        true -> {
-                            let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1];
-                            let target: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
-                            transition append_transition(@mutable table.statements, generation, span, target, |flow|::TransitionExit::Ordinary) {
-                                true -> ExpressionStep::Parsed { rest: rest },
-                                false -> ExpressionStep::Stop { result: Result::Incomplete }
+            let retired: |spans|::SyntaxSpan = retired_root_receiver(source, @table.expressions, id);
+            transition retired.start < retired.end {
+                true ->
+                    ExpressionStep::Stop {
+                        result: Result::Refused {
+                            issue: Issue::Expression {
+                                error: |expressions|::ExpressionError::RetiredRootBinding { span: retired }
+                            },
+                            site: cursor
+                        }
+                    },
+                false -> {
+                    transition |dispatch|::classify_statement_tail(code, false) {
+                        |dispatch|::StatementTail::BareValue -> {
+                            transition id > 0 && id <= table.expressions.spans.length {
+                                false -> ExpressionStep::Stop { result: Result::Incomplete },
+                                true -> {
+                                    let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1];
+                                    let target: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
+                                    transition append_transition(@mutable table.statements, generation, span, target, |flow|::TransitionExit::Ordinary) {
+                                        true -> ExpressionStep::Parsed { rest: rest },
+                                        false -> ExpressionStep::Stop { result: Result::Incomplete }
+                                    }
+                                }
+                            }
+                        },
+                        |dispatch|::StatementTail::Assign -> assignment(source, stream, rest, generation, table, handle, Assignment::Direct),
+                        |dispatch|::StatementTail::Semicolon -> expression_or_call(stream, rest, table, handle, cursor, false),
+                        |dispatch|::StatementTail::Compound { infix } -> {
+                            transition |compound|::copy_target(@mutable table.expressions, handle) {
+                                |compound|::CopyResult::Full -> ExpressionStep::Stop { result: Result::Incomplete },
+                                |compound|::CopyResult::NotPlace ->
+                                    ExpressionStep::Stop {
+                                        result: Result::Refused { issue: Issue::InvalidCompoundTarget, site: rest }
+                                    },
+                                |compound|::CopyResult::Copied { read } ->
+                                    assignment(source, stream, rest, generation, table, handle, Assignment::Compound { left: read, infix: infix })
                             }
                         }
-                    }
-                },
-                |dispatch|::StatementTail::Assign -> assignment(source, stream, rest, generation, table, handle, Assignment::Direct),
-                |dispatch|::StatementTail::Semicolon ->
-                    terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::Expression { expression: handle }),
-                |dispatch|::StatementTail::Compound { infix } -> {
-                    transition |compound|::copy_target(@mutable table.expressions, handle) {
-                        |compound|::CopyResult::Full -> ExpressionStep::Stop { result: Result::Incomplete },
-                        |compound|::CopyResult::NotPlace -> ExpressionStep::Stop {
-                                result: Result::Refused { issue: Issue::InvalidCompoundTarget, site: rest }
-                            },
-                        |compound|::CopyResult::Copied { read } ->
-                            assignment(source, stream, rest, generation, table, handle, Assignment::Compound { left: read, infix: infix })
                     }
                 }
             }
@@ -275,10 +290,8 @@ machine assignment(
                 result: Result::Refused { issue: Issue::Expression { error: error }, site: site }
             },
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-            transition (form in Assignment::Discard) && |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
-                true -> ExpressionStep::Stop {
-                        result: Result::Refused { issue: Issue::DiscardNonCall, site: start }
-                    },
+            transition form in Assignment::Discard {
+                true -> expression_or_call(stream, rest, table, handle, start, true),
                 false -> {
                     let value: |spans|::PageHandle = match form {
                         Assignment::Compound { left, infix } -> {
@@ -352,5 +365,71 @@ machine append_transition(
             table.count = index + 1u32;
             true
         }
+    }
+}
+
+// statements/expressions.rs. The target span in the
+// call identifies the retired receiver-style root binding.
+machine retired_root_receiver(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    id: u64
+) -> |spans|::SyntaxSpan {
+    let empty_span: |spans|::SyntaxSpan = |spans|::SyntaxSpan { .. };
+    transition id > 0 && id <= table.nodes.length {
+        false -> empty_span,
+        true -> {
+            transition table.nodes[id - 1] {
+                |values|::ExpressionNode::Call { value } -> {
+                    let receiver: u64 = value.receiver.arena_index as u64;
+                    let target: |spans|::SyntaxSpan = value.target.source_span.span;
+                    transition !value.target_is_static && receiver > 0 && receiver <= table.nodes.length && target.start <= target.end && target.end <= source.length
+                            && |keywords|::lexeme_equals(@source[target.start..target.end], "bind") {
+                        true -> root_member(source, table.nodes[receiver - 1], target),
+                        false -> empty_span
+                    }
+                },
+                _ -> empty_span
+            }
+        }
+    }
+}
+
+machine root_member(
+    source: @[u8],
+    node: |values|::ExpressionNode,
+    target: |spans|::SyntaxSpan
+) -> |spans|::SyntaxSpan {
+    transition node {
+        |values|::ExpressionNode::Member { value } -> {
+            let span: |spans|::SyntaxSpan = value.member.source_span.span;
+            transition span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(@source[span.start..span.end], "roots") {
+                true -> target,
+                false -> |spans|::SyntaxSpan { .. }
+            }
+        },
+        _ -> |spans|::SyntaxSpan { .. }
+    }
+}
+
+machine expression_or_call(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    table: @mutable |trees|::SyntaxTreeTables,
+    handle: |spans|::PageHandle,
+    start: |input|::ParserCursor,
+    discard: bool
+) -> ExpressionStep {
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        id > 0 && id <= table.expressions.nodes.length && (table.expressions.nodes[id - 1] in |values|::ExpressionNode::Call) -> {
+            let call: |flow|::TableCall = |flow|::TableCall { expression: handle, discards_result: discard };
+            terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::Call { value: call })
+        },
+        discard && |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON ->
+            ExpressionStep::Stop {
+                result: Result::Refused { issue: Issue::DiscardNonCall, site: start }
+            },
+        _ -> terminated(stream, rest, @mutable table.statements, |flow|::StatementNode::Expression { expression: handle })
     }
 }
