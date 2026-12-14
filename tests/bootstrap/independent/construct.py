@@ -52,6 +52,37 @@ CLI_PACKAGES = (
     ('stage07_selection_questions', 'source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/selection_questions', 0),
     ('stage07_source', 'source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source', 0),
     ('stage07_source_selections', 'source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source_selections', 0),
+    ('source_to_psi_driver', 'source/subsystems/compiler/source-to-psi/driver', 0),
+    ('source_files', 'source/subsystems/compiler/source-to-psi/representations/source-files', 0),
+    ('compiler_build_inputs_core_artifact_store', 'source/subsystems/compiler/build/inputs/core-artifact-store', 0),
+    ('omega_diagnostics', 'source/foundation/diagnostics', 0),
+    ('compiler_driver_advisories', 'source/subsystems/compiler/source-to-psi/driver/advisories', 0),
+    ('compiler_driver_authored_requests', 'source/subsystems/compiler/source-to-psi/driver/authored_requests', 0),
+    ('compiler_driver_build_imports_and_source_activation', 'source/subsystems/compiler/source-to-psi/driver/build_imports_and_source_activation', 0),
+    ('compiler_driver_compile_build', 'source/subsystems/compiler/source-to-psi/driver/compile_build', 0),
+    ('compiler_driver_compile_product', 'source/subsystems/compiler/source-to-psi/driver/compile_product', 0),
+    ('compiler_driver_core_store', 'source/subsystems/compiler/source-to-psi/driver/core_store', 0),
+    ('compiler_driver_declaration_usage_and_native_exports', 'source/subsystems/compiler/source-to-psi/driver/declaration_usage_and_native_exports', 0),
+    ('compiler_driver_entry_roots_and_product_roster', 'source/subsystems/compiler/source-to-psi/driver/entry_roots_and_product_roster', 0),
+    ('compiler_driver_entry_targets_and_contracts', 'source/subsystems/compiler/source-to-psi/driver/entry_targets_and_contracts', 0),
+    ('compiler_driver_judge_lowered_source', 'source/subsystems/compiler/source-to-psi/driver/judge_lowered_source', 0),
+    ('compiler_driver_layout_scopes_and_unit_table', 'source/subsystems/compiler/source-to-psi/driver/layout_scopes_and_unit_table', 0),
+    ('compiler_driver_native_binding_declarations', 'source/subsystems/compiler/source-to-psi/driver/native_binding_declarations', 0),
+    ('compiler_driver_native_export_data', 'source/subsystems/compiler/source-to-psi/driver/native_export_data', 0),
+    ('compiler_driver_opaque_representations_and_root_grants', 'source/subsystems/compiler/source-to-psi/driver/opaque_representations_and_root_grants', 0),
+    ('compiler_driver_parse_source_batch', 'source/subsystems/compiler/source-to-psi/driver/parse_source_batch', 0),
+    ('compiler_driver_parsed_files', 'source/subsystems/compiler/source-to-psi/driver/parsed_files', 0),
+    ('compiler_driver_policy_exclusions_and_retained_applications', 'source/subsystems/compiler/source-to-psi/driver/policy_exclusions_and_retained_applications', 0),
+    ('compiler_driver_product_declarations', 'source/subsystems/compiler/source-to-psi/driver/product_declarations', 0),
+    ('compiler_driver_provider_choices', 'source/subsystems/compiler/source-to-psi/driver/provider_choices', 0),
+    ('compiler_driver_provider_declarations', 'source/subsystems/compiler/source-to-psi/driver/provider_declarations', 0),
+    ('compiler_driver_provider_requests_and_preparation', 'source/subsystems/compiler/source-to-psi/driver/provider_requests_and_preparation', 0),
+    ('compiler_driver_provider_settlement', 'source/subsystems/compiler/source-to-psi/driver/provider_settlement', 0),
+    ('compiler_driver_registered_tests_and_package_handoff', 'source/subsystems/compiler/source-to-psi/driver/registered_tests_and_package_handoff', 0),
+    ('compiler_driver_resolve_and_type', 'source/subsystems/compiler/source-to-psi/driver/resolve_and_type', 0),
+    ('compiler_driver_rewrite_analysis', 'source/subsystems/compiler/source-to-psi/driver/rewrite_analysis', 0),
+    ('compiler_driver_root_bindings_and_authored_defaults', 'source/subsystems/compiler/source-to-psi/driver/root_bindings_and_authored_defaults', 0),
+    ('compiler_driver_stage_source_and_native_bindings', 'source/subsystems/compiler/source-to-psi/driver/stage_source_and_native_bindings', 0),
     ('syntax_trees_to_symbol_resolved_trees', 'source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees', 0),
     ('stage02_assembly', 'source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/assembly', 0),
     ('stage02_authored_selection_ledger', 'source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/authored_selection_ledger', 0),
@@ -556,7 +587,38 @@ CLI_DEPENDENCIES = {
         'stage01_domain_propositions_and_namespaces', 'stage01_file_qualifiers', 'stage01_machines_and_math_bindings', 'stage01_parameters_and_properties',
         'stage01_statements_and_transitions', 'stage01_types_and_cast_entries',
         'stage04_const_value_substitution', 'stage05_typing_types',
-        'stage06_proof_arithmetic', 'syntax_trees_to_symbol_resolved_trees', 'symbol_resolved_trees_to_typed_trees', 'typed_trees_to_prepared_typed_trees', 'prepared_typed_trees_to_lowered_program', 'lowered_program_to_checked_program', 'checked_program_to_psi', 'sync_model', 'syntax_trees_text', 'system', 'typed_trees_const_eval_and_canonical',),
+        'stage06_proof_arithmetic', 'source_to_psi_driver', 'syntax_trees_to_symbol_resolved_trees', 'symbol_resolved_trees_to_typed_trees', 'typed_trees_to_prepared_typed_trees', 'prepared_typed_trees_to_lowered_program', 'lowered_program_to_checked_program', 'checked_program_to_psi', 'sync_model', 'syntax_trees_text', 'system', 'typed_trees_const_eval_and_canonical',),
+    'source_to_psi_driver': ('compiler_driver_advisories', 'compiler_driver_authored_requests', 'compiler_driver_build_imports_and_source_activation', 'compiler_driver_compile_build', 'compiler_driver_compile_product', 'compiler_driver_core_store', 'compiler_driver_declaration_usage_and_native_exports', 'compiler_driver_entry_roots_and_product_roster', 'compiler_driver_entry_targets_and_contracts', 'compiler_driver_judge_lowered_source', 'compiler_driver_layout_scopes_and_unit_table', 'compiler_driver_native_binding_declarations', 'compiler_driver_native_export_data', 'compiler_driver_opaque_representations_and_root_grants', 'compiler_driver_parse_source_batch', 'compiler_driver_parsed_files', 'compiler_driver_policy_exclusions_and_retained_applications', 'compiler_driver_product_declarations', 'compiler_driver_provider_choices', 'compiler_driver_provider_declarations', 'compiler_driver_provider_requests_and_preparation', 'compiler_driver_provider_settlement', 'compiler_driver_registered_tests_and_package_handoff', 'compiler_driver_resolve_and_type', 'compiler_driver_rewrite_analysis', 'compiler_driver_root_bindings_and_authored_defaults', 'compiler_driver_stage_source_and_native_bindings',),
+    'source_files': (),
+    'compiler_build_inputs_core_artifact_store': ('wire',),
+    'omega_diagnostics': ('omega_source_text', 'wire',),
+    'compiler_driver_advisories': (),
+    'compiler_driver_authored_requests': (),
+    'compiler_driver_build_imports_and_source_activation': (),
+    'compiler_driver_compile_build': (),
+    'compiler_driver_compile_product': (),
+    'compiler_driver_core_store': (),
+    'compiler_driver_declaration_usage_and_native_exports': (),
+    'compiler_driver_entry_roots_and_product_roster': (),
+    'compiler_driver_entry_targets_and_contracts': ('compiler_foundation', 'wire',),
+    'compiler_driver_judge_lowered_source': (),
+    'compiler_driver_layout_scopes_and_unit_table': (),
+    'compiler_driver_native_binding_declarations': (),
+    'compiler_driver_native_export_data': (),
+    'compiler_driver_opaque_representations_and_root_grants': (),
+    'compiler_driver_parse_source_batch': ('compiler_build_inputs_core_artifact_store', 'compiler_driver_advisories', 'omega_diagnostics', 'source_files', 'wire',),
+    'compiler_driver_parsed_files': ('syntax_trees_text',),
+    'compiler_driver_policy_exclusions_and_retained_applications': (),
+    'compiler_driver_product_declarations': (),
+    'compiler_driver_provider_choices': (),
+    'compiler_driver_provider_declarations': (),
+    'compiler_driver_provider_requests_and_preparation': (),
+    'compiler_driver_provider_settlement': (),
+    'compiler_driver_registered_tests_and_package_handoff': (),
+    'compiler_driver_resolve_and_type': (),
+    'compiler_driver_rewrite_analysis': (),
+    'compiler_driver_root_bindings_and_authored_defaults': (),
+    'compiler_driver_stage_source_and_native_bindings': (),
     'syntax_trees_to_symbol_resolved_trees': ('stage02_assembly', 'stage02_authored_selection_ledger', 'stage02_blocks_and_spelled_integers', 'stage02_body_expression_symbols', 'stage02_body_lowering', 'stage02_call_selection_and_inference', 'stage02_clause_resolution', 'stage02_conformance_blocks', 'stage02_constants_classification', 'stage02_constants_normalization', 'stage02_constants_uses_and_selections', 'stage02_declaration_lowering', 'stage02_declaration_targets_and_domains', 'stage02_declared_types', 'stage02_deferred_bodies', 'stage02_domain_and_token_selections', 'stage02_generic_data_substitution', 'stage02_machine_equations', 'stage02_machine_lowering', 'stage02_names', 'stage02_namespace_resolution', 'stage02_namespace_validation', 'stage02_runtime_callables_and_predicates', 'stage02_selections', 'stage02_service_reaches_and_requirements', 'stage02_tables', 'stage02_top_level_declarations', 'stage02_trait_defaults', 'stage02_type_equations', 'stage02_type_reference_resolution',),
     'stage02_assembly': (),
     'stage02_authored_selection_ledger': (),
@@ -1221,8 +1283,8 @@ def digest(data):
 
 
 def validate_build_sources(packages, sources, entries):
-    if len(sources) > 512 or len(entries) != len(packages):
-        raise ValueError('expected one Build entry selection per package and at most 512 Build units')
+    if len(sources) > 1024 or len(entries) != len(packages):
+        raise ValueError('expected one Build entry selection per package and at most 1024 Build units')
     keys = set()
     core = [i for i, (_, role) in enumerate(packages) if role == 1]
     for supplier, path, _ in sources:
@@ -1276,7 +1338,7 @@ def _encode(packages, edges, units, entry_unit, entry_name, paths, build_sources
                       for supplier, path, data in build_sources]
     # This adapter captures inputs for multiple routes. A constructor with a
     # smaller execution profile must receive and reject the actual packet.
-    if len(package_rows) > 512 or len(edge_rows) > 1024 or len(unit_rows) + len(build_rows) > 4096:
+    if len(package_rows) > 1024 or len(edge_rows) > 2048 or len(unit_rows) + len(build_rows) > 8192:
         raise ValueError('source inventory row capacity exceeded')
     if len(buffer) > 0xffffffff:
         raise ValueError('source arena length does not fit a wire word')

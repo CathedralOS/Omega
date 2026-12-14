@@ -1,0 +1,35 @@
+use source_to_psi_driver.omg as drv;
+
+public trait SourceToPsiDriverTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_to_psi_driver_envelope()
+    satisfies SourceToPsiDriverTests::run
+    crashes? Trap
+{
+    let ok_res: |drv|::SourceToPsiDriverEnvelopeResult = |drv|::validate_source_to_psi_driver_envelope(1u64, 4u64);
+    require_ok(ok_res.status == |drv|::DRIVER_OK);
+    require_ok(ok_res.paging_valid);
+    require_ok(ok_res.checked_subpackages == 27u64);
+    require_ok(|drv|::source_to_psi_driver_ready());
+
+    // Negative twin: zero first_page must be refused by page_directory_fits.
+    let bad_res: |drv|::SourceToPsiDriverEnvelopeResult = |drv|::validate_source_to_psi_driver_envelope(0u64, 4u64);
+    require_ok(bad_res.status == |drv|::DRIVER_ERR_PAGING);
+    require_ok(!bad_res.paging_valid);
+}
