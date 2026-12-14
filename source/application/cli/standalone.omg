@@ -2668,35 +2668,18 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     copy_providers(prov, @mutable check_prov);
     check_prov.allow_unbound = true;
     let orig_dc: u64 = prog.decl_count;
-    let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
-        src,
-        0,
-        0,
-        0,
-        true,
-        ts,
-        prog,
-        @check_prov,
-        ir,
-        cs
-    ));
-    let ok0: bool = match ok_pp && prov.ok {
-        true ->
-            walk(src, ts, prog, @check_prov, ef, @mutable mt, 1, ir, cs) && |driver|::check_finite_types(src, prog, @check_prov, @mutable mt, ts, ir, cs)
-                && check_uninst_user_tpls(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, 0, ir, cs) && |chk|::verify_program_termination(prog, cs),
-        _ ->
-            match !prov.ok {
-                true -> {
-                    cs.ok = false;
-                    cs.err_kind = match prov.err_code != 0 {
-                        true -> prov.err_code,
-                        _ -> |arena|::CHK_UNSAFE_NOT_ADMITTED
-                    };
-                    false
-                },
-                _ -> false
-            }
-    };
+    // Checking and publication must visit the same dependency bodies. Keep
+    // root diagnostics even for unused machines, then drain calls discovered
+    // while checking those roots, including cleanup and selected providers.
+    let deferred: [bool; 4096];
+    mutable checked: [bool; 4096];
+    mutable needed: [bool; 4096];
+    let discovery: PublishDiscovery = discover_checked_bodies(
+        src, entry_fid, entry_name_s, entry_name_l, @deferred, 0, false, ts, prog,
+        prov, @check_prov, ef, @mutable mt, @mutable checked, @mutable needed, ir, cs
+    );
+    let ok0: bool = discovery.ok && |driver|::check_finite_types(src, prog, @check_prov, @mutable mt, ts, ir, cs)
+        && check_uninst_user_tpls(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, 0, ir, cs) && |chk|::verify_program_termination(prog, cs);
     let unb_rc: u8 = match ok0 && ef.any_unbound {
         true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, entry_fid, entry_name_s, entry_name_l, 0, 9223372036854775808u64),
         _ -> 0
@@ -2711,45 +2694,6 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     let ok: bool = ok0 && unb_rc == 0;
     prog.private_progress_checked = false;
     ok
-
-    machine walk(
-        src: @[u8],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        did: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        terminates?
-    {
-        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, ts, prog, prov, ef, mt, did, ir, cs),
-            _ -> true
-        }
-    }
-    machine step(
-        src: @[u8],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        did: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let ok: bool = !|driver|::selects_body(prog, did, true) || check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs);
-        transition ok {
-            true -> walk(src, ts, prog, prov, ef, mt, did + 1, ir, cs),
-            _ -> false
-        }
-    }
 }
 
 public machine cli_check_loaded_prog_prov(
@@ -2935,7 +2879,44 @@ machine has_code_layout_query(
     }
 }
 
-machine publish_discover_emitted(
+// Direct products index every Build operand, including those for other
+// targets. A dependency declaration is not itself an execution root.
+// The checked call walk adds it when the selected program needs its body.
+machine initial_product_body(
+    program: @|pops|::ProgramArena,
+    declaration: u64,
+    entry_file: u64
+) -> bool
+    requires declaration < |arena|::MAX_DECLS
+    terminates?
+{
+    let file: u64 = program.decls[declaration].file_id;
+    transition {
+        !|driver|::selects_body(program, declaration, true) -> false,
+        entry_file == 0 || entry_file >= |arena|::MAX_FILES || program.mods.file_pkg_id[entry_file] != |arena|::PKG_ROOT -> true,
+        file == 0 || file >= |arena|::MAX_FILES -> true,
+        _ -> {
+            let owner: u16 = program.mods.file_pkg_id[file];
+            owner == |arena|::PKG_ROOT || owner == |arena|::PKG_OMEGA || owner == |arena|::PKG_INVALID || external_root(program, declaration, 1)
+        }
+    }
+
+    machine external_root(
+        program: @|pops|::ProgramArena,
+        declaration: u64,
+        row: u64
+    ) -> bool
+        requires row <= 64
+        terminates by 64 - row
+    {
+        transition row <= program.ext_roots.count && row < 64 {
+            true -> (program.ext_roots.owner_decl[row] as u64) == declaration || external_root(program, declaration, row + 1),
+            _ -> false
+        }
+    }
+}
+
+machine discover_checked_bodies(
     src: @[u8],
     entry_fid: u64,
     entry_name_s: u64,
@@ -3079,7 +3060,7 @@ machine publish_discover_emitted(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true) && !deferred[did] && !emitted[did];
+        let is_m: bool = initial_product_body(prog, did, efid) && !deferred[did] && !emitted[did];
         let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) {
             true -> did,
             _ -> main_id
@@ -3264,7 +3245,7 @@ public machine cli_publish_loaded_psi_execution(
     let none_deferred: [bool; 4096];
     mutable emitted: [bool; 4096];
     mutable needed: [bool; 4096];
-    let disc: PublishDiscovery = publish_discover_emitted(
+    let disc: PublishDiscovery = discover_checked_bodies(
         src,
         entry_fid,
         entry_name_s,
@@ -3474,7 +3455,7 @@ public machine cli_publish_loaded_psi_scoped(
     check_prov.allow_unbound = true;
     mutable emitted: [bool; 4096];
     mutable needed: [bool; 4096];
-    let disc: PublishDiscovery = publish_discover_emitted(
+    let disc: PublishDiscovery = discover_checked_bodies(
         src,
         entry_fid,
         entry_name_s,
@@ -4025,7 +4006,7 @@ public machine cli_build_loaded_prog_unlinked_scoped(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true) && !deferred[did] && !emitted[did];
+        let is_m: bool = initial_product_body(prog, did, efid) && !deferred[did] && !emitted[did];
         let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) {
             true -> did,
             _ -> main_id
