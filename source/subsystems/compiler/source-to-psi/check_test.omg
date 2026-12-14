@@ -5974,6 +5974,33 @@ machine check_large_borrowed_array(
     require_true(|mcor|::fixed_array_shape(|psi|::TY_U8, 16777215) != 0 && |mcor|::fixed_array_shape(|psi|::TY_U8, 16777216) == 0);
 }
 
+machine check_array_call_results(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "machine caller(x:u8) -> [u8; 2] { pair(x) } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(compile_and_check_mono(valid, tokens, program, mono, ir, state));
+    let length: @[u8] = "machine caller(x:u8) -> [u8; 3] { pair(x) } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(length, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+    let same_size: @[u8] = "machine caller(x:u8) -> [u16; 1] { pair(x) } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(same_size, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+    let signed: @[u8] = "machine caller(x:u8) -> [i8; 2] { pair(x) } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(signed, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+    let argument: @[u8] = "machine caller(x:u8) -> u8 { head(pair(x)) } machine head(a:[u8; 2]) -> u8 { a[0] } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(compile_and_check_mono(argument, tokens, program, mono, ir, state));
+    let past_end: @[u8] = "machine caller(x:u8) -> u8 { head(pair(x)) } machine head(a:[u8; 3]) -> u8 { a[2] } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(past_end, tokens, program, mono, ir, state));
+    let different: @[u8] = "machine caller(x:u8) -> i8 { head(pair(x)) } machine head(a:[i8; 2]) -> i8 { a[1] } machine pair(x:u8) -> [u8; 2] { [x,x] }";
+    require_true(!compile_and_check_mono(different, tokens, program, mono, ir, state));
+}
+
 machine check_borrowed_array_shape(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
