@@ -23,35 +23,94 @@ machine require_true(
     }
 }
 
-public machine test_projection_and_literal_regions()
+public machine test_retained_projection_extent()
     satisfies DescriptorRegionsTests::run
     crashes? Trap
 {
-    // 1. append_projection: Field + RuntimeIndex -> Element, stops at FixedRange.
-    let stripped_empty: [|dr|::OriginProjStep; 1] = [|dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 }];
     let raw: [|dr|::PathSegmentRow; 4] = [
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7u64 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 0u64 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_RANGE, payload: 10u64 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_UNSUPPORTED, payload: 99u64 }
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 0 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_RANGE, payload: 10 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_UNSUPPORTED, payload: 99 }
     ];
-    mutable out_path: [|dr|::OriginProjStep; 4] = [
-        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 },
-        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 },
-        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 },
-        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 }
-    ];
-    let ap: |dr|::AppendProjResult = |dr|::append_projection(false, false, @stripped_empty[..], @raw[..], @mutable out_path[..], 0u64);
-    require_true(ap.status == |dr|::ERR_OK);
-    require_true(ap.count == 2u64);
-    require_true(out_path[0u64].proj_kind == |dr|::PROJ_EXACT && out_path[0u64].seg_kind == |dr|::SEG_FIELD && out_path[0u64].payload == 7u64);
-    require_true(out_path[1u64].proj_kind == |dr|::PROJ_ELEMENT);
+    let element: |dr|::ReferenceOriginProjection = |dr|::ReferenceOriginProjection { kind: |dr|::PROJ_ELEMENT, .. };
+    let field: |dr|::ReferenceOriginProjection = |dr|::ReferenceOriginProjection { kind: |dr|::PROJ_EXACT, segment: raw[0] };
+    let stripped: [|dr|::ReferenceOriginProjection; 2] = [element, field];
+    let empty: |dr|::ReferenceOriginProjection = |dr|::ReferenceOriginProjection { .. };
+    mutable path: [|dr|::ReferenceOriginProjection; 3] = [empty, empty, empty];
 
-    // Indirect backing rejected.
-    let ap_ind: |dr|::AppendProjResult = |dr|::append_projection(true, false, @stripped_empty[..], @raw[..], @mutable out_path[..], 0u64);
-    require_true(ap_ind.status == |dr|::ERR_INDIRECT_BACKING);
+    let fixed: [|dr|::PathSegmentRow; 1] = [|dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 }];
+    let first: |dr|::ProjectionResult = |dr|::append_projection(false, true, @stripped[..0], @fixed[..], @mutable path[..], 0);
+    require_true(first.status == |dr|::ERR_OK && first.count == 1 && first.extent == |dr|::EXTENT_PROJECTED);
+    require_true(path[0].kind == |dr|::PROJ_EXACT && path[0].segment.kind == |dr|::SEG_FIXED_INDEX && path[0].segment.payload == 0);
 
-    // 2. Equal paths can live in different parts of the pool.
+    // The fixed range stops the raw path before the unsupported suffix.
+    let exact: |dr|::ProjectionResult = |dr|::append_projection(false, true, @stripped[..0], @raw[..], @mutable path[..2], 0);
+    require_true(exact.status == |dr|::ERR_OK && exact.count == 2 && exact.extent == |dr|::EXTENT_PROJECTED);
+    require_true(path[0].kind == |dr|::PROJ_EXACT && path[0].segment.kind == |dr|::SEG_FIELD && path[0].segment.payload == 7);
+    require_true(path[1].kind == |dr|::PROJ_ELEMENT);
+
+    // An erased selector retains the field after it, even on an inexact carrier.
+    let retained: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[..], @raw[3..], @mutable path[..], 1);
+    require_true(retained.status == |dr|::ERR_OK && retained.count == 3 && retained.extent == |dr|::EXTENT_PROJECTED);
+    require_true(path[0].segment.payload == 7 && path[1].kind == |dr|::PROJ_ELEMENT);
+    require_true(path[2].kind == |dr|::PROJ_EXACT && path[2].segment.payload == 7);
+    let shared: u64 = |dr|::ACCESS_SHARED_BORROW;
+    let projected: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_INCOMING_CONTENTS, false, false, retained, false, shared);
+    require_true(projected.status == |dr|::ERR_OK && projected.extent == |dr|::EXTENT_PROJECTED);
+
+    let forgotten: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[..0], @raw[..0], @mutable path[..], 0);
+    require_true(forgotten.status == |dr|::ERR_OK && forgotten.count == 0 && forgotten.extent == |dr|::EXTENT_WITHIN_REGION);
+    let within: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
+        |dr|::ORIGIN_PARAMETER,
+        false,
+        false,
+        forgotten,
+        true,
+        |dr|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(within.status == |dr|::ERR_OK && within.extent == |dr|::EXTENT_WITHIN_REGION);
+    require_true(within.upgraded && within.input_access == shared);
+    let window: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_INCOMING_CONTENTS, false, true, exact, false, shared);
+    require_true(window.status == |dr|::ERR_ORIGIN_NON_STATIC);
+    let absent: |dr|::ProjectionResult = |dr|::ProjectionResult { .. };
+    let unformed: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_PARAMETER, false, false, absent, false, shared);
+    require_true(unformed.status == |dr|::ERR_ORIGIN_NON_STATIC);
+    let slot: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
+        |dr|::ORIGIN_INCOMING_SLOT,
+        false,
+        false,
+        forgotten,
+        true,
+        |dr|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(slot.status == |dr|::ERR_OK && slot.extent == |dr|::EXTENT_PROJECTED && !slot.upgraded);
+
+    let indirect: |dr|::ProjectionResult = |dr|::append_projection(true, false, @stripped[..], @raw[..], @mutable path[..], 1);
+    require_true(indirect.status == |dr|::ERR_INDIRECT_BACKING && indirect.count == 1);
+    let denied: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_PARAMETER, false, false, indirect, false, shared);
+    require_true(denied.status == |dr|::ERR_ORIGIN_NON_STATIC);
+    let short: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[..], @raw[..], @mutable path[..2], 1);
+    require_true(short.status == |dr|::ERR_BUFFER_OVERFLOW && short.count == 1 && short.extent == 0);
+    let truncated: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_PARAMETER, false, false, short, false, shared);
+    require_true(truncated.status == |dr|::ERR_BUFFER_OVERFLOW);
+    let unsupported: |dr|::ProjectionResult = |dr|::append_projection(false, true, @stripped[..0], @raw[3..], @mutable path[..], 1);
+    require_true(unsupported.status == |dr|::ERR_UNSUPPORTED_SEGMENT);
+    let missing_selector: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[1..], @raw[..0], @mutable path[..], 1);
+    require_true(missing_selector.status == |dr|::ERR_UNSUPPORTED_SEGMENT && missing_selector.count == 1);
+    let invalid: [|dr|::ReferenceOriginProjection; 2] = [element, empty];
+    let malformed: |dr|::ProjectionResult = |dr|::append_projection(false, false, @invalid[..], @raw[..0], @mutable path[..], 1);
+    require_true(malformed.status == |dr|::ERR_UNSUPPORTED_SEGMENT && malformed.count == 1 && path[0].segment.payload == 7);
+    let bad_element: [|dr|::ReferenceOriginProjection; 1] = [|dr|::ReferenceOriginProjection { kind: |dr|::PROJ_ELEMENT, segment: raw[0] }];
+    let conflicting: |dr|::ProjectionResult = |dr|::append_projection(false, false, @bad_element[..], @raw[..0], @mutable path[..], 1);
+    require_true(conflicting.status == |dr|::ERR_UNSUPPORTED_SEGMENT && conflicting.extent == 0);
+}
+
+public machine test_literal_regions()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    // Equal paths can live in different parts of the pool.
     let segments: [|dr|::PathSegmentRow; 5] = [
         |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
         |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 },
@@ -212,35 +271,8 @@ public machine test_unknown_contents_extent_and_escape_checks()
     };
     require_true(|dr|::validate_unknown_packet(empty_packet, 50u64, @origins[..], 1u64) == |dr|::ERR_UNKNOWN_EMPTY_UNEXCLUDED);
 
-    // 2. Reference origin extent & mutability upgrade classification.
-    let ext_within: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
-        |dr|::ORIGIN_PARAMETER,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-        |dr|::ACCESS_MUTABLE_BORROW
-    );
-    require_true(ext_within.status == |dr|::ERR_OK);
-    require_true(ext_within.extent == |dr|::EXTENT_WITHIN_REGION);
-    require_true(ext_within.upgraded && ext_within.input_access == |dr|::ACCESS_SHARED_BORROW);
-
-    let ext_win: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
-        |dr|::ORIGIN_INCOMING_CONTENTS,
-        false,
-        false,
-        true,
-        true,
-        false,
-        false,
-        |dr|::ACCESS_SHARED_BORROW
-    );
-    require_true(ext_win.status == |dr|::ERR_ORIGIN_NON_STATIC);
-
-    // 3. Owned input escape check: direct owned parameter without Referent step is refused;
-    // dereferencing a stored reference inside an owned parameter appends Referent and passes.
+    // 2. A direct owned parameter cannot escape. Dereferencing a stored
+    // reference inside the parameter appends Referent and passes.
     let owned_escape: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
         extent: |dr|::EXTENT_PROJECTED,
         param_access: |dr|::ACCESS_OWNED,

@@ -60,15 +60,15 @@ public data PathSegmentRow [copy] {
     payload: u64;
 }
 
-public data OriginProjStep [copy] {
-    proj_kind: u64;
-    seg_kind: u64;
-    payload: u64;
+public data ReferenceOriginProjection [copy] {
+    kind: u64;
+    segment: PathSegmentRow;
 }
 
-public data AppendProjResult [copy] {
+public data ProjectionResult [copy] {
     status: u64;
     count: u64;
+    extent: u64;
 }
 
 // Paths share the caller's structural segment pool. An empty path denotes the root.
@@ -135,98 +135,100 @@ public data OriginAccessCheckInput [copy] {
 // 1:1 port of `append_projection`
 // =========================================================================
 
-machine copy_stripped_loop(
-    stripped: @[OriginProjStep],
-    idx: u64,
-    out: @mutable [OriginProjStep],
-    count: u64
-) -> AppendProjResult
-    requires idx <= stripped.length && count <= out.length
-    ensures result.count <= out.length
-    terminates by stripped.length - idx
-{
-    match idx == stripped.length {
-        true -> AppendProjResult { status: ERR_OK, count: count },
-        false ->
-            match count < out.length {
-                false -> AppendProjResult { status: ERR_BUFFER_OVERFLOW, count: count },
-                true -> {
-                    out[count] = stripped[idx];
-                    copy_stripped_loop(stripped, idx + 1u64, out, count + 1u64)
-                }
-            }
+machine exact_projection_segment(
+    segment: PathSegmentRow
+) -> bool {
+    transition {
+        segment.kind == SEG_FIXED_INDEX || segment.kind == SEG_REFERENT -> true,
+        segment.kind == SEG_FIELD -> segment.payload != 0 && segment.payload <= 4294967295u64,
+        segment.kind == SEG_CASE || segment.kind == SEG_REP_VIEW -> segment.payload != 0,
+        _ -> false
     }
 }
 
-machine append_raw_segments_loop(
+// The capture owner supplies a stripped path only when a selector survived
+// as Element. An empty span uses the original enclosing path.
+public machine append_projection(
+    indirect: bool,
+    exact: bool,
+    stripped: @[ReferenceOriginProjection],
     raw: @[PathSegmentRow],
-    idx: u64,
-    out: @mutable [OriginProjStep],
-    count: u64
-) -> AppendProjResult
-    requires idx <= raw.length && count <= out.length
-    ensures result.count <= out.length
-    terminates by raw.length - idx
+    destination: @mutable [ReferenceOriginProjection],
+    prefix_len: u64
+) -> ProjectionResult
+    requires prefix_len <= destination.length
+    ensures result.count <= destination.length
 {
-    match idx == raw.length {
-        true -> AppendProjResult { status: ERR_OK, count: count },
-        false -> {
-            let seg: PathSegmentRow = raw[idx];
-            match seg.kind == SEG_FIXED_RANGE {
-                true -> AppendProjResult { status: ERR_OK, count: count },
-                false ->
-                    match seg.kind == SEG_RUNTIME_INDEX {
-                        true ->
-                            match count < out.length {
-                                false -> AppendProjResult { status: ERR_BUFFER_OVERFLOW, count: count },
-                                true -> {
-                                    out[count] = OriginProjStep { proj_kind: PROJ_ELEMENT, seg_kind: 0u64, payload: 0u64 };
-                                    append_raw_segments_loop(raw, idx + 1u64, out, count + 1u64)
-                                }
-                            },
-                        false -> {
-                            let supported: bool = seg.kind == SEG_FIELD || seg.kind == SEG_CASE || seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_REFERENT
-                                || seg.kind == SEG_REP_VIEW;
-                            match supported {
-                                false -> AppendProjResult { status: ERR_UNSUPPORTED_SEGMENT, count: count },
-                                true ->
-                                    match count < out.length {
-                                        false -> AppendProjResult { status: ERR_BUFFER_OVERFLOW, count: count },
-                                        true -> {
-                                            out[count] = OriginProjStep {
-                                                proj_kind: PROJ_EXACT,
-                                                seg_kind: seg.kind,
-                                                payload: seg.payload
-                                            };
-                                            append_raw_segments_loop(raw, idx + 1u64, out, count + 1u64)
-                                        }
-                                    }
-                            }
-                        }
+    let extent: u64 = match exact {
+        true -> EXTENT_PROJECTED,
+        false -> EXTENT_WITHIN_REGION
+    };
+    transition {
+        indirect -> ProjectionResult { status: ERR_INDIRECT_BACKING, count: prefix_len, .. },
+        stripped.length > destination.length - prefix_len -> ProjectionResult { status: ERR_BUFFER_OVERFLOW, count: prefix_len, .. },
+        stripped.length != 0 -> append_stripped(stripped, destination, prefix_len, 0, false),
+        _ -> append_raw(raw, destination, prefix_len, 0, extent)
+    }
+
+    machine append_stripped(
+        stripped: @[ReferenceOriginProjection],
+        destination: @mutable [ReferenceOriginProjection],
+        prefix_len: u64,
+        index: u64,
+        has_element: bool
+    ) -> ProjectionResult
+        requires index <= stripped.length, prefix_len <= destination.length, stripped.length <= destination.length - prefix_len
+        ensures result.count <= destination.length
+        terminates by stripped.length - index
+    {
+        transition {
+            index == stripped.length && has_element -> ProjectionResult {
+                    status: ERR_OK,
+                    count: prefix_len + index,
+                    extent: EXTENT_PROJECTED
+                },
+            index == stripped.length -> ProjectionResult { status: ERR_UNSUPPORTED_SEGMENT, count: prefix_len, .. },
+            _ -> {
+                let step: ReferenceOriginProjection = stripped[index];
+                let element: bool = step.kind == PROJ_ELEMENT;
+                transition {
+                    element && (step.segment.kind != 0 || step.segment.payload != 0) ->
+                        ProjectionResult { status: ERR_UNSUPPORTED_SEGMENT, count: prefix_len, .. },
+                    !element && (step.kind != PROJ_EXACT || step.segment.kind == SEG_REFERENT || !exact_projection_segment(step.segment)) ->
+                        ProjectionResult { status: ERR_UNSUPPORTED_SEGMENT, count: prefix_len, .. },
+                    _ -> {
+                        destination[prefix_len + index] = step;
+                        append_stripped(stripped, destination, prefix_len, index + 1, has_element || element)
                     }
+                }
             }
         }
     }
-}
 
-public machine append_projection(
-    indirect: bool,
-    has_stripped: bool,
-    stripped: @[OriginProjStep],
-    raw: @[PathSegmentRow],
-    out: @mutable [OriginProjStep],
-    initial_count: u64
-) -> AppendProjResult
-    requires initial_count <= out.length
-    ensures result.count <= out.length
-{
-    match indirect {
-        true -> AppendProjResult { status: ERR_INDIRECT_BACKING, count: initial_count },
-        false ->
-            match has_stripped {
-                true -> copy_stripped_loop(stripped, 0u64, out, initial_count),
-                false -> append_raw_segments_loop(raw, 0u64, out, initial_count)
+    machine append_raw(
+        raw: @[PathSegmentRow],
+        destination: @mutable [ReferenceOriginProjection],
+        count: u64,
+        index: u64,
+        extent: u64
+    ) -> ProjectionResult
+        requires index <= raw.length, count <= destination.length
+        ensures result.count <= destination.length
+        terminates by raw.length - index
+    {
+        transition {
+            index == raw.length || raw[index].kind == SEG_FIXED_RANGE -> ProjectionResult { status: ERR_OK, count: count, extent: extent },
+            raw[index].kind != SEG_RUNTIME_INDEX && !exact_projection_segment(raw[index]) ->
+                ProjectionResult { status: ERR_UNSUPPORTED_SEGMENT, count: count, .. },
+            count == destination.length -> ProjectionResult { status: ERR_BUFFER_OVERFLOW, count: count, .. },
+            _ -> {
+                destination[count] = match raw[index].kind == SEG_RUNTIME_INDEX {
+                    true -> ReferenceOriginProjection { kind: PROJ_ELEMENT, .. },
+                    false -> ReferenceOriginProjection { kind: PROJ_EXACT, segment: raw[index] }
+                };
+                append_raw(raw, destination, count + 1, index + 1, extent)
             }
+        }
     }
 }
 
@@ -694,46 +696,34 @@ public machine validate_unknown_packet(
 public machine classify_reference_origin_extent(
     origin_kind: u64,
     is_native_enclosing: bool,
-    indirect: bool,
     has_window: bool,
-    exact: bool,
-    has_stripped: bool,
+    projection: ProjectionResult,
     upgraded_mutability: bool,
     leaf_access: u64
 ) -> ExtentClassifyResult {
-    let is_projected_carrier: bool = origin_kind == ORIGIN_PARAMETER || origin_kind == ORIGIN_INCOMING_CONTENTS;
-    match is_projected_carrier && (is_native_enclosing || indirect || has_window) {
-        true -> ExtentClassifyResult {
-                status: ERR_ORIGIN_NON_STATIC,
-                extent: 0u64,
-                upgraded: false,
-                input_access: 0u64
+    transition {
+        origin_kind == ORIGIN_INCOMING_SLOT -> ExtentClassifyResult {
+                status: ERR_OK,
+                extent: EXTENT_PROJECTED,
+                input_access: leaf_access,
+                ..
             },
-        false ->
-            match is_projected_carrier || origin_kind == ORIGIN_INCOMING_SLOT {
-                false -> ExtentClassifyResult {
-                        status: ERR_ORIGIN_BAD_PRODUCER,
-                        extent: 0u64,
-                        upgraded: false,
-                        input_access: 0u64
-                    },
-                true -> {
-                    let extent: u64 = match is_projected_carrier && !exact && !has_stripped {
-                        true -> EXTENT_WITHIN_REGION,
-                        false -> EXTENT_PROJECTED
-                    };
-                    let upgraded: bool = leaf_access == ACCESS_MUTABLE_BORROW && is_projected_carrier && upgraded_mutability;
-                    let input_access: u64 = match upgraded {
-                        true -> ACCESS_SHARED_BORROW,
-                        false -> leaf_access
-                    };
-                    ExtentClassifyResult {
-                        status: ERR_OK,
-                        extent: extent,
-                        upgraded: upgraded,
-                        input_access: input_access
-                    }
-                }
+        origin_kind != ORIGIN_PARAMETER && origin_kind != ORIGIN_INCOMING_CONTENTS -> ExtentClassifyResult { status: ERR_ORIGIN_BAD_PRODUCER, .. },
+        is_native_enclosing || has_window || projection.status == ERR_INDIRECT_BACKING -> ExtentClassifyResult { status: ERR_ORIGIN_NON_STATIC, .. },
+        projection.status != ERR_OK -> ExtentClassifyResult { status: projection.status, .. },
+        projection.extent != EXTENT_WITHIN_REGION && projection.extent != EXTENT_PROJECTED -> ExtentClassifyResult { status: ERR_ORIGIN_NON_STATIC, .. },
+        leaf_access == ACCESS_MUTABLE_BORROW && upgraded_mutability ->
+            ExtentClassifyResult {
+                status: ERR_OK,
+                extent: projection.extent,
+                upgraded: true,
+                input_access: ACCESS_SHARED_BORROW
+            },
+        _ -> ExtentClassifyResult {
+                status: ERR_OK,
+                extent: projection.extent,
+                input_access: leaf_access,
+                ..
             }
     }
 }

@@ -112,7 +112,7 @@ pub fn validate_descriptor_result_regions(
                 literal_checked = true;
                 continue;
             }
-            let (position, path) =
+            let (position, path, _) =
                 descriptor_input_origin_path_indexed(&type_index, parameters, origin)?;
             let parameter = parameters
                 .get(position)
@@ -414,9 +414,11 @@ fn reference_sources_for_leaves(
                 ..
             } = origin
             {
+                let mut pointee_path = Vec::new();
                 if projection.window.is_some()
                     || projection.is_native_enclosing_storage()
-                    || (!projection.exact && projection.stripped_origin_path().is_none())
+                    || (!projection.exact
+                        && !projection.append_stripped_origin_path(&mut pointee_path))
                 {
                     return Err("native reference result has no retained pointee projection");
                 }
@@ -427,8 +429,9 @@ fn reference_sources_for_leaves(
                 else {
                     return Err("native borrow lost its typed reference");
                 };
-                let mut pointee_path = Vec::new();
-                append_projection(&mut pointee_path, projection)?;
+                if projection.exact {
+                    append_projection(&mut pointee_path, projection)?;
+                }
                 let effective = if projection.upgraded_mutability
                     && *offered == StructuralAccess::SharedBorrow
                 {
@@ -503,49 +506,26 @@ fn reference_sources_for_leaves(
                 });
                 continue;
             }
-            // A result known only within a declared input region,
-            // such as a selected or rigid requirement call's, keeps
-            // that whole region (lifetimes.md, "Returned views").
-            // A result whose runtime element selector was stripped
-            // keeps the exact storage after that element, with the
-            // selector as `Element`, so the published origin names
-            // only what the result can reach. Unresolved indirection or a
-            // live runtime window has no static region to publish.
-            let extent = match origin {
+            let upgraded = match origin {
                 DescriptorStoredOrigin::Parameter { projection, .. }
-                | DescriptorStoredOrigin::IncomingContents { projection, .. }
+                | DescriptorStoredOrigin::IncomingContents { projection, .. } => {
                     if projection.is_native_enclosing_storage()
                         || projection.indirect
-                        || projection.window.is_some() =>
-                {
-                    return Err("reference result needs a static retained input projection");
+                        || projection.window.is_some()
+                    {
+                        return Err("reference result needs a static retained input projection");
+                    }
+                    access == StructuralAccess::MutableBorrow && projection.upgraded_mutability
                 }
-                DescriptorStoredOrigin::Parameter { projection, .. }
-                | DescriptorStoredOrigin::IncomingContents { projection, .. }
-                    if !projection.exact && projection.stripped_origin_path().is_none() =>
-                {
-                    ReferenceOriginExtent::WithinRegion
-                }
-                DescriptorStoredOrigin::Parameter { .. }
-                | DescriptorStoredOrigin::IncomingSlot { .. }
-                | DescriptorStoredOrigin::IncomingContents { .. } => {
-                    ReferenceOriginExtent::Projected
-                }
-                _ => {
-                    return Err("reference result backing needs its actual admitted producer");
-                }
+                DescriptorStoredOrigin::IncomingSlot { .. } => false,
+                _ => return Err("reference result backing needs its actual admitted producer"),
             };
-            let upgraded = access == StructuralAccess::MutableBorrow
-                && matches!(origin,
-                DescriptorStoredOrigin::Parameter { projection, .. }
-                | DescriptorStoredOrigin::IncomingContents { projection, .. }
-                    if projection.upgraded_mutability);
             let input_access = if upgraded {
                 StructuralAccess::SharedBorrow
             } else {
                 access
             };
-            let (position, mut path) =
+            let (position, mut path, extent) =
                 descriptor_input_origin_path_indexed(type_index, parameters, origin)?;
             if path.iter().any(|step| {
                 !matches!(
@@ -653,14 +633,16 @@ pub(crate) fn descriptor_input_origin_path(
     origin: &DescriptorStoredOrigin,
 ) -> Result<(usize, Vec<ReferenceOriginProjection>), &'static str> {
     let type_index = StructuralTypeIndex::new(types);
-    descriptor_input_origin_path_indexed(&type_index, parameters, origin)
+    let (position, path, _) =
+        descriptor_input_origin_path_indexed(&type_index, parameters, origin)?;
+    Ok((position, path))
 }
 
 fn descriptor_input_origin_path_indexed(
     type_index: &StructuralTypeIndex<'_>,
     parameters: &[StructuralParameterDeclaration],
     origin: &DescriptorStoredOrigin,
-) -> Result<(usize, Vec<ReferenceOriginProjection>), &'static str> {
+) -> Result<(usize, Vec<ReferenceOriginProjection>, ReferenceOriginExtent), &'static str> {
     let (position, mut path, projection) = match origin {
         DescriptorStoredOrigin::Parameter {
             position,
@@ -697,22 +679,24 @@ fn descriptor_input_origin_path_indexed(
         }
         _ => return Err("dynamic returned view has no public input-relative origin"),
     };
-    if let Some(projection) = projection {
-        append_projection(&mut path, projection)?;
-    }
-    Ok((position, path))
+    let extent = match projection {
+        Some(projection) => append_projection(&mut path, projection)?,
+        None => ReferenceOriginExtent::Projected,
+    };
+    Ok((position, path, extent))
 }
 
 fn append_projection(
     path: &mut Vec<ReferenceOriginProjection>,
     projection: &Projection,
-) -> Result<(), &'static str> {
+) -> Result<ReferenceOriginExtent, &'static str> {
     if projection.indirect {
         return Err("dynamic returned view has unresolved indirect backing");
     }
-    if let Some(stripped) = projection.stripped_origin_path() {
-        path.extend(stripped);
-        return Ok(());
+    // Erased selectors retain the exact suffix after each Element. A
+    // forgotten address only supplies its enclosing input region.
+    if projection.append_stripped_origin_path(path) {
+        return Ok(ReferenceOriginExtent::Projected);
     }
     for segment in &projection.path {
         match segment {
@@ -730,7 +714,11 @@ fn append_projection(
             _ => return Err("dynamic returned view has an unsupported backing projection"),
         }
     }
-    Ok(())
+    Ok(if projection.exact {
+        ReferenceOriginExtent::Projected
+    } else {
+        ReferenceOriginExtent::WithinRegion
+    })
 }
 
 fn input_path_accessible(

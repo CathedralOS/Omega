@@ -45,12 +45,12 @@ fn case_write_addresses_remain_exact_without_narrowing_alias_bounds() {
 fn a_stripped_element_selector_keeps_the_storage_after_it() {
     use terminal_psi::ReferenceOriginProjection::{Element, Exact};
     let cells = StructuralPathSegment::Field(TerminalIdentityIndex(7));
-    let x = StructuralPathSegment::Field(TerminalIdentityIndex(8));
+    let selected_field = StructuralPathSegment::Field(TerminalIdentityIndex(8));
     let selector = StructuralPathSegment::RuntimeIndex {
         index: ValueId::new(3).unwrap(),
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
     };
-    let address = Projection::new(&[cells.clone(), selector, x.clone()]);
+    let address = Projection::new(&[cells.clone(), selector, selected_field.clone()]);
     let literal = |id| (id == ValueId::new(3).unwrap()).then_some(2);
     assert!(
         !address
@@ -69,7 +69,7 @@ fn a_stripped_element_selector_keeps_the_storage_after_it() {
         Ok(vec![
             cells.clone(),
             StructuralPathSegment::FixedIndex(2),
-            x.clone()
+            selected_field.clone()
         ])
     );
     let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
@@ -114,7 +114,11 @@ fn a_stripped_element_selector_keeps_the_storage_after_it() {
     assert_eq!(stripped.path.as_slice(), std::slice::from_ref(&cells));
     assert_eq!(
         stripped.stripped_origin_path(),
-        Some(vec![Exact(cells.clone()), Element, Exact(x)])
+        Some(vec![
+            Exact(cells.clone()),
+            Element,
+            Exact(selected_field.clone())
+        ])
     );
     assert_eq!(
         stripped.clone().without_runtime_coordinates(),
@@ -136,6 +140,12 @@ fn a_stripped_element_selector_keeps_the_storage_after_it() {
         None,
         "a stripped window has no known start"
     );
+    let prefix = Exact(StructuralPathSegment::FixedIndex(0));
+    let mut path = vec![prefix.clone()];
+    assert!(!window.append_stripped_origin_path(&mut path));
+    assert_eq!(path.as_slice(), std::slice::from_ref(&prefix));
+    assert!(stripped.append_stripped_origin_path(&mut path));
+    assert_eq!(path, [prefix, Exact(cells), Element, Exact(selected_field)]);
 }
 
 #[test]
