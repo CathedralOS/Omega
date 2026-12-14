@@ -2,6 +2,8 @@
 
 use {wire}/sha256.omg as sha;
 use bundled_store_and_prep.omg as bs;
+use catalog.omg;
+use {wire}/record_views.omg as views;
 
 public data StoreTestBufs {
     hasher: |sha|::Sha256;
@@ -39,8 +41,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -295,4 +296,31 @@ machine test_bundled_catalog_row_validation(
 
     bufs.targets_in[0] = 1u32;
     require_true(bufs.targets_in[0] == 1u32);
+}
+
+machine catalog_preserves_directory_spans(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    mutable entries: [|catalog|::Entry; 4];
+    let bytes: @[u8] = "zebra\tpackages/z.1\r\nalpha\tphys-a";
+    let count: u64 = |catalog|::index_catalog(bytes, @mutable entries[..]);
+    require_true(count == 2);
+    let first: |views|::FieldSpan = |catalog|::directory_for(bytes, @entries[..2], "zebra");
+    let last: |views|::FieldSpan = |catalog|::directory_for(bytes, @entries[..2], "alpha");
+    require_true(|views|::view_bytes_equal(bytes, first, "packages/z.1"));
+    require_true(|views|::view_bytes_equal(bytes, last, "phys-a"));
+    require_true(|catalog|::directory_for(bytes, @entries[..2], "missing").length == 0);
+    require_true(|catalog|::index_catalog(bytes, @mutable entries[..1]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tone\nbeta\ttwo\nalpha\tthree\n", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tone\nbeta\tone", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tone\nbroken", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("bad__name\tone", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\t../other", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tpart//leaf", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\t/absolute", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tfirst\tsecond", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tpart/a_directory_longer_than_the_old_fixed_path_buffer_of_sixty_four_bytes\n", @mutable entries[..]) == 1);
 }

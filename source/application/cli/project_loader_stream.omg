@@ -1280,8 +1280,7 @@ public machine register_build_deps(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let pfx_ok: bool = pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
-            && ns <= |pl_pool|::POOL_CAP && nl <= |pl_pool|::POOL_CAP - ns;
+        let pfx_ok: bool = pool.has_lib_root && ns <= |pl_pool|::POOL_CAP && nl <= |pl_pool|::POOL_CAP - ns;
         transition pfx_ok {
             true -> blocks? mk_bundled(pool, parent_pid, rds, rdl, deps, i, ns, nl, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP)
@@ -1300,19 +1299,14 @@ public machine register_build_deps(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> bool
-        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
+        requires i < |pl_pool|::MAX_BUILD_DEPENDENCIES, ns <= |pl_pool|::POOL_CAP, nl <= |pl_pool|::POOL_CAP - ns
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         mutable dbuf: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.library_root_start..pool.library_root_start + pool.library_root_len]);
-        let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP {
-            true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "/"),
-            _ -> |pl_pool|::PATH_BUF_ERR
-        };
-        let p2: u64 = match p1 <= |pl_pool|::PATH_BUF_CAP {
-            true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p1, @pool.buf[ns..ns + nl]),
+        let p2: u64 = match blocks? |pl_pool|::load_catalog(pool) {
+            true -> |pl_pool|::bundled_path(pool, @pool.buf[ns..ns + nl], @mutable dbuf[..]),
             _ -> |pl_pool|::PATH_BUF_ERR
         };
         let ds: u64 = match p2 <= |pl_pool|::PATH_BUF_CAP {
@@ -1550,7 +1544,7 @@ public machine register_build_deps(
     }
 }
 
-// Iteratively scan `build.omg` of every discovered non-bundled dependency package (1..pkg_count-1)
+// Iteratively scan `build.omg` of every ordinary dependency package (1..pkg_count-1)
 // so transitive `{pkg}/...` imports resolve across the entire package graph without recursion.
 public machine register_transitive_pkg_deps(
     pool: @mutable |pl_pool|::ProjectPool,
@@ -1577,10 +1571,10 @@ public machine register_transitive_pkg_deps(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let is_bund: bool = pool.pkg_is_bundled[pidx] != 0;
+        let system: bool = |pl_pool|::is_system_bundle(pool, pidx);
         let ds: u64 = pool.pkg_dir_start[pidx];
         let dl: u64 = pool.pkg_dir_len[pidx];
-        transition is_bund {
+        transition system {
             true -> blocks? register_transitive_pkg_deps(pool, pidx + 1, ts, prog),
             _ -> blocks? check_dir(pool, pidx, ds, dl, ts, prog)
         }
@@ -1619,8 +1613,11 @@ public machine register_transitive_pkg_deps(
         mutable info: |pl_pool|::BuildParseInfo;
         mutable sub_deps: |pl_pool|::BuildDepList;
         let sub_ok: bool = blocks? read_package_dependencies(pool, ds, dl, pidx as u16, ts, @mutable info, @mutable sub_deps);
-        let ok: bool = sub_ok && match sub_deps.count > 0 {
-            true -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, ts, prog),
+        let ok: bool = match {
+            !sub_ok -> false,
+            pool.pkg_is_bundled[pidx] != 0 && (!info.is_package || !info.has_pkg_name || !|pl_pool|::buf_spans_eq(@pool.buf[..], pool.pkg_name_start[pidx], pool.pkg_name_len[pidx], info.pkg_name_s, info.pkg_name_l)) ->
+                |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
+            sub_deps.count > 0 -> blocks? register_build_deps(pool, pidx as u16, ds, dl, @sub_deps, ts, prog),
             _ -> true
         };
         transition {

@@ -200,7 +200,7 @@ machine read_staged_dep_file(
     terminates?
 {
     let pid_u: u64 = pkg_id as u64;
-    transition pid_u < pool.pkg_count && pid_u < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[pid_u] == 0 && rel_l > 0 && rel_s <= |pl_pool|::POOL_CAP
+    transition pid_u < pool.pkg_count && pid_u < |pl_pool|::MAX_PKG_ROOTS && !|pl_pool|::is_system_bundle(pool, pid_u) && rel_l > 0 && rel_s <= |pl_pool|::POOL_CAP
             && rel_l <= |pl_pool|::POOL_CAP - rel_s {
         true -> blocks? probe_pkg_build(pool, pid_u, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
         _ -> false
@@ -566,11 +566,7 @@ machine load_and_index_queued_files(
     ) -> bool
         terminates?
     {
-        pkg_id != |arena|::PKG_OMEGA && (pkg_id as u64) < |pl_pool|::MAX_PKG_ROOTS && pool.pkg_is_bundled[pkg_id as u64] != 0 && !|pl_pool|::is_emittable_bundled_rel(
-            @pool.buf[..],
-            rel_s,
-            rel_l
-        )
+        pkg_id != |arena|::PKG_OMEGA && |pl_pool|::is_system_bundle(pool, pkg_id as u64) && !|pl_pool|::is_emittable_bundled_rel(@pool.buf[..], rel_s, rel_l)
     }
 
     machine mark_bund_index_and_next(
@@ -1916,7 +1912,7 @@ public machine load_project_from_disk(
             _ -> {}
         };
         let has_sys: bool = |arena|::resolve_pkg_dep("system", prog, |arena|::PKG_ROOT, 0, 6) != |arena|::PKG_INVALID;
-        match !has_sys && pool.has_lib_root && pool.library_root_start <= |pl_pool|::POOL_CAP && pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start {
+        match !has_sys && blocks? |pl_pool|::load_catalog(pool) {
             true -> prereg_system_standalone(pool, prog),
             _ -> {}
         };
@@ -2083,15 +2079,10 @@ public machine load_project_from_disk(
         pool: @mutable |pl_pool|::ProjectPool,
         prog: @mutable |pops|::ProgramArena
     )
-        requires pool.library_root_start <= |pl_pool|::POOL_CAP, pool.library_root_len <= |pl_pool|::POOL_CAP - pool.library_root_start
         terminates?
     {
         mutable dbuf: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.library_root_start..pool.library_root_start + pool.library_root_len]);
-        let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP {
-            true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "/system"),
-            _ -> |pl_pool|::PATH_BUF_ERR
-        };
+        let p1: u64 = |pl_pool|::bundled_path(pool, "system", @mutable dbuf[..]);
         let ns: u64 = |pl_deps|::pool_append(pool, "system");
         match p1 <= |pl_pool|::PATH_BUF_CAP && ns < |pl_pool|::POOL_CAP {
             true -> {

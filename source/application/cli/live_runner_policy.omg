@@ -726,7 +726,7 @@ public machine load_build_policies_leaf(
         {
             let ds: u64 = pool.pkg_dir_start[pidx];
             let dl: u64 = pool.pkg_dir_len[pidx];
-            match pool.pkg_is_bundled[pidx] == 0 && dl > 0 && ds <= |loader|::POOL_CAP && dl <= |loader|::POOL_CAP - ds {
+            match !|pl_pool|::is_system_bundle(pool, pidx) && dl > 0 && ds <= |loader|::POOL_CAP && dl <= |loader|::POOL_CAP - ds {
                 true -> blocks? read_dep_build(@pool.buf[ds..ds + dl], pidx as u16, prog_src, prog, sidx, active_target, ts, pol),
                 _ -> {}
             };

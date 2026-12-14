@@ -87,41 +87,41 @@ machine is_portable_path_byte(
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
 }
 
-machine validate_relative_loop(
-    src: @[u8; 64],
-    idx: u64,
-    end: u64,
-    seg_len: u64,
-    seg_dots: u64
-) -> bool
-    requires idx <= end
-    terminates by end - idx
-{
-    transition (idx >= end || end > 64u64) {
-        true -> {
-            seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
-        },
-        false -> {
-            let b: u8 = src[idx];
-            transition (b == 47u8) {
-                true -> {
-                    transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
-                        true -> false,
-                        false -> validate_relative_loop(src, idx + 1u64, end, 0u64, 0u64)
-                    }
-                },
-                false -> {
-                    transition (is_portable_path_byte(b) && seg_len < 64u64 && seg_dots < 64u64) {
-                        true -> {
-                            transition (b == 46u8) {
-                                true -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64),
-                                false -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots)
-                            }
-                        },
-                        false -> false
-                    }
+// A portable relative path has nonempty components, excluding "." and "..".
+public machine valid_source_relative_path(
+    path: @[u8]
+) -> bool {
+    walk(path, 0, 0)
+
+    machine walk(
+        path: @[u8],
+        start: u64,
+        cursor: u64
+    ) -> bool
+        requires start <= cursor, cursor <= path.length
+        terminates by path.length - cursor
+    {
+        transition {
+            cursor == path.length -> component(@path[start..cursor]),
+            path[cursor] == 47u8 -> {
+                transition component(@path[start..cursor]) {
+                    true -> walk(path, cursor + 1, cursor + 1),
+                    _ -> false
                 }
-            }
+            },
+            is_portable_path_byte(path[cursor]) -> walk(path, start, cursor + 1),
+            _ -> false
+        }
+    }
+
+    machine component(
+        bytes: @[u8]
+    ) -> bool {
+        match bytes.length {
+            0 -> false,
+            1 -> bytes[0] != 46u8,
+            2 -> bytes[0] != 46u8 || bytes[1] != 46u8,
+            _ -> true
         }
     }
 }
@@ -129,14 +129,9 @@ machine validate_relative_loop(
 public machine parse_source_relative_path(
     path: Path64
 ) -> u64 {
-    transition (path.len > 0u64 && path.len <= 64u64) {
-        true -> {
-            transition (validate_relative_loop(@path.bytes, 0u64, path.len, 0u64, 0u64)) {
-                true -> LOCAL_OK,
-                false -> ERR_INVALID_RELATIVE_PATH
-            }
-        },
-        false -> ERR_INVALID_RELATIVE_PATH
+    match path.len <= 64u64 && valid_source_relative_path(@path.bytes[..path.len]) {
+        true -> LOCAL_OK,
+        _ -> ERR_INVALID_RELATIVE_PATH
     }
 }
 

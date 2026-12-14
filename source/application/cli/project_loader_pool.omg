@@ -5,6 +5,8 @@ use cli/project_capture.omg as capture;
 // Project loader pool, path resolution, and build token inspection.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {pm_bundled_build_store}/catalog.omg as packages;
+use {wire}/record_views.omg as views;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
@@ -136,6 +138,9 @@ public data ProjectPool {
     library_root_start: u64;
     library_root_len: u64;
     has_lib_root: bool;
+    catalog_bytes: [u8; BUILD_BUFFER_SIZE];
+    catalog_entries: [|packages|::Entry; MAX_PKG_ROOTS];
+    catalog_count: u64;
 
     // Package roots (0 = PKG_ROOT, 1..pkg_count-1 = path/bundled deps)
     pkg_count: u64;
@@ -342,6 +347,7 @@ public machine project_pool_init(
     pool.library_root_start = 0;
     pool.library_root_len = 0;
     pool.has_lib_root = false;
+    pool.catalog_count = 0;
     pool.pkg_count = 0;
     pool.file_count = 0;
     pool.is_build = false;
@@ -947,7 +953,7 @@ public machine buf_span_eq_lit(
     |target_names|::span_eq(buffer, start, length, literal)
 }
 
-machine buf_spans_eq(
+public machine buf_spans_eq(
     buffer: @[u8],
     first_start: u64,
     first_len: u64,
@@ -1175,6 +1181,93 @@ public machine add_pkg_root(
         pool.pkg_count = idx + 1;
         idx as u16
     }
+}
+
+// Capture the toolchain catalog once per project. Names and directories
+// remain spans into the same bytes until the project is released.
+public machine load_catalog(
+    pool: @mutable ProjectPool
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    let start: u64 = pool.library_root_start;
+    let length: u64 = pool.library_root_len;
+    transition {
+        pool.catalog_count > 0 -> true,
+        !pool.has_lib_root || start > POOL_CAP || length > POOL_CAP - start -> false,
+        _ -> {
+            mutable path: [u8; 512];
+            let prefix: u64 = pathbuf_append(@mutable path[..], 0, @pool.buf[start..start + length]);
+            let end: u64 = match prefix <= path.length {
+                true -> pathbuf_append(@mutable path[..], prefix, "/packages.tsv"),
+                _ -> PATH_BUF_ERR
+            };
+            transition end <= path.length {
+                true -> {
+                    let size: u64 = blocks? read_complete_build_source(@path[..end], @mutable pool.catalog_bytes[..]);
+                    transition size > 0 && size <= BUILD_BUFFER_SIZE {
+                        true -> {
+                            pool.catalog_count = |packages|::index_catalog(@pool.catalog_bytes[..size], @mutable pool.catalog_entries[..]);
+                            pool.catalog_count > 0
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine bundled_path(
+    pool: @ProjectPool,
+    name: @[u8],
+    path: @mutable [u8]
+) -> u64
+    requires path.length == PATH_BUF_CAP
+    terminates?
+{
+    let start: u64 = pool.library_root_start;
+    let length: u64 = pool.library_root_len;
+    let count: u64 = pool.catalog_count;
+    transition count > 0 && count <= MAX_PKG_ROOTS && start <= POOL_CAP && length <= POOL_CAP - start {
+        true -> {
+            let directory: |views|::FieldSpan = |packages|::directory_for(@pool.catalog_bytes[..], @pool.catalog_entries[..count], name);
+            let offset: u64 = directory.offset;
+            let size: u64 = directory.length;
+            transition size > 0 && offset < BUILD_BUFFER_SIZE && size <= BUILD_BUFFER_SIZE - offset {
+                true -> {
+                    let prefix: u64 = pathbuf_append(path, 0, @pool.buf[start..start + length]);
+                    let separator: u64 = match prefix <= path.length {
+                        true -> pathbuf_append(path, prefix, "/"),
+                        _ -> PATH_BUF_ERR
+                    };
+                    match separator <= path.length {
+                        true -> pathbuf_append(path, separator, @pool.catalog_bytes[offset..offset + size]),
+                        _ -> PATH_BUF_ERR
+                    }
+                },
+                _ -> PATH_BUF_ERR
+            }
+        },
+        _ -> PATH_BUF_ERR
+    }
+}
+
+// Only the bundled system adapters still use intrinsic boundary operations.
+// Other catalog entries follow the same product path as local dependencies.
+public machine is_system_bundle(
+    pool: @ProjectPool,
+    package: u64
+) -> bool {
+    package < pool.pkg_count && package < MAX_PKG_ROOTS && pool.pkg_is_bundled[package] != 0 && buf_span_eq_lit(
+        @pool.buf[..],
+        pool.pkg_name_start[package],
+        pool.pkg_name_len[package],
+        "system"
+    )
 }
 
 public machine find_pkg_by_dir(
