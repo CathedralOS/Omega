@@ -18,8 +18,11 @@ use telescope_and_traits_review.omg as tt;
 use terminal_permissions_review.omg as tp;
 
 public data PackageReviewTestBufs {
-    graph: |ar|::CsrCallGraph;
-    bfs: |ar|::BfsCallPathScratch;
+    vertices: [|ar|::CallVertex; 71];
+    neighbors: [u64; 280];
+    queue: [u64; 71];
+    steps: [|ar|::CallableNode; 2555];
+    paths: [|ar|::DiscoveredBoundaryCallSpan; 70];
     carried: |dr|::CarriedTypesTable;
     visited: |dr|::ArenaHandleVisitedSet;
     scope: |tt|::SignatureScopeTable;
@@ -99,7 +102,7 @@ machine fill_digest(
 }
 
 public machine test_critical_authority_classes_and_hosted_suppliers(
-    bufs: @mutable PackageReviewTestBufs
+    _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
     crashes? Trap
@@ -201,7 +204,145 @@ public machine test_critical_authority_classes_and_hosted_suppliers(
     require_true(e_write.matched && e_write.intrinsic_tag == |ar|::INTRINSIC_HOSTED_WRITE_BYTE_I32 && e_write.authority_bit == |acc|::AUTH_PROCESS_OUTPUT);
     require_true(!|ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_other[..]).matched);
     require_true(!|ar|::hosted_method_expectation(|acc|::ROLE_PROCESS_EXIT, @m_read[..]).matched);
-    bufs.bfs.generation = 0u32;
+}
+
+machine collect(
+    bufs: @mutable PackageReviewTestBufs,
+    nodes: @[|ar|::CallableNode],
+    roots: @[u64],
+    targets: @[u64],
+    edges: @[|ar|::CallableEdge],
+    step_capacity: u64,
+    path_capacity: u64
+) -> |ar|::FlatBoundaryCallTraces
+    requires step_capacity <= 2555, path_capacity <= 70
+{
+    |ar|::collect_raw_boundary_call_paths(
+        nodes,
+        roots,
+        targets,
+        edges,
+        @mutable bufs.vertices[..],
+        @mutable bufs.neighbors[..],
+        @mutable bufs.queue[..],
+        @mutable bufs.steps[0..step_capacity],
+        @mutable bufs.paths[0..path_capacity]
+    )
+}
+
+public machine test_sparse_call_paths_preserve_full_ids_and_first_duplicate_target(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let root: |ar|::CallableNode = |ar|::CallableNode { id: 18446744073709551615u64, .. };
+    let helper: |ar|::CallableNode = |ar|::CallableNode { id: 4294967295u64, .. };
+    let target: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: root.id };
+    let nodes: [|ar|::CallableNode; 3] = [helper, root, target];
+    let roots: [u64; 2] = [root.id, helper.id];
+    let targets: [u64; 2] = [target.id, target.id];
+    let edges: [|ar|::CallableEdge; 3] = [
+        |ar|::CallableEdge { from: root, to: helper },
+        |ar|::CallableEdge { from: helper, to: target },
+        |ar|::CallableEdge { from: target, to: root }
+    ];
+    let traces: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[..], edges[..], 5, 2);
+    require_true(traces.ok && traces.path_count == 2 && traces.step_count == 5);
+    require_true(bufs.paths[0].target_slot == 0 && bufs.paths[1].target_slot == 0);
+    require_true(|ar|::callable_node_eq(bufs.steps[0], root) && |ar|::callable_node_eq(bufs.steps[1], helper));
+    require_true(|ar|::callable_node_eq(bufs.steps[2], target) && |ar|::callable_node_eq(bufs.steps[3], helper));
+    require_true(|ar|::callable_node_eq(bufs.steps[4], target));
+
+    let zero: [u64; 1] = [0];
+    let invalid: |ar|::CallableNode = |ar|::CallableNode { .. };
+    let invalid_nodes: [|ar|::CallableNode; 4] = [invalid, helper, root, target];
+    let repeated: [|ar|::CallableNode; 4] = [helper, root, root, target];
+    let invalid_edges: [|ar|::CallableEdge; 1] = [|ar|::CallableEdge { from: root, to: invalid }];
+    require_true(!collect(bufs, invalid_nodes[..], roots[..], targets[..], edges[..], 5, 2).ok);
+    require_true(!collect(bufs, repeated[..], roots[..], targets[..], edges[..], 5, 2).ok);
+    require_true(!collect(bufs, nodes[..], zero[..], targets[..], edges[..], 5, 2).ok);
+    require_true(!collect(bufs, nodes[..], roots[..], zero[..], edges[..], 5, 2).ok);
+    require_true(!collect(bufs, nodes[..], roots[..], targets[..], invalid_edges[..], 5, 2).ok);
+}
+
+public machine test_dense_call_paths_reuse_slots_across_many_roots(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    mutable nodes: [|ar|::CallableNode; 71];
+    mutable roots: [u64; 70];
+    mutable targets: [u64; 70];
+    mutable edges: [|ar|::CallableEdge; 280];
+    let target: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 1 };
+    nodes[70] = target;
+    fill(@mutable nodes, @mutable roots, @mutable targets, @mutable edges, 0);
+    let traces: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[..], edges[..], 2555, 70);
+    require_true(traces.ok && traces.path_count == 70 && traces.step_count == 2555);
+    verify(bufs, target, 0, 0);
+
+    machine fill(
+        nodes: @mutable [|ar|::CallableNode; 71],
+        roots: @mutable [u64; 70],
+        targets: @mutable [u64; 70],
+        edges: @mutable [|ar|::CallableEdge; 280],
+        index: u64
+    )
+        requires index <= 70
+        terminates by 70 - index
+    {
+        transition index < 70 {
+            false -> {},
+            true -> {
+                let machine_node: |ar|::CallableNode = |ar|::CallableNode { id: index + 1, .. };
+                let next: |ar|::CallableNode = match index == 69 {
+                    true -> nodes[70],
+                    false -> |ar|::CallableNode { id: index + 2, .. }
+                };
+                nodes[index] = machine_node;
+                roots[index] = index + 1;
+                targets[index] = 1;
+                let edge: |ar|::CallableEdge = |ar|::CallableEdge { from: machine_node, to: next };
+                edges[index] = edge;
+                edges[index + 70] = edge;
+                edges[index + 140] = edge;
+                edges[index + 210] = edge;
+                fill(nodes, roots, targets, edges, index + 1)
+            }
+        }
+    }
+
+    machine verify(
+        bufs: @PackageReviewTestBufs,
+        target: |ar|::CallableNode,
+        index: u64,
+        start: u64
+    )
+        crashes? Trap
+        requires index <= 70
+        terminates by 70 - index
+    {
+        transition index < 70 {
+            false -> {},
+            true -> {
+                let path: |ar|::DiscoveredBoundaryCallSpan = bufs.paths[index];
+                let end: u64 = path.step_end;
+                transition start < end && end <= 2555 {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        require_true(path.target_slot == 0 && path.step_start == start && end - start == 71 - index);
+                        require_true(!bufs.steps[start].is_boundary && bufs.steps[start].id == index + 1);
+                        require_true(|ar|::callable_node_eq(bufs.steps[end - 1], target));
+                        verify(bufs, target, index + 1, end)
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine test_csr_call_paths_unsafe_admission_and_target_scope(
@@ -210,90 +351,89 @@ public machine test_csr_call_paths_unsafe_admission_and_target_scope(
     satisfies PackageReviewTests::run
     crashes? Trap
 {
-    let m0: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 0u32 };
-    let m1: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 1u32 };
-    let m2: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 2u32 };
-    let b0: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 0u32 };
-    let b1: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 1u32 };
-
-    // Graph with cycle m0 <-> m1, provider edge b0 -> m2, and targets [b0, b1, b2(unreachable)].
-    let edges: [|ar|::CallableEdge; 6] = [
-        |ar|::CallableEdge { from: m0, to: m1 },
-        |ar|::CallableEdge { from: m1, to: m0 },
-        |ar|::CallableEdge { from: m1, to: b0 },
-        |ar|::CallableEdge { from: b0, to: m2 },
-        |ar|::CallableEdge { from: m2, to: b1 },
-        |ar|::CallableEdge { from: m2, to: b0 }
+    let first_machine: |ar|::CallableNode = |ar|::CallableNode { id: 1, .. };
+    let second_machine: |ar|::CallableNode = |ar|::CallableNode { id: 2, .. };
+    let provider: |ar|::CallableNode = |ar|::CallableNode { id: 3, .. };
+    let first_boundary: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 1 };
+    let second_boundary: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 2 };
+    let unreachable: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 3 };
+    let nodes: [|ar|::CallableNode; 6] = [
+        first_machine,
+        second_machine,
+        provider,
+        first_boundary,
+        second_boundary,
+        unreachable
     ];
-    require_true(|ar|::csr_build(@mutable bufs.graph, 3u64, 3u64, @edges[..]));
+    let edges: [|ar|::CallableEdge; 6] = [
+        |ar|::CallableEdge { from: first_machine, to: second_machine },
+        |ar|::CallableEdge { from: second_machine, to: first_machine },
+        |ar|::CallableEdge { from: second_machine, to: first_boundary },
+        |ar|::CallableEdge { from: first_boundary, to: provider },
+        |ar|::CallableEdge { from: provider, to: second_boundary },
+        |ar|::CallableEdge { from: provider, to: first_boundary }
+    ];
+    let roots: [u64; 2] = [1, 3];
+    let targets: [u64; 3] = [1, 2, 3];
+    let traces: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[..], edges[..], 12, 4);
+    require_true(traces.ok && traces.path_count == 4 && traces.step_count == 12);
+    let first: |ar|::DiscoveredBoundaryCallSpan = bufs.paths[0];
+    let second: |ar|::DiscoveredBoundaryCallSpan = bufs.paths[1];
+    require_true(first.target_slot == 0 && first.step_start == 0 && first.step_end == 3);
+    require_true(second.target_slot == 1 && second.step_start == 3 && second.step_end == 8);
+    require_true(|ar|::callable_node_eq(bufs.steps[0], first_machine));
+    require_true(|ar|::callable_node_eq(bufs.steps[1], second_machine));
+    require_true(|ar|::callable_node_eq(bufs.steps[2], first_boundary));
+    require_true(|ar|::callable_node_eq(bufs.steps[3], first_machine));
+    require_true(|ar|::callable_node_eq(bufs.steps[7], second_boundary));
+    require_true(bufs.paths[2].target_slot == 1 && bufs.paths[2].step_start == 8 && bufs.paths[2].step_end == 10);
+    require_true(bufs.paths[3].target_slot == 0 && bufs.paths[3].step_start == 10 && bufs.paths[3].step_end == 12);
 
-    let roots: [u32; 2] = [0u32, 2u32];
-    let targets: [u32; 3] = [0u32, 1u32, 2u32];
-    require_true(|ar|::bfs_collect_boundary_paths(@bufs.graph, @roots[..], @targets[..], @mutable bufs.bfs));
-
-    // Root m0 discovers: b0 via [m0, m1, b0] (len 3) and b1 via [m0, m1, b0, m2, b1] (len 5).
-    // Root m2 discovers: b1 via [m2, b1] (len 2) and b0 via [m2, b0] (len 2).
-    // Target b2 is unreachable (0 paths). Total = 4 paths.
-    require_true(bufs.bfs.path_count == 4u64);
-
-    let p0: |ar|::DiscoveredPath = bufs.bfs.paths[0];
-    require_true(p0.target_slot == 0u32 && p0.step_start == 0u32 && p0.step_end == 3u32);
-    require_true(|ar|::callable_node_eq(bufs.bfs.steps[0], m0));
-    require_true(|ar|::callable_node_eq(bufs.bfs.steps[1], m1));
-    require_true(|ar|::callable_node_eq(bufs.bfs.steps[2], b0));
-
-    let p1: |ar|::DiscoveredPath = bufs.bfs.paths[1];
-    require_true(p1.target_slot == 1u32 && p1.step_start == 3u32 && p1.step_end == 8u32);
-    require_true(|ar|::callable_node_eq(bufs.bfs.steps[3], m0));
-    require_true(|ar|::callable_node_eq(bufs.bfs.steps[7], b1));
-
-    let p2: |ar|::DiscoveredPath = bufs.bfs.paths[2];
-    let p3: |ar|::DiscoveredPath = bufs.bfs.paths[3];
-    require_true(p2.step_start == 8u32 && p2.step_end == 10u32 && p3.step_start == 10u32 && p3.step_end == 12u32);
-    require_true((p2.target_slot == 0u32 && p3.target_slot == 1u32) || (p2.target_slot == 1u32 && p3.target_slot == 0u32));
-
-    // Machine ID >= max_machine (which would alias boundary 0) is rejected in both csr_build and bfs roots.
-    let bad_alias_root: [u32; 1] = [3u32];
-    require_true(!|ar|::bfs_collect_boundary_paths(@bufs.graph, @bad_alias_root[..], @targets[..], @mutable bufs.bfs));
-    let bad_alias_edges: [|ar|::CallableEdge; 1] = [|ar|::CallableEdge { from: |ar|::CallableNode { is_boundary: false, id: 3u32 }, to: b0 }];
-    require_true(!|ar|::csr_build(@mutable bufs.graph, 3u64, 3u64, @bad_alias_edges[..]));
-    require_true(|ar|::csr_build(@mutable bufs.graph, 3u64, 3u64, @edges[..]));
-
-    // Empty-targets and empty-roots fast paths reset discovered spans without touching visited tables.
-    require_true(|ar|::bfs_collect_boundary_paths(@bufs.graph, @roots[..], @targets[0..0], @mutable bufs.bfs));
-    require_true(bufs.bfs.path_count == 0u64 && bufs.bfs.step_len == 0u64);
-    require_true(|ar|::bfs_collect_boundary_paths(@bufs.graph, @roots[0..0], @targets[..], @mutable bufs.bfs));
-    require_true(bufs.bfs.path_count == 0u64 && bufs.bfs.step_len == 0u64);
+    // A failure after earlier paths must publish neither span nor step prefixes.
+    let short_steps: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[..], edges[..], 11, 4);
+    require_true(!short_steps.ok && short_steps.path_count == 0 && short_steps.step_count == 0);
+    let short_paths: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[..], edges[..], 12, 3);
+    require_true(!short_paths.ok && short_paths.path_count == 0 && short_paths.step_count == 0);
+    let missing: [u64; 1] = [4];
+    let absent: |ar|::CallableNode = |ar|::CallableNode { id: 4, .. };
+    let bad_edges: [|ar|::CallableEdge; 1] = [|ar|::CallableEdge { from: absent, to: first_boundary }];
+    require_true(!collect(bufs, nodes[..], missing[..], targets[..], edges[..], 12, 4).ok);
+    require_true(!collect(bufs, nodes[..], roots[..], missing[..], edges[..], 12, 4).ok);
+    require_true(!collect(bufs, nodes[..], roots[..], targets[..], bad_edges[..], 12, 4).ok);
+    let empty_targets: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[0..0], edges[..], 0, 0);
+    require_true(empty_targets.ok && empty_targets.path_count == 0 && empty_targets.step_count == 0);
+    let empty_roots: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[0..0], targets[..], edges[..], 0, 0);
+    require_true(empty_roots.ok && empty_roots.path_count == 0 && empty_roots.step_count == 0);
 
     // Sorted unsafe admission binary-search range lookup (`unsafe_authority/admission.rs`).
     let rows: [|ar|::UnsafeAdmissionRow; 4] = [
         |ar|::UnsafeAdmissionRow {
-            origin: m0,
+            origin: first_machine,
             admission_kind: |ar|::ADMISSION_PRODUCT,
             path_id: 10u32
         },
         |ar|::UnsafeAdmissionRow {
-            origin: m2,
+            origin: provider,
             admission_kind: |ar|::ADMISSION_PRODUCT,
             path_id: 20u32
         },
         |ar|::UnsafeAdmissionRow {
-            origin: m2,
+            origin: provider,
             admission_kind: |ar|::ADMISSION_DEPENDENCY,
             path_id: 21u32
         },
         |ar|::UnsafeAdmissionRow {
-            origin: b0,
+            origin: first_boundary,
             admission_kind: |ar|::ADMISSION_DEPENDENCY,
             path_id: 30u32
         }
     ];
-    let r_m2: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], m2);
-    require_true(r_m2.start == 1u64 && r_m2.end == 3u64);
-    let r_m1: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], m1);
-    require_true(r_m1.start == r_m1.end);
-    let r_b0: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], b0);
-    require_true(r_b0.start == 3u64 && r_b0.end == 4u64);
+    let provider_range: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], provider);
+    require_true(provider_range.start == 1u64 && provider_range.end == 3u64);
+    let missing_range: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], second_machine);
+    require_true(missing_range.start == missing_range.end);
+    let boundary_range: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], first_boundary);
+    require_true(boundary_range.start == 3u64 && boundary_range.end == 4u64);
 
     // Deployment target scoping (`package_review.rs::reviewed_build_requests`).
     let unscoped: |ar|::ScopedBuildRequest = |ar|::ScopedBuildRequest {
