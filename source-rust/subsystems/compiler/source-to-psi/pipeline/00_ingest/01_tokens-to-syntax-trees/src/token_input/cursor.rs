@@ -265,28 +265,21 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             rest.start >= self.start && rest.start <= self.end,
             "the remaining parser cursor must descend from the starting cursor"
         );
-        let consumed_start = self.start;
-        let consumed_end = rest.start;
         let kinds = self.stream.kinds_raw();
-        let starts = self.stream.starts();
-        let mut first_token_index = consumed_start;
-        while first_token_index < consumed_end
-            && CompactTokenKind(kinds[first_token_index as usize]).is_trivia()
-        {
-            first_token_index += 1;
-        }
+        let first_token = skip_trivia_compact(kinds, self.start, rest.start);
         assert!(
-            first_token_index < consumed_end,
+            first_token < rest.start,
             "a consumed source span requires one semantic token"
         );
-        let mut last_token_index = consumed_end - 1;
-        while last_token_index > first_token_index
-            && CompactTokenKind(kinds[last_token_index as usize]).is_trivia()
+        let mut semantic_end = rest.start;
+        while semantic_end - 1 > first_token
+            && CompactTokenKind(kinds[semantic_end as usize - 1]).is_trivia()
         {
-            last_token_index -= 1;
+            semantic_end -= 1;
         }
-        let span_start = starts[first_token_index as usize] as usize;
-        let span_end = starts[last_token_index as usize + 1] as usize;
+        let starts = self.stream.starts();
+        let span_start = starts[first_token as usize] as usize;
+        let span_end = starts[semantic_end as usize] as usize;
         SourceSpan::new(self.source_id, Span::new(span_start, span_end))
     }
 
@@ -754,18 +747,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let rest = rest.take_punctuation(PunctuationKind::Pipe, "|")?;
         let rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
         let (declaration, rest) = rest.take_identifier()?;
+        let head_span = self.source_span_until(rest);
         if let Some(uses) = self.file_qualifiers() {
             uses.record(
-                self.source_span_until(rest).span.start,
+                head_span.span.start,
                 after_bar.stream.spelling(after_bar.start as usize),
             );
         }
         let name = format!("|{}|::{}", alias.as_str(&self), declaration.as_str(&self));
-        Ok((
-            Identifier::new(name, self.source_span_until(rest)),
-            declaration,
-            rest,
-        ))
+        Ok((Identifier::new(name, head_span), declaration, rest))
     }
 
     pub(crate) fn at_path_member(&self) -> bool {
