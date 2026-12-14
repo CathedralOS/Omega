@@ -17,7 +17,10 @@ public const STATUS_PLACEMENT_MISMATCH: u32 = 7u32;
 public const STATUS_DISPATCH_FORMAL_OUT_OF_BOUNDS: u32 = 8u32;
 public const STATUS_SEMANTIC_PLACEMENT_MISSING: u32 = 9u32;
 public const STATUS_RESULT_PLACEMENT_MISMATCH: u32 = 10u32;
+public const STATUS_UNKNOWN_ORIGIN_KIND: u32 = 11u32;
+public const STATUS_PARAMETER_CAPACITY_EXCEEDED: u32 = 12u32;
 
+public const MAX_NORMALIZED_PARAMETERS: u64 = 256u64;
 const MAX_U32: u32 = 4294967295u32;
 
 public data CallingShapeRow [copy] {
@@ -336,16 +339,21 @@ machine validate_native_parameters_step(
                             }
                         },
                         _ -> {
-                            let callback_ok: bool = parameter.callback_binder_index < header.callback_binder_count && parameter.callback_byte_size == header.target_pointer_size
-                                && parameter.callback_alignment == header.target_pointer_alignment;
-                            match callback_ok {
-                                false -> STATUS_PRIVATE_CALLBACK_INVALID,
-                                _ -> {
-                                    match parameter.placement_byte_size == parameter.callback_byte_size && parameter.placement_alignment == parameter.callback_alignment {
-                                        false -> STATUS_PLACEMENT_MISMATCH,
-                                        _ -> validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, param_index + 1u64)
+                            match parameter.origin_kind == ORIGIN_PRIVATE_CALLBACK {
+                                true -> {
+                                    let callback_ok: bool = parameter.callback_binder_index < header.callback_binder_count && parameter.callback_byte_size == header.target_pointer_size
+                                        && parameter.callback_alignment == header.target_pointer_alignment;
+                                    match callback_ok {
+                                        false -> STATUS_PRIVATE_CALLBACK_INVALID,
+                                        _ -> {
+                                            match parameter.placement_byte_size == parameter.callback_byte_size && parameter.placement_alignment == parameter.callback_alignment {
+                                                false -> STATUS_PLACEMENT_MISMATCH,
+                                                _ -> validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, param_index + 1u64)
+                                            }
+                                        }
                                     }
-                                }
+                                },
+                                _ -> STATUS_UNKNOWN_ORIGIN_KIND
                             }
                         }
                     }
@@ -390,39 +398,44 @@ public machine validate_calling_telescopes_and_native_parameters(
     native_parameters: @[CallingNativeParameterRow],
     shapes: @[CallingShapeRow]
 ) -> u32 {
-    let telescopes_ok: bool = header.native_parameter_count == header.physical_parameter_count && header.native_parameter_count == native_parameters.length
-        && header.semantic_parameter_count == header.shape_graph_parameter_count && header.semantic_parameter_count == semantic_parameters.length
-        && semantic_parameters.length == shape_parameter_roots.length && header.has_semantic_result == header.has_shape_graph_result && header.has_semantic_result == header.has_physical_result;
-    match telescopes_ok {
-        false -> STATUS_TELESCOPE_MISMATCH,
+    match native_parameters.length > MAX_NORMALIZED_PARAMETERS || semantic_parameters.length > MAX_NORMALIZED_PARAMETERS {
+        true -> STATUS_PARAMETER_CAPACITY_EXCEEDED,
         _ -> {
-            let native_status: u32 = validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, 0u64);
-            match native_status != STATUS_OK {
-                true -> native_status,
+            let telescopes_ok: bool = header.native_parameter_count == header.physical_parameter_count && header.native_parameter_count == native_parameters.length
+                && header.semantic_parameter_count == header.shape_graph_parameter_count && header.semantic_parameter_count == semantic_parameters.length
+                && semantic_parameters.length == shape_parameter_roots.length && header.has_semantic_result == header.has_shape_graph_result && header.has_semantic_result == header.has_physical_result;
+            match telescopes_ok {
+                false -> STATUS_TELESCOPE_MISMATCH,
                 _ -> {
-                    match header.has_dispatch_only_formal && header.dispatch_only_formal >= semantic_parameters.length {
-                        true -> STATUS_DISPATCH_FORMAL_OUT_OF_BOUNDS,
+                    let native_status: u32 = validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, 0u64);
+                    match native_status != STATUS_OK {
+                        true -> native_status,
                         _ -> {
-                            let semantic_status: u32 = validate_semantic_placements_step(
-                                header,
-                                semantic_parameters,
-                                shape_parameter_roots,
-                                native_parameters,
-                                0u64
-                            );
-                            match semantic_status != STATUS_OK {
-                                true -> semantic_status,
+                            match header.has_dispatch_only_formal && header.dispatch_only_formal >= semantic_parameters.length {
+                                true -> STATUS_DISPATCH_FORMAL_OUT_OF_BOUNDS,
                                 _ -> {
-                                    match header.has_shape_graph_result && header.has_physical_result {
-                                        false -> STATUS_OK,
+                                    let semantic_status: u32 = validate_semantic_placements_step(
+                                        header,
+                                        semantic_parameters,
+                                        shape_parameter_roots,
+                                        native_parameters,
+                                        0u64
+                                    );
+                                    match semantic_status != STATUS_OK {
+                                        true -> semantic_status,
                                         _ -> {
-                                            match header.shape_result_root < shapes.length {
-                                                false -> STATUS_RESULT_PLACEMENT_MISMATCH,
+                                            match header.has_shape_graph_result && header.has_physical_result {
+                                                false -> STATUS_OK,
                                                 _ -> {
-                                                    let result_shape: CallingShapeRow = shapes[header.shape_result_root];
-                                                    match result_shape.byte_size == header.physical_result_byte_size && result_shape.alignment == header.physical_result_alignment {
-                                                        true -> STATUS_OK,
-                                                        _ -> STATUS_RESULT_PLACEMENT_MISMATCH
+                                                    match header.shape_result_root < shapes.length {
+                                                        false -> STATUS_RESULT_PLACEMENT_MISMATCH,
+                                                        _ -> {
+                                                            let result_shape: CallingShapeRow = shapes[header.shape_result_root];
+                                                            match result_shape.byte_size == header.physical_result_byte_size && result_shape.alignment == header.physical_result_alignment {
+                                                                true -> STATUS_OK,
+                                                                _ -> STATUS_RESULT_PLACEMENT_MISMATCH
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

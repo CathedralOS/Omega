@@ -62,18 +62,38 @@ machine test_policy_row_classification_and_ordering(
     require_true(!|re|::row_kind_change_audit(|re|::ROW_CALLABLE, false, false));
 
     require_true(|re|::is_valid_intrinsic_tag_code(0));
+    require_true(|re|::is_valid_intrinsic_tag_code(5));
+    require_true(!|re|::is_valid_intrinsic_tag_code(6));
+    require_true(|re|::is_valid_intrinsic_tag_code(7));
     require_true(|re|::is_valid_intrinsic_tag_code(17));
     require_true(!|re|::is_valid_intrinsic_tag_code(18));
 
     // Strictly ordered row coordinates fast-path check
     bufs.rows[0] = |re|::RowCoord { kind_tag: 1, key_hash: 10 };
     bufs.rows[1] = |re|::RowCoord { kind_tag: 1, key_hash: 20 };
-    bufs.rows[2] = |re|::RowCoord { kind_tag: 8, key_hash: 5 };
-    bufs.rows[3] = |re|::RowCoord { kind_tag: 25, key_hash: 1 };
+    bufs.rows[2] = |re|::RowCoord {
+        kind_tag: |re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION,
+        key_hash: 5
+    };
+    bufs.rows[3] = |re|::RowCoord { kind_tag: |re|::ROW_DOMAIN_ISSUANCE, key_hash: 1 };
     require_true(|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+
+    // Reversed DomainIssuance before PublicMathematicalDefinition fails strict order check
+    bufs.rows[2] = |re|::RowCoord { kind_tag: |re|::ROW_DOMAIN_ISSUANCE, key_hash: 1 };
+    bufs.rows[3] = |re|::RowCoord {
+        kind_tag: |re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION,
+        key_hash: 5
+    };
+    require_true(!|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+
+    // Out-of-range row kind tag fails strict order check
+    bufs.rows[2] = |re|::RowCoord { kind_tag: 8, key_hash: 5 };
+    bufs.rows[3] = |re|::RowCoord { kind_tag: 29, key_hash: 1 };
+    require_true(!|re|::rows_already_strictly_ordered(@bufs.rows[..]));
 
     // Duplicate coordinate fails strict order check
     bufs.rows[1] = |re|::RowCoord { kind_tag: 1, key_hash: 10 };
+    bufs.rows[3] = |re|::RowCoord { kind_tag: 25, key_hash: 1 };
     require_true(!|re|::rows_already_strictly_ordered(@bufs.rows[..]));
 
     // Limit clamping respects format defaults
