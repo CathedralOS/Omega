@@ -1450,4 +1450,109 @@ fn write_frame_actual_compatible_application_admits_lifetime_views_and_rejects_m
         Some(mut_word_view.id),
         mut_byte_view.id,
     ));
+
+    // Fixed-array slice loans: [u16; 4] -> @mutable [u16] and [u8; 4] -> @mutable [u8].
+    let u8_scalar = structural_decl(
+        7,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .unwrap(),
+        )),
+    );
+    let u16_scalar = structural_decl(
+        8,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 16)
+                .unwrap(),
+        )),
+    );
+    let u32_scalar = structural_decl(
+        9,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .unwrap(),
+        )),
+    );
+    let u16_array = structural_decl(
+        10,
+        StructuralTypeShape::FixedArray {
+            element: u16_scalar.id,
+            length: terminal_psi::ArrayExtent::Literal(4),
+        },
+    );
+    let u8_array = structural_decl(
+        11,
+        StructuralTypeShape::FixedArray {
+            element: u8_scalar.id,
+            length: terminal_psi::ArrayExtent::Literal(4),
+        },
+    );
+    let mut_u16_view = structural_decl(
+        12,
+        StructuralTypeShape::ElementView {
+            element: u16_scalar.id,
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+    );
+    let param_u16_view = structural_decl(
+        13,
+        StructuralTypeShape::ElementView {
+            element: u16_scalar.id,
+            access: None,
+        },
+    );
+    let mut_u32_view = structural_decl(
+        14,
+        StructuralTypeShape::ElementView {
+            element: u32_scalar.id,
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+    );
+    let loan_declarations = [
+        mut_byte_view.clone(),
+        bounded_mut_byte_view.clone(),
+        u8_scalar,
+        u16_scalar,
+        u32_scalar,
+        u16_array.clone(),
+        u8_array.clone(),
+        mut_u16_view.clone(),
+        param_u16_view.clone(),
+        mut_u32_view.clone(),
+    ];
+    let loan_types = StructuralTypeIndex::new(&loan_declarations);
+    assert!(write_frame_actual_compatible_application(
+        &loan_types,
+        Some(mut_u16_view.id),
+        param_u16_view.id,
+    ));
+    assert!(write_frame_actual_compatible_application(
+        &loan_types,
+        Some(u16_array.id),
+        mut_u16_view.id,
+    ));
+    assert!(write_frame_actual_compatible_application(
+        &loan_types,
+        Some(u8_array.id),
+        mut_byte_view.id,
+    ));
+    assert!(!write_frame_actual_compatible_application(
+        &loan_types,
+        Some(u16_array.id),
+        mut_u32_view.id,
+    ));
+    assert!(!write_frame_actual_compatible_application(
+        &loan_types,
+        Some(u16_array.id),
+        mut_byte_view.id,
+    ));
+    assert_eq!(
+        write_frame_selected_type(
+            &loan_types,
+            u16_array.id,
+            &[StructuralPathSegment::FixedRange { start: 1, end: 3 }],
+            mut_u16_view.id,
+        ),
+        Some(u16_array.id),
+    );
 }

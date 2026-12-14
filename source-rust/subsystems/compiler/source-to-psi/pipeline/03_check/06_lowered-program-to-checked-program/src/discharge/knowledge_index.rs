@@ -18,6 +18,19 @@ use terminal_check_tables::{
     UnprovedCause,
 };
 
+fn proposition_has_symbolic_application(proposition: &Proposition) -> bool {
+    let mut found = false;
+    proposition.visit_scalar_terms(|term| {
+        if matches!(
+            term,
+            ScalarTerm::Application { .. } | ScalarTerm::DeclarationApplication { .. }
+        ) {
+            found = true;
+        }
+    });
+    found
+}
+
 /// Whether a knowledge row defines a value the way an operation's equation
 /// does. A callee guarantee `result == expression` over the call's own
 /// result is such a definition: two calls with that guarantee and the same
@@ -258,7 +271,6 @@ impl SharedKnowledgeIndex {
         let mut always_kept = Vec::new();
         let mut raw_row_vals: Vec<(ValueId, usize, usize, u32)> = Vec::new();
         let mut distinct_values = Vec::new();
-        let mut row_complete = Vec::with_capacity(row_count);
         let mut row_def_raw: Vec<Option<ValueId>> = Vec::with_capacity(row_count);
         let mut row_seeds_constraint: Vec<bool> = Vec::with_capacity(row_count);
         let mut row_val_slices = Vec::with_capacity(row_count);
@@ -316,13 +328,22 @@ impl SharedKnowledgeIndex {
             };
             row_locations.push(location);
             let start = flat_raw_vals.len() as u32;
-            if let Some((values, complete)) = inputs {
+            if let Some((values, raw_complete)) = inputs {
+                let has_symbolic_app = tables
+                    .propositions
+                    .get(knowledge_row.proposition)
+                    .as_ref()
+                    .is_some_and(proposition_has_symbolic_application);
+                let complete = raw_complete && !has_symbolic_app;
                 if !complete {
                     has_incomplete_rows = true;
                 }
                 if !complete || values.is_empty() {
                     always_kept.push(row_idx);
-                    row_complete.push(false);
+                    for &val in values {
+                        distinct_values.push(val);
+                        flat_raw_vals.push(val);
+                    }
                     row_def_raw.push(None);
                     row_seeds_constraint.push(false);
                 } else {
@@ -334,12 +355,10 @@ impl SharedKnowledgeIndex {
                     let def = defined_value(tables, knowledge_row, values);
                     let seeds = def.is_none()
                         && !matches!(knowledge_row.justification, Justification::FormalType);
-                    row_complete.push(true);
                     row_def_raw.push(def);
                     row_seeds_constraint.push(seeds);
                 }
             } else {
-                row_complete.push(false);
                 row_def_raw.push(None);
                 row_seeds_constraint.push(false);
             }
@@ -490,14 +509,11 @@ impl SharedKnowledgeIndex {
 
         let mut row_val_ranges = Vec::with_capacity(row_count);
         let mut row_vals = Vec::with_capacity(flat_raw_vals.len());
-        for row_idx in 0..row_count {
-            let (raw_start, raw_end) = row_val_slices[row_idx];
+        for &(raw_start, raw_end) in &row_val_slices {
             let out_start = row_vals.len() as u32;
-            if row_complete[row_idx] {
-                for &val in &flat_raw_vals[raw_start as usize..raw_end as usize] {
-                    if let Some(dense) = lookup_val(val) {
-                        row_vals.push(dense);
-                    }
+            for &val in &flat_raw_vals[raw_start as usize..raw_end as usize] {
+                if let Some(dense) = lookup_val(val) {
+                    row_vals.push(dense);
                 }
             }
             row_val_ranges.push((out_start, row_vals.len() as u32));
@@ -1060,7 +1076,9 @@ impl KnowledgeIndex {
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let used_start = used_dom.traversal_start();
         self.goal_vals.clear();
-        if !goal.visit_value_ids(|value| self.goal_vals.push(value)) {
+        if !goal.visit_value_ids(|value| self.goal_vals.push(value))
+            || proposition_has_symbolic_application(goal)
+        {
             return Ok(NarrowedKnowledge::All(
                 self.full(graph, tables, id, concerns, point)?,
             ));

@@ -177,11 +177,18 @@ impl AccessPlans {
         program: &TypedTrees,
         request: lowered_source_publication::Compilation<'_>,
         scopes: &[super::FixedLayoutTargetScope],
+        explicit_providers: &[provider_choice_inputs::ProviderSelection],
         extra_roots: &[SymbolHandle],
         dependencies: &ComputationDependencyRows,
     ) -> Result<Self, String> {
-        let handles =
-            demanded::demanded_policy_domains(program, request, scopes, extra_roots, dependencies)?;
+        let handles = demanded::demanded_policy_domains(
+            program,
+            request,
+            scopes,
+            explicit_providers,
+            extra_roots,
+            dependencies,
+        )?;
         let demands: Vec<Demand> = handles
             .into_iter()
             .map(|handle| {
