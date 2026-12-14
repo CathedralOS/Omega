@@ -650,4 +650,77 @@ public machine test_scc_unranked_call_cycle_semantics()
         @mutable mat[..],
         64u64
     ) == |ap|::STATUS_OK);
+
+    // Negative twin 1: undersized call_matrix for an unranked call cycle must fail closed with STATUS_ERR_CAPACITY (never STATUS_OK).
+    require_true(|ap|::verify_per_step_progress(
+        @m_mixed[..],
+        @b_two[..],
+        @ops_two[..],
+        @empty_dyn[..],
+        @empty_succs[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[0..3],
+        64u64
+    ) == |ap|::STATUS_ERR_CAPACITY);
+
+    // Negative twin 2: undersized cursor_stack / visited buffer on an unranked call cycle must fail closed with STATUS_ERR_CAPACITY.
+    require_true(|ap|::verify_per_step_progress(
+        @m_mixed[..],
+        @b_two[..],
+        @ops_two[..],
+        @empty_dyn[..],
+        @empty_succs[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[0..1],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_ERR_CAPACITY);
+    require_true(|ap|::verify_per_step_progress(
+        @m_mixed[..],
+        @b_two[..],
+        @ops_two[..],
+        @empty_dyn[..],
+        @empty_succs[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[0..1],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_ERR_CAPACITY);
+
+    // Negative twin 3: wrapping near-u64::MAX block_start must fail closed with STATUS_ERR_CAPACITY rather than wrapping to index 0.
+    let m_wrap: [|ap|::MachineRow; 1] = [|ap|::MachineRow { terminates: false, entry_block: 0u64, block_start: 18446744073709551615u64, block_len: 2u64 }];
+    require_true(|ap|::verify_per_step_progress(
+        @m_wrap[..],
+        @b_self[..],
+        @ops_self[..],
+        @empty_dyn[..],
+        @empty_succs[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_ERR_CAPACITY);
+
+    // Negative twin 4: OOB CSR edge_offsets in has_unranked_call_cycle_scc fail closed (return true).
+    let bad_offsets: [u64; 2] = [0u64, 99u64];
+    let bad_targets: [u64; 1] = [0u64];
+    let bad_unranked: [bool; 1] = [true];
+    require_true(|ap|::has_unranked_call_cycle_scc(@bad_unranked[..], @bad_offsets[..], @bad_targets[..]));
 }
