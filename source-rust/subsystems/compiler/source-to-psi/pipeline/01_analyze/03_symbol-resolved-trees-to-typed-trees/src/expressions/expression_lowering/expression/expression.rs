@@ -109,6 +109,42 @@ pub(crate) fn lower_static_machine_argument(
     lower_static_machine_argument_with_occurrences(program, target, exposure, argument, &[])
 }
 
+// The conformance owns the applied trait arguments. The selected machine
+// remains an ordinary declaration, so only its projected uses get a route.
+fn projected_requirement_binding(
+    target: &typed::TypedTrees,
+    argument: &resolved::expression::StaticMachineArgument,
+) -> Result<Option<Box<typed::callable_values::ExplicitRequirementBinding>>, Diagnostic> {
+    let Some(projection) = argument.projected_requirement.as_deref() else {
+        return Ok(None);
+    };
+    let lost = || {
+        Diagnostic::error("static callback lost its selected conformance row")
+            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+    };
+    let conformance = target
+        .conformance_by_symbol(projection.conformance)
+        .ok_or_else(lost)?;
+    let row = conformance
+        .rows
+        .iter()
+        .find(|row| row.requirement == projection.requirement)
+        .filter(|row| !row.source.owns_realization() && row.realization_state == argument.symbol)
+        .ok_or_else(lost)?;
+    let trait_arguments = target
+        .type_reference_table
+        .type_reference_handles(conformance.arguments)
+        .to_vec();
+    Ok(Some(Box::new(
+        typed::callable_values::ExplicitRequirementBinding {
+            trait_symbol: conformance.trait_symbol,
+            declaring_trait_symbol: row.declaring_trait,
+            requirement_symbol: row.requirement,
+            trait_arguments,
+        },
+    )))
+}
+
 pub(crate) fn lower_static_machine_argument_with_occurrences(
     program: Option<&resolved::SymbolResolvedTrees>,
     target: &mut typed::TypedTrees,
@@ -218,7 +254,7 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
                 term_symbol: projection.term_symbol,
             }
         }),
-        requirement_binding: None,
+        requirement_binding: projected_requirement_binding(target, argument)?,
         symbol: argument.symbol,
     };
     if selected.type_reference.is_valid()

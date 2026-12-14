@@ -1167,15 +1167,7 @@ impl SymbolCopy<'_, '_> {
 
     fn static_argument(&mut self, argument: &mut StaticMachineArgument) {
         argument.type_reference = self.type_reference(argument.type_reference);
-        argument.symbol = self.symbol(argument.symbol);
-        argument.authored_selection_target = argument
-            .authored_selection_target
-            .map(|target| self.symbol(target));
-        if let Some(Ok(selected)) = &mut argument.signature_free_requirement {
-            selected.trait_definition = self.symbol(selected.trait_definition);
-            selected.declaring_trait = self.symbol(selected.declaring_trait);
-            selected.requirement = self.symbol(selected.requirement);
-        }
+        argument.remap_selection_symbols(|symbol| self.symbol(symbol));
         if let Some(application) = &mut argument.application {
             for child in application.arguments.iter_mut() {
                 self.static_argument(child);
@@ -1781,6 +1773,12 @@ mod tests {
             const_literal: None,
             evidence_projection: None,
             symbol: original,
+            projected_requirement: Some(Box::new(
+                crate::source_resolved::expression::ProjectedRequirement {
+                    conformance: original,
+                    requirement: original,
+                },
+            )),
             signature_free_requirement: Some(Ok(
                 crate::source_resolved::expression::ResolvedSignatureFreeRequirement {
                     trait_definition: original,
@@ -1831,6 +1829,13 @@ mod tests {
         assert!(!call.receiver.is_valid());
         assert!(!call.machine_arguments[0].type_reference.is_valid());
         assert_eq!(call.machine_arguments[0].symbol, replacement);
+        assert_eq!(
+            call.machine_arguments[0].projected_requirement.as_deref(),
+            Some(&crate::source_resolved::expression::ProjectedRequirement {
+                conformance: replacement,
+                requirement: replacement,
+            })
+        );
         assert_eq!(
             call.machine_arguments[0].signature_free_requirement,
             Some(Ok(

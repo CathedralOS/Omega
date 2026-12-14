@@ -1,6 +1,24 @@
 use super::{ExpressionTable, StaticMachineArgument};
 use symbols::SymbolHandle;
 
+impl StaticMachineArgument {
+    // Both copy paths remap each selection once. Nested applications own
+    // their own selections and are visited by the caller.
+    pub(super) fn remap_selection_symbols(&mut self, remap: impl Fn(SymbolHandle) -> SymbolHandle) {
+        self.symbol = remap(self.symbol);
+        self.authored_selection_target = self.authored_selection_target.map(&remap);
+        if let Some(projection) = &mut self.projected_requirement {
+            projection.conformance = remap(projection.conformance);
+            projection.requirement = remap(projection.requirement);
+        }
+        if let Some(Ok(selected)) = &mut self.signature_free_requirement {
+            selected.trait_definition = remap(selected.trait_definition);
+            selected.declaring_trait = remap(selected.declaring_trait);
+            selected.requirement = remap(selected.requirement);
+        }
+    }
+}
+
 impl ExpressionTable {
     pub fn copy_static_argument_from(
         &mut self,
@@ -47,31 +65,12 @@ impl ExpressionTable {
         argument: &mut StaticMachineArgument,
         symbols: &[(SymbolHandle, SymbolHandle)],
     ) {
-        argument.authored_selection_target = argument.authored_selection_target.map(|target| {
+        argument.remap_selection_symbols(|symbol| {
             symbols
                 .iter()
-                .find(|(source, _)| *source == target)
-                .map_or(target, |(_, replacement)| *replacement)
+                .find(|(source, _)| *source == symbol)
+                .map_or(symbol, |(_, replacement)| *replacement)
         });
-        if let Some((_, replacement)) = symbols
-            .iter()
-            .find(|(source, _)| *source == argument.symbol)
-        {
-            argument.symbol = *replacement;
-        }
-        if let Some(Ok(selected)) = &mut argument.signature_free_requirement {
-            for symbol in [
-                &mut selected.trait_definition,
-                &mut selected.declaring_trait,
-                &mut selected.requirement,
-            ] {
-                if let Some((_, replacement)) =
-                    symbols.iter().find(|(source, _)| *source == *symbol)
-                {
-                    *symbol = *replacement;
-                }
-            }
-        }
         if let Some(application) = &mut argument.application {
             for argument in application.arguments.iter_mut() {
                 self.remap_static_argument_symbols(argument, symbols);
