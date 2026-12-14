@@ -1,5 +1,8 @@
-// Stage 01 expression list storage, shared by calls and array literals.
-// The parser supplies the scratch slice and the current expression page.
+// expressions/parse.rs. Each expression publishes one handle and the
+// remaining cursor. Preserve source spans independently of the value.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_token_input}/literals.omg;
+use {psi_tokens}/keywords.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
@@ -7,6 +10,129 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 
+public data ExpressionError [copy] {
+    case ExpectedExpression;
+    case InvalidInteger;
+    case UnknownIntegerSuffix;
+}
+
+public machine error_message(
+    issue: ExpressionError
+) -> @[u8] {
+    match issue {
+        ExpressionError::ExpectedExpression -> "expected expression",
+        ExpressionError::InvalidInteger -> "invalid integer literal",
+        ExpressionError::UnknownIntegerSuffix -> "unknown integer literal suffix"
+    }
+}
+
+public data ExpressionResult [copy] {
+    case Parsed(handle: |rel|::PageHandle, rest: |input|::ParserCursor);
+    case Refused(error: ExpressionError, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+machine delimiter(
+    cursor: |input|::ParserCursor,
+    code: u8
+) -> bool {
+    cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
+        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA
+}
+
+public machine parse_expression_handle(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> ExpressionResult {
+    let count: u64 = table.count;
+    let result: ExpressionResult = primary(source, stream, cursor, generation, table);
+    transition result {
+        ExpressionResult::Parsed { handle, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            // An adjacent literal cannot continue an expression. Return it
+            // to the caller for its closing-token diagnostic. Leave potential
+            // postfix and infix continuations pending until they are parsed.
+            transition delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
+                true -> result,
+                false -> {
+                    table.count = count;
+                    ExpressionResult::Incomplete
+                }
+            }
+        },
+        _ -> result
+    }
+}
+
+machine primary(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> ExpressionResult {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+        source_id: cursor.source_id as u64,
+        span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+    };
+    transition {
+        delimiter(cursor, code) -> ExpressionResult::Refused { error: ExpressionError::ExpectedExpression, site: cursor },
+        table.count >= table.nodes.length -> ExpressionResult::Incomplete,
+        code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
+            transition |literals|::take_integer_literal(source, stream, cursor) {
+                |literals|::IntegerResult::Invalid -> ExpressionResult::Refused { error: ExpressionError::InvalidInteger, site: cursor },
+                |literals|::IntegerResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownIntegerSuffix, site: cursor },
+                |literals|::IntegerResult::Taken { value, digits, rest } ->
+                    insert(table, generation, location, |values|::ExpressionNode::Integer { value: value, digits: digits }, rest)
+            }
+        },
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE ->
+            insert(
+                table,
+                generation,
+                location,
+                |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE },
+                |input|::cursor_advance(stream, cursor)
+            ),
+        code == |tokens|::KIND_IDENTIFIER -> {
+            transition |input|::take_identifier(stream, cursor, generation) {
+                |input|::IdentifierResult::Taken { member, rest } -> insert(table, generation, location, |values|::ExpressionNode::Name { name: member }, rest),
+                _ -> ExpressionResult::Incomplete
+            }
+        },
+        _ -> ExpressionResult::Incomplete
+    }
+}
+
+machine insert(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    node: |values|::ExpressionNode,
+    rest: |input|::ParserCursor
+) -> ExpressionResult {
+    let slot: u64 = table.count;
+    transition slot < table.nodes.length && slot < table.spans.length {
+        false -> ExpressionResult::Incomplete,
+        true -> {
+            table.nodes[slot] = node;
+            table.spans[slot] = location;
+            table.count = slot + 1;
+            ExpressionResult::Parsed {
+                handle: |rel|::PageHandle { arena_index: (slot + 1) as u32, generation: generation },
+                rest: rest
+            }
+        }
+    }
+}
+
+// Stage 01 expression list storage, shared by calls and array literals.
+// The parser supplies the scratch slice and the current expression page.
 public data ExpressionLists [copy] {
     pending_count: u64;
     page_used: u32;

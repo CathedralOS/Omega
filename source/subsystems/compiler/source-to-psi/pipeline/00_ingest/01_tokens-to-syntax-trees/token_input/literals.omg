@@ -1,0 +1,94 @@
+// token_input/cursor.rs::take_integer_literal and literals/numbers.rs.
+// The compact token already identifies the base and whether a suffix exists.
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/relocation.omg as rel;
+use token_input.omg as input;
+
+public data IntegerResult [copy] {
+    case Taken(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan, rest: |input|::ParserCursor);
+    case Invalid;
+    case UnknownSuffix;
+}
+
+machine suffix_start(
+    bytes: @[u8],
+    end: u64
+) -> u64
+    requires end <= bytes.length
+    ensures result <= end
+    terminates by end
+{
+    transition end > 0 {
+        false -> 0,
+        true -> {
+            transition bytes[end - 1] == 105 || bytes[end - 1] == 117 {
+                true -> end - 1,
+                false -> suffix_start(bytes, end - 1)
+            }
+        }
+    }
+}
+
+public machine take_integer_literal(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> IntegerResult {
+    let kind: |tokens|::DecodedTokenKind = |tokens|::compact_decode(|input|::cursor_code(stream, cursor));
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let spelling: @[u8] = |text|::spelling(source, span);
+    let radix: u8 = match kind.num_base {
+        |tokens|::NUM_BASE_BINARY -> |numbers|::RADIX_BINARY,
+        |tokens|::NUM_BASE_OCTAL -> |numbers|::RADIX_OCTAL,
+        |tokens|::NUM_BASE_HEXADECIMAL -> |numbers|::RADIX_HEXADECIMAL,
+        _ -> |numbers|::RADIX_DECIMAL
+    };
+    let prefix: u64 = match radix == |numbers|::RADIX_DECIMAL {
+        true -> 0,
+        false -> 2
+    };
+    transition kind.tag == |tokens|::TAG_INT_LITERAL && !kind.flag_a && prefix < spelling.length {
+        false -> IntegerResult::Invalid,
+        true -> {
+            let body: @[u8] = @spelling[prefix..];
+            let end: u64 = match kind.flag_b {
+                true -> suffix_start(body, body.length),
+                false -> body.length
+            };
+            let carrier: |numbers|::LandedIntegerType = match kind.flag_b {
+                true -> |numbers|::landed_from_name(@body[end..]),
+                false -> |numbers|::landed_none()
+            };
+            transition kind.flag_b && (end == 0 || carrier.kind == |numbers|::LANDED_NONE) {
+                true -> IntegerResult::UnknownSuffix,
+                false -> {
+                    let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(false, radix, @body[..end]);
+                    transition {
+                        !parsed.ok || end > 4294967295u64 -> IntegerResult::Invalid,
+                        _ -> {
+                            let value: |numbers|::IntegerLiteral = match kind.flag_b {
+                                true ->
+                                    |numbers|::int_lit_with_landing(
+                                        parsed.literal,
+                                        |numbers|::IntegerLanding { landed_type: carrier, domain: |arithmetic|::ARITH_EXACT }
+                                    ),
+                                false -> parsed.literal
+                            };
+                            IntegerResult::Taken {
+                                value: value,
+                                digits: |rel|::SyntaxSpan {
+                                    start: (span.start as u64) + prefix,
+                                    end: (span.start as u64) + prefix + end
+                                },
+                                rest: |input|::cursor_advance(stream, cursor)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

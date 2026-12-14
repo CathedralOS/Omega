@@ -1,0 +1,157 @@
+use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
+
+public trait ArrayTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_nested_lengths_and_slice_handles()
+    satisfies ArrayTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data Row = @[[[u8; 1_6u32]; /* extent */ N]];";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 5 && file.roots.tables.expressions.count == 2);
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+            check(element_type.arena_index == 1);
+            match length {
+                |types|::FixedArrayLength::Literal { value } -> {
+                    check(value == 16);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.type_references.nodes[2] {
+        |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+            check(element_type.arena_index == 2);
+            match length {
+                |types|::FixedArrayLength::ConstParameter { name } -> {
+                    check(name.source_span.span.start == 41 && name.source_span.span.end == 42);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.type_references.nodes[3] in |types|::TypeReferenceNode::Slice);
+    check(file.roots.tables.type_references.nodes[4] in |types|::TypeReferenceNode::Reference);
+    match file.roots.tables.expressions.nodes[0] {
+        |values|::ExpressionNode::Integer { value, digits } -> {
+            check(value.has_landing && value.magnitude == 16 && digits.end >= digits.start && digits.end - digits.start == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_expression_lengths_and_table_reuse()
+    satisfies ArrayTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data Buffers { x: [u8; 0x10]; y: [T; 18446744073709551616]; z: [T; true] }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 9 && file.roots.tables.expressions.count == 3);
+    match file.roots.tables.type_references.nodes[2] {
+        |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+            match length {
+                |types|::FixedArrayLength::Expression { type_reference } -> {
+                    check(type_reference.arena_index == 2);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::ConstExpression { expression } -> {
+            check(expression.arena_index == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Integer { value, digits } -> {
+            check(value.is_large && digits.start == 37 && digits.end == 57);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Boolean);
+    check(|syntax|::parse_text("data A = [u8; 1]; data X { x: [T; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0);
+    check(file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("data X = [T; 0x_];", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data X = [T; 12oops];", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data X = [T; N;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data X = [T; 0];", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 1);
+}
+
+public machine test_machine_array_types_and_split_digits()
+    satisfies ArrayTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f(buf: @[u8; 0b10000]) -> [u8; 18446744073709551615] {}";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 2 && file.roots.tables.type_references.count == 6);
+    match file.roots.tables.type_references.nodes[5] {
+        |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+            match length {
+                |types|::FixedArrayLength::Literal { value } -> {
+                    check(value == 18446744073709551615u64);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |syntax|::parse_text("data A = [T; 0b102];", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 17 && error.end == 18);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.count == 0 && file.roots.parameters.used == 0);
+}

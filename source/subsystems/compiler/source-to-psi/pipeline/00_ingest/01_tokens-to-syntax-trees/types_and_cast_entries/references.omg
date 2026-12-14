@@ -8,6 +8,10 @@ use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/expressions/values.omg;
+use {source_parser_expressions}/parse.omg as expressions;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use type_reference_dispatch.omg as dispatch;
 use static_names.omg as names;
@@ -18,7 +22,20 @@ public data TypeError [copy] {
     case InlineCallable;
     case RetiredRelaxed;
     case RetiredBrackets;
-    case ExpectedExpression;
+    case Expression(issue: |expressions|::ExpressionError);
+}
+
+public machine error_message(
+    problem: TypeError
+) -> @[u8] {
+    match problem {
+        TypeError::RetiredDyn -> "`dyn` types are retired; use machine values and `some` packages",
+        TypeError::InlineCallable -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
+        TypeError::RetiredRelaxed -> "`@relaxed` is retired: invariant windows (ch11) supersede the relax surface -- take the ordinary reference",
+        TypeError::RetiredBrackets -> "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead",
+        TypeError::Expression { issue } -> |expressions|::error_message(issue),
+        TypeError::Expected { code } -> "expected token"
+    }
 }
 
 public data TypeResult [copy] {
@@ -143,6 +160,8 @@ machine enter_type(
 }
 
 machine unwind(
+    source: @[u8],
+    tables: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     frame: TypeFrame,
@@ -162,14 +181,86 @@ machine unwind(
                         node: |types|::TypeReferenceNode::Slice { element_type: current },
                         rest: after
                     },
-                code == |input|::PUNCT_SEMICOLON && after.pos == after.end ->
-                    Step::Stop {
-                        result: TypeResult::Refused { error: TypeError::ExpectedExpression, site: after }
-                    },
-                code == |input|::PUNCT_SEMICOLON -> Step::Stop { result: TypeResult::Incomplete },
+                code == |input|::PUNCT_SEMICOLON -> fixed_array(source, stream, after, tables, current),
                 _ -> expected(cursor, |input|::PUNCT_RIGHT_BRACKET)
             }
         }
+    }
+}
+
+// types/references.rs::BracketElement parses a constant expression.
+// Only a canonical decimal spelling that fits usize is a literal length.
+// Other values retain the expression through a ConstExpression type.
+machine fixed_array(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    element: |spans|::PageHandle
+) -> Step {
+    mutable start: |input|::ParserCursor = cursor;
+    start.constant_position = true;
+    transition |expressions|::parse_expression_handle(source, stream, start, element.generation, @mutable tables.expressions) {
+        |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+        |expressions|::ExpressionResult::Refused { error, site } ->
+            Step::Stop {
+                result: TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site }
+            },
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            let index: u64 = handle.arena_index as u64;
+            transition {
+                code != |input|::PUNCT_RIGHT_BRACKET -> expected(rest, |input|::PUNCT_RIGHT_BRACKET),
+                index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length -> {
+                    mutable next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    next.constant_position = cursor.constant_position;
+                    let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
+                    transition node {
+                        |values|::ExpressionNode::Name { name } -> emit_array(element, |types|::FixedArrayLength::ConstParameter { name: name }, next),
+                        |values|::ExpressionNode::Integer { value, digits } -> {
+                            transition value.radix == |numbers|::RADIX_DECIMAL && !value.is_large && !value.negative {
+                                true -> emit_array(element, |types|::FixedArrayLength::Literal { value: value.magnitude }, next),
+                                false -> array_expression(@mutable tables.type_references, element, handle, next)
+                            }
+                        },
+                        _ -> array_expression(@mutable tables.type_references, element, handle, next)
+                    }
+                },
+                _ -> Step::Stop { result: TypeResult::Incomplete }
+            }
+        }
+    }
+}
+
+machine array_expression(
+    table: @mutable |types|::TypeReferenceTable,
+    element: |spans|::PageHandle,
+    expression: |spans|::PageHandle,
+    rest: |input|::ParserCursor
+) -> Step {
+    let slot: u64 = table.count;
+    transition slot < table.nodes.length {
+        false -> Step::Stop { result: TypeResult::Incomplete },
+        true -> {
+            table.nodes[slot] = |types|::TypeReferenceNode::ConstExpression { expression: expression };
+            table.count = slot + 1;
+            let handle: |spans|::PageHandle = |spans|::PageHandle {
+                arena_index: (slot + 1) as u32,
+                generation: element.generation
+            };
+            emit_array(element, |types|::FixedArrayLength::Expression { type_reference: handle }, rest)
+        }
+    }
+}
+
+machine emit_array(
+    element: |spans|::PageHandle,
+    length: |types|::FixedArrayLength,
+    rest: |input|::ParserCursor
+) -> Step {
+    Step::Emit {
+        node: |types|::TypeReferenceNode::FixedArray { element_type: element, length: length },
+        rest: rest
     }
 }
 
@@ -178,18 +269,20 @@ public machine parse_type_reference_handle(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |types|::TypeReferenceTable
+    tables: @mutable |trees|::SyntaxTreeTables
 ) -> TypeResult {
     mutable stack: [TypeFrame; 128];
-    let used: u64 = table.used;
-    let count: u64 = table.count;
-    let first: Step = enter_type(source, stream, cursor, generation, table);
-    let result: TypeResult = run_type_parser(source, stream, generation, table, @mutable stack[..], 0, first, 2 * |tokens|::COMPACT_MAX_TOKENS);
+    let used: u64 = tables.type_references.used;
+    let count: u64 = tables.type_references.count;
+    let expressions: u64 = tables.expressions.count;
+    let first: Step = enter_type(source, stream, cursor, generation, @mutable tables.type_references);
+    let result: TypeResult = run_type_parser(source, stream, generation, tables, @mutable stack[..], 0, first, 2 * |tokens|::COMPACT_MAX_TOKENS);
     match result {
         TypeResult::Parsed { handle, rest } -> {},
         _ -> {
-            table.used = used;
-            table.count = count;
+            tables.expressions.count = expressions;
+            tables.type_references.used = used;
+            tables.type_references.count = count;
         }
     };
     result
@@ -200,7 +293,7 @@ machine run_type_parser(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
-    table: @mutable |types|::TypeReferenceTable,
+    tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable [TypeFrame],
     depth: u64,
     step: Step,
@@ -215,24 +308,24 @@ machine run_type_parser(
                 false -> TypeResult::Incomplete,
                 true -> {
                     stack[depth] = frame;
-                    let next: Step = enter_type(source, stream, rest, generation, table);
-                    run_type_parser(source, stream, generation, table, stack, depth + 1, next, remaining - 1)
+                    let next: Step = enter_type(source, stream, rest, generation, @mutable tables.type_references);
+                    run_type_parser(source, stream, generation, tables, stack, depth + 1, next, remaining - 1)
                 }
             }
         },
         Step::Emit { node, rest } -> {
-            let slot: u64 = table.count;
-            transition slot < table.nodes.length {
+            let slot: u64 = tables.type_references.count;
+            transition slot < tables.type_references.nodes.length {
                 false -> TypeResult::Incomplete,
                 true -> {
-                    table.nodes[slot] = node;
-                    table.count = slot + 1;
+                    tables.type_references.nodes[slot] = node;
+                    tables.type_references.count = slot + 1;
                     let current: |spans|::PageHandle = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
                     transition {
                         depth == 0 -> TypeResult::Parsed { handle: current, rest: rest },
                         depth > 0 && depth <= stack.length && remaining > 0 -> {
-                            let next: Step = unwind(stream, rest, stack[depth - 1], current);
-                            run_type_parser(source, stream, generation, table, stack, depth - 1, next, remaining - 1)
+                            let next: Step = unwind(source, tables, stream, rest, stack[depth - 1], current);
+                            run_type_parser(source, stream, generation, tables, stack, depth - 1, next, remaining - 1)
                         },
                         _ -> TypeResult::Incomplete
                     }

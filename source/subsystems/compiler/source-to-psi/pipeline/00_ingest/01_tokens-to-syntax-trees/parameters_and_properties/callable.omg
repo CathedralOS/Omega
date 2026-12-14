@@ -8,6 +8,7 @@ use {psi_tokens}/token_stream.omg as text;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {syntax_trees_text}/machine_declarations.omg as syntax;
 use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
@@ -41,7 +42,7 @@ public machine parse_signature(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     parameters: @mutable |syntax|::ParameterPage,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
 {
@@ -63,7 +64,7 @@ machine parse_optional_return_type(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> Result {
     transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
         false -> Result::Parsed { declaration: declaration, after_signature: cursor },
@@ -93,7 +94,7 @@ machine parse_parameters(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     parameters: @mutable |syntax|::ParameterPage,
-    table: @mutable |types|::TypeReferenceTable,
+    table: @mutable |trees|::SyntaxTreeTables,
     first: u32,
     index: u32
 ) -> Result
@@ -144,7 +145,7 @@ machine parse_parameter(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> Parameter {
     let is_const: bool = at_word(source, stream, cursor, "const");
     let original: |input|::ParserCursor = match is_const {
@@ -198,7 +199,7 @@ machine parse_relevance(
     cursor: |input|::ParserCursor,
     generation: u32,
     node: |syntax|::StateParameterNode,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> Parameter {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
         false -> parse_annotation(source, stream, cursor, generation, node, table),
@@ -244,7 +245,7 @@ machine parse_annotation(
     cursor: |input|::ParserCursor,
     generation: u32,
     node: |syntax|::StateParameterNode,
-    table: @mutable |types|::TypeReferenceTable
+    table: @mutable |trees|::SyntaxTreeTables
 ) -> Parameter {
     let colon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
     transition |input|::cursor_code(stream, cursor) == colon {
@@ -258,10 +259,10 @@ machine parse_annotation(
                 |refs|::TypeResult::Incomplete -> Parameter::Stop { result: Result::Incomplete },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     let index: u64 = handle.arena_index as u64;
-                    transition index > 0 && index <= table.count && index <= table.nodes.length {
+                    transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
                         false -> Parameter::Stop { result: Result::Incomplete },
                         true -> {
-                            let borrowed_mutable: bool = match table.nodes[index - 1] {
+                            let borrowed_mutable: bool = match table.type_references.nodes[index - 1] {
                                 |types|::TypeReferenceNode::Reference { access,.. } -> |semantics|::ref_access_is_exclusive(access),
                                 _ -> false
                             };

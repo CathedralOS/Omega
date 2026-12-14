@@ -2,6 +2,22 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use identifiers.omg;
 use relocation.omg as rel;
 
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+
+// The digit span excludes the radix prefix and suffix. Large values
+// retain their magnitude in the source without a second text allocation.
+public data ExpressionNode [copy] {
+    case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan);
+    case Name(name: |identifiers|::Identifier);
+    case Boolean(value: bool);
+}
+
+public data ExpressionTable {
+    nodes: [ExpressionNode; 128];
+    spans: [|rel|::SyntaxSourceSpan; 128];
+    count: u64;
+}
+
 // A final .. belongs to this constructor and never occupies a field slot.
 public data TableStructLiteral [copy] {
     zero_omitted_fields: bool;

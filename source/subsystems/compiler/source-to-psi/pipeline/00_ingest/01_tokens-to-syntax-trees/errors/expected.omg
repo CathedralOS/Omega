@@ -337,19 +337,6 @@ machine expected_token(
     }
 }
 
-machine type_message(
-    issue: |refs|::TypeError
-) -> @[u8] {
-    match issue {
-        |refs|::TypeError::RetiredDyn -> "`dyn` types are retired; use machine values and `some` packages",
-        |refs|::TypeError::InlineCallable -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
-        |refs|::TypeError::RetiredRelaxed -> "`@relaxed` is retired: invariant windows (ch11) supersede the relax surface -- take the ordinary reference",
-        |refs|::TypeError::RetiredBrackets -> "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead",
-        |refs|::TypeError::ExpectedExpression -> "expected expression",
-        |refs|::TypeError::Expected { code } -> "expected token"
-    }
-}
-
 machine property_message(
     source: @[u8],
     issue: |props|::PropertyError,
@@ -455,7 +442,7 @@ public machine error_message(
 {
     transition error.reason {
         Reason::Token { code } -> expected_token(source, error, out),
-        Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, type_message(issue)),
+        Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, |refs|::error_message(issue)),
         Reason::Data { issue } -> data_message(source, issue, out),
         Reason::Packed ->
             |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),
