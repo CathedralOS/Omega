@@ -1291,6 +1291,55 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     require_true(!|pl|::encode_provider_binding_full_checked(@mutable bufs.enc, @bufs.plan_a.rows[0u64].binding));
     bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
 
+    // 4. `try_make_short_text` rejects >64-byte inputs atomically; `cmp_short_text`,
+    // `same_selected_provider`, and `cmp_plan_row_canonical` fail closed on oversized lengths.
+    mutable ok_src: [u8; 64];
+    mutable over_src: [u8; 65];
+    mutable st_out: |pl|::ShortText = |pl|::make_short_text(@name_ff[..]);
+    require_true(!|pl|::try_make_short_text(@over_src[..], @mutable st_out));
+    require_true(st_out.len == 7u64);
+    require_true(|pl|::try_make_short_text(@ok_src[..], @mutable st_out));
+    require_true(st_out.len == 64u64);
+
+    mutable bad_st: |pl|::ShortText = st_out;
+    bad_st.len = |pl|::MAX_SHORT_TEXT + 1u64;
+    require_true(|pl|::cmp_short_text(@bad_st, @bad_st) == |pl|::CMP_INVALID);
+    require_true(|pl|::cmp_short_text(@bad_st, @st_out) == |pl|::CMP_INVALID);
+    require_true(|pl|::same_selected_provider(@bufs.plan_a, @bufs.plan_a));
+    bufs.plan_a.provider_type.len = |pl|::MAX_SHORT_TEXT + 1u64;
+    require_true(!|pl|::same_selected_provider(@bufs.plan_a, @bufs.plan_a));
+    bufs.plan_a.provider_type.len = 6u64;
+
+    mutable bad_row: |pl|::ProviderPlanRowRecord = ff_row;
+    bad_row.lifetime_partition_len = |pl|::MAX_LIFETIME_PARTS + 1u64;
+    require_true(|pl|::cmp_plan_row_canonical(@bad_row, @bad_row) == |pl|::CMP_INVALID);
+
+    // 5. Direct `encode_provider_binding_full` never forges tag 4 or tag 7 for unknown tags.
+    mutable loc_valid: |pl|::ProviderBindingRecord;
+    loc_valid.kind = |ss|::BIND_IMPORT;
+    loc_valid.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
+    mutable loc_unknown: |pl|::ProviderBindingRecord = loc_valid;
+    loc_unknown.locator_kind = 5u8;
+    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
+    |pl|::encode_provider_binding_full(@mutable bufs.enc, @loc_valid);
+    let d_loc_valid: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
+    |pl|::encode_provider_binding_full(@mutable bufs.enc, @loc_unknown);
+    let d_loc_unknown: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    require_true(!|acc|::digest32_eq(@d_loc_valid[..], @d_loc_unknown[..]));
+
+    mutable kind_valid: |pl|::ProviderBindingRecord;
+    kind_valid.kind = |ss|::BIND_CHECKED_ADAPTER;
+    mutable kind_unknown: |pl|::ProviderBindingRecord = kind_valid;
+    kind_unknown.kind = 99u8;
+    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
+    |pl|::encode_provider_binding_full(@mutable bufs.enc, @kind_valid);
+    let d_kind_valid: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
+    |pl|::encode_provider_binding_full(@mutable bufs.enc, @kind_unknown);
+    let d_kind_unknown: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    require_true(!|acc|::digest32_eq(@d_kind_valid[..], @d_kind_unknown[..]));
+
     machine check_bad_kinds(
         methods: @[|sel|::SchemaMethodSummary],
         kinds: @[u8],
