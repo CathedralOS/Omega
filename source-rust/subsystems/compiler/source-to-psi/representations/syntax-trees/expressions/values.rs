@@ -36,9 +36,14 @@ impl ExpressionTable {
         &self,
         member: Handle<StaticMachineArgument>,
     ) -> Option<&StaticMachineArgument> {
-        self.static_members
-            .is_valid(member)
-            .then(|| self.static_members.get(member))
+        Self::static_member_in(&self.static_members, member)
+    }
+
+    fn static_member_in(
+        members: &arena::PagedArenaSet<StaticMachineArgument>,
+        member: Handle<StaticMachineArgument>,
+    ) -> Option<&StaticMachineArgument> {
+        members.is_valid(member).then(|| members.get(member))
     }
 
     pub fn static_member_mut(
@@ -262,6 +267,15 @@ impl ExpressionTable {
         fields: impl IntoIterator<Item = TableStructLiteralField>,
     ) -> HandleSpan<TableStructLiteralField> {
         self.struct_fields.insert_many(fields)
+    }
+
+    /// Retain the selected path without staging it outside the syntax arena.
+    pub fn insert_selected_members(
+        &mut self,
+        selection: &StaticMachineArgument,
+    ) -> HandleSpan<Identifier> {
+        self.identifier_path_members
+            .insert_many(selection.selected_members_in(&self.static_members).cloned())
     }
 
     pub fn append_identifier_path_member(&mut self, member: Identifier) -> Handle<Identifier> {
@@ -652,27 +666,37 @@ impl StaticMachineArgument {
     pub fn selected_members<'a>(
         &'a self,
         syntax: &'a crate::SyntaxTrees,
-    ) -> impl Iterator<Item = &'a Identifier> {
-        std::iter::successors(Some(self), |part| {
-            part.application
-                .as_ref()
-                .and_then(|app| syntax.expressions.static_member(app.member))
+    ) -> impl Iterator<Item = &'a Identifier> + Clone {
+        self.selected_members_in(&syntax.expressions.static_members)
+    }
+
+    fn selected_members_in<'a>(
+        &'a self,
+        members: &'a arena::PagedArenaSet<Self>,
+    ) -> impl Iterator<Item = &'a Identifier> + Clone {
+        std::iter::successors(Some(self), move |part| {
+            let member = part.application.as_ref()?.member;
+            ExpressionTable::static_member_in(members, member)
         })
         .flat_map(|part| part.path.iter())
     }
 
     /// The identifiers of a scoped selection, including members after each application.
     pub fn selected_name(&self, syntax: &crate::SyntaxTrees) -> Option<Identifier> {
-        let mut members = self.selected_members(syntax);
+        let mut members = self.selected_members(syntax).peekable();
         let first = members.next()?;
-        let Some(second) = members.next() else {
+        if members.peek().is_none() {
             return Some(first.clone());
-        };
+        }
         let mut span = first.source_span();
-        let mut name = first.as_str(syntax).to_owned();
-        name.push_str("::");
-        name.push_str(second.as_str(syntax));
-        span.span.end = second.source_span().span.end;
+        let first_text = first.as_str(syntax);
+        let size = first_text.len()
+            + members
+                .clone()
+                .map(|member| "::".len() + member.as_str(syntax).len())
+                .sum::<usize>();
+        let mut name = String::with_capacity(size);
+        name.push_str(first_text);
         for member in members {
             name.push_str("::");
             name.push_str(member.as_str(syntax));
