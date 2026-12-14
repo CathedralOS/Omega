@@ -50,6 +50,8 @@ public data RunUsageReason [copy] {
 
 public data Invocation [copy] {
     case Help;
+    case Version;
+    case VersionUsage;
     case SourceHelp;
     case ParseHelp;
     case ParseSource(length: u64);
@@ -835,6 +837,20 @@ machine parse_run(
     parse_run_loop(args, output, @mutable scratch[..], @mutable state)
 }
 
+machine parse_version(
+    args: @mutable Arguments,
+    output: @mutable [u8]
+) -> Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    match next_argument(args, output, false) {
+        |argv|::ArgumentRead::End -> Invocation::Version,
+        |argv|::ArgumentRead::Ok { length as _ } -> Invocation::VersionUsage,
+        _ -> Invocation::ReadError
+    }
+}
+
 public machine parse(
     output: @mutable [u8]
 ) -> Invocation
@@ -855,6 +871,7 @@ public machine parse(
                         |tokens|::bytes_equal(token, "psi") -> psi_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "run") -> parse_run(@mutable args, output),
                         |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "help") -> Invocation::Help,
+                        |tokens|::bytes_equal(token, "--version") || |tokens|::bytes_equal(token, "-V") -> parse_version(@mutable args, output),
                         _ -> Invocation::Unavailable
                     }
                 }

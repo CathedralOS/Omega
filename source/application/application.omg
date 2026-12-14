@@ -7,6 +7,7 @@ use commands/source.omg as source_command;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg as out;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vm;
 
@@ -68,6 +69,13 @@ public machine run()
     match command {
         |args|::Invocation::Help -> {
             |usage|::help();
+        },
+        |args|::Invocation::Version -> {
+            |out|::Console::write_line("omega 0.1.0-dev (unrecorded; hosted)");
+        },
+        |args|::Invocation::VersionUsage -> {
+            |err|::ErrorConsole::write_line("omega --version takes no arguments");
+            |process_exit|::ProcessExit::exit_process(64);
         },
         |args|::Invocation::SourceHelp -> {
             |usage|::source(false);
