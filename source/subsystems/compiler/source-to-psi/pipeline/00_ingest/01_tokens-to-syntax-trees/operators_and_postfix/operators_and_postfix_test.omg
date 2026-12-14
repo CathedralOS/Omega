@@ -1,6 +1,8 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
+use {syntax_trees_text}/identifiers.omg;
+use {syntax_trees_text}/relocation.omg;
 use operators_and_postfix.omg as operators;
 
 public data Trap {}
@@ -133,29 +135,59 @@ public machine test_operator_spelling_zero_alloc_scanning()
     assert_true(|operators|::scan_operator_spelling("  ", @kinds[..], @starts[..]).tokens_consumed == 0u64);
 }
 
-public machine test_ranges_and_test_group_facet()
+public machine test_range_separators()
     satisfies Stage01OperatorsAndPostfixTests::run
     crashes? Trap
 {
     assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT) == |operators|::RANGE_SEP_EXCLUSIVE);
     assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT_EQUAL) == |operators|::RANGE_SEP_INCLUSIVE);
     assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_PLUS) == |operators|::RANGE_SEP_NONE);
+}
 
-    let facet_hit: |operators|::TestGroupFacetCheck = |operators|::TestGroupFacetCheck {
-        target_is_group: true,
-        has_machine_arguments: true,
-        receiver_is_valid: true,
-        receiver_is_plain_name: true,
-        receiver_path_length: 2u64,
-        last_member_is_tests: true
+public machine test_call_path_target_and_receiver()
+    satisfies Stage01OperatorsAndPostfixTests::run
+    crashes? Trap
+{
+    mutable text: |identifiers|::IdentifierTextArena;
+    |identifiers|::ident_text_arena_init(@mutable text);
+    assert_true(|identifiers|::ident_arena_set_source(@mutable text, "owner::tests::group"));
+    let page: [|identifiers|::Identifier; 4] = [
+        |identifiers|::ident_missing(),
+        member(0u64, 5u64),
+        member(7u64, 12u64),
+        member(14u64, 19u64)
+    ];
+    let path: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 2u32, generation: 9u32 },
+        count: 3u32
     };
-    assert_true(|operators|::should_rewrite_test_group_facet(facet_hit));
+    let call: |operators|::CallPath = |operators|::call_path_target_and_receiver(@page[..], 9u32, path);
+    assert_true(|relocation|::same_source_span(call.target.source_span, page[3u64].source_span));
+    assert_true(call.receiver.count == 2u32 && call.receiver.start.arena_index == 2u32 && call.receiver.start.generation == 9u32);
+    let facet: |operators|::CallPath = |operators|::spell_test_group_facet(@text, @page[..], 9u32, call, 1u64);
+    assert_true(|relocation|::same_source_span(facet.target.source_span, page[2u64].source_span));
+    assert_true(facet.receiver.count == 1u32 && facet.receiver.start.arena_index == 2u32 && facet.receiver.start.generation == 9u32);
+    let owner: |operators|::CallPath = |operators|::call_path_target_and_receiver(@page[..], 9u32, facet.receiver);
+    assert_true(|relocation|::same_source_span(owner.target.source_span, page[1u64].source_span));
+    assert_true(owner.receiver.count == 0u32 && owner.receiver.start.arena_index == 0u32 && owner.receiver.start.generation == 0u32);
+    assert_true(|operators|::call_path_target_and_receiver(@page[..], 9u32, owner.receiver).target.kind == |identifiers|::IDENT_KIND_MISSING);
+    assert_true(|operators|::call_path_target_and_receiver(@page[..], 8u32, path).receiver.count == 0u32);
+    assert_true(|operators|::call_path_target_and_receiver(@page[..3u64], 9u32, path).receiver.count == 0u32);
+    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, call, 0u64).receiver.count == 0u32);
+    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, facet, 1u64).receiver.count == 0u32);
 
-    mutable no_static_args: |operators|::TestGroupFacetCheck = facet_hit;
-    no_static_args.has_machine_arguments = false;
-    assert_true(!|operators|::should_rewrite_test_group_facet(no_static_args));
+    mutable other: |operators|::CallPath = call;
+    other.target = |identifiers|::ident_new_owned(@mutable text, "service", call.target.source_span);
+    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, other, 1u64).receiver.count == 0u32);
+    other.target = |identifiers|::ident_new_owned(@mutable text, "group", call.target.source_span);
+    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, other, 1u64).receiver.count == 1u32);
+    other.receiver.start.arena_index = 1u32;
+    assert_true(|operators|::spell_test_group_facet(@text, @page[..], 9u32, other, 1u64).receiver.count == 0u32);
 
-    mutable single_member_path: |operators|::TestGroupFacetCheck = facet_hit;
-    single_member_path.receiver_path_length = 1u64;
-    assert_true(!|operators|::should_rewrite_test_group_facet(single_member_path));
+    machine member(
+        start: u64,
+        end: u64
+    ) -> |identifiers|::Identifier {
+        |identifiers|::ident_source_backed(5u32, |relocation|::SyntaxSourceSpan { source_id: 7u64, span: |relocation|::SyntaxSpan { start: start, end: end } })
+    }
 }

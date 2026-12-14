@@ -133,7 +133,7 @@ impl NestedData {
                 _ => continue,
             };
             if let Some(head) = path(syntax.expressions.identifier_path_members(members)) {
-                expression_paths.push((members, head));
+                expression_paths.push((handle, head));
             }
         }
 
@@ -192,8 +192,8 @@ impl NestedData {
                 .replace_expression(handle, ExpressionNode::StructLiteral(literal));
             self.qualified_constructors.push(handle);
         }
-        for (members, head) in expression_paths {
-            syntax.expressions.identifier_path_members_mut(members)[0] = head;
+        for (handle, head) in expression_paths {
+            syntax.expressions.qualify_path_head(handle, head);
         }
         for (members, head) in fact_paths {
             syntax.items.identifier_path_members_mut(members)[0] = head;

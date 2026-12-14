@@ -306,6 +306,36 @@ fn a_nested_case_in_a_requirement_keeps_its_owner_and_authored_span() {
 }
 
 #[test]
+fn qualifying_a_nested_callee_leaves_its_single_name_receiver_unqualified() {
+    use syntax_trees::expression::ExpressionNode;
+
+    let source = "data Outer requires Operation::run() {
+        op: Operation;
+        data Operation { case Stop; }
+    }";
+    let parsed = crate::tests::parse_source(source);
+    let call = parsed
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .expect("nested call");
+    let head = |handle| {
+        let ExpressionNode::Name { members, .. } = parsed.expressions.expression(handle) else {
+            panic!("expected a name");
+        };
+        &parsed.expressions.identifier_path_members(*members)[0]
+    };
+    let callee = head(call.callee);
+    let receiver = head(call.receiver);
+    assert_eq!(callee.as_str(&parsed), "Outer::Operation");
+    assert_eq!(receiver.as_str(&parsed), "Operation");
+    assert_eq!(callee.source_span(), receiver.source_span());
+}
+
+#[test]
 fn nested_types_receive_only_the_parameters_their_identity_owns() {
     let parsed = crate::tests::parse_source(
         "data Packet<some S> {

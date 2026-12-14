@@ -320,10 +320,8 @@ pub(crate) fn build_call_expression_handle(
                     source,
                 ));
             }
-            let path = path.to_owned();
-            let (target, receiver) = call_path_target_and_receiver(syntax_trees, path);
-            let target =
-                target.ok_or_else(|| ParseError::at_source_span("missing call target", source))?;
+            let (target, receiver) = call_path_target_and_receiver(syntax_trees, *path)
+                .ok_or_else(|| ParseError::at_source_span("missing call target", source))?;
             Ok(TableCallExpression {
                 callee,
                 target_is_static: true,
@@ -700,29 +698,20 @@ fn spell_test_group_facet(
         return call;
     }
     let ExpressionNode::Name {
-        members: path,
-        application: path_application,
+        members,
+        application: None,
     } = syntax_trees.expressions.expression(call.receiver)
     else {
         return call;
     };
-    if path_application.is_some() {
+    let Some((facet, owner_path)) = split_call_path(syntax_trees, *members) else {
+        return call;
+    };
+    if owner_path.is_empty() || facet.as_str(syntax_trees) != "tests" {
         return call;
     }
-    let path = *path;
-    let (member_count, facet) = {
-        let members = syntax_trees.expressions.identifier_path_members(path);
-        let [.., facet] = members else {
-            return call;
-        };
-        if members.len() < 2 || facet.as_str(syntax_trees) != "tests" {
-            return call;
-        }
-        (members.len(), facet.clone())
-    };
-    let owner_path = syntax_trees
-        .expressions
-        .copy_identifier_path_prefix(path, member_count - 1);
+    let facet_span = facet.source_span();
+    let facet = facet.clone();
     let owner = syntax_trees.expressions.insert(ExpressionNode::Name {
         members: owner_path,
         application: None,
@@ -731,39 +720,49 @@ fn spell_test_group_facet(
         .expressions
         .insert(ExpressionNode::Member(TableMemberExpression {
             receiver: owner,
-            access_source_span: facet.source_span(),
+            access_source_span: facet_span,
             qualifier: None,
-            member: facet.clone(),
+            member: facet,
             position: None,
             case_variant: None,
         }));
     syntax_trees
         .expressions
-        .set_source_span(receiver, facet.source_span());
+        .set_source_span(receiver, facet_span);
     call.receiver = receiver;
     call.target_is_static = false;
     call
 }
 
-pub(crate) fn call_path_target_and_receiver(
+/// The callee keeps the full name. The receiver and test facet owner
+/// are prefixes in the same syntax page, with no extra identifier rows.
+fn split_call_path(
+    syntax_trees: &SyntaxTrees,
+    path: HandleSpan<Identifier>,
+) -> Option<(&Identifier, HandleSpan<Identifier>)> {
+    let target = syntax_trees
+        .expressions
+        .identifier_path_members(path)
+        .last()?;
+    let receiver = HandleSpan::from_parts_or_empty(path.start(), path.count() - 1);
+    Some((target, receiver))
+}
+
+fn call_path_target_and_receiver(
     syntax_trees: &mut SyntaxTrees,
     path: HandleSpan<Identifier>,
-) -> (Option<Identifier>, ExpressionHandle) {
-    let members = syntax_trees.expressions.identifier_path_members(path);
-    let count = members.len();
-    let target = members.last().cloned();
-    let receiver = if count <= 1 {
+) -> Option<(Identifier, ExpressionHandle)> {
+    let (target, members) = split_call_path(syntax_trees, path)?;
+    let target = target.clone();
+    let receiver = if members.is_empty() {
         ExpressionHandle::invalid()
     } else {
-        let receiver_path = syntax_trees
-            .expressions
-            .copy_identifier_path_prefix(path, count - 1);
         syntax_trees.expressions.insert(ExpressionNode::Name {
-            members: receiver_path,
+            members,
             application: None,
         })
     };
-    (target, receiver)
+    Some((target, receiver))
 }
 
 #[cfg(test)]

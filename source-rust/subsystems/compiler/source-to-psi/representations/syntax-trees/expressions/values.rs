@@ -333,22 +333,6 @@ impl ExpressionTable {
         self.identifier_path_members.append_to_span(span, member);
     }
 
-    pub fn copy_identifier_path_prefix(
-        &mut self,
-        span: HandleSpan<Identifier>,
-        count: usize,
-    ) -> HandleSpan<Identifier> {
-        let count = count.min(span.len());
-        if count == 0 {
-            return HandleSpan::empty();
-        }
-
-        self.identifier_path_members.copy_span_pair(
-            HandleSpan::from_parts(span.start(), count as u32),
-            HandleSpan::empty(),
-        )
-    }
-
     pub fn contains_expression(&self, handle: ExpressionHandle) -> bool {
         self.expressions.is_valid(handle)
     }
@@ -399,11 +383,24 @@ impl ExpressionTable {
         self.identifier_path_members.span_or_empty(span)
     }
 
-    pub fn identifier_path_members_mut(
-        &mut self,
-        span: HandleSpan<Identifier>,
-    ) -> &mut [Identifier] {
-        self.identifier_path_members.span_mut_or_empty(span)
+    /// A name can share its initial members with a call receiver. A nested
+    /// declaration can qualify the full name without qualifying that receiver.
+    pub fn qualify_path_head(&mut self, expression: ExpressionHandle, head: Identifier) {
+        match self.expressions.get_mut(expression) {
+            ExpressionNode::Name { members, .. } => {
+                let mut qualified =
+                    HandleSpan::from_parts(self.identifier_path_members.append(head), 1);
+                for handle in members.suffix(1).handles() {
+                    let member = self.identifier_path_members.get(handle).clone();
+                    qualified.push_contiguous(self.identifier_path_members.append(member));
+                }
+                *members = qualified;
+            }
+            ExpressionNode::Membership(test) => {
+                *self.identifier_path_members.get_mut(test.domain.start()) = head;
+            }
+            _ => unreachable!("only names and memberships have a qualifiable expression path"),
+        }
     }
 
     pub fn iter_expressions(&self) -> impl Iterator<Item = (ExpressionHandle, &ExpressionNode)> {
