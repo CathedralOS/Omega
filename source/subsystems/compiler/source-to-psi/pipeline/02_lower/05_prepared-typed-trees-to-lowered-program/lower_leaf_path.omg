@@ -4117,7 +4117,7 @@ public machine resolve_param_type_info(
             true ->
                 |lcor|::ParamTypeInfo {
                     type_id: fast_ty,
-                    elem_type: match fast_ty == |psi|::TY_SLICE {
+                    elem_type: match fast_ty == |psi|::TY_SLICE || fast_ty == |psi|::TY_ARRAY {
                         true -> p.elem_type,
                         _ -> 0
                     },
@@ -4167,29 +4167,22 @@ public machine check_array_arg_len(
         let cur_d: u64 = mono.cur_depth;
         let rt: |mcor|::ResolvedType = match p.type_len > 0 {
             true -> |mono|::resolve_type_mono(src, prog, mono, p.type_start, p.type_len, callee_subst, cur_d),
-            _ -> |mcor|::ResolvedType {
-                    type_id: 0,
-                    elem_type: 0,
-                    array_len: 0,
+            _ ->
+                |mcor|::ResolvedType {
+                    type_id: p.type_id,
+                    elem_type: p.elem_type,
+                    array_len: p.array_count as u64,
                     copy_kind: 0,
-                    ok: false
+                    ok: p.type_id == |psi|::TY_ARRAY && p.elem_type != |psi|::TY_NONE
                 }
         };
         prog.mods.active_fid = saved_fid;
-        let exp_len: u64 = match rt.ok && |psi|::strip_domains(prog, rt.type_id) == |psi|::TY_ARRAY {
-            true -> rt.array_len,
-            _ -> 0
-        };
-        let di: u64 = ir.vals[arg_vid].def_inst;
-        let pid: u64 = match di > 0 && di < |psi|::MAX_INSTS && (ir.insts[di].op == |psi|::OP_READ || ir.insts[di].op == |psi|::OP_MOVE) {
-            true -> ir.insts[di].arg0,
-            _ -> 0
-        };
-        let got_len: u64 = match pid > 0 && pid < |psi|::MAX_PLACES && |psi|::strip_domains(prog, ir.places[pid].type_id) == |psi|::TY_ARRAY {
-            true -> ir.places[pid].field_count,
-            _ -> 0
-        };
-        exp_len == 0 || got_len == 0 || exp_len == got_len
+        let actual: |ptab|::FixedArrayShape = |psi|::array_value_shape(prog, ir, arg_vid);
+        match {
+            !rt.ok || |psi|::strip_domains(prog, rt.type_id) != |psi|::TY_ARRAY -> true,
+            actual.element == |psi|::TY_NONE -> actual.count == 0 || (actual.count as u64) == rt.array_len,
+            _ -> |psi|::array_shape_matches(actual, rt.elem_type, rt.array_len)
+        }
     }
 }
 

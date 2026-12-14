@@ -823,6 +823,8 @@ public machine push_decl(
     {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
+        prog.callables.result_array[next] = |ptab|::FixedArrayShape { .. };
+        prog.callables.pending_result_element[next] = |ptab|::StreamElement { .. };
         prog.proof_only[next] = false;
         prog.fixed_data_layout[next] = false;
         prog.decl_proof_flags[next] = 0;
@@ -1959,6 +1961,7 @@ public machine restore_stream_parameters(
             remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                 let parameter: |ptab|::StreamParameter = declarations.parameters[start];
                 program.params[first] = |ptab|::Param {
+                    array_count: parameter.array_count,
                     pending_element: parameter.element_name != 0,
                     stream_slot: start as u16,
                     elem_type: parameter.elem_type,
@@ -2045,6 +2048,57 @@ public machine stream_operation_slot(
     }
 }
 
+machine named_element(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    owner: |ptab|::Decl,
+    pkg: u16,
+    file: u32,
+    shape: |ptab|::StreamType
+) -> |ptab|::CanonModQual {
+    let start: u64 = shape.element_start;
+    let len: u64 = shape.element_length;
+    transition shape.elem_type == 0 && len > 0 && start < src.length && len <= src.length - start {
+        true -> {
+            let end: u64 = start + len;
+            let qualified: |ptab|::CanonModQual = canon_try_mod_qual(src, program, owner.file_id, pkg, start, end);
+            transition {
+                qualified.resolved && qualified.next_i == end -> qualified,
+                owner.gparam_count == 0 && |ptab|::canon_is_id_start_b(src[start]) && |pops|::canon_scan_id_end(src, start, end) == end ->
+                    |ptab|::CanonModQual {
+                        resolved: true,
+                        name_s: start,
+                        name_l: len,
+                        tgt_pkg: pkg,
+                        tgt_fhash: file,
+                        ..
+                    },
+                _ -> |ptab|::CanonModQual { .. }
+            }
+        },
+        _ -> |ptab|::CanonModQual { .. }
+    }
+}
+
+machine stream_element(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    owner: |ptab|::Decl,
+    pkg: u16,
+    file: u32,
+    shape: |ptab|::StreamType
+) -> |ptab|::StreamElement {
+    let element: |ptab|::CanonModQual = named_element(src, program, owner, pkg, file, shape);
+    match element.resolved {
+        true ->
+            |ptab|::StreamElement {
+                name_hash: |ptab|::fnv1a_span(src, element.name_s, element.name_l),
+                record_target: ((element.tgt_pkg as u64) << 32) | (element.tgt_fhash as u64)
+            },
+        _ -> |ptab|::StreamElement { .. }
+    }
+}
+
 public machine canonical_machine_signature(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2061,6 +2115,20 @@ public machine canonical_machine_signature(
     let count: u64 = |pops|::collect_nl_gparam_hashes(src, prog, d.first_gparam, d.gparam_count, @mutable parameters);
     match count <= 16 && d.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS {
         true -> {
+            // Only builtin element IDs survive an arena reset. A nominal
+            // element requires rebinding in its declaring file.
+            let array: |ptab|::FixedArrayShape = prog.callables.result_array[did];
+            match {
+                array.element > 0 && array.element < 32 -> {
+                    signature.result_array = array;
+                },
+                array.element >= 32 -> {
+                    let shape: |ptab|::StreamType = |ptab|::resolve_stream_type(src, d.ret_type_start, d.ret_type_len);
+                    signature.result_element = stream_element(src, prog, d, pkg, file_hash, shape);
+                    signature.result_array.count = array.count;
+                },
+                _ -> {}
+            };
             signature.return_hash = canon_hash_type_span(src, prog, d.file_id, pkg, file_hash, d.ret_type_start, d.ret_type_len, @empty, 0, @parameters, count);
             signature.parameter_hash = canon_hash_decl_param_types(src, prog, d, d.file_id, pkg, file_hash, @empty, 0, @parameters, count);
             signature.generic_count = count as u8;
@@ -2093,10 +2161,18 @@ public machine restore_stream_machine(
     op.return_type = entry.ret_ty;
     op.flags = entry.signature.flags;
     op.crashes_mask = entry.signature.crashes_mask;
-    transition entry.kind == |ptab|::DECL_MACHINE && entry.signature.valid && file > 0 && file < |ptab|::MAX_FILES && name_len > 0 {
+    let restored: u64 = match entry.kind == |ptab|::DECL_MACHINE && entry.signature.valid && file > 0 && file < |ptab|::MAX_FILES && name_len > 0 {
         true -> restore_callable(src, prog, sidx, file, 0, op, name_start, name_len),
         _ -> 0
-    }
+    };
+    match restored > 0 && restored < |ptab|::MAX_DECLS {
+        true -> {
+            prog.callables.result_array[restored] = entry.signature.result_array;
+            prog.callables.pending_result_element[restored] = entry.signature.result_element;
+        },
+        _ -> {}
+    };
+    restored
 }
 
 // Merge retained native positions with the restored semantic formals. The
@@ -3250,37 +3326,6 @@ public machine stream_decl_record_batch(
                 0
             }
         }
-        machine named_element(
-            src: @[u8],
-            program: @|pops|::ProgramArena,
-            owner: |ptab|::Decl,
-            pkg: u16,
-            file: u32,
-            shape: |ptab|::StreamType
-        ) -> |ptab|::CanonModQual {
-            let start: u64 = shape.element_start;
-            let len: u64 = shape.element_length;
-            transition shape.elem_type == 0 && len > 0 && start < src.length && len <= src.length - start {
-                true -> {
-                    let end: u64 = start + len;
-                    let qualified: |ptab|::CanonModQual = canon_try_mod_qual(src, program, owner.file_id, pkg, start, end);
-                    transition {
-                        qualified.resolved && qualified.next_i == end -> qualified,
-                        owner.gparam_count == 0 && |ptab|::canon_is_id_start_b(src[start]) && |pops|::canon_scan_id_end(src, start, end) == end ->
-                            |ptab|::CanonModQual {
-                                resolved: true,
-                                name_s: start,
-                                name_l: len,
-                                tgt_pkg: pkg,
-                                tgt_fhash: file,
-                                ..
-                            },
-                        _ -> |ptab|::CanonModQual { .. }
-                    }
-                },
-                _ -> |ptab|::CanonModQual { .. }
-            }
-        }
         machine copy_parameters(
             src: @[u8],
             program: @|pops|::ProgramArena,
@@ -3298,8 +3343,8 @@ public machine stream_decl_record_batch(
                 remaining == 0 -> true,
                 remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                     let parameter: |ptab|::Param = program.params[first];
-                    let shape: |ptab|::StreamType = match parameter.type_id > 0 && parameter.type_id < |ptab|::STREAM_NOMINAL && parameter.type_id != 10
-                            && parameter.type_id != |ptab|::STREAM_MUTABLE_SLICE {
+                    let shape: |ptab|::StreamType = match parameter.type_id > 0 && parameter.type_id < |ptab|::STREAM_NOMINAL && parameter.type_id != 6
+                            && parameter.type_id != 10 && parameter.type_id != |ptab|::STREAM_MUTABLE_SLICE {
                         true -> |ptab|::StreamType {
                                 type_id: parameter.type_id,
                                 elem_type: parameter.elem_type,
@@ -3307,7 +3352,7 @@ public machine stream_decl_record_batch(
                             },
                         _ -> |ptab|::resolve_stream_type(src, parameter.type_start, parameter.type_len)
                     };
-                    let element: |ptab|::CanonModQual = named_element(src, program, owner, pkg, file, shape);
+                    let element: |ptab|::StreamElement = stream_element(src, program, owner, pkg, file, shape);
                     let keep_names: bool = owner.contract_count > 0;
                     let name_start: u64 = match keep_names {
                         true -> parameter.name_start,
@@ -3320,12 +3365,13 @@ public machine stream_decl_record_batch(
                     transition name_start <= 4294967295 && name_len <= 4294967295 {
                         true -> {
                             declarations.parameters[start] = |ptab|::StreamParameter {
-                                element_name: match element.resolved {
-                                    true -> |ptab|::fnv1a_span(src, element.name_s, element.name_l),
-                                    _ -> 0
+                                element_name: element.name_hash,
+                                record_target: element.record_target,
+                                array_count: parameter.array_count,
+                                elem_type: match shape.type_id == 6 && parameter.elem_type < 32 {
+                                    true -> parameter.elem_type,
+                                    _ -> shape.elem_type
                                 },
-                                record_target: ((element.tgt_pkg as u64) << 32) | (element.tgt_fhash as u64),
-                                elem_type: shape.elem_type,
                                 type_id: match shape.type_id == 0 && parameter.type_len > 0 {
                                     true -> |ptab|::STREAM_NOMINAL,
                                     _ -> shape.type_id

@@ -1069,6 +1069,14 @@ public machine resolve_layouts(
     |ityp|::bind_unsigned_exports(src, prog, 1) && resolve_layouts_ex(src, prog, false)
 }
 
+// The declaration fixes scalar identities and the geometry of concrete
+// arrays. A generic application still needs its use-site substitution.
+data SignatureType [copy] {
+    type_id: u16;
+    array: |ptab|::FixedArrayShape;
+    byte_size: u64;
+}
+
 machine resolve_layouts_ex(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -1190,13 +1198,6 @@ machine resolve_layouts_ex(
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        // Return geometry needs a concrete type. An authored lifetime
-        // origin belongs to the signature and survives specialization.
-        let is_arr_ret: bool = !is_template && d.ret_type_len >= 2 && d.ret_type_start < src.length && src[d.ret_type_start] == 91;
-        match is_arr_ret {
-            true -> record_arr_ret_sz(src, prog, did, d.ret_type_start, d.ret_type_len),
-            _ -> {}
-        };
         // Machine selection compares the same indexed signature used by
         // the alias. Template types still need substitution at the use site.
         transition {
@@ -1206,55 +1207,43 @@ machine resolve_layouts_ex(
             _ -> true
         }
     }
-    machine record_arr_ret_sz(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        did: u64,
-        rs: u64,
-        rl: u64
-    )
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let rtid: u16 = |ilay|::resolve_field_tid(src, prog, rs, rl, |arena|::MAX_DECLS - 1);
-        transition rtid > 0 && (rtid as u64) < |arena|::MAX_TYPES {
-            true -> write_sz(prog, did, rtid as u64),
-            _ -> {}
-        }
-        machine write_sz(
-            prog: @mutable |pops|::ProgramArena,
-            did: u64,
-            tid: u64
-        )
-            requires did < |arena|::MAX_DECLS, tid < |arena|::MAX_TYPES
-            terminates?
-        {
-            let bsz: u64 = prog.types[tid].byte_size;
-            match bsz > 0 {
-                true -> {
-                    prog.decls[did].align = bsz;
-                },
-                _ -> {}
-            };
-        }
-    }
-    // Ordinary machines retain the scalar types already fixed by the
-    // declaration. Resolving composite types here would force layouts
-    // before the declaring file and all substitutions are available.
     machine signature_type(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         did: u64,
         start: u64,
         len: u64
-    ) -> u16
+    ) -> SignatureType
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let d: |ptab|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_CALLABLE_ALIAS || (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0 {
-            true -> |ilay|::resolve_field_tid(src, prog, start, len, did),
+        let declaration: |ptab|::Decl = prog.decls[did];
+        let complete: bool = declaration.kind == |arena|::DECL_CALLABLE_ALIAS || (declaration.flags & |arena|::FLAG_BOUNDARY_OP) != 0;
+        let array: bool = len >= 2 && start < src.length && src[start] == 91;
+        let type_id: u16 = match {
+            complete -> |ilay|::resolve_field_tid(src, prog, start, len, did),
+            array -> |ilay|::resolve_field_tid(src, prog, start, len, |arena|::MAX_DECLS - 1),
             _ -> |icor|::resolve_scalar_tid(src, start, len)
+        };
+        let slot: u64 = type_id as u64;
+        transition array && slot > 0 && slot < |arena|::MAX_TYPES {
+            true -> {
+                let entry: |ptab|::TypeEntry = prog.types[slot];
+                let element: u16 = |ityp|::to_psi_base_type(prog, entry.elem_ty);
+                let shape: |ptab|::FixedArrayShape = match entry.kind == |arena|::TYK_ARRAY && entry.array_len <= 4294967295u64 && element > 0 {
+                    true -> |ptab|::FixedArrayShape { element: element, count: entry.array_len as u32 },
+                    _ -> |ptab|::FixedArrayShape { .. }
+                };
+                SignatureType {
+                    type_id: match complete {
+                        true -> type_id,
+                        _ -> 0
+                    },
+                    array: shape,
+                    byte_size: entry.byte_size
+                }
+            },
+            _ -> SignatureType { type_id: type_id, .. }
         }
     }
     machine resolve_signature(
@@ -1268,14 +1257,26 @@ machine resolve_layouts_ex(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        let rty: u16 = match rl > 0 {
+        let result: SignatureType = match rl > 0 {
             true -> signature_type(src, prog, did, rs, rl),
-            _ -> 1
+            _ -> SignatureType { type_id: 1, .. }
         };
-        match rty > 0 {
+        match d.kind == |arena|::DECL_MACHINE && rl > 0 {
+            true -> {
+                prog.callables.result_array[did] = result.array;
+                match result.byte_size > 0 {
+                    true -> {
+                        prog.decls[did].align = result.byte_size;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        match result.type_id > 0 {
             true -> {
                 prog.callables.dirty = 1;
-                prog.callables.ret_ty[did] = rty;
+                prog.callables.ret_ty[did] = result.type_id;
             },
             _ -> {}
         };
@@ -1317,13 +1318,22 @@ machine resolve_layouts_ex(
             terminates?
         {
             let p: |ptab|::Param = prog.params[slot];
-            let pty: u16 = match p.type_len > 0 {
-                true -> signature_type(src, prog, did, p.type_start, p.type_len),
-                _ -> 0
-            };
-            match pty > 0 {
+            match p.type_len > 0 {
                 true -> {
-                    prog.params[slot].type_id = pty;
+                    let parameter: SignatureType = signature_type(src, prog, did, p.type_start, p.type_len);
+                    match parameter.type_id > 0 {
+                        true -> {
+                            prog.params[slot].type_id = parameter.type_id;
+                        },
+                        _ -> {}
+                    };
+                    match parameter.array.element != 0 {
+                        true -> {
+                            prog.params[slot].elem_type = parameter.array.element;
+                            prog.params[slot].array_count = parameter.array.count;
+                        },
+                        _ -> {}
+                    };
                 },
                 _ -> {}
             };

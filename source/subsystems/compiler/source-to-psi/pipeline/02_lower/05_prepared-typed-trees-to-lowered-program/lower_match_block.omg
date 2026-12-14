@@ -605,14 +605,15 @@ machine lower_local(
         ty == |psi|::TY_NONE -> |lcor|::fail_zero_d(ir, 193, local.name),
         init == 0 -> {
             let zero: u64 = |lcor|::emit_val_inst(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0, local.name, ir);
-            |binding|::store(src, prog, ts, local, |lcor|::ExprResult { val_id: zero, type_id: ty, next_tok: local.terminator }, ir)
+            |binding|::store(src, prog, mono, ts, local, |lcor|::ExprResult { val_id: zero, type_id: ty, next_tok: local.terminator }, ir)
         },
         ty == |psi|::TY_ARRAY && local.type_info.elem_type == |psi|::TY_U8 && local.extent <= 2048 && init < 4094 && |lcor|::tok_kind(ts, init) == |lex|::TOK_STRING && |lcor|::tok_kind(ts, init + 1) == |lex|::TOK_SEMI ->
             |binding|::string_array(src, ts, init, init + 2, local.name, local.length, local.mutable_flag, local.extent, base, ir),
-        ty == |psi|::TY_ARRAY && init < 4094 -> array_elements(src, prog, mono, prov, ts, local, init, base, ir),
+        ty == |psi|::TY_ARRAY && init < 4094 && |lcor|::tok_kind(ts, init) == |lex|::TOK_LBRACKET ->
+            array_elements(src, prog, mono, prov, ts, local, init, base, ir),
         _ -> {
             let rhs: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, init, base, ty, ir);
-            |binding|::store(src, prog, ts, local, rhs, ir)
+            |binding|::store(src, prog, mono, ts, local, rhs, ir)
         }
     }
 
@@ -632,119 +633,48 @@ machine lower_local(
     {
         let ety: u16 = local.type_info.elem_type;
         let arr_len: u64 = local.extent;
-        let n_pos: u64 = local.name;
-        let n_len: u64 = local.length;
-        let mut_flag: u8 = local.mutable_flag;
-        let hdr_ok: bool = arr_len > 0 && arr_len <= 128 && |lcor|::tok_kind(ts, init) == |lex|::TOK_LBRACKET;
-        let ebty: u16 = |psi|::strip_domains(prog, ety);
-        let edid: u64 = match |psi|::is_data_type(ebty) {
-            true -> |psi|::data_decl_id(ebty),
+        let stride: u64 = |binding|::arr_elem_sz(prog, ety);
+        let pid: u64 = match local.extent <= 128 {
+            true -> |binding|::array_place(src, prog, local, ir),
             _ -> 0
         };
-        let stride: u64 = match edid > 0 && edid < |arena|::MAX_DECLS {
-            true -> prog.decls[edid].byte_size,
-            _ -> |psi|::scalar_byte_size(ebty)
-        };
-        let total_sz: u64 = match hdr_ok && stride > 0 && stride <= 4096 {
-            true -> arr_len * stride,
+        let after: u64 = match pid > 0 && arr_len <= 128 {
+            true -> elements(src, prog, mono, prov, ts, init + 1, 0, arr_len, stride, ety, pid, base, ir),
             _ -> 0
         };
-        let pid: u64 = match hdr_ok && total_sz > 0 {
-            true ->
-                |lcor|::push_named_place_sized(
-                    src,
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: mut_flag,
-                        copy_kind: |lcor|::type_copy_kind(prog, ety),
-                        lifetime_origin: 0,
-                        type_id: |psi|::TY_ARRAY,
-                        elem_type: ety,
-                        name_start: n_pos,
-                        name_len: n_len,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: arr_len
-                    },
-                    total_sz,
-                    8,
-                    n_pos
-                ),
-            _ -> 0
-        };
-        let next_i: u64 = match hdr_ok && pid > 0 && stride > 0 && stride <= 4096 {
-            true -> fill_arr_b(src, prog, mono, prov, ts, init + 1, 0, arr_len, stride, ety, pid, n_pos, base, ir),
-            _ -> 0
-        };
-        next_i
-        machine fill_arr_b(
+        transition after > 0 && after < |lex|::TOK_LAST && |lcor|::tok_kind(ts, after) == |lex|::TOK_SEMI {
+            true -> (after + 1),
+            _ -> |lcor|::fail_zero_d(ir, 186, local.name)
+        }
+        machine elements(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
             mono: @mutable |mcor|::MonoTable,
             prov: @|ptab|::ProviderTable,
             ts: @|lex|::TokenStream,
-            cur_i: u64,
-            k: u64,
-            alen: u64,
+            cursor: u64,
+            index: u64,
+            length: u64,
             stride: u64,
             ety: u16,
             pid: u64,
-            n_pos: u64,
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
-            requires alen <= 128, stride <= 4096
+            requires length <= 128
             terminates?
         {
             transition {
-                k == alen && cur_i < 4094 && |lcor|::tok_kind(ts, cur_i) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, cur_i + 1) == |lex|::TOK_SEMI ->
-                    (cur_i + 2),
-                k < alen && cur_i < 4094 -> step_ab(src, prog, mono, prov, ts, cur_i, k, alen, stride, ety, pid, n_pos, base, ir),
-                _ -> 0
-            }
-        }
-        machine step_ab(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            cur_i: u64,
-            k: u64,
-            alen: u64,
-            stride: u64,
-            ety: u16,
-            pid: u64,
-            n_pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires k < 128, alen <= 128, stride <= 4096
-            terminates?
-        {
-            let er: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cur_i, base, ety, ir);
-            let separator: u16 = |lcor|::tok_kind(ts, er.next_tok);
-            let end_ok: bool = separator == |lex|::TOK_COMMA || (separator == |lex|::TOK_RBRACKET && k + 1 == alen);
-            let ok_w: bool = er.val_id > 0 && end_ok && |lcor|::arg_domain_matches(prog, er, ety, |psi|::TY_NONE, ir) && |psi|::push_inst(
-                ir,
-                |psi|::Inst {
-                    op: |psi|::OP_FIELD_WRITE,
-                    type_id: ety,
-                    dst: pid,
-                    arg0: er.val_id,
-                    arg1: k,
-                    imm: k * stride,
-                    src_tok: n_pos
+                index == length && cursor < |lex|::TOK_LAST && |lcor|::tok_kind(ts, cursor) == |lex|::TOK_RBRACKET -> (cursor + 1),
+                index < length && cursor < 4093 -> {
+                    let target: |binding|::ArrayLiteralTarget = |binding|::ArrayLiteralTarget { place: pid, .. };
+                    let element: |lcor|::ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, cursor, base, ety, ir);
+                    let next: u64 = |binding|::write_element(prog, ts, cursor, target, ety, length, stride, index, base, element, ir);
+                    transition {
+                        next == 0 || index + 1 == length -> next,
+                        _ -> elements(src, prog, mono, prov, ts, next, index + 1, length, stride, ety, pid, base, ir)
+                    }
                 },
-                n_pos
-            ) > 0;
-            let nxt: u64 = match er.next_tok < 4094 && separator == |lex|::TOK_COMMA {
-                true -> er.next_tok + 1,
-                _ -> er.next_tok
-            };
-            transition ok_w && nxt > cur_i {
-                true -> fill_arr_b(src, prog, mono, prov, ts, nxt, k + 1, alen, stride, ety, pid, n_pos, base, ir),
                 _ -> 0
             }
         }
@@ -2164,7 +2094,7 @@ public machine lower_block_expr(
                         && kind != |lex|::TOK_TRANSITION)) {
                     true -> {
                         let rhs: |lcor|::ExprResult = lower_nested_value(src, prog, mono, prov, ts, init, base, ty, ir);
-                        |binding|::store(src, prog, ts, local, rhs, ir)
+                        |binding|::store(src, prog, mono, ts, local, rhs, ir)
                     },
                     _ -> lower_local(src, prog, mono, prov, ts, local, base, ir)
                 };
