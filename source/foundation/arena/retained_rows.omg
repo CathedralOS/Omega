@@ -59,8 +59,7 @@ public machine init_dense_roster(
                 order[row_index] = |h|::handle_from_parts((row_index + 1u64) as u32, 1u32);
                 fill_dense_loop(order, count, row_index + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -78,8 +77,7 @@ machine shift_roster_right_loop(
             order[current_index] = order[current_index - 1u64];
             shift_roster_right_loop(order, insert_position, current_index - 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -114,7 +112,7 @@ machine resolve_row_value(
         false -> 0u64,
         true -> {
             let slot: u64 = raw_idx - 1u64;
-            match slot < records.length {
+            match slot < records.length && records[slot].live && records[slot].handle.generation == handle.generation {
                 true -> records[slot].value,
                 false -> 0u64
             }
@@ -131,7 +129,7 @@ machine resolve_row_cell_id(
         false -> 0u64,
         true -> {
             let slot: u64 = raw_idx - 1u64;
-            match slot < records.length {
+            match slot < records.length && records[slot].live && records[slot].handle.generation == handle.generation {
                 true -> records[slot].cell_identity,
                 false -> 0u64
             }
@@ -321,8 +319,7 @@ machine starts_with_shared_loop(
                         true -> {
                             $comparisons = current_comparisons + 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     let left_value: u64 = resolve_row_value(left_records, left_handle);
                     let right_value: u64 = resolve_row_value(right_records, right_handle);
@@ -425,17 +422,14 @@ machine retire_tail_loop(
                         true -> {
                             records[slot].live = false;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             retire_tail_loop(records, order, old_len, row_index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -470,11 +464,9 @@ public machine roster_truncate(
                     retire_tail_loop(records, order, current_len, new_len);
                     $len = new_len;
                 },
-                false -> {
-                }
+                false -> {}
             },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -493,21 +485,43 @@ public machine roster_retain_excluding(
         true -> {
             mutable kept: u64 = 0u64;
             mutable removed_count: u64 = 0u64;
-            partition_loop(@records[..], order, current_len, exclude_value, removed_out, 0u64, @mutable kept, @mutable removed_count);
+            partition_loop(records, order, current_len, exclude_value, removed_out, 0u64, @mutable kept, @mutable removed_count);
             match removed_count > 0u64 {
                 true -> {
-                    retire_removed_loop(records, @removed_out[..], removed_count, 0u64);
+                    let stored_removed: u64 = match removed_count <= removed_out.length {
+                        true -> removed_count,
+                        false -> removed_out.length
+                    };
+                    retire_removed_loop(records, @removed_out[..], stored_removed, 0u64);
                     $len = kept;
                 },
-                false -> {
-                }
+                false -> {}
             };
             RetainResult { kept_count: kept, removed_count: removed_count }
         }
     }
 
+    machine retire_handle(
+        records: @mutable [RowEntry],
+        row_handle: |h|::Handle
+    ) {
+        let raw_idx: u64 = row_handle.arena_index as u64;
+        match raw_idx > 0u64 {
+            true -> {
+                let slot: u64 = raw_idx - 1u64;
+                match slot < records.length && records[slot].handle.generation == row_handle.generation {
+                    true -> {
+                        records[slot].live = false;
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        }
+    }
+
     machine partition_loop(
-        records: @[RowEntry],
+        records: @mutable [RowEntry],
         order: @mutable [|h|::Handle],
         current_len: u64,
         exclude_value: u64,
@@ -522,17 +536,23 @@ public machine roster_retain_excluding(
         match row_index < current_len {
             true -> {
                 let row_handle: |h|::Handle = order[row_index];
-                let row_value: u64 = resolve_row_value(records, row_handle);
+                let row_value: u64 = resolve_row_value(@records[..], row_handle);
                 match row_value == exclude_value {
                     true -> {
                         let next_removed: u64 = $removed_count;
                         match next_removed < removed_out.length {
                             true -> {
                                 removed_out[next_removed] = row_handle;
-                                $removed_count = next_removed + 1u64;
                             },
                             false -> {
+                                retire_handle(records, row_handle);
                             }
+                        };
+                        match next_removed < 0xFFFF_FFFF_FFFF_FFFFu64 {
+                            true -> {
+                                $removed_count = next_removed + 1u64;
+                            },
+                            false -> {}
                         };
                     },
                     false -> {
@@ -543,20 +563,17 @@ public machine roster_retain_excluding(
                                     true -> {
                                         order[next_kept] = row_handle;
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                                 $kept = next_kept + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     }
                 };
                 partition_loop(records, order, current_len, exclude_value, removed_out, row_index + 1u64, kept, removed_count)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -573,29 +590,12 @@ public machine roster_retain_excluding(
             true ->
                 match removed_index < removed.length {
                     true -> {
-                        let row_handle: |h|::Handle = removed[removed_index];
-                        let raw_idx: u64 = row_handle.arena_index as u64;
-                        match raw_idx > 0u64 {
-                            true -> {
-                                let slot: u64 = raw_idx - 1u64;
-                                match slot < records.length {
-                                    true -> {
-                                        records[slot].live = false;
-                                    },
-                                    false -> {
-                                    }
-                                };
-                            },
-                            false -> {
-                            }
-                        };
+                        retire_handle(records, removed[removed_index]);
                         retire_removed_loop(records, removed, removed_count, removed_index + 1u64)
                     },
-                    false -> {
-                    }
+                    false -> {}
                 },
-            false -> {
-            }
+            false -> {}
         }
     }
 }

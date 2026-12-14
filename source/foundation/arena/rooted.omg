@@ -321,8 +321,7 @@ machine compare_range_slots_loop(
                 true -> {
                     $comparisons = current_comparisons + 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             match left_values[slot_index] == right_values[slot_index] {
                 true -> compare_range_slots_loop(left_values, right_values, slot_index + 1u64, page_end, comparisons),
@@ -360,7 +359,7 @@ machine starts_with_shared_pages_loop(
             let shared_page: bool = match page_index < left_page_ids.length {
                 true ->
                     match page_index < right_page_ids.length {
-                        true -> left_page_ids[page_index] == right_page_ids[page_index],
+                        true -> left_page_ids[page_index] != 0u64 && left_page_ids[page_index] == right_page_ids[page_index],
                         false -> false
                     },
                 false -> false
@@ -492,43 +491,25 @@ public machine rows_starts_with_shared(
     right_values: @[u64],
     comparisons: @mutable u64
 ) -> bool {
-    match right_range.len > left_range.len {
-        true -> false,
-        false ->
-            match right_range.len == 0u64 {
-                true -> true,
-                false ->
-                    match left_range.start_slot == right_range.start_slot {
-                        false -> false,
-                        true ->
-                            match left_range.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - right_range.len {
-                                false -> false,
-                                true -> {
-                                    let end: u64 = left_range.start_slot + right_range.len;
-                                    match end <= left_values.length {
-                                        false -> false,
-                                        true ->
-                                            match end <= right_values.length {
-                                                false -> false,
-                                                true ->
-                                                    match batches_share_prefix_symmetric(left_batch_ids, left_batch_count, right_batch_ids, right_batch_count) {
-                                                        true ->
-                                                            starts_with_shared_pages_loop(
-                                                                left_page_ids,
-                                                                right_page_ids,
-                                                                left_values,
-                                                                right_values,
-                                                                left_range.start_slot,
-                                                                end,
-                                                                comparisons
-                                                            ),
-                                                        false -> compare_range_slots_loop(left_values, right_values, left_range.start_slot, end, comparisons)
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
+    transition {
+        right_range.len > left_range.len -> false,
+        right_range.len == 0u64 -> true,
+        left_range.start_slot > left_values.length || right_range.len > left_values.length - left_range.start_slot -> false,
+        right_range.start_slot > right_values.length || right_range.len > right_values.length - right_range.start_slot -> false,
+        left_range.start_slot != right_range.start_slot ->
+            compare_range_slots_loop(
+                @left_values[left_range.start_slot..left_range.start_slot + right_range.len],
+                @right_values[right_range.start_slot..right_range.start_slot + right_range.len],
+                0u64,
+                right_range.len,
+                comparisons
+            ),
+        _ -> {
+            let end: u64 = left_range.start_slot + right_range.len;
+            match batches_share_prefix_symmetric(left_batch_ids, left_batch_count, right_batch_ids, right_batch_count) {
+                true -> starts_with_shared_pages_loop(left_page_ids, right_page_ids, left_values, right_values, left_range.start_slot, end, comparisons),
+                false -> compare_range_slots_loop(left_values, right_values, left_range.start_slot, end, comparisons)
             }
+        }
     }
 }
