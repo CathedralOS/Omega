@@ -3313,15 +3313,17 @@ public machine stream_decl_record_batch(
             let callback_end: u64 = sidx.callback_count;
             let first_service: u64 = sidx.service_count;
             mutable fixed: u64 = prog.effects.decl_reaches[operation.sig_decl];
+            let captured: bool = record_services(src, prog, sidx, @mutable fixed, 1);
+            let service_end: u64 = sidx.service_count;
             transition retained && first_callback <= callback_end && callback_end <= |ptab|::MAX_STREAM_CALLBACKS && ret_ok && par_ok && recorded == sd.param_count
                     && first_contract <= |ptab|::MAX_STREAM_CONTRACTS && contracts as u64 == sd.contract_count && first_req <= |ptab|::MAX_STREAM_REQUIREMENTS
                     && sd.req_count <= |ptab|::MAX_STREAM_REQUIREMENTS - first_req && record_requirements(prog, sd.first_req, sd.req_count, sidx)
-                    && first_service <= |ptab|::MAX_STREAM_SERVICES && record_services(src, prog, sidx, @mutable fixed, 1) && first_service <= sidx.service_count && sidx.service_count <= |ptab|::MAX_STREAM_SERVICES {
+                    && captured && first_service <= service_end && service_end <= |ptab|::MAX_STREAM_SERVICES {
                 true -> {
                     sidx.operations[slot] = |ptab|::StreamOperation {
                         fixed_reaches: fixed,
                         first_service: first_service as u16,
-                        service_count: (sidx.service_count - first_service) as u16,
+                        service_count: (service_end - first_service) as u16,
                         first_callback: first_callback as u16,
                         callback_count: (callback_end - first_callback) as u16,
                         name_hash: |ptab|::fnv1a_span(src, sd.name_start, sd.name_len),
