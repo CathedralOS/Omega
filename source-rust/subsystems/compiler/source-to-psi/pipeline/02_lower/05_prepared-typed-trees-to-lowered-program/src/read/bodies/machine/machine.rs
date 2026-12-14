@@ -67,20 +67,19 @@ impl<'t> Program<'t> {
         Ok(definitions)
     }
 
-    /// Give each computed length one formal after the const binders. The
-    /// generic body and a conformance witness must agree on their positions.
+    /// Resolve computed lengths against the trailing input slots. The
+    /// caller can then read dependent binders before appending these formals.
     fn bind_open_extents(
         &mut self,
         id: MachineId,
         owner: SymbolHandle,
         extents: Vec<(String, TypeReferenceHandle)>,
         prepared: &PreparedFormalValues,
-        binders: &mut Vec<ValueBinder>,
         witness_inputs: Option<&[crate::read::ConstBinding]>,
     ) -> Checked<Vec<semantic_vocabulary::Proposition>> {
         let slots = &prepared.values[prepared.values.len() - extents.len()..];
         let mut definitions = Vec::new();
-        for (index, ((identity, argument), slot)) in extents.into_iter().zip(slots).enumerate() {
+        for ((identity, argument), slot) in extents.into_iter().zip(slots) {
             let value =
                 slot.ok_or_else(|| foreign(id, "open array length without an input identity"))?;
             self.open_extent_requirements(
@@ -91,7 +90,6 @@ impl<'t> Program<'t> {
                 value,
                 &mut definitions,
             )?;
-            binders.push(open_extent_binder(index));
             self.open_extents.push(crate::read::OpenExtent {
                 identity,
                 owner: id,

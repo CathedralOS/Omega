@@ -195,23 +195,8 @@ impl Program<'_> {
         }
     }
 
-    /// The canonical identities of the arrays in `state`'s formals and result
-    /// whose computed length is open, including the fields of applied data.
-    /// Each distinct array type contributes one length input.
-    pub(in crate::read) fn open_extent_identities(
-        &self,
-        state: &crate::source_state::state::State,
-    ) -> Vec<(String, TypeReferenceHandle)> {
-        self.open_extent_identities_in(
-            self.typed
-                .state_parameters(state)
-                .iter()
-                .map(|formal| formal.type_reference)
-                .chain([state.return_type]),
-        )
-    }
-
-    /// `open_extent_identities` over these formal and result types. A type
+    /// Collect one length input for each distinct open array type in the
+    /// signature, including static binders and applied data fields. A type
     /// parameter reads as the type its application supplies, as the
     /// requirement a conformance witness reads at `Value = [u8; Count + Bias]`.
     pub(in crate::read) fn open_extent_identities_in(

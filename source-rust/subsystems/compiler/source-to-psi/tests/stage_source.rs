@@ -1176,6 +1176,27 @@ fn selected_requirement_reach_keeps_its_receiver_arguments() {
 }
 
 #[test]
+fn computed_array_lengths_are_available_to_const_binders() {
+    let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
+    let source = "machine f<const N: u64, const A: [u8; N + 1]>() {}
+    machine nested<const N: u64, const M: u64, const Rows: [[u8; N + 1]; M + 2],
+        const Row: [u8; N + 1]>(bytes: @[u8; N + 1]) {}
+    public machine published() {}";
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    let signed = "machine f<const N: i32, const A: [u8; N + 1]>() {}";
+    let (files, root) = captured(package, signed);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("array length needs an unsigned integer")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn requirement_arrays_can_use_enclosing_trait_lengths() {
     let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
     let source = "public trait Table<const Width: u64> {

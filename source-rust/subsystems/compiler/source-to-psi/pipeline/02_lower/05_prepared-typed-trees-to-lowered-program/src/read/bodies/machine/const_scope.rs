@@ -1,6 +1,11 @@
 use super::*;
 use crate::publication::identity as foreign;
 
+pub(super) struct PreparedMachineInputs {
+    pub(super) formals: PreparedFormalValues,
+    pub(super) extents: Vec<(String, TypeReferenceHandle)>,
+}
+
 impl<'t> Program<'t> {
     pub(super) fn prepare_const_scope(
         &mut self,
@@ -8,7 +13,7 @@ impl<'t> Program<'t> {
         machine: &Machine,
         state: &State,
         extra_scalar_binders: usize,
-    ) -> Checked<PreparedFormalValues> {
+    ) -> Checked<PreparedMachineInputs> {
         use crate::source_state::data::TypeParameterKind;
 
         let typed = self.typed;
@@ -72,12 +77,21 @@ impl<'t> Program<'t> {
                 }
             }
         }
+        // Preserve the order of existing inputs. A length shared by an
+        // ordinary formal and a static binder needs just one slot.
+        let extents = self.open_extent_identities_in(
+            formals
+                .iter()
+                .map(|formal| formal.type_reference)
+                .chain([state.return_type])
+                .chain(binders.iter().map(|&(_, reference)| reference)),
+        );
         let (prepared, inputs) = self.const_inputs(
             id,
             formals,
             state.return_type,
             &binders,
-            extra_scalar_binders,
+            extra_scalar_binders + extents.len(),
         )?;
         self.const_scope = inputs;
         // Record these const binders in `source_scope` so record headers keep
@@ -92,7 +106,10 @@ impl<'t> Program<'t> {
             );
             self.source_scope = std::sync::Arc::new(source);
         }
-        Ok(prepared)
+        Ok(PreparedMachineInputs {
+            formals: prepared,
+            extents,
+        })
     }
 
     /// Allocates scalar input slots for a bodyless requirement's `const`
