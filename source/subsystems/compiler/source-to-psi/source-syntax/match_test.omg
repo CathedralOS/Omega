@@ -328,3 +328,87 @@ public machine test_bound_call_keeps_the_written_static_target()
         }
     }
 }
+
+machine projection(
+    node: |values|::ExpressionNode,
+    saved: u32,
+    offset: u64
+)
+    crashes? Trap
+{
+    transition node {
+        |values|::ExpressionNode::Member { value } -> {
+            check(value.receiver.arena_index == saved && value.receiver.generation == 1);
+            check(value.member.source_span.span.start == offset && value.access_source_span.span.end == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_named_arm_projects_renamed_fields_from_one_capture()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { match x { A::B { a, b as item, c as _, .. } if item -> a + item, _ -> item } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 3);
+    match file.roots.tables.expressions.patterns[0] {
+        |values|::MatchPattern::Destructure { pattern } -> {
+            check(pattern.has_rest && pattern.fields.start.arena_index == 1 && pattern.fields.count == 3);
+            check(pattern.head.arena_index == 2 && pattern.subject_binding.arena_index == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.match_fields[2].action in |values|::MatchFieldAction::Waive);
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::SavedSubject { value } -> {
+            check(value.capture.arena_index == 1 && value.pattern_head.arena_index == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    projection(file.roots.tables.expressions.nodes[3], 3, 34);
+    projection(file.roots.tables.expressions.nodes[4], 3, 31);
+    projection(file.roots.tables.expressions.nodes[5], 3, 34);
+    check(file.roots.tables.expressions.nodes[7] in |values|::ExpressionNode::Name);
+}
+
+public machine test_named_arm_shadows_only_inside_the_matching_arm()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { match x { T { x } -> match z { V { x } -> x, _ -> x } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 2);
+    projection(file.roots.tables.expressions.nodes[6], 6, 49);
+    projection(file.roots.tables.expressions.nodes[7], 3, 28);
+    check(|syntax|::parse_text("machine f() { match x { T { x } -> { let x: T = x; x } } }", @mutable file) in |syntax|::ParseResult::Complete);
+    projection(file.roots.tables.expressions.nodes[3], 3, 28);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+}
+
+public machine test_named_arm_rewinds_rejected_bindings_and_preserves_value_paths()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine f() { match x { A::B { a as x, b as x } -> x } }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 24 && error.end == 25);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.path_count == 0);
+    check(|syntax|::parse_text("machine f() { match x { A::B { .., .. } -> a, T { x as _, .., y, } -> x, U::V -> z } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 2);
+    check(file.roots.tables.expressions.patterns[2] in |values|::MatchPattern::Value);
+    check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
+}

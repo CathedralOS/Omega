@@ -4,6 +4,7 @@ use operators.omg;
 use membership.omg;
 use unary.omg;
 use match_arms.omg as arms;
+use match_fields.omg as named_fields;
 use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as heads;
 use calls.omg;
 use static_calls.omg as generic;
@@ -60,6 +61,8 @@ public data ExpressionError [copy] {
     case ExtraArmComma;
     case MissingArrow;
     case PatternTail;
+    case DuplicateArmBinding(name: |tokens|::TokenSpan);
+    case RetiredCaseSelector;
     case GuardTail;
     case EmptyEvidence;
     case ExplicitArguments;
@@ -97,6 +100,8 @@ public machine error_message(
         ExpressionError::ArmComma -> "expected `,` between arms or `}` after the final arm",
         ExpressionError::ExtraArmComma -> "expected an arm or `}` after `,`",
         ExpressionError::MissingArrow -> "expected `->`",
+        ExpressionError::DuplicateArmBinding { .. } -> "pattern binding `",
+        ExpressionError::RetiredCaseSelector -> "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
         ExpressionError::PatternTail -> "expected `if` or `->` after this pattern",
         ExpressionError::GuardTail -> "expected the end of the row guard",
         ExpressionError::EmptyEvidence -> "the `;` call-lane separator must be followed by an evidence term",
@@ -1263,11 +1268,7 @@ machine primary_identifier_head(
                     table.path_members[slot as u64] = member;
                     table.path_count = slot + 1u32;
                     let members: |rel|::PageHandleSpan = |values|::appended_span(slot, generation, 1);
-                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: member, members: members, .. };
-                    Step::Value {
-                        result: insert(table, generation, member.source_span, node, rest),
-                        depth: depth
-                    }
+                    primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, member, members)
                 }
             }
         }
@@ -1291,13 +1292,46 @@ machine primary_path_head(
         |paths|::PathResult::Parsed { name, members, rest } -> {
             transition starts_constructor(|input|::cursor_code(stream, rest), stack, depth) {
                 true -> begin_constructor(source, stream, rest, generation, table, stack, depth, name),
-                false ->
-                    Step::Value {
-                        result: insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members,.. }, rest),
-                        depth: depth
-                    }
+                false -> primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, name, members)
             }
         }
+    }
+}
+
+// Both a bare identifier and a qualified path can open a field pattern.
+// Check its position before rewriting a name bound by an enclosing arm.
+machine primary_name_value(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    rest: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    name: |identifiers|::Identifier,
+    members: |rel|::PageHandleSpan
+) -> Step {
+    let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
+    let handle: |rel|::PageHandle = |values|::insert(table, generation, name.source_span, node);
+    let ordinary: Step = Step::Value {
+        result: ExpressionResult::Parsed { handle: handle, rest: rest },
+        depth: depth
+    };
+    transition {
+        handle.arena_index == 0 -> Step::Stop { result: ExpressionResult::Incomplete },
+        |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE && depth > stack.base && depth <= stack.frames.length -> {
+            transition stack.frames[depth - 1] {
+                Frame::Match { state } -> {
+                    transition (state.phase in |arms|::Phase::Condition) && state.subjects.count == 1 && cursor.pos == state.head_pos {
+                        true -> named_pattern(source, stream, rest, table, stack, depth - 1, state, handle),
+                        false -> ordinary
+                    }
+                },
+                _ -> ordinary
+            }
+        },
+        _ -> ordinary
     }
 }
 
@@ -1497,6 +1531,8 @@ machine match_arms(
                 subjects: frame.subjects,
                 arm_base: frame.arm_base,
                 arm_start: span.start as u64,
+                head_pos: cursor.pos,
+                binding_base: stack.matches.bound,
                 input_end: cursor.end,
                 ..
             };
@@ -1521,9 +1557,9 @@ machine match_arms(
                     transition {
                         |keywords|::lexeme_equals(word, "_") -> match_after_pattern(stream, stack, depth, next, after_name),
                         frame.subjects.count == 1 && row.pos < row.end && row.end <= stream.kinds.length && |heads|::is_bare_binding_pattern_head(@stream.kinds[row.pos..row.end], word) -> {
-                            next.pattern = |arms|::bind_subject(source, stream, row, table, @mutable stack.matches, next.subjects.start);
-                            next.binds_subject = true;
-                            transition next.pattern.arena_index == 0 {
+                            next.decomposition.subject_binding = |arms|::bind_subject(source, stream, row, table, @mutable stack.matches, next.subjects.start);
+                            next.decomposition.has_rest = true;
+                            transition next.decomposition.subject_binding.arena_index == 0 {
                                 true -> Step::Stop { result: ExpressionResult::Incomplete },
                                 false -> match_after_pattern(stream, stack, depth, next, after_name)
                             }
@@ -1533,6 +1569,27 @@ machine match_arms(
                 }
             }
         }
+    }
+}
+
+machine named_pattern(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    frame: |arms|::Frame,
+    head: |rel|::PageHandle
+) -> Step {
+    mutable next: |arms|::Frame = frame;
+    transition |named_fields|::parse(source, stream, opening, table, @mutable stack.matches, @mutable next, head) {
+        |named_fields|::Result::Parsed { rest } -> match_after_pattern(stream, stack, depth, next, rest),
+        |named_fields|::Result::Expected { code, site } -> Step::Stop {
+                result: ExpressionResult::Expected { code: code, site: site }
+            },
+        |named_fields|::Result::RetiredCase { site } -> refuse(ExpressionError::RetiredCaseSelector, site),
+        |named_fields|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
     }
 }
 
@@ -1549,6 +1606,11 @@ machine match_after_pattern(
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, boundary);
     mutable next: |arms|::Frame = frame;
     transition {
+        code == ARROW && frame.duplicate.end > frame.duplicate.start -> {
+            mutable site: |input|::ParserCursor = boundary;
+            site.pos = frame.head_pos;
+            refuse(ExpressionError::DuplicateArmBinding { name: frame.duplicate }, site)
+        },
         code == ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE && depth < stack.frames.length -> {
             next.phase = |arms|::Phase::Value;
             stack.frames[depth] = Frame::Match { state: next };
