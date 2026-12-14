@@ -2,10 +2,11 @@
 //!
 //! A private helper may take its callers' guarantees as its input contract
 //! only when no declaration outside the module's lowered machines refers to
-//! it (`Program::private_input_contracts`). The closure and each conformance
-//! witness ask that question of the same typed program, so the whole-program
-//! reference walk runs once per program (`SharedProgram::declaration_references`)
-//! and each module checks the recorded rows against its own lowered machines.
+//! it (`Program::private_input_contracts`). Generic forms and closures ask
+//! that question of the same typed program, so `PrivateTargetReferences`
+//! scans the typed program once, retaining only references to private
+//! non-conformance machines and their state symbols, and each module queries
+//! that compact table against its own lowered machines.
 
 use crate::source_state::TypedTrees;
 use crate::source_state::references::{
@@ -210,6 +211,262 @@ impl DeclarationReferences {
     }
 }
 
+/// Compact whole-program reference table filtered to private non-conformance
+/// machine declarations and their state symbols. Built once per `TypedTrees`
+/// in `SharedProgram` so `prepare_generic_forms` and closures never repeat the
+/// full-program AST walk.
+pub(crate) struct PrivateTargetReferences {
+    /// Sorted, deduplicated `(generation, arena_index)` keys of every target
+    /// symbol covered by `rows`.
+    indexed_targets: Vec<(u32, u32)>,
+    /// Sorted, deduplicated `(target_key, declaring_symbol_key)` pairs.
+    /// `None` denotes a reference emitted outside any declaration.
+    rows: Vec<((u32, u32), Option<(u32, u32)>)>,
+}
+
+impl PrivateTargetReferences {
+    const BLOOM_WORDS: usize = 64;
+    const BLOOM_BITS_MASK: usize = Self::BLOOM_WORDS * 64 - 1;
+
+    pub(crate) fn build(typed: &TypedTrees) -> Self {
+        let mut indexed_targets = Vec::new();
+        for machine in typed.machines() {
+            if !machine.is_public
+                && typed
+                    .owned_conformance_realization(typed.lifetime_declaration_owner(machine.symbol))
+                    .is_none()
+                && machine.satisfies.is_empty()
+            {
+                if machine.symbol.is_valid() {
+                    indexed_targets.push(key(machine.symbol));
+                }
+                if let Some(states) = typed.machine_states.span(machine.states) {
+                    for state in states {
+                        if state.symbol.is_valid() {
+                            indexed_targets.push(key(state.symbol));
+                        }
+                    }
+                }
+            }
+        }
+        if indexed_targets.len() > 1 {
+            if !indexed_targets.is_sorted() {
+                indexed_targets.sort_unstable();
+            }
+            indexed_targets.dedup();
+        }
+        if indexed_targets.is_empty() {
+            return Self {
+                indexed_targets,
+                rows: Vec::new(),
+            };
+        }
+
+        let mut bloom = [0u64; Self::BLOOM_WORDS];
+        for &(_, index) in &indexed_targets {
+            let slot = (index as usize) & Self::BLOOM_BITS_MASK;
+            bloom[slot >> 6] |= 1u64 << (slot & 63);
+        }
+
+        struct Collector<'a> {
+            indexed_targets: &'a [(u32, u32)],
+            bloom: &'a [u64; PrivateTargetReferences::BLOOM_WORDS],
+            rows: Vec<((u32, u32), Option<(u32, u32)>)>,
+            current: Option<(u32, u32)>,
+            in_declaration: bool,
+            record_outside_declarations: bool,
+            unit_range: Option<std::ops::Range<usize>>,
+            next_unit: usize,
+        }
+
+        impl Extend<SymbolHandle> for Collector<'_> {
+            fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
+                if !self.in_declaration && !self.record_outside_declarations {
+                    return;
+                }
+                for symbol in symbols {
+                    if !symbol.is_valid() {
+                        continue;
+                    }
+                    let slot =
+                        (symbol.arena_index() as usize) & PrivateTargetReferences::BLOOM_BITS_MASK;
+                    if (self.bloom[slot >> 6] & (1u64 << (slot & 63))) != 0 {
+                        let target = key(symbol);
+                        if self.indexed_targets.binary_search(&target).is_ok() {
+                            let entry = (target, self.current);
+                            if self.rows.last() != Some(&entry) {
+                                self.rows.push(entry);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        impl TypedReferences for Collector<'_> {
+            fn specialization_origin(&mut self, _: SymbolHandle) {}
+
+            fn declaration(&mut self, symbol: SymbolHandle) -> bool {
+                if let Some(range) = &self.unit_range {
+                    let unit = self.next_unit;
+                    self.next_unit += 1;
+                    if !range.contains(&unit) {
+                        self.in_declaration = false;
+                        self.current = None;
+                        return false;
+                    }
+                }
+                self.in_declaration = true;
+                self.current = symbol.is_valid().then(|| key(symbol));
+                true
+            }
+        }
+
+        let workers = worker_budget::current_workers();
+        let mut rows = if workers > 1 {
+            use worker_budget::prelude::*;
+            let sidecars = MachineSidecarIndex::default();
+            let mut counter = Collector {
+                indexed_targets: &indexed_targets,
+                bloom: &bloom,
+                rows: Vec::new(),
+                current: None,
+                in_declaration: false,
+                record_outside_declarations: true,
+                unit_range: Some(0..0),
+                next_unit: 0,
+            };
+            visit_program_with_sidecars(typed, &mut counter, &sidecars);
+            let units = counter.next_unit;
+            let runs = workers.min(units).max(1);
+            let mut merged = counter.rows;
+            if units > 0 {
+                let chunks: Vec<Vec<((u32, u32), Option<(u32, u32)>)>> = (0..runs)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|run| {
+                        let start = units * run / runs;
+                        let end = units * (run + 1) / runs;
+                        let mut collector = Collector {
+                            indexed_targets: &indexed_targets,
+                            bloom: &bloom,
+                            rows: Vec::new(),
+                            current: None,
+                            in_declaration: false,
+                            record_outside_declarations: false,
+                            unit_range: Some(start..end),
+                            next_unit: 0,
+                        };
+                        visit_program_with_sidecars(typed, &mut collector, &sidecars);
+                        collector.rows
+                    })
+                    .collect();
+                let extra: usize = chunks.iter().map(Vec::len).sum();
+                merged.reserve(extra);
+                for chunk in chunks {
+                    merged.extend(chunk);
+                }
+            }
+            merged
+        } else {
+            let mut collector = Collector {
+                indexed_targets: &indexed_targets,
+                bloom: &bloom,
+                rows: Vec::new(),
+                current: None,
+                in_declaration: false,
+                record_outside_declarations: true,
+                unit_range: None,
+                next_unit: 0,
+            };
+            visit_program(typed, &mut collector);
+            collector.rows
+        };
+        if rows.len() > 1 {
+            if !rows.is_sorted() {
+                rows.sort_unstable();
+            }
+            rows.dedup();
+        }
+        Self {
+            indexed_targets,
+            rows,
+        }
+    }
+
+    #[cfg(test)]
+    fn from_indexed_and_rows(
+        mut indexed_targets: Vec<(u32, u32)>,
+        mut rows: Vec<((u32, u32), Option<(u32, u32)>)>,
+    ) -> Self {
+        indexed_targets.sort_unstable();
+        indexed_targets.dedup();
+        rows.sort_unstable();
+        rows.dedup();
+        Self {
+            indexed_targets,
+            rows,
+        }
+    }
+
+    fn targets_referenced_outside_indexed(
+        &self,
+        targets: &[SymbolHandle],
+        lowered: &LoweredSymbols,
+    ) -> Option<Vec<(u32, u32)>> {
+        if targets.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut target_keys: Vec<(u32, u32)> = targets
+            .iter()
+            .copied()
+            .filter(|symbol| symbol.is_valid())
+            .map(key)
+            .collect();
+        if target_keys.len() > 1 {
+            if !target_keys.is_sorted() {
+                target_keys.sort_unstable();
+            }
+            target_keys.dedup();
+        }
+        if target_keys.is_empty() {
+            return Some(Vec::new());
+        }
+        if !target_keys
+            .iter()
+            .all(|target| self.indexed_targets.binary_search(target).is_ok())
+        {
+            return None;
+        }
+        let mut outside = Vec::new();
+        for target in target_keys {
+            let start = self.rows.partition_point(|(row, _)| *row < target);
+            let has_outside = self.rows[start..]
+                .iter()
+                .take_while(|(row, _)| *row == target)
+                .any(|(_, declarer)| {
+                    declarer.is_none_or(|declarer| !lowered.contains_key(declarer))
+                });
+            if has_outside {
+                outside.push(target);
+            }
+        }
+        Some(outside)
+    }
+
+    pub(crate) fn targets_referenced_outside(
+        &self,
+        typed: &TypedTrees,
+        targets: &[SymbolHandle],
+        lowered: &LoweredSymbols,
+    ) -> Vec<(u32, u32)> {
+        self.targets_referenced_outside_indexed(targets, lowered)
+            .unwrap_or_else(|| {
+                DeclarationReferences::targets_referenced_outside(typed, targets, lowered)
+            })
+    }
+}
+
 /// The machines one module lowered, the declarations its own walk would skip.
 pub(crate) struct LoweredSymbols {
     keys: Vec<(u32, u32)>,
@@ -238,12 +495,20 @@ impl LoweredSymbols {
         Some(Self { keys, index_mask })
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.keys.len()
+    }
+
     fn contains(&self, symbol: SymbolHandle) -> bool {
         if !symbol.is_valid() {
             return false;
         }
-        let bit = 1u64 << (symbol.arena_index() & 63);
-        (self.index_mask & bit) != 0 && self.keys.binary_search(&key(symbol)).is_ok()
+        self.contains_key(key(symbol))
+    }
+
+    fn contains_key(&self, target: (u32, u32)) -> bool {
+        let bit = 1u64 << (target.1 & 63);
+        (self.index_mask & bit) != 0 && self.keys.binary_search(&target).is_ok()
     }
 }
 
@@ -298,5 +563,45 @@ mod tests {
         assert!(!lowered.contains(c));
         assert!(!lowered.contains(SymbolHandle::from_parts(7, 2)));
         assert!(!lowered.contains(SymbolHandle::from_parts(8, 1)));
+    }
+
+    #[test]
+    fn private_target_references_match_outside_queries_across_lowered_sets() {
+        let helper = SymbolHandle::from_parts(7, 1);
+        let helper_state = SymbolHandle::from_parts(7 + 4096, 1);
+        let caller = SymbolHandle::from_parts(8, 1);
+        let foreign_caller = SymbolHandle::from_parts(8, 2);
+        let unowned = SymbolHandle::from_parts(9, 1);
+
+        let table = PrivateTargetReferences::from_indexed_and_rows(
+            vec![key(helper), key(helper_state), key(unowned)],
+            vec![
+                (key(helper), Some(key(caller))),
+                (key(helper_state), Some(key(foreign_caller))),
+                (key(unowned), None),
+            ],
+        );
+        let lowered_with_caller = LoweredSymbols::new([helper, helper_state, caller]).unwrap();
+        let lowered_without_caller = LoweredSymbols::new([helper, helper_state]).unwrap();
+
+        assert_eq!(
+            table.targets_referenced_outside_indexed(
+                &[helper, helper_state, unowned],
+                &lowered_with_caller
+            ),
+            Some(vec![key(unowned), key(helper_state)])
+        );
+        assert_eq!(
+            table.targets_referenced_outside_indexed(&[helper], &lowered_with_caller),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            table.targets_referenced_outside_indexed(&[helper], &lowered_without_caller),
+            Some(vec![key(helper)])
+        );
+        assert_eq!(
+            table.targets_referenced_outside_indexed(&[caller], &lowered_with_caller),
+            None
+        );
     }
 }

@@ -366,10 +366,9 @@ impl<'t> Program<'t> {
         }
         let lowered =
             crate::declare::references::LoweredSymbols::new(lowered_symbols).ok_or_else(invalid)?;
-        let referenced_outside =
-            crate::declare::references::DeclarationReferences::targets_referenced_outside(
-                self.typed, &targets, &lowered,
-            );
+        let referenced_outside = self
+            .shared
+            .targets_referenced_outside(self.typed, &targets, &lowered);
         if referenced_outside.is_empty() {
             if !private_helpers.windows(2).all(|pair| pair[0] < pair[1]) {
                 private_helpers.sort_unstable();
