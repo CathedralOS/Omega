@@ -472,7 +472,7 @@ machine chain_operand(
     transition {
         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") && accepts_membership(stack, depth) ->
             Step::Membership {
-                action: |membership|::begin(stream, rest, right, stack.base, depth)
+                action: |membership|::begin(stream, rest, right, stack.base, depth, |membership|::Form::Expression)
             },
         depth > stack.base && depth <= stack.frames.length -> {
             let frame: Frame = stack.frames[depth - 1];

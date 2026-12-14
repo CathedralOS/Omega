@@ -4,6 +4,7 @@ use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/types.omg;
 
 public trait ContractFactTests {
     machine run()
@@ -137,4 +138,143 @@ public machine test_fact_commas_and_machine_terminators()
     check(|syntax|::parse_text("machine f() requires ok: true {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() requires x, y {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.fact_count == 2);
+}
+
+// A standalone conjunction represents separate proof obligations. Both
+// rows keep the source span of the authored fact.
+public machine test_conjuncts_share_their_subject_and_authored_extent()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() requires x in A & B, ready { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 3 && file.roots.clauses.items[0].facts.count == 3);
+    check(file.roots.clauses.fact_spans[0].span.start == 21 && file.roots.clauses.fact_spans[0].span.end == 31);
+    check(file.roots.clauses.fact_spans[1].span.start == 21 && file.roots.clauses.fact_spans[1].span.end == 31);
+    check(file.roots.tables.expressions.count == 3);
+    check(|syntax|::parse_text("machine f() requires x in A<T> & B::<T> { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.type_references.nodes[0] {
+        |types|::TypeReferenceNode::Named { name } -> {
+            check(name.path.start.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.clauses.facts[0] {
+        |decl|::ProofFact::Membership { test } -> {
+            check(test.value.arena_index == 1 && test.domain.count == 1);
+            check(test.domain_arguments.start.arena_index == 1 && test.domain_arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.clauses.facts[1] {
+        |decl|::ProofFact::Membership { test } -> {
+            check(test.value.arena_index == 1 && test.domain.count == 1);
+            check(test.domain_arguments.start.arena_index == 2 && test.domain_arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() requires x in A & B & C & D & E & F::<T>, y in lo & 7 ..= hi { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 7);
+}
+
+public machine test_alternatives_preserve_domain_order_and_logical_facts()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() requires x in A | B & C { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 1 && file.roots.clauses.facts[0] in |decl|::ProofFact::Expression);
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Or);
+            check(expression.left.arena_index == 2 && expression.right.arena_index == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[5] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::And);
+            check(expression.left.arena_index == 4 && expression.right.arena_index == 5);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() requires x in A & B | C { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in A<T> & B::<T> | C<u32, 3> { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in A | |m|::T::D { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in lo || ready { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in A & B & C & D & E<T> | F::<U> & G { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 1 && file.roots.clauses.facts[0] in |decl|::ProofFact::Expression);
+}
+
+public machine test_range_fact_compares_a_single_call_against_both_bounds()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() requires g() in lo..=hi { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 1);
+    check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Call);
+    match file.roots.tables.expressions.nodes[4] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::GreaterOrEqual);
+            check(expression.left.arena_index == 2 && expression.right.arena_index == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[5] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::LessOrEqual);
+            check(expression.left.arena_index == 2 && expression.right.arena_index == 4);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.clauses.facts[0] {
+        |decl|::ProofFact::Expression { value } -> {
+            check(value.arena_index == 7);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() requires x in 0..10 { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in lo + 1..limit { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in lo & 7 .. 12 { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in |lib|::low + 1 .. 10 { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in |lib|::T::Ready { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in |lib|::A & |lib|::B { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in (y+1)..=10 { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() requires x in 0..=limit ensures ready { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 2);
+}
+
+public machine test_bad_range_and_domain_arguments_rewind_the_clause()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() requires x in D::<u32,> { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in D::< { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in A() { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in 0 { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in A | { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in A & { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in hi.. { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() requires x in A & B, y in F::<T,> { x }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.clauses.used == 0 && file.roots.clauses.fact_count == 0);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.count == 0);
 }

@@ -86,6 +86,7 @@ data TypeFrame [copy] {
 }
 
 data Step [copy] {
+    case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
     case Block(opening: |input|::ParserCursor, depth: u64);
     case Expression(next: |expressions|::Step);
     case Evaluate(request: Embedded, cursor: |input|::ParserCursor);
@@ -303,13 +304,13 @@ machine enter_argument(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
+    generation: u32,
     call: |args|::Application,
     start: u64,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Step {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let head: u8 = |input|::cursor_code(stream, cursor);
-    let generation: u32 = call.name.path.start.generation;
     let generic: bool = call.target in |args|::Target::Generic;
     let next: u8 = |input|::cursor_code(stream, after);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
@@ -851,7 +852,42 @@ public machine statement_operand(
 ) -> Progress {
     stack.expressions.field_lists.page_used = tables.expressions.field_count;
     let first: Step = Step::Expression { next: operand };
-    run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2)
+    transition run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
+        Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
+        Step::Stop { result } -> Progress::Done { result: result },
+        _ -> Progress::Done { result: TypeResult::Incomplete }
+    }
+}
+
+public data ProofMember [copy] {
+    case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
+    case Expression(result: |expressions|::ExpressionResult);
+}
+
+// The clause cursor owns the fact checkpoint. A conjunction transfers
+// the parsed test to the fact page without allocating an expression row.
+public machine parse_proof_membership(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    subject: |spans|::PageHandle,
+    alternatives: bool,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> ProofMember {
+    mutable stack: Stack;
+    initialize(@mutable stack, tables.expressions.field_count);
+    stack.expressions.goal = |expressions|::Goal::ProofFact;
+    let form: |membership|::Form = match alternatives {
+        true -> |membership|::Form::Alternatives,
+        false -> |membership|::Form::Conjunct
+    };
+    let action: |membership|::Action = |membership|::begin(stream, separator, subject, 0, 0, form);
+    let first: Step = Step::Expression { next: |expressions|::Step::Membership { action: action } };
+    transition run(source, stream, subject.generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
+        Step::Conjunct { test, rest } -> ProofMember::Conjunct { test: test, rest: rest },
+        Step::Stop { result } -> ProofMember::Expression { result: expression_result(result) },
+        _ -> ProofMember::Expression { result: |expressions|::ExpressionResult::Incomplete }
+    }
 }
 
 machine parse(
@@ -881,8 +917,8 @@ machine parse(
         }
     };
     let result: TypeResult = match run(source, stream, generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
-        Progress::Done { result as parsed } -> parsed,
-        Progress::Block { .. } -> TypeResult::Incomplete
+        Step::Stop { result as parsed } -> parsed,
+        _ -> TypeResult::Incomplete
     };
     match result {
         TypeResult::Parsed { .. } -> {},
@@ -1090,13 +1126,28 @@ machine advance_type(
                                 }
                             }
                         },
+                        |membership|::Action::Publish { test, rest } -> {
+                            stack.expressions.base = test.base;
+                            transition test.form in |membership|::Form::Conjunct {
+                                true -> Step::Conjunct { test: test.node, rest: rest },
+                                false ->
+                                    Step::Expression {
+                                        next: |expressions|::Step::Membership {
+                                            action: |membership|::publish(stream, @mutable tables.expressions, test, rest)
+                                        }
+                                    }
+                            }
+                        },
+                        |membership|::Action::Complete { value, rest, depth as level } -> {
+                            transition (stack.expressions.goal in |expressions|::Goal::ProofFact) && level == 0 {
+                                true -> Step::Stop { result: TypeResult::Parsed { handle: value, rest: rest } },
+                                false ->
+                                    Step::Expression {
+                                        next: |expressions|::advance(source, stream, generation, @mutable tables.expressions, @mutable stack.expressions, next)
+                                    }
+                            }
+                        },
                         _ -> {
-                            match action {
-                                |membership|::Action::Publish { test,.. } -> {
-                                    stack.expressions.base = test.base;
-                                },
-                                _ -> {}
-                            };
                             Step::Expression {
                                 next: |expressions|::advance(source, stream, generation, @mutable tables.expressions, @mutable stack.expressions, next)
                             }
@@ -1178,7 +1229,7 @@ machine advance_type(
                             }
                         },
                         TypeFrame::SelectedReceiver { .. } -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, start),
-                        TypeFrame::Application { call } -> enter_argument(source, stream, rest, call, start, tables),
+                        TypeFrame::Application { call } -> enter_argument(source, stream, rest, generation, call, start, tables),
                         TypeFrame::Borrow { allows_some,.. } ->
                             enter_type(source, stream, rest, generation, @mutable tables.type_references, start, allows_some),
                         _ -> enter_type(source, stream, rest, generation, @mutable tables.type_references, start, false)
@@ -1214,6 +1265,7 @@ machine advance_type(
                 }
             }
         },
+        Step::Conjunct { .. } -> step,
         Step::Block { .. } -> step,
         Step::Stop { .. } -> step
     }
@@ -1227,18 +1279,19 @@ machine run(
     stack: @mutable Stack,
     step: Step,
     remaining: u64
-) -> Progress
+) -> Step
     terminates by remaining
 {
     transition step {
-        Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
+        Step::Conjunct { .. } -> step,
+        Step::Block { .. } -> step,
         Step::Stop { result } -> {
             // A malformed cast target can be nested inside a speculative
             // argument. Return its refusal through the enclosing expression
             // so the probe applies its usual fallback and rollback.
             let depth: u64 = stack.depth;
             transition (result in TypeResult::Refused) && depth > 0 && depth <= stack.frames.length && remaining > 0 {
-                false -> Progress::Done { result: result },
+                false -> step,
                 true -> {
                     let next: Step = match stack.frames[depth - 1] {
                         TypeFrame::Constant { .. } -> finish_expression(source, stream, generation, tables, stack, expression_result(result)),
@@ -1253,7 +1306,7 @@ machine run(
         },
         _ -> {
             transition remaining > 0 {
-                false -> Progress::Done { result: TypeResult::Incomplete },
+                false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
                     let next: Step = advance_type(source, stream, generation, tables, stack, step);
                     run(source, stream, generation, tables, stack, next, remaining - 1)
