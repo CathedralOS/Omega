@@ -178,12 +178,10 @@ machine worklist_loop(
             let next_tail: u64 = propagate_preds_loop(block_effects, edges, node, 0u64, live_in, worklist, q_tail);
             match q_head + 1u64 <= next_tail && next_tail <= worklist.length {
                 true -> worklist_loop(block_effects, edges, live_in, worklist, q_head + 1u64, next_tail),
-                false -> {
-                }
+                false -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -217,8 +215,7 @@ public machine compute_unit_liveness_worklist(
         true -> {
             worklist_loop(block_effects, edges, live_in_out, @mutable worklist[..], 0u64, wl_len);
         },
-        false -> {
-        }
+        false -> {}
     };
 }
 
@@ -235,7 +232,11 @@ machine any_succ_live_loop(
         true -> {
             let e: CfgEdge = edges[idx];
             let dst64: u64 = e.dst as u64;
-            match e.src == block_id && dst64 < live_in.length && live_in[dst64] {
+            let succ_live: bool = match dst64 < live_in.length {
+                true -> live_in[dst64],
+                false -> true
+            };
+            match e.src == block_id && succ_live {
                 true -> true,
                 _ -> any_succ_live_loop(block_id, edges, live_in, idx + 1u64)
             }

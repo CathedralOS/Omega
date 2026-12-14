@@ -27,6 +27,7 @@ public const OPT_ERR_ROSTER_MISMATCH: u8 = 3u8;
 public const OPT_ERR_MISSING_DECLARED_FORM: u8 = 4u8;
 public const OPT_ERR_BUDGET_EXHAUSTED: u8 = 5u8;
 public const OPT_ERR_COUNT_OVERFLOW: u8 = 6u8;
+public const OPT_ERR_CAPACITY_EXCEEDED: u8 = 7u8;
 
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_AARCH64: u8 = 2u8;
@@ -288,8 +289,7 @@ machine build_block_inst_descs_loop(
             };
             build_block_inst_descs_loop(block, instruction_count, instruction_index + 1u64, descs_out)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -309,8 +309,7 @@ machine copy_block_suffixes_loop(
             table_suffixes[flat_slot] = block_suffixes[instruction_index];
             copy_block_suffixes_loop(block_index, instruction_count, instruction_index + 1u64, block_suffixes, table_suffixes)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -344,8 +343,7 @@ machine compute_all_block_effects_loop(
             copy_block_suffixes_loop(block_index, clamped_count, 0u64, @block_suffixes, table_suffixes);
             compute_all_block_effects_loop(function, block_count, block_index + 1u64, units_mask, block_effects_out, table_suffixes)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -533,7 +531,16 @@ machine rewrite_block_instructions_loop(
                                                 next_builds
                                             ),
                                         false -> {
-                                            let next_action_count: u64 = match action_count < MAX_ACTIONS {
+                                            transition action_count < MAX_ACTIONS {
+                                                false ->
+                                                    InstructionLoopOutcome {
+                                                        status: OPT_ERR_CAPACITY_EXCEEDED,
+                                                        error_instruction_id: inst_snapshot.instruction_id,
+                                                        candidates: next_candidates,
+                                                        action_count: action_count,
+                                                        usage: next_usage,
+                                                        liveness_table_builds: next_builds
+                                                    },
                                                 true -> {
                                                     actions[action_count] = PostAllocationAction {
                                                         function_index: function_index,
@@ -544,30 +551,28 @@ machine rewrite_block_instructions_loop(
                                                         selected_family: form.family,
                                                         selected_variant: form.variant
                                                     };
-                                                    action_count + 1u64
-                                                },
-                                                _ -> action_count
-                                            };
-                                            apply_declared_form(@mutable function.blocks[block_index].instructions[instruction_index], form);
-                                            next_usage.commits = match next_usage.commits < 18446744073709551615u64 {
-                                                true -> next_usage.commits + 1u64,
-                                                _ -> next_usage.commits
-                                            };
-                                            rewrite_block_instructions_loop(
-                                                optimization,
-                                                function_index,
-                                                block_index,
-                                                instruction_count,
-                                                instruction_index + 1u64,
-                                                function,
-                                                effect_block,
-                                                table,
-                                                actions,
-                                                next_candidates,
-                                                next_action_count,
-                                                next_usage,
-                                                next_builds
-                                            )
+                                                    apply_declared_form(@mutable function.blocks[block_index].instructions[instruction_index], form);
+                                                    next_usage.commits = match next_usage.commits < 18446744073709551615u64 {
+                                                        true -> next_usage.commits + 1u64,
+                                                        _ -> next_usage.commits
+                                                    };
+                                                    rewrite_block_instructions_loop(
+                                                        optimization,
+                                                        function_index,
+                                                        block_index,
+                                                        instruction_count,
+                                                        instruction_index + 1u64,
+                                                        function,
+                                                        effect_block,
+                                                        table,
+                                                        actions,
+                                                        next_candidates,
+                                                        action_count + 1u64,
+                                                        next_usage,
+                                                        next_builds
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -825,25 +830,29 @@ machine rewrite_plan_functions_loop(
     }
 }
 
+data InstructionCountResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
 machine count_function_instructions_loop(
     function: @PostAllocationFunction,
     block_count: u64,
     block_index: u64,
     running_total: u64
-) -> u64
+) -> InstructionCountResult
     requires block_count <= MAX_BLOCKS && block_index <= block_count
     terminates by block_count - block_index
 {
     transition block_index < block_count {
         true -> {
             let block_len: u64 = function.blocks[block_index].instruction_count;
-            let next_total: u64 = match running_total <= 18446744073709551615u64 - block_len {
-                true -> running_total + block_len,
-                _ -> 18446744073709551615u64
-            };
-            count_function_instructions_loop(function, block_count, block_index + 1u64, next_total)
+            transition running_total <= 18446744073709551615u64 - block_len {
+                true -> count_function_instructions_loop(function, block_count, block_index + 1u64, running_total + block_len),
+                false -> InstructionCountResult { ok: false, total: 0u64 }
+            }
         },
-        _ -> running_total
+        _ -> InstructionCountResult { ok: true, total: running_total }
     }
 }
 
@@ -852,20 +861,25 @@ machine count_plan_instructions_loop(
     function_count: u64,
     function_index: u64,
     running_total: u64
-) -> u64
+) -> InstructionCountResult
     requires function_count <= MAX_FUNCTIONS && function_index <= function_count
     terminates by function_count - function_index
 {
     transition function_index < function_count {
         true -> {
             let raw_block_count: u64 = plan.functions[function_index].block_count;
-            let next_total: u64 = match raw_block_count <= MAX_BLOCKS {
-                true -> count_function_instructions_loop(@plan.functions[function_index], raw_block_count, 0u64, running_total),
-                _ -> count_function_instructions_loop(@plan.functions[function_index], MAX_BLOCKS, 0u64, running_total)
-            };
-            count_plan_instructions_loop(plan, function_count, function_index + 1u64, next_total)
+            transition raw_block_count <= MAX_BLOCKS {
+                false -> InstructionCountResult { ok: false, total: 0u64 },
+                true -> {
+                    let fn_cnt: InstructionCountResult = count_function_instructions_loop(@plan.functions[function_index], raw_block_count, 0u64, running_total);
+                    transition fn_cnt.ok {
+                        true -> count_plan_instructions_loop(plan, function_count, function_index + 1u64, fn_cnt.total),
+                        false -> fn_cnt
+                    }
+                }
+            }
         },
-        _ -> running_total
+        _ -> InstructionCountResult { ok: true, total: running_total }
     }
 }
 
@@ -968,8 +982,7 @@ machine execute_rules_loop(
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -998,13 +1011,20 @@ public machine execute_post_allocation_machine_optimizations(
                     match run_out.status != OPT_STATUS_OK {
                         true -> run_out,
                         false -> {
-                            let extent: u64 = count_plan_instructions_loop(plan, plan.function_count, 0u64, 0u64);
-                            match !usage_within_budget(run_out.usage, budget, extent) {
+                            let extent_res: InstructionCountResult = count_plan_instructions_loop(plan, plan.function_count, 0u64, 0u64);
+                            match !extent_res.ok {
                                 true -> {
-                                    run_out.status = OPT_ERR_BUDGET_EXHAUSTED;
+                                    run_out.status = OPT_ERR_COUNT_OVERFLOW;
                                     run_out
                                 },
-                                false -> run_out
+                                false ->
+                                    match !usage_within_budget(run_out.usage, budget, extent_res.total) {
+                                        true -> {
+                                            run_out.status = OPT_ERR_BUDGET_EXHAUSTED;
+                                            run_out
+                                        },
+                                        false -> run_out
+                                    }
                             }
                         }
                     }
