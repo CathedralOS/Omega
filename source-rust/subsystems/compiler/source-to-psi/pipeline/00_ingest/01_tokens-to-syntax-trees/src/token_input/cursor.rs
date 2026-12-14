@@ -177,17 +177,28 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
+    /// Borrow exactly the first `count` raw tokens, without trailing trivia.
+    pub(crate) fn raw_prefix_text(self, count: usize) -> &'tokens str {
+        assert!(count <= self.len());
+        self.text_before(self.start + count as u32)
+    }
+
+    pub(crate) fn after_raw_prefix(self, count: usize) -> Self {
+        assert!(count <= self.len());
+        self.advanced_range(self.start + count as u32, self.end)
+    }
+
+    fn text_before(self, end: u32) -> &'tokens str {
+        debug_assert!(end >= self.start && end <= self.end);
+        let starts = self.stream.starts();
+        let byte_start = starts[self.start as usize] as usize;
+        let byte_end = starts[end as usize] as usize;
+        &self.stream.source_text()[byte_start..byte_end]
+    }
+
     #[inline(always)]
     pub(crate) fn consumed_text_until(self, rest: Self) -> String {
-        debug_assert!(rest.start >= self.start && rest.start <= self.end);
-        if self.start == rest.start {
-            String::new()
-        } else {
-            let starts = self.stream.starts();
-            let byte_start = starts[self.start as usize] as usize;
-            let byte_end = starts[rest.start as usize] as usize;
-            self.stream.source_text()[byte_start..byte_end].to_owned()
-        }
+        self.text_before(rest.start).to_owned()
     }
 
     #[inline(always)]

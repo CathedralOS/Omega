@@ -711,6 +711,35 @@ fn parses_fixed_operator_tokens_on_machine_declarations() {
 }
 
 #[test]
+fn operator_spelling_preserves_the_catalog_and_token_boundaries() {
+    for spelling in OperatorSpelling::ALL {
+        let source = format!(
+            "boundary machine {} bind(value: u8) -> u8;",
+            spelling.symbol()
+        );
+        let parsed = crate::tests::parse_source(&source);
+        assert_eq!(
+            crate::tests::root_machine(&parsed, &source).spelling,
+            Some(spelling)
+        );
+    }
+    for (source, expected) in [
+        ("machine > /* gap */ > bind()", "expected identifier"),
+        ("machine > > bind()", "expected identifier"),
+        ("machine >>| bind()", "a suffixed policy operator"),
+        ("machine +! bind()", "a suffixed policy operator"),
+        ("machine || bind()", "unknown operator spelling `||`"),
+        (
+            "machine >>>>>>>>>>>>>>>>>> bind()",
+            "unknown operator spelling `>>>>>>>>>>>>>>>>>>`",
+        ),
+    ] {
+        let error = crate::tests::parse_error(source);
+        crate::tests::expect_error(&error, expected);
+    }
+}
+
+#[test]
 fn rejects_malformed_operator_tokens_on_machine_declarations() {
     for (source, expected) in [
         (
