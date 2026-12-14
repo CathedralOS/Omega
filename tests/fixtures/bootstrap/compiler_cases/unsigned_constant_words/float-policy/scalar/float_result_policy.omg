@@ -1,0 +1,4 @@
+public const F32_INFINITY: u64 = 2139095040u64;
+public const F64_INFINITY: u64 = 9218868437227405312u64;
+public const F32_MAX_FINITE: u64 = F32_INFINITY - 1;
+public const F64_MAX_FINITE: u64 = F64_INFINITY - 1;

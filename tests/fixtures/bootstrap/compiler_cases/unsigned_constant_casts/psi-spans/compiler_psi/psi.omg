@@ -1,0 +1,8 @@
+use {compiler_foundation}/program.omg as program_arena;
+
+public const TY_QUAL_SPAN: u16 = |program_arena|::MAX_QUAL_TYPES as u16;
+public const TY_LAYOUT_SPAN: u16 = |program_arena|::MAX_TYPES as u16;
+public const TY_ATOMIC_SPAN: u16 = |program_arena|::MAX_TYPES as u16;
+public const TY_ACCESSOR_SPAN: u16 = |program_arena|::MAX_TYPES as u16;
+public const TY_DATA_SPAN: u16 = |program_arena|::MAX_DECLS as u16;
+public const TY_CALLABLE_SPAN: u16 = |program_arena|::MAX_DECLS as u16;

@@ -1,0 +1,3 @@
+public const MAX_QUAL_TYPES: u64 = 128;
+public const MAX_TYPES: u64 = 512;
+public const MAX_DECLS: u64 = 4096;
