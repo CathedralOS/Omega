@@ -1,6 +1,9 @@
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
 use binding_rewrite.omg;
-use pattern_row_and_bindings.omg;
+use pattern_row_and_bindings.omg as patterns;
 
 public trait Stage01PatternsAndMembershipTests {
     machine run()
@@ -20,66 +23,63 @@ machine assert_true(
     }
 }
 
-machine test_bare_binding_and_membership_dispatch()
+machine test_bare_binding_uses_the_bounded_arm()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {
-    assert_true(|pattern_row_and_bindings|::is_bare_binding_pattern_head(
-        1u64,
-        true,
-        false,
-        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
-        true,
-        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
-    ));
-    assert_true(|pattern_row_and_bindings|::is_bare_binding_pattern_head(
-        1u64,
-        false,
-        true,
-        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
-        true,
-        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
-    ));
-    assert_true(|pattern_row_and_bindings|::is_bare_binding_pattern_head(
-        1u64,
-        false,
-        false,
-        |pattern_row_and_bindings|::PUNCTUATION_COMMA,
-        true,
-        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
-    ));
-    assert_true(!|pattern_row_and_bindings|::is_bare_binding_pattern_head(
-        1u64,
-        true,
-        false,
-        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
-        true,
-        |pattern_row_and_bindings|::HEAD_WORD_TRUE
-    ));
-    assert_true(!|pattern_row_and_bindings|::is_bare_binding_pattern_head(
-        1u64,
-        true,
-        false,
-        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
-        true,
-        |pattern_row_and_bindings|::HEAD_WORD_WILDCARD
-    ));
-    assert_true(!|pattern_row_and_bindings|::is_bare_binding_pattern_head(
-        2u64,
-        true,
-        false,
-        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
-        true,
-        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
-    ));
+    let name: u8 = |tokens|::KIND_IDENTIFIER;
+    let guarded: [u8; 4] = [
+        |tokens|::KIND_WHITESPACE,
+        name,
+        |tokens|::KIND_COMMENT_BLOCK,
+        |tokens|::compact_encode_keyword(|keywords|::KW_IF)
+    ];
+    assert_true(|patterns|::is_bare_binding_pattern_head(@guarded[..], "count"));
+    assert_true(|patterns|::is_bare_binding_pattern_head(@guarded[..3u64], "count"));
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@guarded[..1u64], "count"));
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@guarded[3u64..], "if"));
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@guarded[..], "_"));
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@guarded[..], "true"));
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@guarded[..], "false"));
 
-    assert_true(|pattern_row_and_bindings|::classify_membership_connector(|pattern_row_and_bindings|::PUNCTUATION_AMPERSAND) == |pattern_row_and_bindings|::MEMBERSHIP_CONNECTOR_AND);
-    assert_true(|pattern_row_and_bindings|::classify_membership_connector(|pattern_row_and_bindings|::PUNCTUATION_PIPE) == |pattern_row_and_bindings|::MEMBERSHIP_CONNECTOR_OR);
-    assert_true(|pattern_row_and_bindings|::classify_membership_connector(|pattern_row_and_bindings|::PUNCTUATION_COMMA) == |pattern_row_and_bindings|::MEMBERSHIP_CONNECTOR_NONE);
+    let pair: [u8; 4] = [name, |delimiters|::COMMA, name, |delimiters|::RIGHT_PAREN];
+    assert_true(|patterns|::is_bare_binding_pattern_head(@pair[..], "left"));
+    assert_true(|patterns|::is_bare_binding_pattern_head(@pair[2u64..], "right"));
+    let path: [u8; 3] = [
+        name,
+        |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON),
+        name
+    ];
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@path[..], "limits"));
+    let arrow: [u8; 2] = [
+        name,
+        |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_ARROW)
+    ];
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@arrow[..], "count"));
+    assert_true(|patterns|::is_bare_binding_pattern_head(@arrow[..1u64], "count"));
+    let invalid: [u8; 2] = [name, |tokens|::TAG_INVALID];
+    assert_true(!|patterns|::is_bare_binding_pattern_head(@invalid[..], "count"));
+}
 
-    assert_true(|pattern_row_and_bindings|::is_static_argument_terminator(|pattern_row_and_bindings|::PUNCTUATION_COMMA));
-    assert_true(|pattern_row_and_bindings|::is_static_argument_terminator(|pattern_row_and_bindings|::PUNCTUATION_GREATER));
-    assert_true(!|pattern_row_and_bindings|::is_static_argument_terminator(|pattern_row_and_bindings|::PUNCTUATION_PIPE));
+machine test_membership_connectors_and_static_argument_terminators()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    let ampersand: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_AMPERSAND);
+    let pipe: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_PIPE);
+    let logical_and: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_AND_AND);
+    let logical_or: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_PIPE_PIPE);
+    assert_true(|patterns|::membership_connector(ampersand) in |patterns|::MembershipConnector::And);
+    assert_true(|patterns|::membership_connector(pipe) in |patterns|::MembershipConnector::Or);
+    assert_true(|patterns|::membership_connector(logical_and) in |patterns|::MembershipConnector::None);
+    assert_true(|patterns|::membership_connector(logical_or) in |patterns|::MembershipConnector::None);
+    assert_true(|patterns|::membership_connector(|delimiters|::COMMA) in |patterns|::MembershipConnector::None);
+
+    assert_true(|patterns|::is_static_argument_terminator(|delimiters|::COMMA));
+    assert_true(|patterns|::is_static_argument_terminator(|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_GREATER)));
+    assert_true(!|patterns|::is_static_argument_terminator(|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_GREATER_EQUAL)));
+    assert_true(!|patterns|::is_static_argument_terminator(pipe));
+    assert_true(!|patterns|::is_static_argument_terminator(|tokens|::KIND_STRING_LITERAL));
 }
 
 machine test_binding_shadow_retention_count()
@@ -87,16 +87,16 @@ machine test_binding_shadow_retention_count()
     crashes? Trap
 {
     let source: @[u8] = "aa ab ac ad ab ad ax";
-    let outer: [|cm|::TokenSpan; 4] = [
-        |cm|::TokenSpan { start: 0u32, end: 2u32 },
-        |cm|::TokenSpan { start: 3u32, end: 5u32 },
-        |cm|::TokenSpan { start: 6u32, end: 8u32 },
-        |cm|::TokenSpan { start: 9u32, end: 11u32 }
+    let outer: [|tokens|::TokenSpan; 4] = [
+        |tokens|::TokenSpan { start: 0u32, end: 2u32 },
+        |tokens|::TokenSpan { start: 3u32, end: 5u32 },
+        |tokens|::TokenSpan { start: 6u32, end: 8u32 },
+        |tokens|::TokenSpan { start: 9u32, end: 11u32 }
     ];
-    let shadows: [|cm|::TokenSpan; 3] = [
-        |cm|::TokenSpan { start: 12u32, end: 14u32 },
-        |cm|::TokenSpan { start: 15u32, end: 17u32 },
-        |cm|::TokenSpan { start: 18u32, end: 20u32 }
+    let shadows: [|tokens|::TokenSpan; 3] = [
+        |tokens|::TokenSpan { start: 12u32, end: 14u32 },
+        |tokens|::TokenSpan { start: 15u32, end: 17u32 },
+        |tokens|::TokenSpan { start: 18u32, end: 20u32 }
     ];
     assert_true(|binding_rewrite|::count_unshadowed_bindings(source, @outer[..], @shadows[..]) == 2u64);
     assert_true(|binding_rewrite|::count_unshadowed_bindings(source, @outer[..], @shadows[0u64..0u64]) == 4u64);
@@ -132,11 +132,11 @@ machine test_block_local_shadow_and_early_stop()
     crashes? Trap
 {
     let source: @[u8] = "item items item";
-    let visible: [|cm|::TokenSpan; 2] = [
-        |cm|::TokenSpan { start: 0u32, end: 4u32 },
-        |cm|::TokenSpan { start: 5u32, end: 10u32 }
+    let visible: [|tokens|::TokenSpan; 2] = [
+        |tokens|::TokenSpan { start: 0u32, end: 4u32 },
+        |tokens|::TokenSpan { start: 5u32, end: 10u32 }
     ];
-    let local: |cm|::TokenSpan = |cm|::TokenSpan { start: 11u32, end: 15u32 };
+    let local: |tokens|::TokenSpan = |tokens|::TokenSpan { start: 11u32, end: 15u32 };
     let shadowed_stop: |binding_rewrite|::BlockLocalShadowStep = |binding_rewrite|::apply_block_local_shadow(source, @visible[0u64..1u64], local, 0u64);
     assert_true(shadowed_stop.remaining_visible == 0u64 && shadowed_stop.can_stop_rewriting);
 

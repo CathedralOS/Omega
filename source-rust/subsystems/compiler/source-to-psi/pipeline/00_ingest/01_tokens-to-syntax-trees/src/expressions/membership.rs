@@ -5,7 +5,17 @@ use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression,
     TableMembershipExpression,
 };
-use tokens::PunctuationKind;
+use tokens::{CompactTokenKind, PunctuationKind};
+
+fn membership_connector(input: Input<'_, '_>) -> Option<BinaryOperator> {
+    const AMPERSAND: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Ampersand);
+    const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
+    match *input.compact_kinds().first()? {
+        AMPERSAND => Some(BinaryOperator::And),
+        PIPE => Some(BinaryOperator::Or),
+        _ => None,
+    }
+}
 
 /// Domain membership tests (`value in Domain & Other`) after a finished
 /// arithmetic operand.
@@ -20,17 +30,8 @@ pub(crate) fn extend_membership<'tokens, 'source>(
         let subject = expression;
         (expression, input) = parse_test(syntax_trees, subject, input)?;
 
-        while let Some(operator) = match input.first_punctuation() {
-            Some(PunctuationKind::Ampersand) => Some(BinaryOperator::And),
-            Some(PunctuationKind::Pipe) => Some(BinaryOperator::Or),
-            _ => None,
-        } {
-            let after_operator = match operator {
-                BinaryOperator::And => input.take_punctuation(PunctuationKind::Ampersand, "&")?,
-                BinaryOperator::Or => input.take_punctuation(PunctuationKind::Pipe, "|")?,
-                _ => unreachable!("membership connector is only `&` or `|`"),
-            };
-            let (right, rest) = parse_test(syntax_trees, subject, after_operator)?;
+        while let Some(operator) = membership_connector(input) {
+            let (right, rest) = parse_test(syntax_trees, subject, input.after_raw_prefix(1))?;
             input = rest;
             expression =
                 syntax_trees

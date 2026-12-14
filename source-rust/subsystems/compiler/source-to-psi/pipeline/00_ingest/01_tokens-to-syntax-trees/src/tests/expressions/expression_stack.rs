@@ -1,7 +1,9 @@
 use crate::expressions::parse::parse_expression_handle;
 use crate::frontend_fixture::Lexer;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::{BinaryOperator, ExpressionHandle, ExpressionNode, UnaryOperator};
+use syntax_trees::expression::{
+    BinaryOperator, ExpressionHandle, ExpressionNode, MatchPattern, UnaryOperator,
+};
 
 #[test]
 fn nested_negation_keeps_the_float_literal_and_its_format() {
@@ -278,8 +280,45 @@ fn a_constant_initializer_rejects_a_nested_policy_suffix() {
 }
 
 #[test]
+fn bare_patterns_bind_only_the_written_identifier() {
+    let source = "match value { true -> 1, false -> 2, limits::small -> 3, count /* gap */ if count > 0 -> count, other -> other }";
+    let (parsed, root) = parse_expression(source);
+    let expressions = &parsed.expressions;
+    let ExpressionNode::Match(dispatch) = expressions.expression(root) else {
+        panic!("expected match");
+    };
+    let arms = expressions.match_arms(dispatch.arms);
+    assert_eq!(arms.len(), 5);
+    for arm in &arms[..3] {
+        assert!(matches!(
+            expressions.match_patterns(arm.patterns),
+            [MatchPattern::Value(_)]
+        ));
+    }
+    for (arm, expected) in arms[3..].iter().zip(["count", "other"]) {
+        let [MatchPattern::Destructure(pattern)] = expressions.match_patterns(arm.patterns) else {
+            panic!("expected a bare binding");
+        };
+        let span = expressions.source_span(pattern.subject_binding).span;
+        assert_eq!(&source[span.start..span.end], expected);
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = expressions.expression(pattern.subject_binding)
+        else {
+            panic!("expected a binding name");
+        };
+        let [binding] = expressions.identifier_path_members(*members) else {
+            panic!("expected one path member");
+        };
+        assert_eq!(binding.as_str(&parsed), expected);
+    }
+}
+
+#[test]
 fn membership_remains_a_separate_operand_grammar() {
-    let (parsed, _) = parse_expression("a + b in First & Second | Third == c || d");
+    let (parsed, _) =
+        parse_expression("a + b in First & /* gap */ Second | |limits|::Third == c || d");
     let subjects: Vec<_> = parsed
         .expressions
         .iter_expressions()
