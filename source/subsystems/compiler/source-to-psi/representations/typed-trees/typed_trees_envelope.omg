@@ -1,0 +1,471 @@
+use {typed_trees_application_rows_and_callback_slots}/application_rows_and_callback_slots.omg as tt_00;
+use {typed_trees_applied_domain_applications}/applied_domain_applications.omg as tt_01;
+use {typed_trees_applied_trait_scopes}/applied_trait_scopes.omg as tt_02;
+use {typed_trees_boundary_and_numeric_declarations}/boundary_and_numeric_declarations.omg as tt_03;
+use {typed_trees_boundary_signatures_and_calling}/boundary_abi_index.omg as tt_04;
+use {typed_trees_byte_predicates_and_boundary_completions}/byte_predicates.omg as tt_05;
+use {typed_trees_call_targets_and_bodyless}/call_targets_and_bodyless.omg as tt_06;
+use {typed_trees_call_targets_and_invocations}/bodyless_invocations.omg as tt_07;
+use {typed_trees_callable_and_captured_tables}/applied_callable_table.omg as tt_08;
+use {typed_trees_callable_application_substitution}/callable_application_substitution.omg as tt_09;
+use {typed_trees_callable_copies}/callable_copies.omg as tt_10;
+use {typed_trees_callable_copies_and_occurrences}/callable_copies_and_occurrences.omg as tt_11;
+use {typed_trees_callable_signature_shapes}/callable_signature_shapes.omg as tt_12;
+use {typed_trees_callable_substitution_payloads}/callable_substitution_payloads.omg as tt_13;
+use {typed_trees_canonical_argument_values}/canonical_argument_values.omg as tt_14;
+use {typed_trees_closed_operands_and_scopes}/closed_operands_check.omg as tt_15;
+use {typed_trees_commitments_and_static_env}/conformance_commitments.omg as tt_16;
+use {typed_trees_composite_index_and_type_queries}/composite_index.omg as tt_17;
+use {typed_trees_const_args_and_data_apps}/const_argument_deps.omg as tt_18;
+use {typed_trees_const_eval_and_canonical}/domain_qualifications.omg as tt_19;
+use {typed_trees_constraint_and_callable_identities}/callable_identity_interner.omg as tt_20;
+use {typed_trees_contract_views_and_callbacks}/contract_views_and_callbacks.omg as tt_21;
+use {typed_trees_contract_views_and_substitution}/callable_substitution_guards.omg as tt_22;
+use {typed_trees_contracts_and_ranking}/ranking_witnesses.omg as tt_23;
+use {typed_trees_control_flow_and_queries}/control_flow_and_queries.omg as tt_24;
+use {typed_trees_custody_supply_and_recipes}/supply_and_recipes.omg as tt_25;
+use {typed_trees_data_tables_and_param_queries}/data_table_indexing.omg as tt_26;
+use {typed_trees_declaration_index}/declaration_index.omg as tt_27;
+use {typed_trees_declaration_index_and_tables}/span_envelope.omg as tt_28;
+use {typed_trees_declaration_reflection}/declaration_reflection.omg as tt_29;
+use {typed_trees_declaration_selection_and_closure}/declaration_selection.omg as tt_30;
+use {typed_trees_declaration_tables_and_index}/flat_handle_index.omg as tt_31;
+use {typed_trees_declaration_visibility}/declaration_visibility.omg as tt_32;
+use {typed_trees_declared_bindings_and_numerics}/declared_binding_lookup.omg as tt_33;
+use {typed_trees_domain_declarations}/domain_declarations.omg as tt_34;
+use {typed_trees_domain_scopes_and_machine_origins}/domain_application_retention.omg as tt_35;
+use {typed_trees_domains_invocations_and_static_members}/domain_carriers_and_policies.omg as tt_36;
+use {typed_trees_evidence_and_refinement_views}/evidence_and_refinement_views.omg as tt_37;
+use {typed_trees_expression_display_and_equality}/expression_display.omg as tt_38;
+use {typed_trees_expression_queries_and_map_captures}/expression_queries.omg as tt_39;
+use {typed_trees_expression_table_copies}/expression_table_copies.omg as tt_40;
+use {typed_trees_finite_family_and_callback_slots}/private_callback_slot_checks.omg as tt_41;
+use {typed_trees_finite_family_and_signature_shapes}/finite_family_roster.omg as tt_42;
+use {typed_trees_identity_and_dispatch_terms}/open_index_profile.omg as tt_43;
+use {typed_trees_intrinsic_requirements_and_supply}/supply_and_data_shapes.omg as tt_44;
+use {typed_trees_layout_storage_and_constructors}/layout_storage_queries.omg as tt_45;
+use {typed_trees_lifetime_and_storage_identity}/lifetime_identity.omg as tt_46;
+use {typed_trees_memberships_custody_and_calling}/service_memberships.omg as tt_47;
+use {typed_trees_namespaces_and_instances}/namespaces_and_instances.omg as tt_48;
+use {typed_trees_native_locators_and_callable_values}/callable_values.omg as tt_49;
+use {typed_trees_native_locators_and_expression_spans}/expression_span_storage.omg as tt_50;
+use {typed_trees_operator_calls_and_traits}/operator_calls_and_traits.omg as tt_51;
+use {typed_trees_operator_indexing_and_applications}/operator_applications.omg as tt_52;
+use {typed_trees_operator_matching_and_indexing}/indexed_spelling_filter.omg as tt_53;
+use {typed_trees_operator_named_calls_and_signatures}/operator_named_calls.omg as tt_54;
+use {typed_trees_operator_spellings}/operator_spellings.omg as tt_55;
+use {typed_trees_primitive_operators_and_visibility}/declaration_visibility.omg as tt_56;
+use {typed_trees_product_application_formation}/product_application_formation.omg as tt_57;
+use {typed_trees_product_declaration_lookup}/product_declaration_lookup.omg as tt_58;
+use {typed_trees_product_formation_members_aliases}/product_formation_members_aliases.omg as tt_59;
+use {typed_trees_product_operand_captures}/product_operand_captures.omg as tt_60;
+use {typed_trees_product_operand_captures_and_selections}/product_operand_captures.omg as tt_61;
+use {typed_trees_product_operand_lookup}/product_declaration_index.omg as tt_62;
+use {typed_trees_projection_and_statement_buckets}/symbol_membership.omg as tt_63;
+use {typed_trees_projections_and_substitution}/source_projections.omg as tt_64;
+use {typed_trees_record_values_and_regions}/record_values_and_regions.omg as tt_65;
+use {typed_trees_record_values_and_selections}/product_selections.omg as tt_66;
+use {typed_trees_region_scopes_and_projection}/region_scopes_and_retention.omg as tt_67;
+use {typed_trees_requirement_binding_and_instances}/machine_instance_matching.omg as tt_68;
+use {typed_trees_requirement_instances_and_operands}/selected_operand_dispatch.omg as tt_69;
+use {typed_trees_retained_custody_and_census}/retained_custody_and_census.omg as tt_70;
+use {typed_trees_runtime_callable_identity}/signature_scope_masking.omg as tt_71;
+use {typed_trees_scoped_occurrences_and_sidecars}/sidecar_symbol_index.omg as tt_72;
+use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as tt_73;
+use {typed_trees_selection_census_and_named_calls}/named_call_resolution.omg as tt_74;
+use {typed_trees_service_boundary_signatures}/service_boundary_signatures.omg as tt_75;
+use {typed_trees_service_catalog_index}/origin_hash_index.omg as tt_76;
+use {typed_trees_service_memberships_and_projection}/service_memberships_and_projection.omg as tt_77;
+use {typed_trees_signature_substitution}/signature_substitution.omg as tt_78;
+use {typed_trees_specialization_regions}/specialization_regions.omg as tt_79;
+use {typed_trees_specialization_regions_and_callbacks}/region_union_find.omg as tt_80;
+use {typed_trees_statement_payloads_and_instances}/statement_payloads_and_instances.omg as tt_81;
+use {typed_trees_static_environment_capture}/static_environment_capture.omg as tt_82;
+use {typed_trees_static_members_and_calls}/static_members_and_calls.omg as tt_83;
+use {typed_trees_static_operand_binding}/static_operand_binding.omg as tt_84;
+use {typed_trees_storage_tables_and_rebinding}/selection_exclusions.omg as tt_85;
+use {typed_trees_trait_and_machine_tables}/trait_and_machine_tables.omg as tt_86;
+use {typed_trees_trait_applications_and_refinements}/refinement_views.omg as tt_87;
+use {typed_trees_trait_operators_and_callable_values}/trait_operator_lookup.omg as tt_88;
+use {typed_trees_trait_operators_and_type_matching}/operator_type_matching.omg as tt_89;
+use {typed_trees_trait_scopes_and_machine_selection}/trait_scopes_and_machine_selection.omg as tt_90;
+use {typed_trees_type_identity_methods}/type_identity_methods.omg as tt_91;
+use {typed_trees_type_queries_and_access_views}/type_reference_queries.omg as tt_92;
+use {typed_trees_type_system_indices}/slice_view_and_policy_indices.omg as tt_93;
+use {typed_trees_witness_sizing_and_predicates}/type_predicates.omg as tt_94;
+
+public const TT_OK: u64 = 0u64;
+public const TT_ERR_WRITEBACK: u64 = 1u64;
+
+public data TypedTreesEnvelopeResult [copy] {
+    status: u64;
+    writeback_needed: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_typed_trees_envelope(
+    old_symbol: u64,
+    new_symbol: u64
+) -> TypedTreesEnvelopeResult {
+    let wb: bool = |tt_10|::needs_parameter_writeback(old_symbol, new_symbol);
+    transition !wb {
+        true -> {
+            TypedTreesEnvelopeResult {
+                status: TT_ERR_WRITEBACK,
+                writeback_needed: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |tt_00|::replace_preserves_index_keys(
+                |tt_00|::RowIndexKeys {
+                    instance_symbol: 0u32,
+                    template_symbol: 0u32,
+                    invocation: 0u32,
+                    purpose: 0u8,
+                    lexical_owner: 0u32
+                },
+                |tt_00|::RowIndexKeys {
+                    instance_symbol: 0u32,
+                    template_symbol: 0u32,
+                    invocation: 0u32,
+                    purpose: 0u8,
+                    lexical_owner: 0u32
+                }
+            );
+            _ = |tt_01|::symbol_handles_equal(
+                |tt_01|::SymbolHandle { arena_index: 0u32, generation: 0u32 },
+                |tt_01|::SymbolHandle { arena_index: 0u32, generation: 0u32 }
+            );
+            _ = |tt_02|::prepared_row_set_empty();
+            _ = |tt_03|::is_numeric_primitive(0u8);
+            mutable m_4_0: [|tt_04|::BoundaryAbiEntry; 0] = [];
+            |tt_04|::sort_boundary_entries_loop(@mutable m_4_0[..], 0u64, 0u64);
+            _ = |tt_05|::byte_carrier_matches(0u8, 0u8);
+            _ = |tt_06|::resolve_call_target_selection(|tt_06|::CallTargetPacket {
+                parameter: 0u32,
+                parameter_kind: 0u8,
+                has_provider: false,
+                provider_target: 0u32,
+                has_supplied: false,
+                supplied_target: 0u32,
+                supplied_has_name: false,
+                supplied_has_app: false,
+                has_type_ref: false,
+                type_ref_is_named: false,
+                type_ref_target: 0u32,
+                selected_kind: 0u8,
+                machine_entry_state: 0u32,
+                attached_data_symbol: 0u32,
+                attached_data_has_name: false
+            });
+            _ = |tt_07|::classify_preparable_bodyless(false, false, false, 0u8, false);
+            _ = |tt_08|::invalid_row_handle();
+            _ = |tt_09|::statement_needs_substitution(0u8);
+            _ = |tt_11|::expr_has_type_payloads(0u8);
+            _ = |tt_12|::callback_needs_second_pass(0u64, 0u64);
+            _ = |tt_13|::should_mask_lifetimes_for_owner(false, false, 0u64, 0u64);
+            _ = |tt_14|::field_matches_declaration(0u64, 0u64, 0u64, 0u64);
+            _ = |tt_15|::is_open_binder_kind(0u8);
+            let e_16_2: [u8; 0] = [];
+            let e_16_3: [u8; 0] = [];
+            _ = |tt_16|::same_conformance_metadata(
+                |tt_16|::ConformanceAppMeta {
+                    report_fingerprint: 0u64,
+                    declaration: 0u64,
+                    trait_definition: 0u64,
+                    commitment_lo: 0u64,
+                    commitment_hi: 0u64,
+                    arg_count: 0u64,
+                    encoding_len: 0u64
+                },
+                |tt_16|::ConformanceAppMeta {
+                    report_fingerprint: 0u64,
+                    declaration: 0u64,
+                    trait_definition: 0u64,
+                    commitment_lo: 0u64,
+                    commitment_hi: 0u64,
+                    arg_count: 0u64,
+                    encoding_len: 0u64
+                },
+                @e_16_2[..],
+                @e_16_3[..]
+            );
+            _ = |tt_17|::fnv1a_mix_u32(0u64, 0u32);
+            let e_18_0: [|tt_18|::DepTypeNode; 0] = [];
+            let e_18_1: [u32; 0] = [];
+            mutable m_18_4: [u32; 2] = [0u32, 0u32];
+            mutable m_18_5: [u64; 2] = [0u64, 0u64];
+            _ = |tt_18|::mentions_argument(@e_18_0[..], @e_18_1[..], 0u32, 0u32, @mutable m_18_4[..], @mutable m_18_5[..]);
+            let e_19_0: [|tt_19|::TypeRefRow; 0] = [];
+            let e_19_1: [|tt_19|::TypeConstraintRow; 0] = [];
+            mutable m_19_3: [u64; 0] = [];
+            _ = |tt_19|::declared_domain_qualifications(@e_19_0[..], @e_19_1[..], 0u64, @mutable m_19_3[..]);
+            _ = |tt_20|::mix_u32(0u64, 0u32);
+            _ = |tt_21|::callable_owner_is_live(|tt_21|::CallableOwnerRow {
+                kind: 0u8,
+                declaration: 0u32,
+                lexical_machine_live: false,
+                selection_has_required: false
+            });
+            _ = |tt_22|::check_refinement_postconditions_entry(0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            _ = |tt_23|::is_renderable_witness_kind(0u8);
+            _ = |tt_24|::purpose_is_active_case_visitor(0u8);
+            _ = |tt_25|::same_scope(
+                |tt_25|::ConstantContext {
+                    owner: 0u32,
+                    result_type: 0u32,
+                    evaluation_entry: 0u32,
+                    evaluation_expression: 0u32
+                },
+                |tt_25|::ConstantContext {
+                    owner: 0u32,
+                    result_type: 0u32,
+                    evaluation_entry: 0u32,
+                    evaluation_expression: 0u32
+                }
+            );
+            _ = |tt_26|::roster_offset(
+                |tt_26|::RosterSpan { generation: 0u32, start_index: 0u32, live_len: 0u32 },
+                |tt_26|::HandleRef { generation: 0u32, arena_index: 0u32 }
+            );
+            _ = |tt_27|::roster_offset(
+                |tt_27|::HandleSpan { start: 0u64, count: 0u64, generation: 0u64 },
+                0u64,
+                |tt_27|::Handle { index: 0u64, generation: 0u64 }
+            );
+            _ = |tt_28|::empty_envelope();
+            _ = |tt_29|::classify_schema_shape(0u64, 0u64);
+            _ = |tt_30|::pack_symbol_key(0u64, 0u64);
+            _ = |tt_31|::invalid_handle();
+            _ = |tt_32|::requires_declaration_visibility(0u8);
+            _ = |tt_33|::roster_offset(0u64, 0u64, 0u64);
+            _ = |tt_34|::unbound_symbol_opens_closure(0u8, false);
+            _ = |tt_35|::plan_domain_identity(
+                false,
+                |tt_35|::DomainDeclMeta {
+                    valid: false,
+                    semantic_id: 0u64,
+                    total_type_params: 0u64,
+                    index_param_count: 0u64,
+                    has_carrier_param: false
+                },
+                0u64,
+                false,
+                0u64,
+                0u64
+            );
+            _ = |tt_36|::check_domain_subject_reference(0u64, 0u64, false, 0u64, false, false);
+            _ = |tt_37|::apply_refinement_clause_summary(
+                0u32,
+                |tt_37|::OperationalSummary {
+                    suspends: false,
+                    suspend_modality: 0u8,
+                    blocks: false,
+                    block_modality: 0u8,
+                    termination: 0u8
+                },
+                |tt_37|::RefinementClauseSummary {
+                    target_member: 0u32,
+                    has_suspends_clause: false,
+                    clause_suspends: false,
+                    has_blocks_clause: false,
+                    clause_blocks: false,
+                    clause_termination: 0u8
+                }
+            );
+            let e_38_0: [u8; 0] = [];
+            mutable m_38_2: [u8; 0] = [];
+            _ = |tt_38|::push_text_slice(@e_38_0[..], |tt_38|::TextSlice { start: 0u64, len: 0u64 }, @mutable m_38_2[..], 0u64);
+            _ = |tt_39|::is_authored_length_member(false, 0u8, false);
+            _ = |tt_40|::remap_visited_set_empty();
+            _ = |tt_41|::validate_private_callback_slot(
+                |tt_41|::PrivateCallbackSlotCandidate {
+                    has_const_literal: false,
+                    has_evidence_projection: false,
+                    has_application: false,
+                    has_authored_machine_app: false,
+                    is_core_private_callback_slot: false,
+                    type_param_count: 0u32,
+                    lifetime_param_count: 0u32,
+                    trait_lifetime_arg_count: 0u32,
+                    row_count: 0u32,
+                    trait_arg_count: 0u32,
+                    layout_matches_semantic: false,
+                    requirement_is_state: false,
+                    owner_is_boundary_trait: false,
+                    layout_symbol: 0u32
+                },
+                false,
+                0u32
+            );
+            let e_42_0: [|tt_42|::FamilyParamSpec; 0] = [];
+            _ = |tt_42|::find_family_parameter(@e_42_0[..], 0u64, 0u64, 0u64);
+            mutable m_43_0: [|tt_43|::TermAtom; 0] = [];
+            _ = |tt_43|::filter_neutrals_in_place(@mutable m_43_0[..], 0u64);
+            _ = |tt_44|::type_parameter_demands_stronger_properties(0u8, 0u8);
+            _ = |tt_45|::seen_symbol_set_new();
+            let e_46_0: [|tt_46|::DeclScopeNode; 0] = [];
+            let e_46_1: [u32; 0] = [];
+            _ = |tt_46|::resolve_lifetime_parameter(@e_46_0[..], @e_46_1[..], 0u32, 0u32);
+            _ = |tt_47|::route_membership_subject(0u8, 0u8);
+            _ = |tt_48|::authenticate_closed_requirement_call(|tt_48|::ClosedRequirementCallPacket {
+                instance_valid: false,
+                application_valid: false,
+                prepared_application_valid: false,
+                owners_valid: false,
+                registration_matches_template: false,
+                binding_decl_matches_template: false,
+                has_unsupported_features: false,
+                has_proof_binding: false,
+                all_handles_live: false,
+                scope_matches_owner_and_identity: false,
+                contract_key_present: false,
+                param_count: 0u64,
+                arg_count: 0u64,
+                binding_count: 0u64,
+                prepared_binding_count: 0u64,
+                local_arg_count: 0u64,
+                portable_local_arg_count: 0u64,
+                all_bindings_match_arguments_and_identities: false,
+                same_application: false,
+                cross_application_bindings_match: false
+            });
+            _ = |tt_49|::validate_runtime_call_metadata(|tt_49|::RuntimeCallMeta {
+                has_target_symbol: false,
+                has_static_machine_param: false,
+                has_receiver: false,
+                has_static_req_dispatch: false,
+                has_authored_machine_app: false,
+                has_req_app: false,
+                has_machine_args: false,
+                callee_valid: false,
+                contract_valid: false,
+                contract_is_finite_family: false
+            });
+            mutable m_50_0: [u64; 0] = [];
+            let e_50_3: [u64; 0] = [];
+            _ = |tt_50|::update_span_in_place_or_alloc(@mutable m_50_0[..], 0u64, |tt_50|::SpanSlice { start: 0u64, len: 0u64 }, @e_50_3[..], 0u64);
+            _ = |tt_51|::is_static_namespace_kind(0u8);
+            let e_52_0: [|tt_52|::TypeParameterRow; 0] = [];
+            _ = |tt_52|::parameters_are_closed_call_kinds(@e_52_0[..], 0u64);
+            _ = |tt_53|::is_indexed_spelling(0u64);
+            _ = |tt_54|::is_static_namespace_kind(0u8);
+            _ = |tt_55|::boundary_operator_bit_present(0u32, 0u32);
+            _ = |tt_56|::requires_declaration_visibility(0u8);
+            _ = |tt_57|::visited_identity_set_new();
+            _ = |tt_58|::member_owner_table_empty();
+            _ = |tt_59|::validate_member_selector_shape(|tt_59|::MemberSelectorPacket {
+                has_head: false,
+                has_application: false,
+                has_member: false,
+                head_has_integer: false,
+                head_has_projection: false,
+                head_has_structural_type: false,
+                member_has_application: false,
+                member_has_integer: false,
+                member_has_projection: false,
+                member_has_structural_type: false,
+                owner_path_len: 0u64,
+                member_path_len: 0u64
+            });
+            _ = |tt_60|::resolve_product_declaration_role(0u8, 0u8, false);
+            _ = |tt_61|::validate_provider_capture_header(|tt_61|::ProviderCaptureHeader {
+                is_valid_handle: false,
+                role: 0u8,
+                argument_symbol: 0u64,
+                declaration_symbol: 0u64,
+                has_tuple: false,
+                has_identity: false,
+                has_declaration: false,
+                lifetime_arg_count: 0u64,
+                declared_param_count: 0u64,
+                actual_arg_count: 0u64
+            });
+            _ = |tt_62|::product_role_position(0u64);
+            _ = |tt_63|::encode_generation(0u32);
+            let e_64_0: [|tt_64|::ProjTypeNode; 0] = [];
+            let e_64_1: [|tt_64|::TypeSub; 0] = [];
+            _ = |tt_64|::resolve_substituted_type(@e_64_0[..], @e_64_1[..], 0u64, 0u64);
+            let e_65_5: [|tt_65|::InheritedParentRow; 0] = [];
+            _ = |tt_65|::validate_boundary_slot_view(false, false, false, 0u32, false, @e_65_5[..]);
+            let e_66_0: [|tt_66|::StaticArgNode; 0] = [];
+            let e_66_3: [|tt_66|::ArgumentStep; 0] = [];
+            _ = |tt_66|::select_argument_path_symbol(@e_66_0[..], 0u64, 0u32, @e_66_3[..]);
+            _ = |tt_67|::scope_identity_needs_frames(0u64, 0u64);
+            _ = |tt_68|::binding_matches_parameter_kind(0u8, 0u8);
+            _ = |tt_69|::type_argument_names_value(false, false, false, 0u64, 0u64);
+            let e_70_1: [|tt_70|::CustodyInputRow; 0] = [];
+            let e_70_2: [|tt_70|::CustodyOutputRow; 0] = [];
+            _ = |tt_70|::check_outbound_custody(false, @e_70_1[..], @e_70_2[..]);
+            _ = |tt_71|::classify_crash_interface(0u8, false);
+            _ = |tt_72|::sidecar_symbol_key(0u64, 0u64);
+            _ = |tt_73|::symbol_key_lt(|tt_73|::SymbolKey { arena_index: 0u32, generation: 0u32 }, |tt_73|::SymbolKey { arena_index: 0u32, generation: 0u32 });
+            _ = |tt_74|::is_static_namespace_kind(0u64);
+            _ = |tt_75|::boundary_signature_key_hash(|tt_75|::BoundarySignatureKey { symbol_index: 0u32, symbol_generation: 0u32, application_identity: 0u32 });
+            _ = |tt_76|::origin_index_needs_grow(0u64, 0u64);
+            _ = |tt_77|::classify_membership_subject(0u8, 0u8);
+            _ = |tt_78|::rigid_lifetime_declaration_owner(0u32, 0u32, false, false, 0u32, 0u32, 0u32);
+            _ = |tt_79|::executable_lifetime_owner_at(0u32, 0u32, 0u64, 0u64);
+            _ = |tt_80|::region_eq(|tt_80|::RegionId { declaration: 0u64, ordinal: 0u64 }, |tt_80|::RegionId { declaration: 0u64, ordinal: 0u64 });
+            _ = |tt_81|::statement_may_contain_blocks(0u8);
+            _ = |tt_82|::validate_captured_type_alias(|tt_82|::CaptureTypeAliasPacket {
+                has_lexical_owner: false,
+                arguments_empty: false,
+                lifetime_arguments_empty: false,
+                declaration_is_public: false,
+                declaration_type_params_empty: false,
+                declaration_lifetime_params_empty: false,
+                declaration_conformance_bounds_empty: false,
+                instance_equals_application: false,
+                application_is_live: false,
+                origin_is_product_input: false
+            });
+            _ = |tt_83|::binary_op_is_arithmetic(0u8);
+            _ = |tt_84|::cmp_u32(0u32, 0u32);
+            mutable m_85_0: [u64; 0] = [];
+            _ = |tt_85|::normalize_exclusions(@mutable m_85_0[..], 0u64);
+            _ = |tt_86|::row_is_value_transparent(0u8);
+            _ = |tt_87|::apply_operational_bounds(
+                |tt_87|::OperationalState {
+                    suspends: false,
+                    suspend_modality: 0u8,
+                    blocks: false,
+                    block_modality: 0u8
+                },
+                |tt_87|::RefinementClause {
+                    has_target_req: false,
+                    target_req_id: 0u64,
+                    has_suspends_clause: false,
+                    allows_suspend: false,
+                    has_blocks_clause: false,
+                    allows_block: false
+                }
+            );
+            _ = |tt_88|::boundary_trait_visible(false, false, false, false);
+            _ = |tt_89|::nominal_type_identity_matches(0u32, 0u32, 0u32, 0u32, false);
+            _ = |tt_90|::signature_needs_applied_request(0u64, 0u64, 0u64, 0u64);
+            _ = |tt_91|::resolve_lifetime_binder_owner(0u32, 0u32, 0u64, 0u64);
+            let e_92_0: [|tt_92|::QueryTypeNode; 0] = [];
+            _ = |tt_92|::reference_descriptor_word_count(@e_92_0[..], 0u32);
+            _ = |tt_93|::invalid_type_handle();
+            let e_94_0: [|tt_94|::PredExpr; 0] = [];
+            let e_94_1: [|tt_94|::TypeRefInfo; 0] = [];
+            mutable m_94_3: [u8; 0] = [];
+            mutable m_94_4: [u64; 0] = [];
+            mutable m_94_5: [bool; 0] = [];
+            _ = |tt_94|::eval_static_type_predicate(@e_94_0[..], @e_94_1[..], 0u64, @mutable m_94_3[..], @mutable m_94_4[..], @mutable m_94_5[..]);
+            TypedTreesEnvelopeResult {
+                status: TT_OK,
+                writeback_needed: true,
+                checked_subpackages: 95u64
+            }
+        }
+    }
+}
+
+public machine typed_trees_envelope_ready(
+) -> bool {
+    let res: TypedTreesEnvelopeResult = validate_typed_trees_envelope(1u64, 2u64);
+    res.status == TT_OK && res.writeback_needed && res.checked_subpackages == 95u64
+}
