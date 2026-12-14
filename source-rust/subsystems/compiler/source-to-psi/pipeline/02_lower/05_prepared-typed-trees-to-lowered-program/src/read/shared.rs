@@ -57,6 +57,8 @@ pub(crate) fn shared_reading_with_cpu_policies(
         width_parameter_types: Default::default(),
         private_reference_queries: Default::default(),
         private_target_references: Default::default(),
+        machine_sidecars: Default::default(),
+        selection_product_inputs: Default::default(),
     })
 }
 
@@ -389,6 +391,14 @@ pub(crate) struct SharedProgram {
     /// same program (such as generic forms and closures).
     private_target_references:
         std::sync::OnceLock<crate::declare::references::PrivateTargetReferences>,
+    /// Shared per-program machine sidecar index (`product_operands` and
+    /// `requirement_invocations`) reused across selection capture and
+    /// outside-reference scans.
+    machine_sidecars: crate::source_state::references::MachineSidecarIndex,
+    /// Shared Product alias instances and formed Product operand inputs reused
+    /// across selection capture for the closure, generic forms, and witnesses.
+    selection_product_inputs:
+        std::sync::OnceLock<crate::publication::selection_questions::SharedProductInputs>,
 }
 
 type CallingCatalog = Result<
@@ -468,6 +478,35 @@ impl SharedProgram {
             .map_err(String::as_str)
     }
 
+    pub(crate) fn machine_sidecars(&self) -> &crate::source_state::references::MachineSidecarIndex {
+        &self.machine_sidecars
+    }
+
+    pub(crate) fn selection_product_inputs(
+        &self,
+        typed: &TypedTrees,
+    ) -> &crate::publication::selection_questions::SharedProductInputs {
+        self.selection_product_inputs.get_or_init(|| {
+            crate::publication::selection_questions::SharedProductInputs::build(typed)
+        })
+    }
+
+    /// Pre-builds `private_target_references` outside `OnceLock` so multi-form
+    /// waves (such as `prepare_generic_forms`) can shard the whole-program scan
+    /// across workers without risking cooperative-helping `OnceLock` deadlock
+    /// and without repeating direct scans on the first two forms.
+    pub(crate) fn prebuild_private_target_references(&self, typed: &TypedTrees) {
+        if self.private_target_references.get().is_some() {
+            return;
+        }
+        let table = crate::declare::references::PrivateTargetReferences::build_with_sidecars(
+            typed,
+            &self.machine_sidecars,
+            true,
+        );
+        let _ = self.private_target_references.set(table);
+    }
+
     pub(crate) fn targets_referenced_outside(
         &self,
         typed: &TypedTrees,
@@ -475,14 +514,22 @@ impl SharedProgram {
         lowered: &crate::declare::references::LoweredSymbols,
     ) -> Vec<(u32, u32)> {
         if let Some(table) = self.private_target_references.get() {
-            return table.targets_referenced_outside(typed, targets, lowered);
+            return table.targets_referenced_outside_with_sidecars(
+                typed,
+                targets,
+                lowered,
+                &self.machine_sidecars,
+            );
         }
         // A full-program module (such as the main closure) skips most
         // declarations during a direct walk, so indexing every declaration
         // would do more work than scanning only the unlowered remainder.
         if lowered.len().saturating_mul(2) >= typed.machines().len() {
-            return crate::declare::references::DeclarationReferences::targets_referenced_outside(
-                typed, targets, lowered,
+            return crate::declare::references::DeclarationReferences::targets_referenced_outside_with_sidecars(
+                typed,
+                targets,
+                lowered,
+                &self.machine_sidecars,
             );
         }
         // Only build the shared index once several small modules (such as
@@ -493,13 +540,55 @@ impl SharedProgram {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             < 2
         {
-            return crate::declare::references::DeclarationReferences::targets_referenced_outside(
-                typed, targets, lowered,
+            return crate::declare::references::DeclarationReferences::targets_referenced_outside_with_sidecars(
+                typed,
+                targets,
+                lowered,
+                &self.machine_sidecars,
             );
         }
         self.private_target_references
-            .get_or_init(|| crate::declare::references::PrivateTargetReferences::build(typed))
-            .targets_referenced_outside(typed, targets, lowered)
+            .get_or_init(|| {
+                crate::declare::references::PrivateTargetReferences::build_with_sidecars(
+                    typed,
+                    &self.machine_sidecars,
+                    false,
+                )
+            })
+            .targets_referenced_outside_with_sidecars(
+                typed,
+                targets,
+                lowered,
+                &self.machine_sidecars,
+            )
+    }
+
+    /// Pre-warms `calling_catalog` outside `OnceLock` using parallel catalog
+    /// preparation before storing into the slot.
+    pub(crate) fn prebuild_calling_catalog(
+        &self,
+        typed: &TypedTrees,
+        purpose: source_provenance::DependencyScope,
+    ) {
+        let slot = match purpose {
+            source_provenance::DependencyScope::Product => 0,
+            source_provenance::DependencyScope::Build => 1,
+        };
+        if self.calling_catalogs[slot].get().is_some() {
+            return;
+        }
+        let prepared: CallingCatalog = (|| {
+            let context = crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext::new(
+                typed, purpose,
+            );
+            let sources = self.exact_toolchain_sources(typed).map_err(str::to_owned)?;
+            Ok(std::sync::Arc::new(
+                crate::source_state::service_declarations::PreparedServiceCatalog::prepare(
+                    context, sources,
+                ),
+            ))
+        })();
+        let _ = self.calling_catalogs[slot].set(prepared);
     }
 
     pub(crate) fn calling_catalog(

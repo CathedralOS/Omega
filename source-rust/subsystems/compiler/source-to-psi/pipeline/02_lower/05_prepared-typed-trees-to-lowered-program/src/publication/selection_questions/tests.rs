@@ -970,3 +970,69 @@ fn completed_operator_answers_require_the_exact_owner_expression_and_occurrence(
             .contains("stale expression")
     );
 }
+
+#[test]
+fn capture_with_shared_inputs_and_sidecars_matches_fresh_capture() {
+    use crate::source_state::references::MachineSidecarIndex;
+
+    let (typed, a, b, _) = source();
+    let answers = CompletedOperators::default();
+    let shared_inputs = SharedProductInputs::build(&typed);
+    let sidecars = MachineSidecarIndex::default();
+
+    let admitted_ok = DeclarationSelection::from_symbols([a]);
+    let fresh = capture_with_bodies(&typed, &admitted_ok, &admitted_ok, &answers, &[], &[], &[])
+        .expect("fresh capture should succeed");
+    let first_shared = capture_with_bodies_and_shared(
+        &typed,
+        &admitted_ok,
+        &admitted_ok,
+        &answers,
+        &[],
+        &[],
+        &[],
+        &shared_inputs,
+        &sidecars,
+    )
+    .expect("first shared capture should succeed");
+    let second_shared = capture_with_bodies_and_shared(
+        &typed,
+        &admitted_ok,
+        &admitted_ok,
+        &answers,
+        &[],
+        &[],
+        &[],
+        &shared_inputs,
+        &sidecars,
+    )
+    .expect("second shared capture should succeed");
+
+    assert_eq!(format!("{first_shared:?}"), format!("{fresh:?}"));
+    assert_eq!(format!("{second_shared:?}"), format!("{fresh:?}"));
+
+    let admitted_unresolved = DeclarationSelection::from_symbols([a, b]);
+    let fresh_err = capture_with_bodies(
+        &typed,
+        &admitted_unresolved,
+        &admitted_unresolved,
+        &answers,
+        &[],
+        &[],
+        &[],
+    )
+    .expect_err("unresolved body should refuse");
+    let shared_err = capture_with_bodies_and_shared(
+        &typed,
+        &admitted_unresolved,
+        &admitted_unresolved,
+        &answers,
+        &[],
+        &[],
+        &[],
+        &shared_inputs,
+        &sidecars,
+    )
+    .expect_err("unresolved body should refuse with shared inputs");
+    assert_eq!(shared_err.to_string(), fresh_err.to_string());
+}

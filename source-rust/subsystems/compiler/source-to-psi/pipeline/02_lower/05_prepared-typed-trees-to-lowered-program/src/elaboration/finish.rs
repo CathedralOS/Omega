@@ -20,7 +20,9 @@ pub(crate) fn capture_source_questions(
     entry: MachineId,
 ) -> Checked<publication::selection_questions::RawSelectionQuestions> {
     program.completed_operators.finish();
-    publication::selection_questions::capture_with_bodies(
+    let shared_inputs = program.shared.selection_product_inputs(program.typed);
+    let sidecars = program.shared.machine_sidecars();
+    publication::selection_questions::capture_with_bodies_and_shared(
         program.typed,
         &program.admitted_declarations,
         &program.admitted_bodies,
@@ -28,6 +30,8 @@ pub(crate) fn capture_source_questions(
         &program.admitted_signature_views,
         &program.admitted_signature_view_owners,
         &program.generic_templates,
+        shared_inputs,
+        sidecars,
     )
     .map_err(|error| Refusal {
         source_span: error.source_span(),

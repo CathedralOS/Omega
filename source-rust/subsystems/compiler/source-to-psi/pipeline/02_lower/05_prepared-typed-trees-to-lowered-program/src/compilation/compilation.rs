@@ -1307,6 +1307,9 @@ fn prepare_generic_forms(
     }
     let mut bases = crate::declare::TemplateCommitments::default();
     let mut prepared = Vec::new();
+    if templates.len() >= 2 {
+        captures.prebuild_private_target_references(typed);
+    }
     let mut next = 0;
     while next < templates.len() {
         let mut wave_end = templates.len();
