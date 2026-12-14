@@ -79,8 +79,7 @@ machine shift_u64_right(
             table[cursor] = table[prev];
             shift_u64_right(table, insert_at, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -131,10 +130,6 @@ public machine admit_selected_plan(
                         false ->
                             match plan_count < identities.length && plan_count < boundary_slots.length && id_search.index <= plan_count && slot_search.index <= plan_count {
                                 true -> {
-                                    shift_u64_right(identities, id_search.index, plan_count);
-                                    identities[id_search.index] = plan.identity;
-                                    shift_u64_right(boundary_slots, slot_search.index, plan_count);
-                                    boundary_slots[slot_search.index] = plan.boundary_slot;
                                     match plan.toolchain_settled {
                                         true -> {
                                             let set_search: SearchResult = search_u64(
@@ -143,29 +138,48 @@ public machine admit_selected_plan(
                                                 0u64,
                                                 settled_count
                                             );
-                                            match !set_search.found && settled_count < settled_identities.length && set_search.index <= settled_count {
-                                                true -> {
-                                                    shift_u64_right(settled_identities, set_search.index, settled_count);
-                                                    settled_identities[set_search.index] = plan.identity;
+                                            match set_search.found {
+                                                true ->
                                                     InsertRosterResult {
-                                                        status: ROSTER_OK,
-                                                        new_plans: plan_count + 1u64,
-                                                        new_settled: settled_count + 1u64
-                                                    }
-                                                },
-                                                false ->
-                                                    InsertRosterResult {
-                                                        status: ROSTER_ERR_CAPACITY,
-                                                        new_plans: plan_count + 1u64,
+                                                        status: ROSTER_ERR_IDENTITY_COLLISION,
+                                                        new_plans: plan_count,
                                                         new_settled: settled_count
+                                                    },
+                                                false ->
+                                                    match settled_count < settled_identities.length && set_search.index <= settled_count {
+                                                        true -> {
+                                                            shift_u64_right(identities, id_search.index, plan_count);
+                                                            identities[id_search.index] = plan.identity;
+                                                            shift_u64_right(boundary_slots, slot_search.index, plan_count);
+                                                            boundary_slots[slot_search.index] = plan.boundary_slot;
+                                                            shift_u64_right(settled_identities, set_search.index, settled_count);
+                                                            settled_identities[set_search.index] = plan.identity;
+                                                            InsertRosterResult {
+                                                                status: ROSTER_OK,
+                                                                new_plans: plan_count + 1u64,
+                                                                new_settled: settled_count + 1u64
+                                                            }
+                                                        },
+                                                        false ->
+                                                            InsertRosterResult {
+                                                                status: ROSTER_ERR_CAPACITY,
+                                                                new_plans: plan_count,
+                                                                new_settled: settled_count
+                                                            }
                                                     }
                                             }
                                         },
-                                        false -> InsertRosterResult {
+                                        false -> {
+                                            shift_u64_right(identities, id_search.index, plan_count);
+                                            identities[id_search.index] = plan.identity;
+                                            shift_u64_right(boundary_slots, slot_search.index, plan_count);
+                                            boundary_slots[slot_search.index] = plan.boundary_slot;
+                                            InsertRosterResult {
                                                 status: ROSTER_OK,
                                                 new_plans: plan_count + 1u64,
                                                 new_settled: settled_count
                                             }
+                                        }
                                     }
                                 },
                                 false -> InsertRosterResult {

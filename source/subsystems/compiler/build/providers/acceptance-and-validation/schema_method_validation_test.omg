@@ -189,6 +189,9 @@ machine test_calling_application_agreement_and_zero_commitment_scan()
         |schema_method_validation|::AGREEMENT_EXACT_APPLICATION
     ));
     assert_true(|schema_method_validation|::calling_application_agrees(policy_one, policy_two_same_promise, |schema_method_validation|::AGREEMENT_PLAN_PROMISE));
+    // Unknown agreement modes fail closed even when both rows are identical.
+    assert_true(!|schema_method_validation|::calling_application_agrees(policy_one, policy_one, 2u8));
+    assert_true(!|schema_method_validation|::calling_application_agrees(policy_one, policy_two_same_promise, 255u8));
 
     let zero_commitment_row: |schema_method_validation|::CallingApplicationRow = |schema_method_validation|::CallingApplicationRow {
         requirement_identity: 200u64,

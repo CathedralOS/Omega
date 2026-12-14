@@ -343,7 +343,11 @@ public machine calling_application_agrees(
     let plan_agrees: bool = match agreement_mode == AGREEMENT_EXACT_APPLICATION {
         true ->
             left.report_fingerprint == right.report_fingerprint && left.commitment_digest == right.commitment_digest && left.promise_digest == right.promise_digest,
-        _ -> left.promise_digest == right.promise_digest
+        _ ->
+            match agreement_mode == AGREEMENT_PLAN_PROMISE {
+                true -> left.promise_digest == right.promise_digest,
+                _ -> false
+            }
     };
     non_zero && left.abi_key == right.abi_key && plan_agrees
 }

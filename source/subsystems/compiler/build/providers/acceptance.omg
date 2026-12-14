@@ -488,8 +488,7 @@ public machine accepted_binding_with_permissions(
         copy_perms(@mutable sorted[..], permissions, count, 0u64);
         match count > 1u64 {
             true -> sort_perms(@mutable sorted[..], count, perm_identities, 1u64),
-            _ -> {
-            }
+            _ -> {}
         };
         let dup: bool = match count > 1u64 {
             true -> has_dup_req(@sorted[..], count, perm_identities, 1u64),
@@ -497,12 +496,45 @@ public machine accepted_binding_with_permissions(
         };
         match dup {
             true -> ACC_BIND_ERR_DUPLICATE_REQ,
-            _ -> {
-                binding.identities.byte_len = 0u64;
-                binding.identities.count = 0u64;
-                binding.permission_count = 0u64;
-                reintern_loop(binding, @sorted[..], count, perm_identities, 0u64)
-            }
+            _ ->
+                match can_reintern_all(@sorted[..], count, perm_identities, 0u64, 0u64) {
+                    false -> ACC_BIND_ERR_CAPACITY,
+                    true -> {
+                        binding.identities.byte_len = 0u64;
+                        binding.identities.count = 0u64;
+                        binding.permission_count = 0u64;
+                        reintern_loop(binding, @sorted[..], count, perm_identities, 0u64)
+                    }
+                }
+        }
+    }
+
+    machine can_reintern_all(
+        sorted: @[ServiceTerminalAuthorityPermission],
+        count: u64,
+        src_identities: @IdentityTable,
+        i: u64,
+        used_bytes: u64
+    ) -> bool
+        requires count <= sorted.length && count <= MAX_PERMISSIONS && i <= count && used_bytes <= MAX_IDENT_BYTES
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let id_u64: u64 = sorted[i].requirement_identity as u64;
+                match id_u64 < src_identities.count && id_u64 < MAX_IDENTS {
+                    false -> false,
+                    true -> {
+                        let span: TextSpan = src_identities.spans[id_u64];
+                        let len: u64 = span.len as u64;
+                        match len <= MAX_IDENT_BYTES - used_bytes {
+                            false -> false,
+                            true -> can_reintern_all(sorted, count, src_identities, i + 1u64, used_bytes + len)
+                        }
+                    }
+                }
+            },
+            _ -> count <= MAX_IDENTS
         }
     }
 

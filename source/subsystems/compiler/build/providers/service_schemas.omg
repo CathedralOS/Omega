@@ -67,10 +67,14 @@ public machine calling_plan_agrees(
     match agreement == AGREE_PLAN_PROMISE {
         true -> |acc|::digest32_eq(@a.promise[..], @b.promise[..]),
         _ ->
-            a.report_fingerprint == b.report_fingerprint && |acc|::digest32_eq(@a.commitment[..], @b.commitment[..]) && |acc|::digest32_eq(
-                @a.promise[..],
-                @b.promise[..]
-            )
+            match agreement == AGREE_EXACT_APPLICATION {
+                true ->
+                    a.report_fingerprint == b.report_fingerprint && |acc|::digest32_eq(@a.commitment[..], @b.commitment[..]) && |acc|::digest32_eq(
+                        @a.promise[..],
+                        @b.promise[..]
+                    ),
+                _ -> false
+            }
     }
 }
 
@@ -289,43 +293,48 @@ public machine service_schema_encoder_init(
 public machine encode_provider_binding_summary(
     enc: @mutable |dde|::DomainDigestEncoder,
     binding: @ProviderBindingSummary
-) {
-    |dde|::dde_byte(enc, binding.kind);
-    match binding.kind == BIND_SYSCALL {
-        true -> |dde|::dde_i64(enc, binding.number_or_slot),
-        _ ->
-            match binding.kind == BIND_CHECKED_ADAPTER {
-                true -> {
-                    match binding.text_a_len <= |acc|::MAX_TEXT_LEN {
-                        true -> |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]),
-                        _ -> |dde|::dde_len(enc, 0u64)
-                    };
-                    match binding.has_package {
-                        true -> {
-                            |dde|::dde_byte(enc, 1u8);
-                            |dde|::dde_raw(enc, @binding.package_digest[..]);
-                        },
-                        _ -> |dde|::dde_byte(enc, 0u8)
-                    };
-                },
+) -> bool {
+    let valid_kind: bool = binding.kind == BIND_IMPORT || binding.kind == BIND_SYSCALL || binding.kind == BIND_INTRINSIC || binding.kind == BIND_CHECKED_ADAPTER
+        || binding.kind == BIND_FUNCTION_FIELD;
+    let needs_text_a: bool = binding.kind != BIND_SYSCALL;
+    let text_ok: bool = !needs_text_a || binding.text_a_len <= |acc|::MAX_TEXT_LEN;
+    match valid_kind && text_ok {
+        false -> false,
+        true -> {
+            |dde|::dde_byte(enc, binding.kind);
+            match binding.kind == BIND_SYSCALL {
+                true -> |dde|::dde_i64(enc, binding.number_or_slot),
                 _ ->
-                    match binding.kind == BIND_FUNCTION_FIELD {
-                        true -> {
-                            match binding.text_a_len <= |acc|::MAX_TEXT_LEN {
-                                true -> |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]),
-                                _ -> |dde|::dde_len(enc, 0u64)
-                            };
-                            |dde|::dde_bytes(enc, @binding.selector_digest[..]);
-                            |dde|::dde_bytes(enc, @binding.receipt_digest[..]);
-                        },
-                        _ -> {
-                            match binding.text_a_len <= |acc|::MAX_TEXT_LEN {
-                                true -> |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]),
-                                _ -> |dde|::dde_len(enc, 0u64)
-                            };
-                            |dde|::dde_bytes(enc, @binding.receipt_digest[..]);
-                        }
+                    match binding.kind == BIND_INTRINSIC {
+                        true -> |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]),
+                        _ ->
+                            match binding.kind == BIND_CHECKED_ADAPTER {
+                                true -> {
+                                    |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]);
+                                    match binding.has_package {
+                                        true -> {
+                                            |dde|::dde_byte(enc, 1u8);
+                                            |dde|::dde_raw(enc, @binding.package_digest[..]);
+                                        },
+                                        _ -> |dde|::dde_byte(enc, 0u8)
+                                    };
+                                },
+                                _ ->
+                                    match binding.kind == BIND_FUNCTION_FIELD {
+                                        true -> {
+                                            |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]);
+                                            |dde|::dde_bytes(enc, @binding.selector_digest[..]);
+                                            |dde|::dde_bytes(enc, @binding.receipt_digest[..]);
+                                        },
+                                        _ -> {
+                                            |dde|::dde_bytes(enc, @binding.text_a[0u64..binding.text_a_len]);
+                                            |dde|::dde_bytes(enc, @binding.receipt_digest[..]);
+                                        }
+                                    }
+                            }
                     }
-            }
+            };
+            true
+        }
     }
 }
