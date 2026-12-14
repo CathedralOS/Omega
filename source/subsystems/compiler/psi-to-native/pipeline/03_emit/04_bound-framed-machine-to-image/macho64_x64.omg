@@ -86,8 +86,13 @@ public machine emit_macho64_x64_linked(
         requires i <= |mc|::MACHO_MAX_IMPORTS
         terminates by ((|mc|::MACHO_MAX_IMPORTS - i) * 2u64 + 1u64)
     {
-        transition i < (spec.import_count as u64) && i < |mc|::MACHO_MAX_IMPORTS {
-            true -> step_st(spec, img, b, i),
+        transition i < (spec.import_count as u64) {
+            true -> {
+                transition i < |mc|::MACHO_MAX_IMPORTS {
+                    true -> step_st(spec, img, b, i),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -129,8 +134,13 @@ public machine emit_macho64_x64_linked(
         requires k <= |mc|::MACHO_MAX_PATCHES
         terminates by ((|mc|::MACHO_MAX_PATCHES - k) * 2u64 + 1u64)
     {
-        transition k < (spec.call_patch_count as u64) && k < |mc|::MACHO_MAX_PATCHES {
-            true -> step_pc(spec, uc_off, code_len, img, b, k),
+        transition k < (spec.call_patch_count as u64) {
+            true -> {
+                transition k < |mc|::MACHO_MAX_PATCHES {
+                    true -> step_pc(spec, uc_off, code_len, img, b, k),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
@@ -147,19 +157,20 @@ public machine emit_macho64_x64_linked(
     {
         let coff: u64 = spec.call_code_off[k] as u64;
         let imp_i: u64 = spec.call_imp_idx[k] as u64;
-        let site: u64 = match uc_off <= 65536u64 && coff <= 65536u64 {
+        let site_ok: bool = uc_off <= 65536u64 && coff <= 65536u64 && coff + 5u64 <= code_len;
+        let imp_ok: bool = imp_i < |mc|::MACHO_MAX_IMPORTS && imp_i < (spec.import_count as u64);
+        let site: u64 = match site_ok {
             true -> uc_off + coff,
             false -> 0u64
         };
-        let tgt: u64 = match imp_i < |mc|::MACHO_MAX_IMPORTS {
+        let tgt: u64 = match imp_ok {
             true -> |mc|::MACHO_DYN_STUBS_OFF + imp_i * 6u64,
             false -> 0u64
         };
         let tgt_w: u32 in |numeric_policy|::Wrapping = (tgt as u32) as + |numeric_policy|::Wrapping;
         let next_w: u32 in |numeric_policy|::Wrapping = ((site + 5u64) as u32) as + |numeric_policy|::Wrapping;
         let rel32: u32 = (tgt_w - next_w) as - |numeric_policy|::Wrapping;
-        let ok: bool = coff <= 65536u64 && coff + 5u64 <= code_len && imp_i < (spec.import_count as u64) && |slab|::img_view_put_u8(img, b, site, 232u8)
-            && |slab|::img_view_put_u32_le(img, b, site + 1u64, rel32);
+        let ok: bool = site_ok && imp_ok && |slab|::img_view_put_u8(img, b, site, 232u8) && |slab|::img_view_put_u32_le(img, b, site + 1u64, rel32);
         transition ok {
             true -> patch_calls(spec, uc_off, code_len, img, b, k + 1u64),
             _ -> false

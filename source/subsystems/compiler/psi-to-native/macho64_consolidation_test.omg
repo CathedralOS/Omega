@@ -646,3 +646,85 @@ machine debug_arm64_and_x64_emit_data_seg_and_sig_tamper(
     ) && |mc|::verify_macho64_image_page_sig(@bufs.x64_img, 14u64));
     require_true(!|mx64|::emit_macho64_x64_debug(@bufs.out, 0u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.x64_img) && !bufs.x64_img.ok);
 }
+
+// Positive + negative twins for Mach-O ARM64 and x86_64 linked emitters:
+// verify out-of-range import/call-patch counts and invalid call patch targets
+// fail closed without overwriting the Mach-O header at offset 0.
+machine linked_arm64_and_x64_reject_overflow_and_invalid_call_patches(
+    bufs: @mutable MachO64ConsolidationBufs
+)
+    satisfies MachO64ConsolidationTests::run
+    crashes? Trap
+{
+    let d_sys: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let imp_sym: [u8; 5] = "_puts";
+    let a64_code: [u8; 8] = [0x00u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let x64_code: [u8; 8] = [0xe8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8, 0x90u8, 0x90u8];
+
+    // Positive baseline: 1 import + 1 valid call patch succeeds on both ARM64 and x86_64.
+    |mc|::macho_link_spec_init(false, @mutable bufs.spec);
+    require_true(|mc|::macho_link_add_dylib(@mutable bufs.spec, @d_sys[..]) == 1u8);
+    require_true(|mc|::macho_link_add_import(@mutable bufs.spec, 1u8, @imp_sym[..]) == 0u8);
+    require_true(|mc|::macho_link_add_call_patch(@mutable bufs.spec, 0u32, 0u8));
+
+    mutable a64_ok_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let a64_ok_lay: |mc|::MachOLinkedLayout = |ma64|::emit_macho64_arm64_linked(
+        @bufs.spec,
+        @a64_code[..],
+        8u64,
+        0u64,
+        @mutable a64_ok_view,
+        @mutable bufs.dyn_buf[..]
+    );
+    require_true(a64_ok_lay.ok && a64_ok_view.ok && rd_u32_le(@bufs.dyn_buf[..], 0u64) == |mc|::MACHO_MAGIC_64);
+
+    mutable x64_ok_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let x64_ok_lay: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(
+        @bufs.spec,
+        @x64_code[..],
+        8u64,
+        0u64,
+        @mutable x64_ok_view,
+        @mutable bufs.dyn_buf[..]
+    );
+    require_true(x64_ok_lay.ok && x64_ok_view.ok && rd_u32_le(@bufs.dyn_buf[..], 0u64) == |mc|::MACHO_MAGIC_64);
+
+    // Negative 1: import_count > MACHO_MAX_IMPORTS fails closed on both targets.
+    bufs.spec.import_count = (|mc|::MACHO_MAX_IMPORTS + 1u64) as u8;
+    mutable v1a: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l1a: |mc|::MachOLinkedLayout = |ma64|::emit_macho64_arm64_linked(@bufs.spec, @a64_code[..], 8u64, 0u64, @mutable v1a, @mutable bufs.dyn_buf[..]);
+    require_true(!l1a.ok && !v1a.ok);
+    mutable v1x: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l1x: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(@bufs.spec, @x64_code[..], 8u64, 0u64, @mutable v1x, @mutable bufs.dyn_buf[..]);
+    require_true(!l1x.ok && !v1x.ok);
+    bufs.spec.import_count = 1u8;
+
+    // Negative 2: call_patch_count > MACHO_MAX_PATCHES fails closed on both targets.
+    bufs.spec.call_patch_count = (|mc|::MACHO_MAX_PATCHES + 1u64) as u8;
+    mutable v2a: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l2a: |mc|::MachOLinkedLayout = |ma64|::emit_macho64_arm64_linked(@bufs.spec, @a64_code[..], 8u64, 0u64, @mutable v2a, @mutable bufs.dyn_buf[..]);
+    require_true(!l2a.ok && !v2a.ok);
+    mutable v2x: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l2x: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(@bufs.spec, @x64_code[..], 8u64, 0u64, @mutable v2x, @mutable bufs.dyn_buf[..]);
+    require_true(!l2x.ok && !v2x.ok);
+    bufs.spec.call_patch_count = 1u8;
+
+    // Negative 3: out-of-range call patch offset fails closed without clobbering offset 0 header.
+    bufs.spec.call_code_off[0] = 64u32;
+    mutable v3a: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l3a: |mc|::MachOLinkedLayout = |ma64|::emit_macho64_arm64_linked(@bufs.spec, @a64_code[..], 8u64, 0u64, @mutable v3a, @mutable bufs.dyn_buf[..]);
+    require_true(!l3a.ok && !v3a.ok && rd_u32_le(@bufs.dyn_buf[..], 0u64) == |mc|::MACHO_MAGIC_64);
+    mutable v3x: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l3x: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(@bufs.spec, @x64_code[..], 8u64, 0u64, @mutable v3x, @mutable bufs.dyn_buf[..]);
+    require_true(!l3x.ok && !v3x.ok && rd_u32_le(@bufs.dyn_buf[..], 0u64) == |mc|::MACHO_MAGIC_64);
+    bufs.spec.call_code_off[0] = 0u32;
+
+    // Negative 4: out-of-range call_imp_idx fails closed without clobbering offset 0 header.
+    bufs.spec.call_imp_idx[0] = 1u8;
+    mutable v4a: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l4a: |mc|::MachOLinkedLayout = |ma64|::emit_macho64_arm64_linked(@bufs.spec, @a64_code[..], 8u64, 0u64, @mutable v4a, @mutable bufs.dyn_buf[..]);
+    require_true(!l4a.ok && !v4a.ok && rd_u32_le(@bufs.dyn_buf[..], 0u64) == |mc|::MACHO_MAGIC_64);
+    mutable v4x: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920u64, 0u32);
+    let l4x: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(@bufs.spec, @x64_code[..], 8u64, 0u64, @mutable v4x, @mutable bufs.dyn_buf[..]);
+    require_true(!l4x.ok && !v4x.ok && rd_u32_le(@bufs.dyn_buf[..], 0u64) == |mc|::MACHO_MAGIC_64);
+}

@@ -604,3 +604,64 @@ public machine test_linked_elf64_split_image(
         }
     }
 }
+
+public machine test_linked_elf64_arm64_fail_closed(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    |elf64|::elf_link_spec_init(false, true, @mutable bufs.spec);
+    require_ok(|elf64|::elf_link_add_needed(@mutable bufs.spec, "libc.so.6"));
+    require_ok(|elf64|::elf_link_add_import(@mutable bufs.spec, "puts", "GLIBC_2.17") == 0u8);
+    require_ok(|elf64|::elf_link_add_call_patch(@mutable bufs.spec, 0u32, 0u8));
+
+    mutable a_code: [u8; 8];
+    _ = |cb|::write_u32(@mutable a_code[..], 0u64, |a64|::enc_bl(0u32));
+    _ = |cb|::write_u32(@mutable a_code[..], 4u64, |a64|::enc_ret());
+
+    // Positive baseline: valid 1-import spec with aligned call patch succeeds.
+    mutable ok_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let ok_lay: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(
+        @bufs.spec,
+        @a_code[..],
+        8u64,
+        0u64,
+        @mutable ok_view,
+        @mutable bufs.slab_bytes[..]
+    );
+    require_ok(ok_lay.ok && ok_view.ok && bufs.slab_bytes[0] == 127u8 && bufs.slab_bytes[1] == 69u8);
+
+    // Negative 1: import_count > ELF_MAX_IMPORTS fails closed.
+    bufs.spec.import_count = (|elf64|::ELF_MAX_IMPORTS + 1u64) as u8;
+    mutable v1: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let l1: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(@bufs.spec, @a_code[..], 8u64, 0u64, @mutable v1, @mutable bufs.slab_bytes[..]);
+    require_ok(!l1.ok && !v1.ok);
+    bufs.spec.import_count = 1u8;
+
+    // Negative 2: call_patch_count > ELF_MAX_PATCHES fails closed.
+    bufs.spec.call_patch_count = (|elf64|::ELF_MAX_PATCHES + 1u64) as u8;
+    mutable v2: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let l2: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(@bufs.spec, @a_code[..], 8u64, 0u64, @mutable v2, @mutable bufs.slab_bytes[..]);
+    require_ok(!l2.ok && !v2.ok);
+    bufs.spec.call_patch_count = 1u8;
+
+    // Negative 3: out-of-range call_imp_idx fails closed without clobbering ELF magic at offset 0.
+    bufs.spec.call_imp_idx[0] = 1u8;
+    mutable v3: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let l3: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(@bufs.spec, @a_code[..], 8u64, 0u64, @mutable v3, @mutable bufs.slab_bytes[..]);
+    require_ok(!l3.ok && !v3.ok && bufs.slab_bytes[0] == 127u8 && bufs.slab_bytes[1] == 69u8);
+    bufs.spec.call_imp_idx[0] = 0u8;
+
+    // Negative 4: out-of-range call_code_off fails closed without clobbering ELF magic at offset 0.
+    bufs.spec.call_code_off[0] = 100u32;
+    mutable v4: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let l4: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(@bufs.spec, @a_code[..], 8u64, 0u64, @mutable v4, @mutable bufs.slab_bytes[..]);
+    require_ok(!l4.ok && !v4.ok && bufs.slab_bytes[0] == 127u8 && bufs.slab_bytes[1] == 69u8);
+
+    // Negative 5: unaligned call_code_off fails closed (ARM64 BL requires 4-byte displacement alignment).
+    bufs.spec.call_code_off[0] = 2u32;
+    mutable v5: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let l5: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(@bufs.spec, @a_code[..], 8u64, 0u64, @mutable v5, @mutable bufs.slab_bytes[..]);
+    require_ok(!l5.ok && !v5.ok && bufs.slab_bytes[0] == 127u8 && bufs.slab_bytes[1] == 69u8);
+}
