@@ -575,6 +575,33 @@ mod tests {
     }
 
     #[test]
+    fn shortest_call_paths_replace_parents_between_roots() {
+        let [first, detour, shortcut, join, second] =
+            [1, 2, 3, 4, 5].map(|id| MachineId::new(id).unwrap());
+        let target = BoundaryMachineId::new(1).unwrap();
+        use Callable::{Boundary, Machine};
+        let edges = [
+            (Machine(first), Machine(detour)),
+            (Machine(first), Machine(shortcut)),
+            (Machine(detour), Machine(join)),
+            (Machine(shortcut), Boundary(target)),
+            (Machine(join), Boundary(target)),
+            (Machine(second), Machine(join)),
+        ];
+        let traces = collect_raw_boundary_call_paths(&[first, second], &[target], &edges);
+        assert_eq!(traces.spans.len(), 2);
+        assert_eq!(traces.steps.len(), 6);
+        assert_eq!(
+            traces.trace_steps(traces.spans[0]),
+            &[Machine(first), Machine(shortcut), Boundary(target)]
+        );
+        assert_eq!(
+            traces.trace_steps(traces.spans[1]),
+            &[Machine(second), Machine(join), Boundary(target)]
+        );
+    }
+
+    #[test]
     fn dense_call_paths_reuse_slots_across_many_roots() {
         let roots = (1..=70)
             .map(|id| MachineId::new(id).unwrap())
