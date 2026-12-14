@@ -48,22 +48,35 @@ public machine immutable_scalar_source(
 ) -> u64
     requires place < |psi|::MAX_PLACES
 {
-    let slot: u64 = |cint|::place_slot(body, place);
     let identity: u64 = key as u64;
     transition {
         |cint|::place_val_key(body, state, place) != key -> 0,
-        identity > VALUE_KEY_BASE && identity < VALUE_KEY_BASE + |psi|::MAX_VALS && slot > 0 && slot < |psi|::MAX_PLACES -> {
+        identity > VALUE_KEY_BASE && identity < VALUE_KEY_BASE + |psi|::MAX_VALS -> {
             let source: u64 = identity - VALUE_KEY_BASE;
-            let binding: |psi|::Place = body.places[place];
-            match binding.kind == |psi|::PLACE_LOCAL && binding.mutable_flag == 0 && binding.field_count == 1 && state.place_state[place] == |cst|::PSTATE_INIT
-                    && state.place_live[slot] == 1 && state.place_val[slot] == source && source < |psi|::MAX_VALS && state.val_known[source] == 1
-                    && state.val_key[source] == 0 && body.vals[source].type_id == binding.type_id && |psi|::defining_inst(body, source, before) != 0 {
+            match source < |psi|::MAX_VALS && state.val_key[source] == 0 && holds_immutable_scalar(body, state, place, source, before) {
                 true -> source,
                 _ -> 0
             }
         },
         _ -> 0
     }
+}
+
+machine holds_immutable_scalar(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    place: u64,
+    source: u64,
+    before: u64
+) -> bool
+    requires place < |psi|::MAX_PLACES
+{
+    let slot: u64 = |cint|::place_slot(body, place);
+    let binding: |psi|::Place = body.places[place];
+    binding.kind == |psi|::PLACE_LOCAL && binding.mutable_flag == 0 && binding.field_count == 1 && state.place_state[place] == |cst|::PSTATE_INIT
+        && slot > 0 && slot < |psi|::MAX_PLACES && state.place_live[slot] == 1 && state.place_val[slot] == source
+        && source > 0 && source < |psi|::MAX_VALS && state.val_known[source] == 1 && body.vals[source].type_id == binding.type_id
+        && |psi|::defining_inst(body, source, before) != 0
 }
 
 // Copy propagation can replace a guard's read with the defining SSA value
@@ -310,7 +323,8 @@ machine exclude_order(
     order: u64
 ) {
     let definition: u64 = |psi|::defining_inst(body, order, |psi|::MAX_INSTS);
-    match guard > 0 && guard < |psi|::MAX_VALS && body.vals[guard].type_id == |psi|::TY_BOOL && state.val_key[guard] != 0
+    match guard > 0 && guard < |psi|::MAX_VALS && body.vals[guard].type_id == |psi|::TY_BOOL
+            && (state.val_key[guard] != 0 || forwarded_scalar_key(body, state, val_key_of(state, guard), |psi|::MAX_INSTS, 1) != 0)
             && definition > 0 && definition < |psi|::MAX_INSTS {
         true -> {
             let comparison: |psi|::Inst = body.insts[definition];
@@ -325,6 +339,34 @@ machine exclude_order(
         },
         _ -> {}
     };
+}
+
+// Within the defining block, lowering can forward a local's original
+// Boolean value directly. Across an edge it emits a read instead. Match
+// that read only while the initialized local still holds this definition.
+machine same_order_guard(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    guard: u64,
+    condition: u64
+) -> bool {
+    transition {
+        guard == 0 || guard >= |psi|::MAX_VALS || condition == 0 || condition >= |psi|::MAX_VALS -> false,
+        state.val_key[guard] != 0 && same_leaf_source(body, state, guard, condition) -> true,
+        _ -> {
+            let definition: u64 = |psi|::defining_inst(body, condition, |psi|::MAX_INSTS);
+            let key: u16 = state.val_key[condition];
+            transition definition > 0 && definition < |psi|::MAX_INSTS && key != 0 && key == val_key_of(state, guard) {
+                true -> {
+                    let read: |psi|::Inst = body.insts[definition];
+                    let place: u64 = read.arg0;
+                    read.op == |psi|::OP_READ && read.type_id == |psi|::TY_BOOL && place > 0 && place < |psi|::MAX_PLACES
+                        && |cint|::place_val_key(body, state, place) == key && holds_immutable_scalar(body, state, place, guard, definition)
+                },
+                _ -> false
+            }
+        }
+    }
 }
 
 public machine apply_guarded_orders(
@@ -352,7 +394,7 @@ public machine apply_guarded_orders(
                 let guard: u64 = (pair >> 16) & 65535;
                 let definition: u64 = pair & 65535;
                 match (pair & GUARDED_ORDER) != 0 && ((state.nonzero_active >> (row as u32)) & 1) != 0 && definition > 0
-                        && definition < |psi|::MAX_INSTS && same_leaf_source(body, state, guard, condition) {
+                        && definition < |psi|::MAX_INSTS && same_order_guard(body, state, guard, condition) {
                     true -> {
                         let comparison: |psi|::Inst = body.insts[definition];
                         // !(a < b) gives b <= a. Only !(a <= b) is strict.
