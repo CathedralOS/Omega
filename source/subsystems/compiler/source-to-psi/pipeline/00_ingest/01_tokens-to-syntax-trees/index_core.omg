@@ -643,9 +643,10 @@ const BRACKET_ARRAY: u8 = 1;
 const PAREN_GROUP: u8 = 2;
 const BRACE_MACHINE: u8 = 3;
 const BRACE_ASSEMBLY: u8 = 4;
-const BRACKET_INDEX: u8 = 5;
-const BRACKET_RANGE: u8 = 6;
-const BRACKET_TYPE: u8 = 7;
+const BRACE_ARMS: u8 = 5;
+const BRACKET_INDEX: u8 = 6;
+const BRACKET_RANGE: u8 = 7;
+const BRACKET_TYPE: u8 = 8;
 
 const ARRAY_VALUE: u8 = 1;
 const ARRAY_TYPE: u8 = 2;
@@ -681,6 +682,7 @@ public data BodyDelimiters {
     grouped_name: bool;
     prior: u16;
     previous: u16;
+    introduces_operand: bool;
     angles: u16;
     comparison: u16;
     scrutinee: u16;
@@ -953,6 +955,7 @@ public machine start_body(
     delimiters.grouped_name = false;
     delimiters.prior = 0;
     delimiters.previous = |lex|::TOK_LBRACE;
+    delimiters.introduces_operand = false;
     delimiters.angles = 0;
     delimiters.comparison = 0;
     delimiters.scrutinee = 0;
@@ -1043,7 +1046,7 @@ machine check_comparison(
                 true -> 0,
                 _ -> delimiters.scrutinee
             };
-            delimiters.scrutinee = 0;
+            // The opening brace consumes this marker when it records the arm list.
             true
         },
         (power > 0 && power < |infix|::COMPARISON) || kind == |lex|::TOK_COMMA || kind == |lex|::TOK_SEMI || kind == |lex|::TOK_EQ || kind == |lex|::TOK_ARROW || kind == |lex|::TOK_COLON || kind == |lex|::TOK_DOT2 || kind == |lex|::TOK_DOT2EQ -> {
@@ -1122,9 +1125,6 @@ public machine check_body_syntax(
     };
     let depth: u64 = delimiters.count;
     let application: u64 = delimiters.application;
-    // A mnemonic at the start of an instruction introduces its operands.
-    // The assembly checker owns the operand types for that mnemonic.
-    let instruction: bool = previous == |lex|::TOK_IDENT && (delimiters.prior == |lex|::TOK_LBRACE || delimiters.prior == |lex|::TOK_SEMI) && in_assembly_block(delimiters);
     let requires_call: bool = delimiters.call_required && delimiters.angles == 0 && application != 0 && (previous == |lex|::TOK_GT || previous == |lex|::TOK_SHR);
     match delimiters.angles == 0 {
         true -> {
@@ -1172,7 +1172,7 @@ public machine check_body_syntax(
             fail_parse(program, |ptab|::PARSE_CONSTANT_POLICY, |lex|::Token { kind: kind, start: token.start, len: length })
         },
         previous == |lex|::TOK_DOT && !|lex|::is_word_token(kind) && kind != |lex|::TOK_PIPE -> fail_expected(program, |ptab|::PARSE_IDENTIFIER, token),
-        (kind == |lex|::TOK_INT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_BANG || kind == |lex|::TOK_TILDE) && binding == 0 && !delimiters.nested_header && !instruction && (delimiters.angles == 0 || delimiters.grouped_name) && ends_operand(previous) -> {
+        (kind == |lex|::TOK_INT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_BANG || kind == |lex|::TOK_TILDE) && binding == 0 && !delimiters.nested_header && !delimiters.introduces_operand && (delimiters.angles == 0 || delimiters.grouped_name) && ends_operand(previous) -> {
             let closer: u16 = match depth > 0 && depth <= MAX_SYNTAX_DEPTH {
                 true -> delimiters.expected[depth - 1].closer as u16,
                 _ -> 0
@@ -1201,6 +1201,11 @@ public machine check_body_syntax(
         named && kind != |lex|::TOK_COLON && (kind != |lex|::TOK_LBRACKET || previous == |lex|::TOK_RBRACKET) && !(pattern_name && (pattern_start || kind == |lex|::TOK_COLON2)) && !(delimiters.braces > 0 && previous == |lex|::TOK_AS && |lex|::is_word_token(kind)) ->
             |pops|::fail_program_span(program, |ptab|::CHK_MISSING_LOCAL_TYPE, token.start, token.len),
         _ -> {
+            // Keep the role with the token across lexer windows. A mnemonic
+            // starts its operands and a pattern's if starts its guard.
+            let arm: bool = depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == BRACE_ARMS;
+            delimiters.introduces_operand = kind == |lex|::TOK_IDENT && ((starts_statement && in_assembly_block(delimiters)) || (arm && (ends_operand(previous)
+                || previous == |lex|::TOK_RBRACE) && span_eq_lit(src, token.start, token.len, "if")));
             delimiters.binding = match {
                 binding == LOCAL_LET && kind == |lex|::TOK_MUTABLE -> {
                     delimiters.pending = token;
@@ -1324,6 +1329,7 @@ public machine accept_body_token(
                 kind == |lex|::TOK_LBRACE && ((machine_body && delimiters.assembly_header) || (opens_machine && in_assembly_block(delimiters))) ->
                     BRACE_ASSEMBLY,
                 kind == |lex|::TOK_LBRACE && opens_machine -> BRACE_MACHINE,
+                kind == |lex|::TOK_LBRACE && delimiters.scrutinee != 0 -> BRACE_ARMS,
                 kind == |lex|::TOK_LBRACKET -> bracket,
                 kind == |lex|::TOK_LPAREN && (starts_array(previous) || previous == |lex|::TOK_BANG || previous == |lex|::TOK_TILDE) -> PAREN_GROUP,
                 _ -> 0
@@ -1339,7 +1345,10 @@ public machine accept_body_token(
                 role: role,
                 angles: delimiters.angles,
                 comparison: delimiters.comparison,
-                scrutinee: delimiters.scrutinee,
+                scrutinee: match kind == |lex|::TOK_LBRACE {
+                    true -> 0,
+                    _ -> delimiters.scrutinee
+                },
                 cast: delimiters.cast,
                 call_required: delimiters.call_required,
                 argument_group: role == PAREN_GROUP && delimiters.application != 0 && (previous == |lex|::TOK_LT || previous == |lex|::TOK_COMMA),
