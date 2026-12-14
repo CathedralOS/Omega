@@ -4,6 +4,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
+use {stage01_machines_and_math_bindings}/clauses.omg;
 
 use {psi_tokens}/punctuation.omg as punct;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -23,6 +24,7 @@ data Reason [copy] {
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
+    case MachineClause(issue: |clauses|::Issue);
     case Identifier;
     case Import(status: |imports|::ImportStatus);
     case Duplicate(original: u64);
@@ -431,6 +433,7 @@ public machine error_message(
                 0,
                 "standalone `boundary operator` declarations are retired; bind fixed operator tokens on a `boundary machine <token> Name(...)` declaration"
             ),
+        Reason::MachineClause { issue } -> clause_message(source, issue, out),
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::Duplicate { original } -> {
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
@@ -455,5 +458,63 @@ public machine error_message(
             }
         },
         Reason::Identifier -> expected_token(source, error, out)
+    }
+}
+
+public machine machine_clause(
+    issue: |clauses|::Issue,
+    site: |input|::SourceSpan
+) -> ParseError {
+    ParseError {
+        start: site.start as u64,
+        end: site.end as u64,
+        reason: Reason::MachineClause { issue: issue },
+        ..
+    }
+}
+
+machine clause_message(
+    source: @[u8],
+    issue: |clauses|::Issue,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition issue {
+        |clauses|::Issue::DuplicateTermination -> |src|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
+        |clauses|::Issue::DuplicateBlock -> |src|::append_bytes(out, 0, "duplicate `blocks` operational clause"),
+        |clauses|::Issue::DuplicateSuspend -> |src|::append_bytes(out, 0, "duplicate `suspends` operational clause"),
+        |clauses|::Issue::TrailingService ->
+            |src|::append_bytes(out, 0, "`reaches none` admits no service members; write `reaches <Service> + ...` to name services"),
+        |clauses|::Issue::MissingService -> |src|::append_bytes(out, 0, "expected a service after `reaches`; write `reaches none` for an empty reach ceiling"),
+        |clauses|::Issue::RetiredCrashNone -> |src|::append_bytes(out, 0, "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes"),
+        |clauses|::Issue::RetiredEffects -> |src|::append_bytes(out, 0, "the `effects` reach clause is retired; write `reaches <Service> + ...`"),
+        |clauses|::Issue::RetiredVia ->
+            |src|::append_bytes(out, 0, "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`"),
+        |clauses|::Issue::BareTermination ->
+            |src|::append_bytes(
+                out,
+                0,
+                "bare `terminates` is retired: termination is the uniform default — omit it to promise termination, write `terminates?` to opt out, or write `terminates by <subjects> [-> View]` for a cyclic witness"
+            ),
+        |clauses|::Issue::ConflictingRank -> |src|::append_bytes(out, 0, "`terminates by` cannot be combined with `terminates?`"),
+        |clauses|::Issue::MissingBody ->
+            |src|::append_bytes(
+                out,
+                0,
+                "expected one of `terminates`, `decreases`, `reaches`, `invokes <binding>`, `suspends`, `blocks`, `crashes <Cause>`, `boundary`, `requires`, `ensures`, `->`, `{`, found EOF"
+            ),
+        |clauses|::Issue::UnknownCause { name } -> {
+            let start: u64 = name.start as u64;
+            let end: u64 = name.end as u64;
+            transition start <= end && end <= source.length {
+                true -> {
+                    let prefix: u64 = |src|::append_bytes(out, 0, "unknown crash cause `");
+                    let written: u64 = |src|::append_bytes(out, prefix, @source[start..end]);
+                    |src|::append_bytes(out, written, "`; expected `Trap` or `Abort`")
+                },
+                false -> 0
+            }
+        }
     }
 }

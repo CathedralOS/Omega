@@ -7,14 +7,18 @@ use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as spans;
+use clauses.omg;
 
 public data MachineResult [copy] {
     case Parsed(declaration: |declarations|::Machine, rest: |input|::ParserCursor);
     case Refused(refusal: |input|::ParseRefusal);
+    case InvalidClause(issue: |clauses|::Issue, site: |input|::SourceSpan);
     case Incomplete;
 }
 
 public machine parse_machine(
+    source: @[u8],
+    page: @mutable |declarations|::ClausePage,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     is_public: bool,
@@ -28,11 +32,13 @@ public machine parse_machine(
     // Operators and file-qualified heads need their own spelling parser.
     transition |tokens|::compact_is_punctuation(head) && head != |input|::PUNCT_SEMICOLON {
         true -> MachineResult::Incomplete,
-        false -> parse_machine_path(stream, cursor, cursor, is_public, generation, members, used, used)
+        false -> parse_machine_path(source, page, stream, cursor, cursor, is_public, generation, members, used, used)
     }
 }
 
 machine parse_machine_path(
+    source: @[u8],
+    page: @mutable |declarations|::ClausePage,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
@@ -59,7 +65,7 @@ machine parse_machine_path(
                             let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                             transition |input|::cursor_code(stream, next) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
                                 true -> MachineResult::Incomplete,
-                                false -> parse_machine_path(stream, start, next, is_public, generation, members, first, index + 1u32)
+                                false -> parse_machine_path(source, page, stream, start, next, is_public, generation, members, first, index + 1u32)
                             }
                         },
                         false -> {
@@ -72,7 +78,7 @@ machine parse_machine_path(
                                 false -> |ids|::ident_missing()
                             };
                             let declaration: |declarations|::Machine = |declarations|::Machine { path: path, is_public: is_public, entry_name: entry, .. };
-                            parse_optional_parameters(stream, start, rest, declaration)
+                            parse_optional_parameters(source, page, stream, start, rest, declaration)
                         }
                     }
                 }
@@ -82,6 +88,8 @@ machine parse_machine_path(
 }
 
 machine parse_optional_parameters(
+    source: @[u8],
+    page: @mutable |declarations|::ClausePage,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
@@ -90,11 +98,11 @@ machine parse_optional_parameters(
     crashes? Trap
 {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN {
-        false -> parse_body(stream, start, cursor, declaration),
+        false -> parse_contracts(source, page, stream, start, cursor, declaration),
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN {
-                true -> parse_body(stream, start, |input|::cursor_advance(stream, next), declaration),
+                true -> parse_contracts(source, page, stream, start, |input|::cursor_advance(stream, next), declaration),
                 false -> MachineResult::Incomplete
             }
         }
@@ -138,4 +146,22 @@ machine finish(
         span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
     };
     MachineResult::Parsed { declaration: item, rest: rest }
+}
+
+machine parse_contracts(
+    source: @[u8],
+    page: @mutable |declarations|::ClausePage,
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    initial: |declarations|::Machine
+) -> MachineResult
+    crashes? Trap
+{
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, page) {
+        |clauses|::Result::Parsed { declaration, rest } -> parse_body(stream, start, rest, declaration),
+        |clauses|::Result::Identifier { refusal } -> MachineResult::Refused { refusal: refusal },
+        |clauses|::Result::Invalid { issue, site } -> MachineResult::InvalidClause { issue: issue, site: site },
+        |clauses|::Result::Incomplete -> MachineResult::Incomplete
+    }
 }

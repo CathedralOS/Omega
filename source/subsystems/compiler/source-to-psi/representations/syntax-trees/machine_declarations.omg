@@ -6,6 +6,7 @@ use identifiers.omg as ids;
 
 // Operational keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
+    case TerminatesQuestion;
     case ReachesNone;
     case Suspends;
     case Blocks;
