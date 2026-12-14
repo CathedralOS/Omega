@@ -1,66 +1,48 @@
-// Punctuation classes for bare-binding terminators, membership connectors,
-// and static-argument terminators.
-public const PUNCTUATION_OTHER: u64 = 0u64;
-public const PUNCTUATION_COMMA: u64 = 1u64;
-public const PUNCTUATION_RIGHT_PAREN: u64 = 2u64;
-public const PUNCTUATION_AMPERSAND: u64 = 3u64;
-public const PUNCTUATION_PIPE: u64 = 4u64;
-public const PUNCTUATION_GREATER: u64 = 5u64;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
 
-// Word classes excluded from bare-binding pattern heads.
-public const HEAD_WORD_IDENTIFIER: u64 = 0u64;
-public const HEAD_WORD_WILDCARD: u64 = 1u64;
-public const HEAD_WORD_TRUE: u64 = 2u64;
-public const HEAD_WORD_FALSE: u64 = 3u64;
-
-// Membership connector binary operators matching `expressions/membership.rs`.
-public const MEMBERSHIP_CONNECTOR_NONE: u64 = 0u64;
-public const MEMBERSHIP_CONNECTOR_AND: u64 = 1u64;
-public const MEMBERSHIP_CONNECTOR_OR: u64 = 2u64;
-
+// The arm ends before its arrow. A following path separator or application
+// keeps the name in the path parser, even when the last member is bare.
 public machine is_bare_binding_pattern_head(
-    path_member_count: u64,
-    after_path_is_empty: bool,
-    after_path_is_if_keyword: bool,
-    after_path_punctuation: u64,
-    starts_with_identifier: bool,
-    head_word_kind: u64
+    kinds: @[u8],
+    head_word: @[u8]
 ) -> bool {
-    let valid_terminator: bool = after_path_is_empty || after_path_is_if_keyword || match after_path_punctuation {
-        // PUNCTUATION_COMMA | PUNCTUATION_RIGHT_PAREN
-        1u64 -> true,
-        2u64 -> true,
-        _ -> false
-    };
-    let excluded_word: bool = match head_word_kind {
-        // HEAD_WORD_WILDCARD | HEAD_WORD_TRUE | HEAD_WORD_FALSE
-        1u64 -> true,
-        2u64 -> true,
-        3u64 -> true,
-        _ -> false
-    };
-    path_member_count == 1u64 && valid_terminator && starts_with_identifier && !excluded_word
+    let head: u64 = |tokens|::next_semantic(kinds, 0u64);
+    match |tokens|::code_at(kinds, head) == |tokens|::KIND_IDENTIFIER && head_word.length > 0u64 {
+        false -> false,
+        true -> {
+            let rest: u64 = |tokens|::following(kinds, head);
+            let code: u8 = |tokens|::code_at(kinds, rest);
+            let terminator: bool = rest == kinds.length || code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF || code == |delimiters|::COMMA || code == |delimiters|::RIGHT_PAREN;
+            terminator && !|keywords|::lexeme_equals(head_word, "_") && !|keywords|::lexeme_equals(head_word, "true") && !|keywords|::lexeme_equals(
+                head_word,
+                "false"
+            )
+        }
+    }
 }
 
-public machine classify_membership_connector(
-    punctuation_kind: u64
-) -> u64 {
-    match punctuation_kind {
-        // PUNCTUATION_AMPERSAND
-        3u64 -> MEMBERSHIP_CONNECTOR_AND,
-        // PUNCTUATION_PIPE
-        4u64 -> MEMBERSHIP_CONNECTOR_OR,
-        _ -> MEMBERSHIP_CONNECTOR_NONE
+public data MembershipConnector [copy] {
+    case None;
+    case And;
+    case Or;
+}
+
+// Only a single & or | extends the same subject's domain test.
+public machine membership_connector(
+    code: u8
+) -> MembershipConnector {
+    transition {
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AMPERSAND -> MembershipConnector::And,
+        code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> MembershipConnector::Or,
+        _ -> MembershipConnector::None
     }
 }
 
 public machine is_static_argument_terminator(
-    punctuation_kind: u64
+    code: u8
 ) -> bool {
-    match punctuation_kind {
-        // PUNCTUATION_COMMA | PUNCTUATION_GREATER
-        1u64 -> true,
-        5u64 -> true,
-        _ -> false
-    }
+    code == |delimiters|::COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER
 }

@@ -407,11 +407,7 @@ fn parse_decomposition<'tokens, 'source>(
     pattern_input: Input<'tokens, 'source>,
     subject: Handle<MatchSubjectCapture>,
 ) -> ParseResult<'tokens, 'source, Option<Decomposition>> {
-    let positional = crate::patterns::positional::starts_positional_arm(pattern_input);
-    if !positional && (!pattern_input.at_path_head() || pattern_input.at_contextual("_")) {
-        return Ok((None, pattern_input));
-    }
-    if positional {
+    if crate::patterns::positional::starts_positional_arm(pattern_input) {
         // A positional pattern has no head: its subject's record gives each
         // place its field once the subject is typed.
         let (written, pattern_rest) =
@@ -427,66 +423,92 @@ fn parse_decomposition<'tokens, 'source>(
         ));
     }
 
-    let checkpoint = syntax_trees.append_checkpoint();
-    let applied = crate::expressions::primary::try_uninvoked_application(
-        syntax_trees,
-        pattern_input,
-        Some(PunctuationKind::LeftBrace),
-    );
-    let (path, application_type, after_path) = if let Some((path, rest)) = applied {
-        let (members, carrier) = crate::patterns::bindings::retain_applied_head(syntax_trees, path);
-        (members, carrier, rest)
-    } else {
-        let (members, rest) = parse_path_handle_span(pattern_input, |member| {
-            syntax_trees
-                .expressions
-                .append_identifier_path_member(member)
-        })?;
-        (members, Default::default(), rest)
-    };
-    if path.count() == 1
-        && (after_path.is_empty()
-            || after_path.at_keyword(KeywordKind::If)
-            || matches!(
-                after_path.first_punctuation(),
-                Some(PunctuationKind::Comma | PunctuationKind::RightParen)
-            ))
-        && pattern_input.at_identifier()
-        && !matches!(
-            pattern_input.current_word_spelling(),
-            Some("_" | "true" | "false")
-        )
-    {
-        let binding_span = syntax_trees.expressions.identifier_path_members(path)[0].source_span();
-        let name = syntax_trees.expressions.insert(ExpressionNode::Name {
-            members: path,
-            application: None,
-        });
-        syntax_trees.expressions.set_source_span(name, binding_span);
-        let pattern = TableDestructurePattern {
-            subject_binding: name,
-            has_rest: true,
-            ..Default::default()
-        };
-        return Ok((
-            Some(Decomposition::capture(syntax_trees, subject, pattern)),
-            after_path,
-        ));
-    }
-    if !after_path.at_punctuation(PunctuationKind::LeftBrace) {
-        syntax_trees.rewind_appended(checkpoint);
+    let head_word = pattern_input.current_word_spelling();
+    if !pattern_input.at_path_head() || head_word == Some("_") {
         return Ok((None, pattern_input));
     }
 
+    // Leave file-qualified heads to the path parser so this probe never
+    // constructs a qualified spelling or records a file use.
+    let single_name = if pattern_input.at_name_like() {
+        let (name, rest) = pattern_input.take_identifier()?;
+        (!rest.at_punctuation(PunctuationKind::ColonColon)).then_some((name, rest))
+    } else {
+        None
+    };
+    let (path, application_type, after_path) = if let Some((first, rest)) = single_name {
+        // The arm is already bounded by its arrow. Only an unqualified
+        // identifier before a guard, component boundary or end binds.
+        let bare_binding = pattern_input.at_identifier()
+            && (rest.is_empty()
+                || rest.at_keyword(KeywordKind::If)
+                || rest.at_punctuation(PunctuationKind::Comma)
+                || rest.at_punctuation(PunctuationKind::RightParen))
+            && !matches!(head_word, Some("true" | "false"));
+        if !bare_binding && !rest.at_punctuation(PunctuationKind::LeftBrace) {
+            return Ok((None, pattern_input));
+        }
+
+        let span = first.source_span();
+        let member = syntax_trees
+            .expressions
+            .append_identifier_path_member(first);
+        let members = HandleSpan::from_parts(member, 1);
+        if bare_binding {
+            let name = crate::expressions::primary::spanned(
+                syntax_trees,
+                ExpressionNode::Name {
+                    members,
+                    application: None,
+                },
+                span,
+            );
+            let pattern = TableDestructurePattern {
+                subject_binding: name,
+                has_rest: true,
+                ..Default::default()
+            };
+            return Ok((
+                Some(Decomposition::capture(syntax_trees, subject, pattern)),
+                rest,
+            ));
+        }
+        (members, Default::default(), rest)
+    } else {
+        let checkpoint = syntax_trees.append_checkpoint();
+        let applied = crate::expressions::primary::try_uninvoked_application(
+            syntax_trees,
+            pattern_input,
+            Some(PunctuationKind::LeftBrace),
+        );
+        if let Some((path, rest)) = applied {
+            let (members, carrier) =
+                crate::patterns::bindings::retain_applied_head(syntax_trees, path);
+            (members, carrier, rest)
+        } else {
+            let (members, rest) = parse_path_handle_span(pattern_input, |member| {
+                syntax_trees
+                    .expressions
+                    .append_identifier_path_member(member)
+            })?;
+            if !rest.at_punctuation(PunctuationKind::LeftBrace) {
+                syntax_trees.rewind_appended(checkpoint);
+                return Ok((None, pattern_input));
+            }
+            (members, Default::default(), rest)
+        }
+    };
+
     let (parsed_fields, pattern_rest) =
         crate::patterns::fields::parse_destructure_fields(syntax_trees, after_path)?;
-    let head = syntax_trees.expressions.insert(ExpressionNode::Name {
-        members: path,
-        application: None,
-    });
-    syntax_trees
-        .expressions
-        .set_source_span(head, pattern_input.source_span_until(after_path));
+    let head = crate::expressions::primary::spanned(
+        syntax_trees,
+        ExpressionNode::Name {
+            members: path,
+            application: None,
+        },
+        pattern_input.source_span_until(after_path),
+    );
     let pattern = TableDestructurePattern {
         application_type,
         head,
