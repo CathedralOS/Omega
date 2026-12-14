@@ -689,7 +689,7 @@ public machine load_build_policies_leaf(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition pidx < pool.pkg_count && pidx < 16 {
+        transition pidx < pool.pkg_count && pidx < |pl_pool|::MAX_PKG_ROOTS {
             true -> blocks? step_dp(pool, prog_src, prog, sidx, active_target, ts, pol, pidx),
             _ -> {}
         }
@@ -703,7 +703,7 @@ public machine load_build_policies_leaf(
             pol: @mutable |lr_hlp|::BuildPolicyState,
             pidx: u64
         )
-            requires pidx < 16
+            requires pidx < |pl_pool|::MAX_PKG_ROOTS
             blocks?
             reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
