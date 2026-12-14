@@ -1,25 +1,24 @@
 use crate::token_input::cursor::{Input, ParseResult};
+use language_core::BindingRelevance;
 use tokens::PunctuationKind;
 
 pub(crate) fn parse_binding_relevance_brackets<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     site: &str,
-) -> ParseResult<'tokens, 'source, language_core::BindingRelevance> {
+) -> ParseResult<'tokens, 'source, BindingRelevance> {
     if !input.at_punctuation(PunctuationKind::LeftBracket) {
-        return Ok((language_core::BindingRelevance::Relevant, input));
+        return Ok((BindingRelevance::Relevant, input));
     }
 
     let mut input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
-    let mut relevance = language_core::BindingRelevance::Relevant;
-    let mut declared_erased = false;
+    let mut relevance = BindingRelevance::Relevant;
     while !input.at_punctuation(PunctuationKind::RightBracket) {
         if input.at_contextual("erased") {
             let next = input.take_contextual("erased")?;
-            if declared_erased {
+            if relevance.is_erased() {
                 return Err(next.error_here("duplicate binding property `erased`"));
             }
-            declared_erased = true;
-            relevance = language_core::BindingRelevance::Erased;
+            relevance = BindingRelevance::Erased;
             input = next;
         } else {
             let (name, next) = input.take_identifier()?;

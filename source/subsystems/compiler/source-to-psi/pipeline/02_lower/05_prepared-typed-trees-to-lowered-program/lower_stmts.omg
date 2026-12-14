@@ -1,4 +1,4 @@
-use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
+use representations/binding_relevance.omg as relevance;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/storage_cleanup.omg as storage;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/block_bindings.omg as binding;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/indexed_store.omg as indexed;
@@ -5010,9 +5010,9 @@ public machine lower_let(
         let n_pos: u64 = |lcor|::tok_abs_start(ts, name_i, base);
         let n_len: u64 = |lcor|::tok_len(ts, name_i);
         let dup: u64 = |lcor|::lookup_place(src, ir, n_pos, n_len);
-        let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, name_i + 1, base);
+        let props: |relevance|::ParsedBindingRelevance = |relevance|::parse_binding_relevance_brackets(src, ts, name_i + 1, base);
         let col_i: u64 = props.next;
-        let ty_i: u64 = match col_i < |lex|::TOK_LAST {
+        let ty_i: u64 = match col_i != 0 && col_i < |lex|::TOK_LAST {
             true -> col_i + 1,
             _ -> |lex|::TOK_LAST
         };

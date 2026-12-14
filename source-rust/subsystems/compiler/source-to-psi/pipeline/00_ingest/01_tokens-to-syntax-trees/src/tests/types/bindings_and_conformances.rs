@@ -137,50 +137,56 @@ fn rejects_unknown_or_duplicate_field_relevance_properties() {
     }
 }
 
-#[test]
-fn parses_binding_relevance_on_signature_parameters_and_locals() {
-    let source = r#"
-        data Main { v: i32; }
-        machine Main::main(main: @mutable Main, n: i32, bound [erased]: i32) {
-            let x [erased]: i32 = 0;
-            mutable y: i32 = 1;
-        }
-    "#;
+fn assert_binding_relevance(source: &str) {
     let parsed = crate::tests::parse_source(source);
     let machine = crate::tests::root_machine(&parsed, "machine declaration");
     let [state] = parsed.items.state_handles(machine.states) else {
         panic!("one state");
     };
     let state = parsed.items.state(*state);
-    let parameters = parsed
-        .items
-        .state_parameters(state.parameters)
-        .iter()
-        .map(|handle| parsed.items.state_parameter(*handle))
-        .collect::<Vec<_>>();
-    let [receiver, n, bound] = parameters.as_slice() else {
+    let [receiver, n, bound] = parsed.items.state_parameters(state.parameters) else {
         panic!("three parameters");
     };
-    assert_eq!(receiver.relevance, BindingRelevance::Relevant);
-    assert_eq!(n.relevance, BindingRelevance::Relevant);
-    assert_eq!(bound.relevance, BindingRelevance::Erased);
+    let parameter_relevance = |handle| parsed.items.state_parameter(handle).relevance;
+    assert_eq!(parameter_relevance(*receiver), BindingRelevance::Relevant);
+    assert_eq!(parameter_relevance(*n), BindingRelevance::Relevant);
+    assert_eq!(parameter_relevance(*bound), BindingRelevance::Erased);
 
-    let locals = parsed
-        .items
-        .statements(state.statements)
-        .iter()
-        .filter_map(|handle| match parsed.statements.statement(*handle) {
-            syntax_trees::statement::StatementNode::LocalData(local) => Some(local),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let [x, y] = locals.as_slice() else {
-        panic!("two locals");
+    let [first, second] = parsed.items.statements(state.statements) else {
+        panic!("two statements");
     };
+    let local = |handle| match parsed.statements.statement(handle) {
+        syntax_trees::statement::StatementNode::LocalData(local) => local,
+        _ => panic!("local binding"),
+    };
+    let x = local(*first);
+    let y = local(*second);
     assert_eq!(x.relevance, BindingRelevance::Erased);
     assert!(!x.is_mutable);
     assert_eq!(y.relevance, BindingRelevance::Relevant);
     assert!(y.is_mutable);
+}
+
+#[test]
+fn parses_binding_relevance_on_signature_parameters_and_locals() {
+    assert_binding_relevance(
+        r#"
+        data Main { v: i32; }
+        machine Main::main(main: @mutable Main, n: i32, bound [erased]: i32) {
+            let x [erased]: i32 = 0;
+            mutable y: i32 = 1;
+        }
+        "#,
+    );
+    assert_binding_relevance(
+        r#"
+        data Main { v: i32; }
+        machine Main::main(main: @mutable Main, n []: i32, bound [erased,]: i32) {
+            let x [erased,]: i32 = 0;
+            mutable y []: i32 = 1;
+        }
+        "#,
+    );
 
     for (source, expected) in [
         (
@@ -194,6 +200,10 @@ fn parses_binding_relevance_on_signature_parameters_and_locals() {
         (
             "data Main { v: i32; } machine Main::main(main: @mutable Main) { let x [bogus]: i32 = 0; }",
             "unknown local binding property `bogus`",
+        ),
+        (
+            "machine m() { let x [erased, erased]: i32 = 0; }",
+            "duplicate binding property `erased`",
         ),
     ] {
         let error = crate::tests::parse_error(source);

@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
+use representations/binding_relevance.omg as relevance;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/rank_bindings.omg as ranks;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_types.omg as ityp;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/index_layouts.omg as ilay;
@@ -1244,7 +1245,7 @@ public machine scan_data(
         requires f_idx < |lex|::TOK_CAP
         terminates?
     {
-        let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, f_idx + 1, 0);
+        let props: |relevance|::ParsedBindingRelevance = |relevance|::parse_binding_relevance_brackets(src, ts, f_idx + 1, 0);
         let col_i: u64 = props.next;
         let mfl: u8 = match props.erased {
             true -> |arena|::MEMBER_ERASED,
@@ -1272,7 +1273,7 @@ public machine scan_data(
                 let next: u16 = |icor|::tok_kind(ts, cur + 1);
                 transition next == |lex|::TOK_LBRACKET {
                     true -> {
-                        let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, cur + 1, 0);
+                        let props: |relevance|::ParsedBindingRelevance = |relevance|::parse_binding_relevance_brackets(src, ts, cur + 1, 0);
                         |icor|::tok_kind(ts, props.next) == |lex|::TOK_COLON
                     },
                     _ -> next == |lex|::TOK_COLON || next == |lex|::TOK_HASH
