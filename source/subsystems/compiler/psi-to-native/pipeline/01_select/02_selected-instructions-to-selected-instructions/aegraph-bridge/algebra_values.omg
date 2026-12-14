@@ -30,6 +30,8 @@ public const ALG_STATUS_UNSUPPORTED: u8 = 1u8;
 public const ALG_STATUS_INVALID_FIELD: u8 = 2u8;
 public const ALG_STATUS_CAPACITY_EXCEEDED: u8 = 3u8;
 
+public const ALG_CMP_INVALID: i8 = 2i8;
+
 public const SYM_KIND_VECTOR_ZERO: u8 = 0u8;
 public const SYM_KIND_INPUT: u8 = 1u8;
 public const SYM_KIND_SELECT: u8 = 2u8;
@@ -574,6 +576,10 @@ machine algebra_sym_slice_cmp_loop(
     offset: u64,
     steps_left: u64
 ) -> i8
+    requires start_left <= syms_left.length
+    requires len_left <= syms_left.length - start_left
+    requires start_right <= syms_right.length
+    requires len_right <= syms_right.length - start_right
     terminates by steps_left
 {
     transition steps_left == 0u64 || offset >= len_left || offset >= len_right {
@@ -587,34 +593,38 @@ machine algebra_sym_slice_cmp_loop(
                     }
             },
         false -> {
-            let idx_left: u64 = start_left +% offset;
-            let idx_right: u64 = start_right +% offset;
-            match idx_left >= syms_left.length || idx_right >= syms_right.length {
-                true -> 0i8,
+            let a: u32 = syms_left[start_left + offset];
+            let b: u32 = syms_right[start_right + offset];
+            transition a < b {
+                true -> -1i8,
                 false -> {
-                    let a: u32 = syms_left[idx_left];
-                    let b: u32 = syms_right[idx_right];
-                    transition a < b {
-                        true -> -1i8,
-                        false -> {
-                            transition a > b {
-                                true -> 1i8,
-                                false ->
-                                    algebra_sym_slice_cmp_loop(
-                                        syms_left,
-                                        start_left,
-                                        len_left,
-                                        syms_right,
-                                        start_right,
-                                        len_right,
-                                        offset + 1u64,
-                                        steps_left - 1u64
-                                    )
-                            }
-                        }
+                    transition a > b {
+                        true -> 1i8,
+                        false ->
+                            algebra_sym_slice_cmp_loop(syms_left, start_left, len_left, syms_right, start_right, len_right, offset + 1u64, steps_left - 1u64)
                     }
                 }
             }
+        }
+    }
+}
+
+machine algebra_sym_slice_cmp(
+    syms_left: @[u32],
+    start_left: u64,
+    len_left: u64,
+    syms_right: @[u32],
+    start_right: u64,
+    len_right: u64
+) -> i8 {
+    match start_left <= syms_left.length && len_left <= syms_left.length - start_left && start_right <= syms_right.length && len_right <= syms_right.length - start_right {
+        false -> ALG_CMP_INVALID,
+        true -> {
+            let max_len: u64 = match len_left >= len_right {
+                true -> len_left,
+                false -> len_right
+            };
+            algebra_sym_slice_cmp_loop(syms_left, start_left, len_left, syms_right, start_right, len_right, 0u64, max_len)
         }
     }
 }
@@ -625,19 +635,13 @@ machine algebra_term_cmp_in_slices(
     right_syms: @[u32],
     right_term: AlgebraTerm
 ) -> i8 {
-    let max_len: u64 = match left_term.symbol_len >= right_term.symbol_len {
-        true -> left_term.symbol_len as u64,
-        false -> right_term.symbol_len as u64
-    };
-    let sym_order: i8 = algebra_sym_slice_cmp_loop(
+    let sym_order: i8 = algebra_sym_slice_cmp(
         left_syms,
         left_term.symbol_start as u64,
         left_term.symbol_len as u64,
         right_syms,
         right_term.symbol_start as u64,
-        right_term.symbol_len as u64,
-        0u64,
-        max_len
+        right_term.symbol_len as u64
     );
     match sym_order != 0i8 {
         true -> sym_order,
@@ -662,6 +666,10 @@ machine algebra_value_cmp_loop(
     offset: u64,
     steps_left: u64
 ) -> i8
+    requires start_left <= ALG_MAX_TERMS
+    requires len_left <= ALG_MAX_TERMS - start_left
+    requires start_right <= ALG_MAX_TERMS
+    requires len_right <= ALG_MAX_TERMS - start_right
     terminates by steps_left
 {
     transition steps_left == 0u64 || offset >= len_left || offset >= len_right {
@@ -675,17 +683,10 @@ machine algebra_value_cmp_loop(
                     }
             },
         false -> {
-            let idx_left: u64 = start_left +% offset;
-            let idx_right: u64 = start_right +% offset;
-            match idx_left >= ALG_MAX_TERMS || idx_right >= ALG_MAX_TERMS {
-                true -> 0i8,
-                false -> {
-                    let ord: i8 = algebra_term_cmp_in_slices(@ws.term_syms[..], ws.terms[idx_left], @ws.term_syms[..], ws.terms[idx_right]);
-                    transition ord != 0i8 {
-                        true -> ord,
-                        false -> algebra_value_cmp_loop(ws, start_left, len_left, start_right, len_right, offset + 1u64, steps_left - 1u64)
-                    }
-                }
+            let ord: i8 = algebra_term_cmp_in_slices(@ws.term_syms[..], ws.terms[start_left + offset], @ws.term_syms[..], ws.terms[start_right + offset]);
+            transition ord != 0i8 {
+                true -> ord,
+                false -> algebra_value_cmp_loop(ws, start_left, len_left, start_right, len_right, offset + 1u64, steps_left - 1u64)
             }
         }
     }
@@ -699,23 +700,24 @@ public machine algebra_value_cmp(
     let left_index: u64 = left_id as u64;
     let right_index: u64 = right_id as u64;
     match left_index >= ws.value_count || right_index >= ws.value_count || left_index >= ALG_MAX_VALUES || right_index >= ALG_MAX_VALUES {
-        true -> 0i8,
+        true -> ALG_CMP_INVALID,
         false -> {
             let left_span: AlgebraValueSpan = ws.values[left_index];
             let right_span: AlgebraValueSpan = ws.values[right_index];
-            let max_len: u64 = match left_span.terms_len >= right_span.terms_len {
-                true -> left_span.terms_len as u64,
-                false -> right_span.terms_len as u64
-            };
-            algebra_value_cmp_loop(
-                ws,
-                left_span.terms_start as u64,
-                left_span.terms_len as u64,
-                right_span.terms_start as u64,
-                right_span.terms_len as u64,
-                0u64,
-                max_len
-            )
+            let ls: u64 = left_span.terms_start as u64;
+            let ll: u64 = left_span.terms_len as u64;
+            let rs: u64 = right_span.terms_start as u64;
+            let rl: u64 = right_span.terms_len as u64;
+            match ls <= ALG_MAX_TERMS && ll <= ALG_MAX_TERMS - ls && rs <= ALG_MAX_TERMS && rl <= ALG_MAX_TERMS - rs {
+                false -> ALG_CMP_INVALID,
+                true -> {
+                    let max_len: u64 = match ll >= rl {
+                        true -> ll,
+                        false -> rl
+                    };
+                    algebra_value_cmp_loop(ws, ls, ll, rs, rl, 0u64, max_len)
+                }
+            }
         }
     }
 }
@@ -932,33 +934,46 @@ machine commit_reduced_scratch_loop(
                     let cur: AlgebraTerm = ws.scratch_terms[src_idx];
                     let merged: bool = match $out_len > 0u64 {
                         true -> {
-                            let last_idx: u64 = out_start +% ($out_len - 1u64);
-                            match last_idx < ALG_MAX_TERMS {
+                            let prev_off: u64 = $out_len - 1u64;
+                            match prev_off <= 18446744073709551615u64 - out_start {
                                 true -> {
-                                    let prev: AlgebraTerm = ws.terms[last_idx];
-                                    let max_len: u64 = match prev.symbol_len >= cur.symbol_len {
-                                        true -> prev.symbol_len as u64,
-                                        false -> cur.symbol_len as u64
-                                    };
-                                    let same: bool = algebra_sym_slice_cmp_loop(
-                                        @ws.term_syms[..],
-                                        prev.symbol_start as u64,
-                                        prev.symbol_len as u64,
-                                        @ws.scratch_syms[..],
-                                        cur.symbol_start as u64,
-                                        cur.symbol_len as u64,
-                                        0u64,
-                                        max_len
-                                    ) == 0i8;
-                                    match same {
+                                    let last_idx: u64 = out_start + prev_off;
+                                    match last_idx < ALG_MAX_TERMS {
                                         true -> {
-                                            ws.terms[last_idx].coefficient = prev.coefficient +% cur.coefficient;
-                                            true
+                                            let prev: AlgebraTerm = ws.terms[last_idx];
+                                            let sym_cmp: i8 = algebra_sym_slice_cmp(
+                                                @ws.term_syms[..],
+                                                prev.symbol_start as u64,
+                                                prev.symbol_len as u64,
+                                                @ws.scratch_syms[..],
+                                                cur.symbol_start as u64,
+                                                cur.symbol_len as u64
+                                            );
+                                            match sym_cmp == ALG_CMP_INVALID {
+                                                true -> {
+                                                    $ok_flag = false;
+                                                    false
+                                                },
+                                                false ->
+                                                    match sym_cmp == 0i8 {
+                                                        true -> {
+                                                            ws.terms[last_idx].coefficient = prev.coefficient +% cur.coefficient;
+                                                            true
+                                                        },
+                                                        false -> false
+                                                    }
+                                            }
                                         },
-                                        false -> false
+                                        false -> {
+                                            $ok_flag = false;
+                                            false
+                                        }
                                     }
                                 },
-                                false -> false
+                                false -> {
+                                    $ok_flag = false;
+                                    false
+                                }
                             }
                         },
                         false -> false
@@ -2938,98 +2953,107 @@ public machine algebra_apply_bitwise(
         true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
         false -> {
             let cmp: i8 = algebra_value_cmp(ws, left_id, right_id);
-            let first_id: u32 = match cmp <= 0i8 {
-                true -> left_id,
-                false -> right_id
-            };
-            let second_id: u32 = match cmp <= 0i8 {
-                true -> right_id,
-                false -> left_id
-            };
-            let first_c: AlgebraConstResult = algebra_value_constant(ws, first_id);
-            let second_c: AlgebraConstResult = algebra_value_constant(ws, second_id);
-            match first_c.is_const && second_c.is_const {
-                true -> {
-                    let folded: u64 = match op_kind {
-                        0u8 -> first_c.bits & second_c.bits,
-                        1u8 -> first_c.bits | second_c.bits,
-                        _ -> first_c.bits ^ second_c.bits
-                    };
-                    algebra_literal(ws, folded)
-                },
+            match cmp == ALG_CMP_INVALID {
+                true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
                 false -> {
-                    let same: bool = cmp == 0i8;
-                    match same || (first_c.is_const && first_c.bits == 0u64) {
-                        true ->
-                            match (op_kind == BINARY_OP_AND && !same) || (op_kind == BINARY_OP_XOR && same) {
-                                true -> algebra_literal(ws, 0u64),
-                                false -> AlgebraValueResult { status: ALG_STATUS_OK, value_id: second_id }
-                            },
-                        false ->
-                            match op_kind == BINARY_OP_XOR && first_c.is_const && first_c.bits == 0xFFFFFFFFFFFFFFFFu64 {
-                                true -> algebra_unary(ws, UNARY_OP_NOT, 0u8, second_id),
+                    let first_id: u32 = match cmp <= 0i8 {
+                        true -> left_id,
+                        false -> right_id
+                    };
+                    let second_id: u32 = match cmp <= 0i8 {
+                        true -> right_id,
+                        false -> left_id
+                    };
+                    let first_c: AlgebraConstResult = algebra_value_constant(ws, first_id);
+                    let second_c: AlgebraConstResult = algebra_value_constant(ws, second_id);
+                    match first_c.is_const && second_c.is_const {
+                        true -> {
+                            let folded: u64 = match op_kind {
+                                0u8 -> first_c.bits & second_c.bits,
+                                1u8 -> first_c.bits | second_c.bits,
+                                _ -> first_c.bits ^ second_c.bits
+                            };
+                            algebra_literal(ws, folded)
+                        },
+                        false -> {
+                            let same: bool = cmp == 0i8;
+                            match same || (first_c.is_const && first_c.bits == 0u64) {
+                                true ->
+                                    match (op_kind == BINARY_OP_AND && !same) || (op_kind == BINARY_OP_XOR && same) {
+                                        true -> algebra_literal(ws, 0u64),
+                                        false -> AlgebraValueResult { status: ALG_STATUS_OK, value_id: second_id }
+                                    },
                                 false ->
-                                    match op_kind == BINARY_OP_XOR && second_c.is_const && second_c.bits == 0xFFFFFFFFFFFFFFFFu64 {
-                                        true -> algebra_unary(ws, UNARY_OP_NOT, 0u8, first_id),
+                                    match op_kind == BINARY_OP_XOR && first_c.is_const && first_c.bits == 0xFFFFFFFFFFFFFFFFu64 {
+                                        true -> algebra_unary(ws, UNARY_OP_NOT, 0u8, second_id),
                                         false ->
-                                            match op_kind == BINARY_OP_AND && first_c.is_const {
-                                                true -> {
-                                                    let mask: u64 = first_c.bits;
-                                                    let support: u64 = algebra_possible_bits(ws, second_id);
-                                                    match (mask & support) == 0u64 {
-                                                        true -> algebra_literal(ws, 0u64),
-                                                        false ->
-                                                            match ((mask ^ 0xFFFFFFFFFFFFFFFFu64) & support) == 0u64 {
-                                                                true -> AlgebraValueResult { status: ALG_STATUS_OK, value_id: second_id },
+                                            match op_kind == BINARY_OP_XOR && second_c.is_const && second_c.bits == 0xFFFFFFFFFFFFFFFFu64 {
+                                                true -> algebra_unary(ws, UNARY_OP_NOT, 0u8, first_id),
+                                                false ->
+                                                    match op_kind == BINARY_OP_AND && first_c.is_const {
+                                                        true -> {
+                                                            let mask: u64 = first_c.bits;
+                                                            let support: u64 = algebra_possible_bits(ws, second_id);
+                                                            match (mask & support) == 0u64 {
+                                                                true -> algebra_literal(ws, 0u64),
                                                                 false ->
-                                                                    match (mask & (mask +% 1u64)) == 0u64 {
-                                                                        true -> {
-                                                                            let width_u64: u64 = trailing_ones_u64(mask);
-                                                                            match width_u64 >= 1u64 && width_u64 < 64u64 {
-                                                                                true -> algebra_unary(ws, UNARY_OP_MASK, width_u64 as u8, second_id),
-                                                                                false -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 }
-                                                                            }
-                                                                        },
+                                                                    match ((mask ^ 0xFFFFFFFFFFFFFFFFu64) & support) == 0u64 {
+                                                                        true -> AlgebraValueResult { status: ALG_STATUS_OK, value_id: second_id },
                                                                         false ->
-                                                                            algebra_intern_symbol(
-                                                                                ws,
-                                                                                AlgebraSymbol {
-                                                                                    kind: SYM_KIND_BINARY,
-                                                                                    op_kind: op_kind,
-                                                                                    amount: 0u8,
-                                                                                    cond_kind: 0u8,
-                                                                                    register_id: 0u32,
-                                                                                    left_value: first_id,
-                                                                                    right_value: second_id
-                                                                                }
-                                                                            )
+                                                                            match (mask & (mask +% 1u64)) == 0u64 {
+                                                                                true -> {
+                                                                                    let width_u64: u64 = trailing_ones_u64(mask);
+                                                                                    match width_u64 >= 1u64 && width_u64 < 64u64 {
+                                                                                        true -> algebra_unary(ws, UNARY_OP_MASK, width_u64 as u8, second_id),
+                                                                                        false ->
+                                                                                            AlgebraValueResult {
+                                                                                                status: ALG_STATUS_UNSUPPORTED,
+                                                                                                value_id: 0u32
+                                                                                            }
+                                                                                    }
+                                                                                },
+                                                                                false ->
+                                                                                    algebra_intern_symbol(
+                                                                                        ws,
+                                                                                        AlgebraSymbol {
+                                                                                            kind: SYM_KIND_BINARY,
+                                                                                            op_kind: op_kind,
+                                                                                            amount: 0u8,
+                                                                                            cond_kind: 0u8,
+                                                                                            register_id: 0u32,
+                                                                                            left_value: first_id,
+                                                                                            right_value: second_id
+                                                                                        }
+                                                                                    )
+                                                                            }
                                                                     }
                                                             }
-                                                    }
-                                                },
-                                                false ->
-                                                    match (op_kind == BINARY_OP_OR || op_kind == BINARY_OP_XOR) && (algebra_possible_bits(ws, first_id) & algebra_possible_bits(
-                                                            ws,
-                                                            second_id
-                                                        )) == 0u64 {
-                                                        true -> algebra_sum(ws, first_id, second_id),
+                                                        },
                                                         false ->
-                                                            algebra_intern_symbol(
-                                                                ws,
-                                                                AlgebraSymbol {
-                                                                    kind: SYM_KIND_BINARY,
-                                                                    op_kind: op_kind,
-                                                                    amount: 0u8,
-                                                                    cond_kind: 0u8,
-                                                                    register_id: 0u32,
-                                                                    left_value: first_id,
-                                                                    right_value: second_id
-                                                                }
-                                                            )
+                                                            match (op_kind == BINARY_OP_OR || op_kind == BINARY_OP_XOR) && (algebra_possible_bits(ws, first_id) & algebra_possible_bits(
+                                                                    ws,
+                                                                    second_id
+                                                                )) == 0u64 {
+                                                                true -> algebra_sum(ws, first_id, second_id),
+                                                                false ->
+                                                                    algebra_intern_symbol(
+                                                                        ws,
+                                                                        AlgebraSymbol {
+                                                                            kind: SYM_KIND_BINARY,
+                                                                            op_kind: op_kind,
+                                                                            amount: 0u8,
+                                                                            cond_kind: 0u8,
+                                                                            register_id: 0u32,
+                                                                            left_value: first_id,
+                                                                            right_value: second_id
+                                                                        }
+                                                                    )
+                                                            }
                                                     }
                                             }
                                     }
                             }
+                        }
                     }
                 }
             }

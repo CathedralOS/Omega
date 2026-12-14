@@ -2514,6 +2514,24 @@ public machine test_algebra_values_polynomials_bounds_and_rewrites(
     // 7. `sum_support` carry propagation check.
     require_true(|av|::sum_support(0x00FFu64, 0xFF00u64) == 0xFFFFu64);
     require_true(|av|::sum_support(0x0004u64, 0x0004u64) == 0xFFFFFFFFFFFFFFFCu64);
+
+    // 8. Fail-closed OOB comparators: invalid IDs and OOB term spans must never compare equal.
+    require_true(|av|::algebra_value_cmp(@bufs.alg_ws, 9999u32, vx.value_id) == |av|::ALG_CMP_INVALID);
+    require_true(!|av|::algebra_values_equal(@bufs.alg_ws, 9999u32, vx.value_id));
+    require_true(|av|::algebra_apply_bitwise(@mutable bufs.alg_ws, |av|::BINARY_OP_XOR, 9999u32, vx.value_id).status == |av|::ALG_STATUS_UNSUPPORTED);
+    let vx_idx: u64 = vx.value_id as u64;
+    match vx_idx < |av|::ALG_MAX_VALUES {
+        true -> {
+            let saved_span: |av|::AlgebraValueSpan = bufs.alg_ws.values[vx_idx];
+            bufs.alg_ws.values[vx_idx] = |av|::AlgebraValueSpan { terms_start: 255u32, terms_len: 2u32 };
+            require_true(|av|::algebra_value_cmp(@bufs.alg_ws, vx.value_id, vy.value_id) == |av|::ALG_CMP_INVALID);
+            require_true(!|av|::algebra_values_equal(@bufs.alg_ws, vx.value_id, vy.value_id));
+            bufs.alg_ws.values[vx_idx] = saved_span;
+        },
+        false -> {
+            require_true(false);
+        }
+    };
 }
 
 machine mk_mix_row(
@@ -4364,6 +4382,9 @@ machine test_bindings_and_arguments_audit(
     };
     require_true(|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 5u32, @cmp_rows[..], @cmp_ops[..]));
     require_true(!|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 4u32, @cmp_rows[..], @cmp_ops[..]));
+    // Wrapping body_start near u64::MAX must fail closed instead of wrapping into rows[0..2].
+    require_true(!|ba|::anchor_identifies(cmp_anchor, 18446744073709551615u64, 3u64, 1u64, 5u32, @cmp_rows[..], @cmp_ops[..]));
+    require_true(!|ba|::anchor_identifies(cmp_anchor, 0u64, 18446744073709551615u64, 18446744073709551615u64, 5u32, @cmp_rows[..], @cmp_ops[..]));
 }
 
 machine test_visits_and_arm_inputs_audit(
