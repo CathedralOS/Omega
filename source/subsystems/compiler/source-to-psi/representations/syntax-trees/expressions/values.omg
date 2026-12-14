@@ -102,6 +102,7 @@ public machine has_application(
 public data ExpressionNode [copy] {
     case TypeExpression(type_reference: |rel|::PageHandle);
     case Match(value: TableMatchExpression);
+    case SavedSubject(value: TableSavedSubject);
     case Block(value: TableBlockExpression);
     case Float(spelling: |float_spelling|::FloatSpelling);
     case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan, spelling_end: u64);
@@ -313,6 +314,13 @@ public data MatchPattern [copy] {
     case Wildcard;
     case Value(value: |rel|::PageHandle);
     case Destructure(pattern: TableDestructurePattern);
+}
+
+// A pattern reads the stored match subject even if its expression has effects.
+public data TableSavedSubject [copy] {
+    component: u8;
+    capture: |rel|::PageHandle;
+    pattern_head: |rel|::PageHandle;
 }
 
 public data TableDestructurePattern [copy] {

@@ -4,6 +4,7 @@ use operators.omg;
 use membership.omg;
 use unary.omg;
 use match_arms.omg as arms;
+use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as heads;
 use calls.omg;
 use static_calls.omg as generic;
 use primary.omg as lookahead;
@@ -275,8 +276,23 @@ public machine advance(
             transition result {
                 ExpressionResult::Parsed { handle, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
+                    let has_arguments: bool = |generic|::at_expression_arguments(stream, rest);
+                    // A call first derives its static target from the written
+                    // name. An enclosing group will return the operand again.
+                    match stack.matches.bound > 0 && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in Goal::ConstInteger) {
+                        true -> {
+                            let grouped: bool = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= stack.frames.length && (stack.frames[depth - 1] in Frame::Group);
+                            match !grouped {
+                                true -> {
+                                    |arms|::rewrite_name(source, @stack.matches, table, handle);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     let next: Step = match {
-                        |generic|::at_expression_arguments(stream, rest) -> {
+                        has_arguments -> {
                             match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, table, handle) {
                                 |generic|::Result::Call { items, opening } ->
                                     begin_arguments(source, stream, table, stack, depth, ArgumentsPurpose::Call { callee: handle }, items, opening),
@@ -774,8 +790,24 @@ machine finish_arguments(
                         true -> {
                             let location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], closing);
                             let handle: |rel|::PageHandle = match purpose {
-                                ArgumentsPurpose::Call { callee } ->
-                                    |calls|::build_call_expression_handle(source, table, callee, items, handles, evidence, location),
+                                ArgumentsPurpose::Call { callee } -> {
+                                    let built: |rel|::PageHandle = |calls|::build_call_expression_handle(
+                                        source,
+                                        table,
+                                        callee,
+                                        items,
+                                        handles,
+                                        evidence,
+                                        location
+                                    );
+                                    match built.arena_index != 0 && stack.matches.bound > 0 && !(stack.goal in Goal::ConstInteger) {
+                                        true -> {
+                                            |arms|::rewrite_name(source, @stack.matches, table, callee);
+                                        },
+                                        false -> {}
+                                    };
+                                    built
+                                },
                                 ArgumentsPurpose::AppliedRequirement { receiver, target } ->
                                     |calls|::build_applied_requirement(table, receiver, target, items, handles, evidence, location)
                             };
@@ -1457,7 +1489,7 @@ machine match_arms(
         },
         _ -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-            let next: |arms|::Frame = |arms|::Frame {
+            mutable next: |arms|::Frame = |arms|::Frame {
                 phase: |arms|::Phase::Condition,
                 start: frame.start,
                 subjects: frame.subjects,
@@ -1482,9 +1514,19 @@ machine match_arms(
                         },
                         false -> {}
                     };
-                    transition |keywords|::lexeme_equals(|text|::spelling(source, span), "_") {
-                        true -> match_after_pattern(stream, stack, depth, next, |input|::cursor_advance(stream, row)),
-                        false -> descend(stack, depth, Frame::Match { state: next }, row)
+                    let word: @[u8] = |text|::spelling(source, span);
+                    let after_name: |input|::ParserCursor = |input|::cursor_advance(stream, row);
+                    transition {
+                        |keywords|::lexeme_equals(word, "_") -> match_after_pattern(stream, stack, depth, next, after_name),
+                        frame.subjects.count == 1 && row.pos < row.end && row.end <= stream.kinds.length && |heads|::is_bare_binding_pattern_head(@stream.kinds[row.pos..row.end], word) -> {
+                            next.pattern = |arms|::bind_subject(source, stream, row, table, @mutable stack.matches, next.subjects.start);
+                            next.binds_subject = true;
+                            transition next.pattern.arena_index == 0 {
+                                true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                false -> match_after_pattern(stream, stack, depth, next, after_name)
+                            }
+                        },
+                        _ -> descend(stack, depth, Frame::Match { state: next }, row)
                     }
                 }
             }
