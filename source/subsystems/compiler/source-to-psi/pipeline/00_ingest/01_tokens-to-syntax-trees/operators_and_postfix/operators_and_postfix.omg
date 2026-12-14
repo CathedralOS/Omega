@@ -1,27 +1,11 @@
-// Stage 01 operator-spelling scanning, cast-entry classification, and test-group facet rewriting.
+// Stage 01 operator-spelling scanning, range separators, and test-group facet rewriting.
 // Mirrors `01_tokens-to-syntax-trees/src/{declarations/operators.rs,expressions/postfix.rs}`.
 
-public const PUNCT_OTHER: u8 = 0u8;
-public const PUNCT_PLUS: u8 = 1u8;
-public const PUNCT_MINUS: u8 = 2u8;
-public const PUNCT_EQUAL: u8 = 3u8;
-public const PUNCT_LBRACKET: u8 = 4u8;
-public const PUNCT_LPAREN: u8 = 5u8;
-public const PUNCT_PIPE: u8 = 6u8;
-public const PUNCT_SEMICOLON: u8 = 7u8;
-public const PUNCT_DOT_DOT: u8 = 8u8;
-public const PUNCT_DOT_DOT_EQUAL: u8 = 9u8;
-public const PUNCT_LESS: u8 = 10u8;
-public const PUNCT_GREATER: u8 = 11u8;
+use {psi_tokens}/punctuation.omg;
 
 public const OPERATOR_KIND_UNKNOWN: u8 = 0u8;
 public const OPERATOR_KIND_VALID: u8 = 1u8;
 public const OPERATOR_KIND_POLICY_SUFFIXED: u8 = 2u8;
-
-public const CAST_ENTRY_NONE: u8 = 0u8;
-public const CAST_ENTRY_ADD: u8 = 1u8;
-public const CAST_ENTRY_REMOVE: u8 = 2u8;
-public const CAST_ENTRY_KEEP: u8 = 3u8;
 
 public const RANGE_SEP_NONE: u8 = 0u8;
 public const RANGE_SEP_EXCLUSIVE: u8 = 1u8;
@@ -139,7 +123,7 @@ machine scan_operator_tokens_loop(
             },
         true -> {
             let token: SourcePunctuationToken = tokens[token_index];
-            match token.is_punctuation && token.punctuation_kind != PUNCT_SEMICOLON && token.byte_start <= token.byte_end && token.byte_end <= source_bytes.length {
+            match token.is_punctuation && token.punctuation_kind != |punctuation|::PUNCT_SEMICOLON && token.byte_start <= token.byte_end && token.byte_end <= source_bytes.length {
                 false ->
                     OperatorSliceResult {
                         byte_start: span_start,
@@ -151,7 +135,7 @@ machine scan_operator_tokens_loop(
                     match token_index == 0u64 {
                         true -> scan_operator_tokens_loop(source_bytes, tokens, 1u64, token.byte_start, token.byte_end),
                         false ->
-                            match token.byte_start == span_end && token.punctuation_kind != PUNCT_LPAREN && !(token.punctuation_kind == PUNCT_PIPE
+                            match token.byte_start == span_end && token.punctuation_kind != |punctuation|::PUNCT_LEFT_PAREN && !(token.punctuation_kind == |punctuation|::PUNCT_PIPE
                                     && !is_arithmetic_or_shift_base(@source_bytes[span_start..span_end])) {
                                 false ->
                                     OperatorSliceResult {
@@ -176,48 +160,13 @@ public machine scan_operator_spelling(
     scan_operator_tokens_loop(source_bytes, tokens, 0u64, 0u64, 0u64)
 }
 
-// Mirrors `at_cast_entry` and `parse_cast_entries` entry-kind decoding.
-public machine classify_cast_entry_punctuation(
-    punctuation_kind: u8
-) -> u8 {
-    match {
-        punctuation_kind == PUNCT_PLUS -> CAST_ENTRY_ADD,
-        punctuation_kind == PUNCT_MINUS -> CAST_ENTRY_REMOVE,
-        punctuation_kind == PUNCT_EQUAL -> CAST_ENTRY_KEEP,
-        _ -> CAST_ENTRY_NONE
-    }
-}
-
-// Mirrors `at_bracketed_cast_entry` without constructing a parse error when `[` is absent.
-public machine at_bracketed_cast_entry(
-    tokens: @[u8],
-    start_index: u64
-) -> bool
-    requires start_index <= tokens.length
-{
-    match start_index < tokens.length {
-        false -> false,
-        true ->
-            match tokens[start_index] == PUNCT_LBRACKET {
-                false -> false,
-                true -> {
-                    let next_index: u64 = start_index + 1u64;
-                    match next_index < tokens.length {
-                        false -> false,
-                        true -> classify_cast_entry_punctuation(tokens[next_index]) != CAST_ENTRY_NONE
-                    }
-                }
-            }
-    }
-}
-
 // Mirrors `range_separator`.
 public machine classify_range_separator(
     punctuation_kind: u8
 ) -> u8 {
     match {
-        punctuation_kind == PUNCT_DOT_DOT_EQUAL -> RANGE_SEP_INCLUSIVE,
-        punctuation_kind == PUNCT_DOT_DOT -> RANGE_SEP_EXCLUSIVE,
+        punctuation_kind == |punctuation|::PUNCT_DOT_DOT_EQUAL -> RANGE_SEP_INCLUSIVE,
+        punctuation_kind == |punctuation|::PUNCT_DOT_DOT -> RANGE_SEP_EXCLUSIVE,
         _ -> RANGE_SEP_NONE
     }
 }

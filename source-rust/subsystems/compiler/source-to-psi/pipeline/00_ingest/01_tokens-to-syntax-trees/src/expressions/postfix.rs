@@ -2,6 +2,7 @@ use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::types::references::parse_cast_target_type_reference_handle;
 use arena::HandleSpan;
+use language_core::cast_form::{CastEntry, CastEntryKind, CastForm};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, StaticMachineArgument, StaticSymbolApplication,
@@ -108,21 +109,24 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     let cast_source = input.current_source_span();
     input = input.take_keyword(KeywordKind::As, "as")?;
-    if at_cast_entry(input) {
-        return parse_cast_entries(syntax_trees, expression, input, false, false);
+    if let Some(kind) = cast_entry_kind(input) {
+        return parse_cast_entries(syntax_trees, expression, input, kind, false, false);
     }
-    if at_bracketed_cast_entry(input) {
-        input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
-        (expression, input) = parse_cast_entries(syntax_trees, expression, input, false, true)?;
-        input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
-        return Ok((expression, input));
+    if input.at_punctuation(PunctuationKind::LeftBracket) {
+        let elements = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+        if let Some(kind) = cast_entry_kind(elements) {
+            (expression, input) =
+                parse_cast_entries(syntax_trees, expression, elements, kind, false, true)?;
+            input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
+            return Ok((expression, input));
+        }
     }
-    let mut form = language_core::cast_form::CastForm::Value;
+    let mut form = CastForm::Value;
     if input.at_punctuation(PunctuationKind::At) {
         input = input.take_punctuation(PunctuationKind::At, "@")?;
         let (access, rest) = input.take_reference_access();
         input = rest;
-        form = language_core::cast_form::CastForm::Recast(access);
+        form = CastForm::Recast(access);
     }
     let target_start = input;
     let (target_type, rest) = parse_cast_target_type_reference_handle(syntax_trees, input)?;
@@ -164,29 +168,25 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     syntax_trees
         .expressions
         .set_source_span(expression, cast_source);
-    if at_cast_entry(input) {
+    if let Some(kind) = cast_entry_kind(input) {
         if form.is_recast() {
             return Err(
                 input.error_here("a recast re-views a place's bytes and takes no domain entries")
             );
         }
-        (expression, input) = parse_cast_entries(syntax_trees, expression, input, true, false)?;
+        (expression, input) =
+            parse_cast_entries(syntax_trees, expression, input, kind, true, false)?;
     }
     Ok((expression, input))
 }
 
-fn at_cast_entry(input: Input<'_, '_>) -> bool {
-    matches!(
-        input.first_punctuation(),
-        Some(PunctuationKind::Plus | PunctuationKind::Minus | PunctuationKind::Equal)
-    )
-}
-
-fn at_bracketed_cast_entry(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::LeftBracket)
-        && input
-            .take_punctuation(PunctuationKind::LeftBracket, "[")
-            .is_ok_and(at_cast_entry)
+fn cast_entry_kind(input: Input<'_, '_>) -> Option<CastEntryKind> {
+    match input.first_punctuation()? {
+        PunctuationKind::Plus => Some(CastEntryKind::Add),
+        PunctuationKind::Minus => Some(CastEntryKind::Remove),
+        PunctuationKind::Equal => Some(CastEntryKind::Keep),
+        _ => None,
+    }
 }
 
 /*
@@ -200,17 +200,12 @@ fn parse_cast_entries<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut expression: ExpressionHandle,
     mut input: Input<'tokens, 'source>,
+    mut kind: CastEntryKind,
     after_carrier: bool,
     slice_element: bool,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    use language_core::cast_form::{CastEntry, CastEntryKind, CastForm};
     let mut first = true;
-    while let Some(kind) = match input.first_punctuation() {
-        Some(PunctuationKind::Plus) => Some(CastEntryKind::Add),
-        Some(PunctuationKind::Minus) => Some(CastEntryKind::Remove),
-        Some(PunctuationKind::Equal) => Some(CastEntryKind::Keep),
-        _ => None,
-    } {
+    loop {
         let sign = kind.sign();
         if after_carrier && kind != CastEntryKind::Add {
             return Err(input.error_here(format!(
@@ -270,18 +265,19 @@ fn parse_cast_entries<'tokens, 'source>(
         syntax_trees
             .expressions
             .set_source_span(expression, entry_source);
+        let Some(next_kind) = cast_entry_kind(input) else {
+            return Ok((expression, input));
+        };
+        kind = next_kind;
         first = false;
     }
-    Ok((expression, input))
 }
 
 pub(crate) fn range_separator(input: &Input<'_, '_>) -> Option<bool> {
-    if input.at_punctuation(PunctuationKind::DotDotEqual) {
-        Some(true)
-    } else if input.at_punctuation(PunctuationKind::DotDot) {
-        Some(false)
-    } else {
-        None
+    match input.first_punctuation()? {
+        PunctuationKind::DotDotEqual => Some(true),
+        PunctuationKind::DotDot => Some(false),
+        _ => None,
     }
 }
 
