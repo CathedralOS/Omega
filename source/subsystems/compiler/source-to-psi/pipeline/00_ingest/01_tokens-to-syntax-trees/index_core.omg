@@ -647,8 +647,10 @@ public machine is_access_ident_tok(
 // The enclosing body is implicit. Only an empty stack can start a nested machine.
 // Size the stack by the syntax depth limit, independent of lexer windows.
 const BRACKET_ARRAY: u8 = 1;
-const BRACKET_INDEX: u8 = 2;
-const BRACKET_RANGE: u8 = 3;
+const PAREN_GROUP: u8 = 2;
+const BRACKET_INDEX: u8 = 3;
+const BRACKET_RANGE: u8 = 4;
+const BRACKET_TYPE: u8 = 5;
 
 public data BodyDelimiter [copy] {
     closer: u8;
@@ -664,7 +666,14 @@ public data BodyDelimiters {
     binding: u8;
     nested_header: bool;
     type_head: bool;
+    domain_only: bool;
     pending: |lex|::Token;
+}
+
+machine cast_entry(
+    kind: u16
+) -> bool {
+    kind == |lex|::TOK_PLUS || kind == |lex|::TOK_MINUS || kind == |lex|::TOK_EQ
 }
 
 // A closing angle or double angle can complete a generic type. A range
@@ -693,10 +702,26 @@ machine bracket_role(
     transition {
         delimiters.binding == LOCAL_RELEVANCE || delimiters.nested_header -> 0,
         starts_array(previous) -> BRACKET_ARRAY,
-        previous == |lex|::TOK_AS || previous == |lex|::TOK_MUTABLE || previous == |lex|::TOK_IN -> 0,
+        previous == |lex|::TOK_AS -> BRACKET_TYPE,
+        previous == |lex|::TOK_MUTABLE || previous == |lex|::TOK_IN -> 0,
         |lex|::is_word_token(previous) || previous == |lex|::TOK_INT || previous == |lex|::TOK_FLOAT || previous == |lex|::TOK_STRING || previous == |lex|::TOK_RPAREN || previous == |lex|::TOK_RBRACKET || previous == |lex|::TOK_RBRACE ->
             BRACKET_INDEX,
         _ -> 0
+    }
+}
+
+// In f::<T, U>() and casts the type list owns its commas. A comparison
+// like x < y has no type head and must leave the outer delimiter visible.
+machine type_angles(
+    delimiters: @BodyDelimiters,
+    angles: u16,
+    kind: u16
+) -> u16 {
+    transition {
+        kind == |lex|::TOK_LT && (angles > 0 || delimiters.previous == |lex|::TOK_COLON2 || delimiters.type_head) && angles < 1024 -> angles + 1,
+        kind == |lex|::TOK_GT && angles > 0 -> angles - 1,
+        kind == |lex|::TOK_SHR && angles >= 2 -> angles - 2,
+        _ -> angles
     }
 }
 
@@ -713,21 +738,14 @@ machine check_index(
     let angles: u16 = delimiters.expected[slot].angles;
     let separator: bool = kind == |lex|::TOK_DOT2 || kind == |lex|::TOK_DOT2EQ;
     let after_separator: bool = previous == |lex|::TOK_DOT2 || previous == |lex|::TOK_DOT2EQ;
+    let next_angles: u16 = type_angles(delimiters, angles, kind);
     transition {
-        // In f::<T, U>() and casts the type list owns its commas. An
-        // ordinary less-than comparison must not hide the end of an index.
-        kind == |lex|::TOK_LT && (angles > 0 || previous == |lex|::TOK_COLON2 || delimiters.type_head) && angles < 1024 -> {
-            delimiters.expected[slot].angles = angles + 1;
+        angles > 0 && kind == |lex|::TOK_RBRACKET -> |arena|::fail_program(program, token.start),
+        angles > 0 || next_angles > 0 -> {
+            delimiters.expected[slot].angles = next_angles;
             true
         },
-        angles > 0 -> {
-            delimiters.expected[slot].angles = match {
-                kind == |lex|::TOK_GT -> angles - 1,
-                kind == |lex|::TOK_SHR && angles >= 2 -> angles - 2,
-                _ -> angles
-            };
-            true
-        },
+        delimiters.expected[slot].role == BRACKET_TYPE && kind == |lex|::TOK_SEMI -> true,
         kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_DOT2EQ ->
             |pops|::fail_program_span(program, |ptab|::CHK_INCLUSIVE_RANGE_END, delimiters.pending.start, delimiters.pending.len),
         kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_LBRACKET ->
@@ -782,6 +800,7 @@ public machine start_body(
     delimiters.binding = 0;
     delimiters.nested_header = false;
     delimiters.type_head = false;
+    delimiters.domain_only = false;
 }
 
 public machine check_body_syntax(
@@ -861,8 +880,10 @@ public machine accept_body_token(
         },
         _ -> {}
     };
+    delimiters.domain_only = delimiters.type_head && (delimiters.domain_only || ((previous == |lex|::TOK_AS || previous == |lex|::TOK_LBRACKET)
+        && cast_entry(kind))) && kind != |lex|::TOK_AS;
     delimiters.type_head = kind == |lex|::TOK_AS || kind == |lex|::TOK_IN || (delimiters.type_head && (|lex|::is_word_token(kind) || kind == |lex|::TOK_COLON2
-        || kind == |lex|::TOK_PIPE || kind == |lex|::TOK_AT));
+        || kind == |lex|::TOK_PIPE || kind == |lex|::TOK_AT || cast_entry(kind) || kind == |lex|::TOK_LBRACKET));
     delimiters.previous = kind;
     let closer: u8 = match kind {
         |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE as u8,
@@ -880,8 +901,9 @@ public machine accept_body_token(
                 },
                 _ -> {}
             };
-            let role: u8 = match kind == |lex|::TOK_LBRACKET {
-                true -> bracket_role(delimiters, previous),
+            let role: u8 = match {
+                kind == |lex|::TOK_LBRACKET -> bracket_role(delimiters, previous),
+                kind == |lex|::TOK_LPAREN && (starts_array(previous) || previous == |lex|::TOK_BANG || previous == |lex|::TOK_TILDE) -> PAREN_GROUP,
                 _ -> 0
             };
             delimiters.expected[depth] = BodyDelimiter { closer: closer, role: role, angles: 0 };
@@ -904,6 +926,129 @@ public machine accept_body_token(
                 _ -> false
             },
         _ -> true
+    }
+}
+
+// Constant declarations share the expression delimiter stack with machine
+// bodies. A semicolon ends an initializer only outside every delimiter.
+// Numeric literals, grouping and unary/binary operators alone cannot supply
+// a type. Names, calls and typed operands can require later type checking.
+public machine const_initializer_end(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    first: u64,
+    annotated: bool,
+    prog: @mutable |pops|::ProgramArena
+) -> u64
+    requires first < |lex|::TOK_LAST
+{
+    mutable delimiters: BodyDelimiters;
+    start_body(@mutable delimiters);
+    delimiters.previous = |lex|::TOK_EQ;
+    walk(src, ts, first, first, !annotated, 0, @mutable delimiters, prog)
+
+    machine walk(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        first: u64,
+        cur: u64,
+        anonymous: bool,
+        angles: u16,
+        delimiters: @mutable BodyDelimiters,
+        prog: @mutable |pops|::ProgramArena
+    ) -> u64
+        requires first <= cur, cur <= |lex|::TOK_LAST
+        terminates by |lex|::TOK_LAST - cur
+    {
+        let prev: u16 = delimiters.previous;
+        let top: bool = delimiters.count == 0;
+        let k: u16 = tok_kind(ts, cur);
+        // As in the Rust parser, refuse a completed anonymous expression
+        // before requiring the declaration's trailing semicolon.
+        let complete: bool = prev == |lex|::TOK_INT || prev == |lex|::TOK_FLOAT || prev == |lex|::TOK_RPAREN;
+        let follows: bool = |infix|::binding_power(k) != 0 || k == |lex|::TOK_AS || k == |lex|::TOK_IN || k == |lex|::TOK_DOT || k == |lex|::TOK_LBRACKET
+            || k == |lex|::TOK_LPAREN;
+        transition {
+            top && anonymous && complete && !follows && cur > first -> {
+                let start: u64 = tok_start(ts, first);
+                let end: u64 = tok_end(ts, cur - 1);
+                let len: u64 = match end >= start {
+                    true -> end - start,
+                    _ -> 0
+                };
+                _ = |pops|::fail_program_span(prog, |ptab|::CHK_UNTYPED_CONSTANT, start, len);
+                0
+            },
+            cur > ts.count || cur >= |lex|::TOK_LAST -> fail_zero(prog, tok_start(ts, first)),
+            _ -> {
+                let token: |lex|::Token = ts.tokens[cur];
+                let next_angles: u16 = match top {
+                    true -> type_angles(delimiters, angles, k),
+                    _ -> angles
+                };
+                let finish: bool = top && k == |lex|::TOK_SEMI;
+                transition {
+                    !check_body_syntax(src, delimiters, token, prog) -> 0,
+                    finish && (cur == first || prev == |lex|::TOK_AS || prev == |lex|::TOK_DOT || prev == |lex|::TOK_COLON2 || prev == |lex|::TOK_BANG || prev == |lex|::TOK_TILDE || angles > 0) ->
+                        fail_zero(prog, token.start),
+                    finish -> cur,
+                    !valid_initializer_token(delimiters, k, tok_kind(ts, cur + 1), angles) -> fail_zero(prog, token.start),
+                    !accept_body_token(delimiters, k) -> fail_zero(prog, token.start),
+                    _ -> walk(src, ts, first, cur + 1, anonymous && anonymous_part(src, token), next_angles, delimiters, prog)
+                }
+            }
+        }
+    }
+
+    machine anonymous_part(
+        src: @[u8],
+        token: |lex|::Token
+    ) -> bool {
+        let k: u16 = token.kind;
+        transition {
+            k == |lex|::TOK_INT -> |lex|::integer_suffix_length(src, token) == 0,
+            k == |lex|::TOK_FLOAT && token.start <= src.length && token.len <= src.length - token.start && token.len >= 3 ->
+                |lex|::parse_float_suffix_kind(src, token.start + token.len - 3, 3) == |lex|::FLT_SUF_NONE,
+            _ ->
+                k == |lex|::TOK_FLOAT || k == |lex|::TOK_LPAREN || k == |lex|::TOK_RPAREN || k == |lex|::TOK_BANG || k == |lex|::TOK_TILDE || |infix|::binding_power(k) != 0
+        }
+    }
+
+    machine valid_initializer_token(
+        delimiters: @BodyDelimiters,
+        k: u16,
+        next: u16,
+        angles: u16
+    ) -> bool {
+        let depth: u64 = delimiters.count;
+        let prev: u16 = delimiters.previous;
+        let group: bool = depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == PAREN_GROUP;
+        let operand: bool = needs_operand(prev) || prev == |lex|::TOK_LPAREN || prev == |lex|::TOK_COMMA;
+        transition {
+            delimiters.braces > 0 || angles > 0 -> true,
+            prev == |lex|::TOK_EQ && k == |lex|::TOK_LBRACE -> false,
+            // A sign after a cast introduces a domain path. Parentheses
+            // around the cast end the type before an arithmetic operator.
+            delimiters.type_head && cast_entry(k) ->
+                (k == |lex|::TOK_PLUS || prev == |lex|::TOK_AS || prev == |lex|::TOK_LBRACKET || delimiters.domain_only) && (|lex|::is_word_token(next)
+                    || next == |lex|::TOK_PIPE),
+            depth == 0 && (k == |lex|::TOK_GT || k == |lex|::TOK_SHR) && next == |lex|::TOK_SEMI -> false,
+            k == |lex|::TOK_SEMI && depth > 0 && depth <= MAX_SYNTAX_DEPTH && (delimiters.expected[depth - 1].role == BRACKET_ARRAY || delimiters.expected[depth - 1].role == BRACKET_TYPE) ->
+                |lex|::is_word_token(prev) || prev == |lex|::TOK_GT || prev == |lex|::TOK_SHR,
+            k == |lex|::TOK_RPAREN && group && prev == |lex|::TOK_LPAREN -> false,
+            k == |lex|::TOK_COMMA && (depth == 0 || group) -> false,
+            k == |lex|::TOK_COLON || k == |lex|::TOK_SEMI || k == |lex|::TOK_EQ -> false,
+            depth == 0 && (k == |lex|::TOK_DOT2 || k == |lex|::TOK_DOT2EQ) -> false,
+            operand && (k == |lex|::TOK_DOT || (|infix|::binding_power(k) > 0 && k != |lex|::TOK_MINUS && k != |lex|::TOK_PIPE)) -> false,
+            atom(prev) || prev == |lex|::TOK_RPAREN || prev == |lex|::TOK_RBRACKET -> !atom(k),
+            _ -> true
+        }
+        machine atom(
+            kind: u16
+        ) -> bool {
+            kind == |lex|::TOK_INT || kind == |lex|::TOK_IDENT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_STRING || kind == |lex|::TOK_TRUE
+                || kind == |lex|::TOK_FALSE
+        }
     }
 }
 
