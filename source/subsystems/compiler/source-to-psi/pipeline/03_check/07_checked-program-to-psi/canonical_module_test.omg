@@ -3,9 +3,14 @@ Unit tests for Stage 03 declaration lowering (`canonical_stage03_collect_declara
 1. End-to-end positive roundtrip covering records, nested records (both interned
    `TYK_RECORD` and `TY_DATA_BASE + decl_id`), sums with payload-less and
    payload-bearing variants, base + derived structural domains, 3-level marker
-   boundary hierarchies, bundled `{omega}` prelude declaration skipping, checked
-   machine publication, `module_inspection::read`, and `module_psi_report::format_module_summary`.
-2. Fail-closed negative twins for domain predicates, boundary trait methods,
+   boundary hierarchies, method-bearing `DECL_BOUNDARY` traits (`FLAG_BOUNDARY_OP`
+   methods with scalar/borrowed structural parameters, structural/unit results,
+   fixed and installation-bound service reaches), bundled `{omega}` prelude
+   declaration skipping, checked machine publication, and `PSIART` v4 decode
+   through `envelope_decode_within` + `decode_semantic_module`.
+2. Fail-closed negative twins for domain predicates, unlinked/non-op boundary
+   members, unsupported boundary parameter/return types, boundary contracts,
+   orphan `FLAG_BOUNDARY_OP` decls, boundary crashes/suspends/unlowered reaches,
    erased record fields, unsupported field types (slice, array, float), non-data
    domain carriers, data `dropped by` cleanup, alias domains, and unlowered
    boundary parent closure gaps.
@@ -16,8 +21,10 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi}/psi.omg;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
 use {psi_artifact_codec}/canonical_publish.omg as canon;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {psi_artifact_codec}/envelope.omg as env;
@@ -81,14 +88,15 @@ machine bytes_match_at(
 }
 
 machine fixture_source(
-) -> [u8; 94] {
+) -> [u8; 119] {
     // Byte offsets:
-    //  0..8  "main.omg"     9..13 "main"       14..19 "Point"     20..21 "x"
-    // 22..23 "y"           24..28 "Line"       29..34 "start"     35..38 "end"
-    // 39..45 "Choice"      46..50 "None"       51..55 "Some"      56..59 "val"
-    // 60..65 "Valid"       66..76 "Normalized" 77..81 "Base"      82..89 "Derived"
-    // 90..94 "Leaf"
-    let s: [u8; 94] = "main.omg main Point x y Line start end Choice None Some val Valid Normalized Base Derived Leaf";
+    //   0..8   "main.omg"     9..13  "main"       14..19 "Point"     20..21 "x"
+    //  22..23  "y"           24..28  "Line"       29..34 "start"     35..38 "end"
+    //  39..45  "Choice"      46..50  "None"       51..55 "Some"      56..59 "val"
+    //  60..65  "Valid"       66..76  "Normalized" 77..81 "Base"      82..89 "Derived"
+    //  90..94  "Leaf"        95..102 "Storage"   103..107 "read"    108..112 "ping"
+    // 113..116 "key"        117..119 "pt"
+    let s: [u8; 119] = "main.omg main Point x y Line start end Choice None Some val Valid Normalized Base Derived Leaf Storage read ping key pt";
     s
 }
 
@@ -104,13 +112,13 @@ machine setup_full_program(
         path_start: 0u64,
         path_len: 8u64,
         src_start: 0u64,
-        src_len: 94u64
+        src_len: 119u64
     };
     ws.prog.files[2] = |ptab|::SourceFile {
         path_start: 0u64,
         path_len: 8u64,
         src_start: 0u64,
-        src_len: 94u64
+        src_len: 119u64
     };
     ws.prog.mods.dirty = 1u8;
     ws.prog.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
@@ -119,7 +127,8 @@ machine setup_full_program(
     let owner: [u8; 32] = "0123456789abcdef0123456789abcdef";
     ws.prog.mods.package_keys[0] = owner;
 
-    // Interned TYK_RECORD entry for Point (did=1) at prog.types[32].
+    // Interned TYK_RECORD entry for Point (did=1) at prog.types[32],
+    // and interned shared borrow `@Point` at prog.types[33].
     ws.prog.types[32] = |ptab|::TypeEntry {
         kind: |arena|::TYK_RECORD,
         flags: 0u8,
@@ -133,7 +142,32 @@ machine setup_full_program(
         byte_size: 16u64,
         align: 8u64
     };
-    ws.prog.type_count = 32u64;
+    ws.prog.types[33] = |ptab|::TypeEntry {
+        kind: |arena|::TYK_BORROW,
+        flags: 0u8,
+        layout_flags: |arena|::TYF_NO_PADDING,
+        copy_kind: |arena|::COPY_COPY,
+        lifetime_id: 0u8,
+        elem_ty: 32u16,
+        decl_id: 0u64,
+        array_len: 0u64,
+        bit_width: 0u64,
+        byte_size: 8u64,
+        align: 8u64
+    };
+    ws.prog.type_count = 33u64;
+
+    // Params 1..=2 belong to Storage::read(key: u64, pt: @Point) -> Line.
+    ws.prog.params[1] = |ptab|::Param {
+        type_id: |psi|::TY_U64,
+        name_start: 113u64,
+        name_len: 3u64,
+        ..
+    };
+    ws.prog.params[2] = |ptab|::Param { type_id: 33u16, name_start: 117u64, name_len: 2u64, .. };
+    ws.prog.param_flags[1] = 0u8;
+    ws.prog.param_flags[2] = 0u8;
+    ws.prog.param_count = 2u64;
 
     // Members 1..=2 belong to Point; 3..=4 belong to Line; 5 belongs to Choice::Some.
     ws.prog.members[1] = |ptab|::Member {
@@ -338,7 +372,90 @@ machine setup_full_program(
         member_count: 1u64,
         ..
     };
-    ws.prog.decl_count = 10u64;
+    // Decl 11: Method-bearing user DECL_BOUNDARY `Storage` with two operations:
+    //   read(key: u64, pt: @Point) -> Line reaches Storage;
+    //   ping() -> () reaches <= Storage terminates?;
+    ws.prog.decls[11] = |ptab|::Decl {
+        kind: |arena|::DECL_BOUNDARY,
+        flags: 0u8,
+        file_id: 1u64,
+        name_start: 95u64,
+        name_len: 7u64,
+        first_member: 1u64,
+        member_count: 2u64,
+        ..
+    };
+    ws.prog.effects.boundary_bit[11] = 11u8;
+    ws.prog.effects.boundary_parent_mask[11] = |arena|::bit_u64(11u8);
+
+    // Decl 12: Storage::read(key: u64, pt: @Point) -> Line reaches Storage.
+    ws.prog.decls[12] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        parent_decl: 11u64,
+        name_start: 103u64,
+        name_len: 4u64,
+        first_param: 1u64,
+        param_count: 2u64,
+        ret_type_start: 24u64,
+        ret_type_len: 4u64,
+        ..
+    };
+    ws.prog.callables.dirty = 1u8;
+    ws.prog.callables.ret_ty[12] = |psi|::TY_DATA_BASE + 2u16;
+    ws.prog.effects.decl_op_flags[12] = |arena|::EFF_HAS_REACHES;
+    ws.prog.effects.decl_reaches[12] = |arena|::bit_u64(11u8);
+    ws.prog.effects.decl_reach_is_bound[12] = 0u8;
+
+    // Decl 13: Storage::ping() -> () reaches <= Storage terminates?.
+    ws.prog.decls[13] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        copy_kind: |arena|::COPY_AFFINE,
+        file_id: 1u64,
+        parent_decl: 11u64,
+        name_start: 108u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.callables.ret_ty[13] = |psi|::TY_UNIT;
+    ws.prog.effects.decl_op_flags[13] = |arena|::EFF_HAS_REACHES;
+    ws.prog.effects.decl_reaches[13] = |arena|::bit_u64(11u8);
+    ws.prog.effects.decl_reach_is_bound[13] = 1u8;
+    ws.prog.term.dirty = 1u8;
+    ws.prog.term.has_terminates[13] = |arena|::TERM_OPT_OUT;
+
+    ws.prog.trait_ops[1] = |ptab|::TraitOp {
+        owner_trait: 11u64,
+        sig_decl: 12u64,
+        is_boundary: 1u8,
+        has_default: 0u8,
+        has_reaches: 1u8,
+        has_crashes: 0u8
+    };
+    ws.prog.trait_ops[2] = |ptab|::TraitOp {
+        owner_trait: 11u64,
+        sig_decl: 13u64,
+        is_boundary: 1u8,
+        has_default: 0u8,
+        has_reaches: 1u8,
+        has_crashes: 0u8
+    };
+    ws.prog.trait_op_count = 2u64;
+
+    // Decl 14: Bundled `{omega}` boundary method; must also be skipped cleanly.
+    ws.prog.decls[14] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        flags: |arena|::FLAG_BOUNDARY_OP,
+        file_id: 2u64,
+        parent_decl: 10u64,
+        name_start: 108u64,
+        name_len: 4u64,
+        ..
+    };
+    ws.prog.decl_count = 14u64;
     ws.prog.ok = true;
 
     ws.ir.decl_id = 9u64;
@@ -380,12 +497,27 @@ public machine test_stage03_declarations_roundtrip(
     satisfies CanonicalModuleTests::run
     crashes? Trap
 {
-    let src: [u8; 94] = fixture_source();
+    let src: [u8; 119] = fixture_source();
     setup_full_program(ws);
     |cmod|::canonical_stage03_init(@mutable ws.module);
     require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
     // Collecting twice is idempotent and preserves module state.
     require_true(|cmod|::canonical_stage03_collect_declarations(@mutable ws.module, @src[..], @ws.prog));
+
+    // Verify lowered Stage 7 boundary_machines parameter/result/reach records before encoding.
+    require_true(ws.module.input.boundary_machine_count == 2u64);
+    require_true(ws.module.input.boundary_param_order_count == 2u64 && ws.module.input.boundary_param_order[0] == |acall|::PARAMETER_KIND_SCALAR
+        && ws.module.input.boundary_param_order[1] == |acall|::PARAMETER_KIND_STRUCTURAL);
+    require_true(ws.module.input.boundary_scalar_param_count == 1u64);
+    require_true(ws.module.input.boundary_struct_param_count == 1u64 && ws.module.input.boundary_struct_params[0].place_id == 2u64 && ws.module.input.boundary_struct_params[0].position == 0u32
+        && ws.module.input.boundary_struct_params[0].structural_type == 1u64);
+    require_true(ws.module.input.boundary_struct_params[0].multiplicity == 1u8 && ws.module.input.boundary_struct_params[0].access == |sfield|::TAG_ACCESS_SHARED_BORROW);
+    require_true(ws.module.input.boundary_machines[0].result.tag == 2u8 && ws.module.input.boundary_machines[0].result.structural_type == 2u64
+        && ws.module.input.boundary_machines[0].result.multiplicity == 2u8);
+    require_true(ws.module.input.boundary_machines[0].fixed_reach_count == 1u64 && ws.module.input.boundary_machines[0].service_ceiling_count == 1u64);
+    require_true(ws.module.input.boundary_machines[1].result.tag == 0u8 && ws.module.input.boundary_machines[1].fixed_reach_count == 0u64 && ws.module.input.boundary_machines[1].service_ceiling_count == 1u64);
+    require_true(ws.module.input.boundary_service_id_count == 2u64 && ws.module.input.boundary_service_ids[0] == 4u64 && ws.module.input.boundary_service_ids[1] == 4u64);
+
     require_true(|cmod|::canonical_stage03_register_decl(@mutable ws.module, 9u64) == 1u64);
     ws.prov.ok = true;
     ws.cs.ok = true;
@@ -422,8 +554,9 @@ public machine test_stage03_declarations_roundtrip(
                     require_true(decoded.status == 0u8);
                     require_true(decoded.counts.structural_type_count == 3u64);
                     require_true(decoded.counts.structural_domain_count == 2u64);
-                    require_true(decoded.counts.service_count == 3u64);
+                    require_true(decoded.counts.service_count == 4u64);
                     require_true(decoded.counts.service_parent_count == 3u64);
+                    require_true(decoded.counts.boundary_machine_count == 2u64);
                     require_true(decoded.counts.machine_count == 1u64);
 
                     require_true(ws.tables.structural_types[0].header.type_id == 1u64 && ws.tables.structural_types[0].field_count == 2u64 && ws.tables.structural_types[0].header.multiplicity == 1u8);
@@ -436,7 +569,20 @@ public machine test_stage03_declarations_roundtrip(
                     require_true(ws.tables.services[0].service_id == 1u64 && ws.tables.services[0].parents_count == 0u64);
                     require_true(ws.tables.services[1].service_id == 2u64 && ws.tables.services[1].parents_count == 1u64);
                     require_true(ws.tables.services[2].service_id == 3u64 && ws.tables.services[2].parents_count == 2u64);
+                    require_true(ws.tables.services[3].service_id == 4u64 && ws.tables.services[3].parents_count == 0u64);
                     require_true(ws.tables.service_parents[0] == 1u64 && ws.tables.service_parents[1] == 1u64 && ws.tables.service_parents[2] == 2u64);
+
+                    let bm0: |acall|::BoundaryMachineRow = ws.tables.boundary_machines[0];
+                    require_true(bm0.boundary_id == 1u64 && bm0.role == |acall|::BOUNDARY_ROLE_CALLABLE && bm0.requirement_kind == |acall|::BOUNDARY_REQUIREMENT_TRAIT);
+                    require_true(bm0.completion == |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && bm0.unconditional_termination && !bm0.has_attachment);
+                    require_true(bm0.parameter_count == 2u64 && bm0.scalar_parameter_count == 1u64 && bm0.structural_parameter_count == 1u64);
+                    require_true(bm0.result_tag == 2u8 && !bm0.service_reach_is_installation_bound && bm0.has_owning_service && bm0.owning_service == 4u64);
+
+                    let bm1: |acall|::BoundaryMachineRow = ws.tables.boundary_machines[1];
+                    require_true(bm1.boundary_id == 2u64 && bm1.role == |acall|::BOUNDARY_ROLE_CALLABLE && bm1.requirement_kind == |acall|::BOUNDARY_REQUIREMENT_TRAIT);
+                    require_true(bm1.completion == |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && !bm1.unconditional_termination && !bm1.has_attachment);
+                    require_true(bm1.parameter_count == 0u64 && bm1.scalar_parameter_count == 0u64 && bm1.structural_parameter_count == 0u64);
+                    require_true(bm1.result_tag == 0u8 && bm1.service_reach_is_installation_bound && bm1.has_owning_service && bm1.owning_service == 4u64);
 
                     verify_identity(
                         semantic,
@@ -476,6 +622,11 @@ public machine test_stage03_declarations_roundtrip(
                     verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[0].identity, "main.omg::Base");
                     verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[1].identity, "main.omg::Derived");
                     verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[2].identity, "main.omg::Leaf");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, ws.tables.services[3].identity, "main.omg::Storage");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, bm0.identity, "main.omg::Storage::read");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, bm0.owner, "main.omg::Storage");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, bm1.identity, "main.omg::Storage::ping");
+                    verify_identity(semantic, @ws.scratch.identity_slots[..], decoded.identity_count, bm1.owner, "main.omg::Storage");
                 },
                 _ -> require_true(false)
             };
@@ -535,16 +686,56 @@ public machine test_stage03_declarations_negative_twins(
     satisfies CanonicalModuleTests::run
     crashes? Trap
 {
-    let src: [u8; 94] = fixture_source();
+    let src: [u8; 119] = fixture_source();
 
     // Negative twin 1: DECL_DOMAIN with requires predicate fails closed.
     setup_full_program(ws);
     ws.prog.domains[4].pred_len = 5u64;
     expect_collect_refused(ws, @src[..]);
 
-    // Negative twin 2: DECL_BOUNDARY with trait methods (member_count > 0) fails closed.
+    // Negative twin 2a: DECL_BOUNDARY with member_count > 0 and no lowered trait_ops fails closed.
     setup_full_program(ws);
     ws.prog.decls[6].member_count = 1u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2b: DECL_BOUNDARY trait_ops entry pointing to non-boundary-op decl fails closed.
+    setup_full_program(ws);
+    ws.prog.trait_ops[1].sig_decl = 9u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2c: Boundary method with unsupported parameter type (TY_SLICE) fails closed.
+    setup_full_program(ws);
+    ws.prog.params[1].type_id = |psi|::TY_SLICE;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2d: Boundary method with unsupported return type (TY_F64) fails closed.
+    setup_full_program(ws);
+    ws.prog.callables.ret_ty[12] = |psi|::TY_F64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2e: Boundary method with contracts (req_count > 0) fails closed.
+    setup_full_program(ws);
+    ws.prog.decls[12].req_count = 1u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2f: Orphan FLAG_BOUNDARY_OP whose parent_decl is not a lowered DECL_BOUNDARY fails closed.
+    setup_full_program(ws);
+    ws.prog.decls[12].parent_decl = 0u64;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2g: Boundary method with crashes fails closed.
+    setup_full_program(ws);
+    ws.prog.effects.decl_crashes[12] = |arena|::CRASH_TRAP;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2h: Boundary method with suspends fails closed.
+    setup_full_program(ws);
+    ws.prog.effects.decl_op_flags[12] = |arena|::EFF_SUSPENDS;
+    expect_collect_refused(ws, @src[..]);
+
+    // Negative twin 2i: Boundary method reaching an unlowered service bit fails closed.
+    setup_full_program(ws);
+    ws.prog.effects.decl_reaches[12] = |arena|::bit_u64(2u8);
     expect_collect_refused(ws, @src[..]);
 
     // Negative twin 3: DECL_DATA with MEMBER_ERASED field fails closed.

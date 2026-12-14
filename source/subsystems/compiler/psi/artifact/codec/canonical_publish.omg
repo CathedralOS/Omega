@@ -383,6 +383,30 @@ public machine push_name_bytes(
     }
 }
 
+public machine push_boundary_scalar_param(
+    input: @mutable CanonicalPublishInput,
+    st: |scalar|::ScalarType
+) -> bool {
+    let sidx: u64 = input.boundary_scalar_param_count;
+    transition sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
+        true -> {
+            input.boundary_scalar_params[sidx] = |scalar|::scalar_type_to_wire(st);
+            input.boundary_scalar_param_count = sidx + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine boundary_call_result_scalar(
+    st: |scalar|::ScalarType
+) -> |acall|::BoundaryCallResultWire {
+    mutable res: |acall|::BoundaryCallResultWire;
+    res.tag = |decl_tags|::CALL_RESULT_SCALAR;
+    res.scalar_type = |scalar|::scalar_type_to_wire(st);
+    res
+}
+
 machine copy_bytes(
     dest: @mutable [u8],
     dest_offset: u64,
