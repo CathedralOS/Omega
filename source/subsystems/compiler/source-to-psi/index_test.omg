@@ -662,9 +662,8 @@ machine stream_signature_name_visibility(
         terminates?
     {
         let file_id: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 9, 10, 54, prog);
-        file_id > 0 && |index|::scan_stream_item(src, 10, 64, ts, prog) && |index|::finish_indexed_stream_file_batch(
+        file_id > 0 && |index|::scan_stream_item(src, 10, 64, ts, prog) && |index|::register_stream_declarations(src, file_id, prog) && |index|::finish_indexed_stream_file_batch(
             src,
-            file_id,
             ts,
             prog,
             false,
@@ -1837,15 +1836,8 @@ machine index_stream_operation_contracts(
     |arena|::reset_stream_decl_index(@mutable declarations);
     |arena|::reset_program(prog);
     let provider: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 8, 16, 85, prog);
-    require_true(provider > 0 && |index|::scan_stream_item(src, 16, 101, ts, prog) && |index|::finish_indexed_stream_file_batch(
-        src,
-        provider,
-        ts,
-        prog,
-        false,
-        @declarations,
-        false
-    ));
+    require_true(provider > 0 && |index|::scan_stream_item(src, 16, 101, ts, prog) && |index|::register_stream_declarations(src, provider, prog)
+        && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, @declarations, false));
     let hash: u32 = |arena|::fnv1a_span32(src, 0, 8);
     declarations.contract_count = |tables|::MAX_STREAM_CONTRACTS - 1;
     |arena|::stream_decl_record_batch(src, prog, 0, hash, true, @mutable declarations);
@@ -1856,15 +1848,11 @@ machine index_stream_operation_contracts(
     |arena|::stream_decl_record_batch(src, prog, 0, hash, true, @mutable declarations);
     require_true(declarations.count == 1 && declarations.operation_count == 1 && declarations.contract_count == |tables|::MAX_STREAM_CONTRACTS);
     let caller: u64 = |index|::begin_stream_file_batch(src, 0, 0, 8, 8, 101, 75, prog);
-    require_true(caller > 0 && |index|::scan_stream_item(src, 101, 119, ts, prog) && |index|::scan_stream_item(src, 119, 176, ts, prog) && |index|::finish_indexed_stream_file_batch(
+    require_true(caller > 0 && |index|::scan_stream_item(src, 101, 119, ts, prog) && |index|::scan_stream_item(src, 119, 176, ts, prog) && |index|::register_stream_declarations(
         src,
         caller,
-        ts,
-        prog,
-        false,
-        @declarations,
-        true
-    ) && |index|::validate_stream_sat_sidx(src, prog, @declarations));
+        prog
+    ) && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, @declarations, true) && |index|::validate_stream_sat_sidx(src, prog, @declarations));
     let member: u64 = prog.decls[1].const_val;
     require_true(member > 0 && member <= prog.decl_count && member < |arena|::MAX_DECLS && prog.decls[member].file_id != caller && prog.decls[member].contract_count == 2
         && prog.decls[member].req_count == 1 && prog.decls[member].param_count == 1);
@@ -2366,15 +2354,8 @@ machine index_stream_cleanup_bindings(
         terminates?
     {
         let file_id: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 0, 0, src.length, prog);
-        file_id > 0 && src.length > 0 && |index|::scan_stream_item(src, 0, src.length, ts, prog) && |index|::finish_indexed_stream_file_batch(
-            src,
-            file_id,
-            ts,
-            prog,
-            false,
-            declarations,
-            complete
-        )
+        file_id > 0 && src.length > 0 && |index|::scan_stream_item(src, 0, src.length, ts, prog) && |index|::register_stream_declarations(src, file_id, prog)
+            && |index|::finish_indexed_stream_file_batch(src, ts, prog, false, declarations, complete)
     }
 }
 

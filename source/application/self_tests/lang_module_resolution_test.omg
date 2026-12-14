@@ -1164,6 +1164,141 @@ machine file_imports_survive_window_replacement(
     |fix|::require_true(prog.import_count == 0 && prog.proof_import_id == 0);
 }
 
+// These fixtures construct the file window directly. Register its
+// declarations before checking signatures against the supplied index.
+machine finish_scanned_window(
+    source: @[u8],
+    file: u64,
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    declarations: @|pops|::StreamDeclIndex,
+    complete: bool
+) -> bool
+    terminates?
+{
+    |index|::register_stream_declarations(source, file, program) && |index|::finish_indexed_stream_file_batch(
+        source,
+        tokens,
+        program,
+        false,
+        declarations,
+        complete
+    )
+}
+
+machine record_stream_source(
+    pool: @mutable |pl_pool|::ProjectPool,
+    sidx: @mutable |pops|::StreamDeclIndex,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    slot: u64,
+    path: @[u8],
+    binding: @[u8],
+    declaration: @[u8]
+)
+    requires slot < |pl_pool|::MAX_LOADED_FILES, binding.length <= 64, declaration.length > 0, declaration.length <= 128
+    crashes? Trap
+    terminates?
+{
+    let start: u64 = |pl_deps|::pool_append(pool, path);
+    pool.file_count = slot + 1;
+    pool.file_pkg[slot] = |arena|::PKG_ROOT;
+    pool.file_path_start[slot] = start;
+    pool.file_path_len[slot] = path.length;
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let mid: u64 = base + binding.length;
+    let n: u64 = binding.length + declaration.length;
+    |pl_pool|::reset_file_imports(pool);
+    |fix|::require_true(write_pool_at(pool, binding, base) && write_pool_at(pool, declaration, mid));
+    let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, start, path.length, n, prog);
+    |fix|::require_true(fid > 0);
+    match mid > base {
+        true -> |fix|::require_true(|pl_stm|::scan_file_item(pool, n, base, mid, ts, prog, sidx)),
+        _ -> {}
+    };
+    |fix|::require_true(mid < base + n && |pl_stm|::scan_file_item(pool, n, mid, base + n, ts, prog, sidx));
+    |fix|::require_true(finish_scanned_window(@pool.buf[0..base + n], fid, ts, prog, sidx, false));
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(pool, prog, base + n, 1, 1));
+    |arena|::stream_decl_record_batch(@pool.buf[0..base + n], prog, |arena|::PKG_ROOT, |arena|::fnv1a_span32(path, 0, path.length), true, sidx);
+    |pl_pool|::index_file_imports(pool, slot);
+}
+
+machine stream_domain_carriers(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    record_stream_source(@mutable pool, @mutable sidx, ts, prog, 0, "measure.omg", "", "public data Value { amount: u64; }");
+    record_stream_source(@mutable pool, @mutable sidx, ts, prog, 1, "other.omg", "", "public data Other { amount: u64; }");
+    let path: @[u8] = "values.omg";
+    pool.file_count = 3;
+    pool.file_pkg[2] = |arena|::PKG_ROOT;
+    let start: u64 = |pl_deps|::pool_append(@mutable pool, path);
+    pool.file_path_start[2] = start;
+    pool.file_path_len[2] = path.length;
+    |arena|::stream_decl_begin_file(@mutable sidx, |arena|::PKG_ROOT, |arena|::fnv1a_span32(path, 0, path.length));
+    // No machine in this batch forces the carrier to be loaded.
+    |fix|::require_true(bind(@mutable pool, @sidx, ts, prog, "use measure.omg as units;"));
+    |fix|::require_true(prog.domain_count == 4 && prog.domains[4].carrier_ty == |psi|::TY_DATA_BASE + 2 && prog.decls[2].file_id != prog.decls[1].file_id);
+    // Before and after canonicalization the same bundled import must
+    // find the declaration recorded under its package path.
+    let core: @[u8] = "language/core/math/value.omg";
+    let sys: @[u8] = "system/value.omg";
+    let build_path: @[u8] = "build/value.omg";
+    |fix|::require_true(|arena|::omega_rel_fhash32(core, prog, 1, 14, 14) == |arena|::fnv1a_span32(core, 0, core.length));
+    |fix|::require_true(same_path(core, prog) && same_path(sys, prog) && same_path(build_path, prog));
+    |fix|::require_true(!bind(@mutable pool, @sidx, ts, prog, "use other.omg as units;") && prog.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+
+    machine same_path(
+        path: @[u8],
+        prog: @|pops|::ProgramArena
+    ) -> bool {
+        |arena|::omega_rel_fhash32(path, prog, 1, 0, path.length) == |arena|::fnv1a_span32(path, 0, path.length)
+    }
+
+    machine bind(
+        pool: @mutable |pl_pool|::ProjectPool,
+        sidx: @|pops|::StreamDeclIndex,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        binding: @[u8]
+    ) -> bool
+        requires binding.length > 0, binding.length <= 64
+        terminates?
+    {
+        let source: @[u8] = "public domain |units|::Value::NonZero requires self.amount > 0;";
+        let base: u64 = |pl_pool|::STREAM_BASE;
+        let mid: u64 = base + binding.length;
+        let n: u64 = binding.length + source.length;
+        |pl_pool|::reset_file_imports(pool);
+        let file: u64 = match write_pool_at(pool, binding, base) && write_pool_at(pool, source, mid) && n <= |pl_pool|::STREAM_WIN_CAP {
+            true -> |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, pool.file_path_start[2], pool.file_path_len[2], n, prog),
+            _ -> 0
+        };
+        file > 0 && n <= |pl_pool|::STREAM_WIN_CAP && base < mid && mid < base + n && |pl_stm|::scan_file_item(pool, n, base, mid, ts, prog, sidx)
+            && |pl_stm|::scan_file_item(pool, n, mid, base + n, ts, prog, sidx) && |pl_stm|::finish_and_validate_stream_batch(
+            pool,
+            2,
+            |arena|::PKG_ROOT,
+            @pool.buf[0..base + n],
+            file,
+            ts,
+            prog,
+            sidx,
+            false,
+            true
+        )
+    }
+}
+
 machine stream_contract_bindings(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -1180,8 +1315,8 @@ machine stream_contract_bindings(
     |loader|::project_pool_init(@mutable pool);
     |arena|::reset_stream_decl_index(@mutable sidx);
     |arena|::reset_program(prog);
-    index_one(@mutable pool, @mutable sidx, ts, prog, 0, "bounds.omg", "", "public const LIMIT: u64 = 8;");
-    index_one(
+    record_stream_source(@mutable pool, @mutable sidx, ts, prog, 0, "bounds.omg", "", "public const LIMIT: u64 = 8;");
+    record_stream_source(
         @mutable pool,
         @mutable sidx,
         ts,
@@ -1200,43 +1335,6 @@ machine stream_contract_bindings(
     let stuck: @[u8] = "machine f(i:u64)->u64 requires i<=8 terminates by |b|::LIMIT-i {transition i<8{true->f(i),_->i}}";
     |fix|::require_true(check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "use bounds.omg as b;", 1, advances));
     |fix|::require_true(!check_call(@mutable pool, @sidx, ts, prog, mono, ir, cs, "use bounds.omg as b;", 1, stuck) && ir.ok && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
-
-    machine index_one(
-        pool: @mutable |pl_pool|::ProjectPool,
-        sidx: @mutable |pops|::StreamDeclIndex,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        slot: u64,
-        path: @[u8],
-        binding: @[u8],
-        declaration: @[u8]
-    )
-        requires slot < |pl_pool|::MAX_LOADED_FILES, binding.length <= 64, declaration.length > 0, declaration.length <= 128
-        crashes? Trap
-        terminates?
-    {
-        let start: u64 = |pl_deps|::pool_append(pool, path);
-        pool.file_count = slot + 1;
-        pool.file_pkg[slot] = |arena|::PKG_ROOT;
-        pool.file_path_start[slot] = start;
-        pool.file_path_len[slot] = path.length;
-        let base: u64 = |pl_pool|::STREAM_BASE;
-        let mid: u64 = base + binding.length;
-        let n: u64 = binding.length + declaration.length;
-        |pl_pool|::reset_file_imports(pool);
-        |fix|::require_true(write_pool_at(pool, binding, base) && write_pool_at(pool, declaration, mid));
-        let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, start, path.length, n, prog);
-        |fix|::require_true(fid > 0);
-        match mid > base {
-            true -> |fix|::require_true(|pl_stm|::scan_file_item(pool, n, base, mid, ts, prog, sidx)),
-            _ -> {}
-        };
-        |fix|::require_true(mid < base + n && |pl_stm|::scan_file_item(pool, n, mid, base + n, ts, prog, sidx));
-        |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..base + n], fid, ts, prog, false, sidx, false));
-        |fix|::require_true(|pl_stm|::retain_stream_declarations(pool, prog, base + n, 1, 1));
-        |arena|::stream_decl_record_batch(@pool.buf[0..base + n], prog, |arena|::PKG_ROOT, |arena|::fnv1a_span32(path, 0, path.length), true, sidx);
-        |pl_pool|::index_file_imports(pool, slot);
-    }
 
     machine check_call(
         pool: @mutable |pl_pool|::ProjectPool,
@@ -1263,8 +1361,8 @@ machine stream_contract_bindings(
         |fix|::require_true(fid > 0 && |pl_stm|::scan_file_item(pool, n, base, base + 20, ts, prog, sidx));
         |fix|::require_true(base + 20 < base + n && |pl_stm|::scan_file_item(pool, n, base + 20, base + n, ts, prog, sidx));
         let src: @[u8] = @pool.buf[0..base + n];
-        |fix|::require_true(|index|::finish_indexed_stream_file_batch(src, fid, ts, prog, false, sidx, true));
-        |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, true);
+        |fix|::require_true(finish_scanned_window(src, fid, ts, prog, sidx, true));
+        |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, |pl_deps|::StreamDemand::Bodies);
         |fix|::require_true(prog.ok && prog.import_count == imports);
         |fix|::require_true((imports == 2 && prog.decl_count == 3 && prog.decls[3].const_val == 8) || (imports == 1 && prog.decl_count == 2 && prog.decls[2].const_val == 8));
         |fix|::require_true(|index|::resolve_batch_termination(src, ts, prog));
@@ -1303,7 +1401,7 @@ machine stream_rejects_incomplete_parameters(
     let helper_fid: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, helper_path_start, helper_path.length, helper.length, program);
     |fix|::require_true(helper_fid > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, helper.length, base, helper_end, tokens, program, @declarations));
-    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..helper_end], helper_fid, tokens, program, false, @declarations, false));
+    |fix|::require_true(finish_scanned_window(@pool.buf[0..helper_end], helper_fid, tokens, program, @declarations, false));
     |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, program, helper_end, 1, 1));
     |arena|::stream_decl_record_batch(@pool.buf[0..helper_end], program, |arena|::PKG_ROOT, helper_hash, true, @mutable declarations);
     |fix|::require_true(declarations.count == 1 && declarations.param_ty_count == 1 && declarations.contract_count == 2);
@@ -1320,7 +1418,7 @@ machine stream_rejects_incomplete_parameters(
     |fix|::require_true(caller_fid > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, base, caller_mid, tokens, program, @declarations));
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, caller_mid, caller_end, tokens, program, @declarations));
-    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..caller_end], caller_fid, tokens, program, false, @declarations, true));
+    |fix|::require_true(finish_scanned_window(@pool.buf[0..caller_end], caller_fid, tokens, program, @declarations, true));
     declarations.param_ty_count = 0;
     |fix|::require_true(program.ok);
     let original_params: u64 = |pl_stm|::prepare_stream_batch_stubs(
@@ -1346,7 +1444,7 @@ machine stream_rejects_incomplete_parameters(
     |fix|::require_true(caller_fid_c > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, base, caller_mid, tokens, program, @declarations));
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, caller_mid, caller_end, tokens, program, @declarations));
-    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..caller_end], caller_fid_c, tokens, program, false, @declarations, true));
+    |fix|::require_true(finish_scanned_window(@pool.buf[0..caller_end], caller_fid_c, tokens, program, @declarations, true));
     |fix|::require_true(program.ok);
     let original_contracts: u64 = |pl_stm|::prepare_stream_batch_stubs(
         @mutable pool,
@@ -1370,7 +1468,7 @@ machine stream_rejects_incomplete_parameters(
     |fix|::require_true(caller_fid_d > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, base, caller_mid, tokens, program, @declarations));
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, caller_len, caller_mid, caller_end, tokens, program, @declarations));
-    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..caller_end], caller_fid_d, tokens, program, false, @declarations, true));
+    |fix|::require_true(finish_scanned_window(@pool.buf[0..caller_end], caller_fid_d, tokens, program, @declarations, true));
     program.decl_count = |arena|::MAX_DECLS - 1;
     let original_cap: u64 = |pl_stm|::prepare_stream_batch_stubs(
         @mutable pool,
@@ -1398,8 +1496,17 @@ machine stream_rejects_incomplete_parameters(
     |fix|::require_true(bad_const_fid > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, bad_const_len, base, bad_const_mid, tokens, program, @declarations));
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, bad_const_len, bad_const_mid, bad_const_end, tokens, program, @declarations));
-    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..bad_const_end], bad_const_fid, tokens, program, false, @declarations, false));
-    |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, @pool.buf[0..bad_const_end], program, @declarations, tokens, |arena|::PKG_ROOT, caller_hash, false);
+    |fix|::require_true(finish_scanned_window(@pool.buf[0..bad_const_end], bad_const_fid, tokens, program, @declarations, false));
+    |pl_deps|::materialize_stream_stubs_for_file_ex(
+        @pool,
+        @pool.buf[0..bad_const_end],
+        program,
+        @declarations,
+        tokens,
+        |arena|::PKG_ROOT,
+        caller_hash,
+        |pl_deps|::StreamDemand::Signatures
+    );
     |fix|::require_true(!|pl_stm|::resolve_restored_batch_layouts(@pool.buf[0..bad_const_end], program));
     |fix|::require_true(!program.ok && program.err_kind == |ptab|::CHK_CONST_NOT_MATERIALIZABLE);
     |fix|::require_true(|pl_stm|::stream_layout_failure_stage(program) == |pl_pool|::LOAD_ERR_INDEX);
@@ -1410,7 +1517,7 @@ machine stream_rejects_incomplete_parameters(
     let helper_fid_cap: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, helper_path_start, helper_path.length, helper.length, program);
     |fix|::require_true(helper_fid_cap > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, helper.length, base, helper_end, tokens, program, @declarations));
-    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..helper_end], helper_fid_cap, tokens, program, false, @declarations, false));
+    |fix|::require_true(finish_scanned_window(@pool.buf[0..helper_end], helper_fid_cap, tokens, program, @declarations, false));
     pool.retained_end = |pl_pool|::STREAM_BASE;
     |fix|::require_true(!|pl_stm|::retain_stream_declarations(@mutable pool, program, helper_end, 1, 1) && !pool.ok && pool.err_stage == |pl_pool|::LOAD_ERR_POOL_CAP);
 }
@@ -1658,7 +1765,7 @@ machine stream_two_file_qualified_import_contracts(
         let fid: u64 = |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, path_start, path_len, declaration.length, prog);
         |fix|::require_true(fid > 0);
         |fix|::require_true(|pl_stm|::scan_file_item(pool, declaration.length, base, end, ts, prog, sidx));
-        |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..end], fid, ts, prog, false, sidx, false));
+        |fix|::require_true(finish_scanned_window(@pool.buf[0..end], fid, ts, prog, sidx, false));
         |fix|::require_true(|pl_stm|::retain_stream_declarations(pool, prog, end, 1, 1));
         |arena|::stream_decl_record_batch(@pool.buf[0..end], prog, |arena|::PKG_ROOT, fhash, true, sidx);
     }
@@ -1721,7 +1828,7 @@ machine stream_two_file_qualified_import_contracts(
             prog,
             sidx
         ));
-        |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..end], fid, ts, prog, false, sidx, true));
+        |fix|::require_true(finish_scanned_window(@pool.buf[0..end], fid, ts, prog, sidx, true));
         let _orig: u64 = |pl_stm|::prepare_stream_batch_stubs(pool, end, prog, sidx, ts, |arena|::PKG_ROOT, fhash);
         |fix|::require_true(prog.ok);
         let src: @[u8] = @pool.buf[0..end];
@@ -1776,12 +1883,11 @@ machine index_signature_window(
         true -> |pl_pool|::begin_file_batch(pool, |arena|::PKG_ROOT, 0, 0, source.length, prog),
         _ -> 0
     };
-    file > 0 && |pl_stm|::scan_file_item(pool, source.length, base, end, ts, prog, sidx) && |index|::finish_indexed_stream_file_batch(
+    file > 0 && |pl_stm|::scan_file_item(pool, source.length, base, end, ts, prog, sidx) && finish_scanned_window(
         @pool.buf[0..end],
         file,
         ts,
         prog,
-        false,
         sidx,
         complete
     )
@@ -1813,7 +1919,7 @@ machine stream_contracts_survive_file_reset(
     let caller: @[u8] = "machine caller(input: u64) -> u64 { first(input) }";
     |fix|::require_true(index_signature_window(@mutable pool, caller, ts, prog, @sidx, true));
     let src: @[u8] = @pool.buf[0..base + caller.length];
-    |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, src, prog, @sidx, ts, |arena|::PKG_ROOT, 1, true);
+    |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, src, prog, @sidx, ts, |arena|::PKG_ROOT, 1, |pl_deps|::StreamDemand::Bodies);
     |fix|::require_true(prog.ok && prog.decl_count == 2 && prog.decls[2].first_param == 2 && prog.decls[2].first_contract == 1 && prog.decls[2].contract_count == 2);
     |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, prog.params[2].name_start, prog.params[2].name_len, "value"));
     |fix|::require_true(prog.contracts[1].kind == |arena|::CONTRACT_REQUIRES && |pl_pool|::buf_span_eq_lit(
@@ -1910,7 +2016,7 @@ machine stream_subslice_calls(
         |fix|::require_true(index_signature_window(pool, caller, ts, prog, sidx, true));
         let src: @[u8] = @pool.buf[0..|pl_pool|::STREAM_BASE + caller.length];
         let caller_id: u64 = prog.decl_count;
-        |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, true);
+        |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, |pl_deps|::StreamDemand::Bodies);
         |fix|::require_true(prog.ok && caller_id > 0 && caller_id <= 2 && prog.decl_count == caller_id + 1 && prog.decls[caller_id + 1].first_param == 3);
         |fix|::require_true(prog.params[3].type_id == |psi|::TY_SLICE && prog.params[3].elem_type == |psi|::TY_U8 && prog.params[3].type_len == 0);
         |mono|::reset_mono(mono);

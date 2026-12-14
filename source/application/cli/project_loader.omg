@@ -1160,7 +1160,16 @@ machine do_stream_scan(
                 let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], scan.path_start, scan.path_len);
                 let inc_priv: bool = true;
                 let orig_decls: u64 = prog.decl_count;
-                |pl_deps|::materialize_stream_stubs_for_file_ex(pool, @pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog, sidx, ts, pkg_id, fhash, false);
+                |pl_deps|::materialize_stream_stubs_for_file_ex(
+                    pool,
+                    @pool.buf[0..|pl_pool|::STREAM_BASE + win_len],
+                    prog,
+                    sidx,
+                    ts,
+                    pkg_id,
+                    fhash,
+                    |pl_deps|::StreamDemand::Signatures
+                );
                 transition {
                     !|pl_stm|::resolve_restored_batch_layouts(@pool.buf[0..|pl_pool|::STREAM_BASE + win_len], prog) -> {
                         pool.err_file_idx = scan.file_index;
@@ -3714,21 +3723,6 @@ public machine prepare_stream_batch_stubs(
     terminates?
 {
     |pl_stm|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash)
-}
-
-public machine materialize_stream_stubs_for_file_ex(
-    pool: @|pl_pool|::ProjectPool,
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    sidx: @|pops|::StreamDeclIndex,
-    ts: @mutable |lex|::TokenStream,
-    cur_pkg: u16,
-    cur_fhash: u32,
-    scan_bodies: bool
-)
-    terminates?
-{
-    |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, cur_pkg, cur_fhash, scan_bodies)
 }
 
 public const MAX_BUILD_CHAIN_DEPTH: u64 = |pl_pool|::MAX_BUILD_CHAIN_DEPTH;

@@ -2066,12 +2066,33 @@ public machine finish_stream_file_batch_ex(
 {
     let no_entries: [|ptab|::StreamDeclSummary; 0] = [];
     let no_links: [u16; 0] = [];
-    finish_stream_file_batch_scoped(src, fid, ts, prog, do_term, false, @no_entries[..], @no_links[..], @no_links[..])
+    register_stream_declarations(src, fid, prog) && finish_stream_file_batch_scoped(
+        src,
+        ts,
+        prog,
+        do_term,
+        false,
+        @no_entries[..],
+        @no_links[..],
+        @no_links[..]
+    )
+}
+
+// Register the authored scope once. Imported declarations have their
+// own file and index entries, so install them only after this step.
+public machine register_stream_declarations(
+    src: @[u8],
+    fid: u64,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    |icor|::tag_file_entries(prog, fid, 0, 0);
+    |ityp|::check_dup_file_imports(src, prog, 0) && index_new_decls(src, prog, 1)
 }
 
 public machine finish_indexed_stream_file_batch(
     src: @[u8],
-    fid: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     do_term: bool,
@@ -2090,7 +2111,6 @@ public machine finish_indexed_stream_file_batch(
     };
     finish_stream_file_batch_scoped(
         src,
-        fid,
         ts,
         prog,
         do_term,
@@ -2103,7 +2123,6 @@ public machine finish_indexed_stream_file_batch(
 
 machine finish_stream_file_batch_scoped(
     src: @[u8],
-    fid: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     do_term: bool,
@@ -2114,18 +2133,8 @@ machine finish_stream_file_batch_scoped(
 ) -> bool
     terminates?
 {
-    |icor|::tag_file_entries(prog, fid, 0, 0);
-    transition |ityp|::check_dup_file_imports(src, prog, 0) && index_new_decls(src, prog, 1) && resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(
-            src,
-            prog
-        ) && resolve_file_semantics(src, prog, !collecting) && (!do_term || resolve_batch_termination(src, ts, prog)) && |ilay|::resolve_m16_decls_in_scope(
-            src,
-            prog,
-            collecting,
-            entries,
-            buckets,
-            next_chain
-        ) {
+    transition resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(src, prog) && resolve_file_semantics(src, prog, !collecting)
+            && (!do_term || resolve_batch_termination(src, ts, prog)) && |ilay|::resolve_m16_decls_in_scope(src, prog, collecting, entries, buckets, next_chain) {
         true -> {
             prog.ok = true;
             true
