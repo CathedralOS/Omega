@@ -2381,6 +2381,54 @@ machine lower_scalar_match_bindings(
     require_true(!accepts_last_machine(immutable, ts, prog, mono, ir));
 }
 
+machine lower_statement_match_frames(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let branch_both: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { match n { 0 -> { x = 4; }, _ -> {} }; }, _ -> { match { b -> { x = 5; }, _ -> {} }; } }; x }, _ -> 19 } }";
+    require_true(accepts_last_machine(branch_both, ts, prog, mono, ir));
+    let branch_guard: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { match { b -> { x = 6; }, _ -> {} }; }, _ -> {} }; x }, _ -> 19 } }";
+    require_true(accepts_last_machine(branch_guard, ts, prog, mono, ir));
+    let branch_int: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { match n { 0 -> { x = 6; }, _ -> {} }; }, _ -> {} }; x }, _ -> 19 } }";
+    require_true(accepts_last_machine(branch_int, ts, prog, mono, ir));
+    let branch_pattern: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match n { 1 -> { match n { 2 -> { x = 6; }, _ -> {} }; }, _ -> {} }; x }, _ -> 19 } }";
+    require_true(accepts_last_machine(branch_pattern, ts, prog, mono, ir));
+    let deep_chain: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { match a { true -> { x=8; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; }, _ -> {} }; x }, _ -> 19 } }";
+    require_true(accepts_last_machine(deep_chain, ts, prog, mono, ir));
+    let terminal_arm: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { match b { true -> { x = 9; }, _ -> {} } }, _ -> {} }; x }, _ -> 19 } }";
+    require_true(accepts_last_machine(terminal_arm, ts, prog, mono, ir));
+    let outer_scope: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { let z:u8=2; match b { true -> { x=z; }, _ -> {} }; x=z; }, _ -> {} }; x }, _ -> 19 } }";
+    require_true(accepts_last_machine(outer_scope, ts, prog, mono, ir));
+    let set_local: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match n { 1 -> { x = match a { true -> {let y:u8=2; y}, _ -> 3 }; }, _ -> {} }; x }, _ -> 7 } }";
+    require_true(accepts_last_machine(set_local, ts, prog, mono, ir));
+    let set_deref: @[u8] = "machine f(x:@mutable u8,a:bool,b:bool) { match a { true -> { match b { true -> { $x = match a { true -> {let y:u8=2; y}, _ -> 3 }; }, _ -> {} }; }, _ -> {} } }";
+    require_true(accepts_last_machine(set_deref, ts, prog, mono, ir));
+    let trailing: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { x=8; }, _ -> {}, }; x }, _ -> 0 } }";
+    require_true(accepts_last_machine(trailing, ts, prog, mono, ir));
+    let branch_non_unit: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { match b { true -> 1u8, _ -> 0u8 }; }, _ -> {} }; x }, _ -> 19 } }";
+    require_true(!accepts_last_machine(branch_non_unit, ts, prog, mono, ir));
+    let inconsistent: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { match { a -> { }, _ -> 3u8 }; 4u8 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(inconsistent, ts, prog, mono, ir));
+    let inner_value: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { match n { 0 -> 5u8, _ -> 7u8 }; 4u8 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(inner_value, ts, prog, mono, ir));
+    let mixed: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { match a { true -> {}, _ -> 2u8 }; 5u8 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(mixed, ts, prog, mono, ir));
+    let value: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { match a { true -> 1u8, _ -> 2u8 }; 5u8 }, _ -> 19 } }";
+    require_true(!accepts_last_machine(value, ts, prog, mono, ir));
+    let outer_mutate: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match a { true -> { let y:u8=2; match b { true -> { x = y; }, _ -> {} }; }, _ -> { x = y; } }; x }, _ -> 19 } }";
+    require_true(!accepts_last_machine(outer_mutate, ts, prog, mono, ir));
+    let wrong_store: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { mutable x:u8=1; match n { 1 -> { x = match a { true -> false, _ -> true }; }, _ -> {} }; x }, _ -> 7 } }";
+    require_true(!accepts_last_machine(wrong_store, ts, prog, mono, ir));
+    let scope_write: @[u8] = "machine f(a:bool,b:bool,n:u8) -> u8 { match b { true -> { let x:u8=1; match n { 1 -> { x = match a { true -> 2, _ -> 3 }; }, _ -> {} }; x }, _ -> 7 } }";
+    require_true(!accepts_last_machine(scope_write, ts, prog, mono, ir));
+}
+
 machine lower_nested_match_statements(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
