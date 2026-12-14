@@ -100,6 +100,9 @@ public machine test_contract_lists_keep_order_and_source()
         |decl|::ProofFact::Expression { value } -> {
             check(value.generation == 1 && value.arena_index == 4);
             check(file.roots.tables.expressions.nodes[3] in |values|::ExpressionNode::Binary);
+        },
+        _ -> {
+            crash Trap;
         }
     };
 }
