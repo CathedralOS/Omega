@@ -5,7 +5,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {compiler_foundation}/language-core/native_arch.omg as na;
-use {compiler_psi}/semantics/default_integer_layouts.omg as dil;
+use {psi_default_integer_layouts}/default_integer_layouts.omg as dil;
 use {backend_target}/target_profile.omg as tp;
 
 // SystemVEightbyteClass tags (0..=1).
@@ -518,11 +518,11 @@ public machine shape_for_closed_integer(
 public machine shape_standalone_integer(
     bits: u16
 ) -> OptValueShape {
-    let g: |dil|::StorageGeometryResult = |dil|::standalone_integer_geometry(bits);
-    transition g.found && g.geometry.byte_size <= 4294967295u64 && g.geometry.byte_alignment <= 65535u64 {
+    let geometry_result: |dil|::OptionalGeometry = |dil|::standalone_integer_geometry(bits);
+    transition geometry_result.present && geometry_result.geometry.byte_size <= 4294967295u64 && geometry_result.geometry.byte_alignment <= 65535u64 {
         true -> OptValueShape {
                 some: true,
-                shape: shape_integer(g.geometry.byte_size as u32, g.geometry.byte_alignment as u16)
+                shape: shape_integer(geometry_result.geometry.byte_size as u32, geometry_result.geometry.byte_alignment as u16)
             },
         _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
     }
@@ -531,11 +531,11 @@ public machine shape_standalone_integer(
 public machine shape_field_integer(
     bits: u16
 ) -> OptValueShape {
-    let g: |dil|::StorageGeometryResult = |dil|::field_integer_geometry(bits);
-    transition g.found && g.geometry.byte_size <= 4294967295u64 && g.geometry.byte_alignment <= 65535u64 {
+    let geometry_result: |dil|::OptionalGeometry = |dil|::field_integer_geometry(bits);
+    transition geometry_result.present && geometry_result.geometry.byte_size <= 4294967295u64 && geometry_result.geometry.byte_alignment <= 65535u64 {
         true -> OptValueShape {
                 some: true,
-                shape: shape_integer(g.geometry.byte_size as u32, g.geometry.byte_alignment as u16)
+                shape: shape_integer(geometry_result.geometry.byte_size as u32, geometry_result.geometry.byte_alignment as u16)
             },
         _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
     }

@@ -3,9 +3,9 @@ use {compiler_compile_time_fixed_layouts_schema}/schema.omg as stp_sub_01;
 use {checked_program_to_psi}/checked_program_to_psi.omg as stp_sub_02;
 use {source_to_psi_compile_time_invocations}/compile_time_invocations.omg as stp_sub_03;
 use {source_to_psi_driver}/source_to_psi_driver.omg as stp_sub_04;
-use {stage00_bitmask_index}/bitmask_index.omg as stp_sub_05;
+use {stage00_bitmask_index}/bitmask_index.omg;
 use {source_lexer_simd_masks}/simd_masks.omg as stp_sub_06;
-use {stage01_generic_parameters}/generic_parameters.omg as stp_sub_07;
+use {stage01_parameters_and_properties}/generic_parameters.omg;
 use {stage01_nested_data_and_bodies}/machine_bodies.omg as stp_sub_08;
 use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as stp_sub_09;
 use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as stp_sub_10;
@@ -21,6 +21,12 @@ public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
 public data SourceToPsiEnvelopeResult [copy] {
     status: u64;
     checked_subpackages: u64;
+}
+
+machine touch_syntax(
+    syntax: |generic_parameters|::Syntax
+) -> |generic_parameters|::Syntax {
+    syntax
 }
 
 machine touch_u32(
@@ -52,9 +58,9 @@ public machine validate_source_to_psi_envelope(
             _ = touch_u64(|stp_sub_02|::STAGE07_OK);
             _ = touch_u64(|stp_sub_03|::ENVELOPE_OK);
             _ = touch_u64(|stp_sub_04|::DRIVER_OK);
-            _ = touch_u64(0u64);
+            _ = |bitmask_index|::trailing_zeros_u64(1u64);
             _ = |stp_sub_06|::prefix_xor_u64(0u64);
-            _ = touch_u8(|stp_sub_07|::SYNTAX_TYPE_AND_CONST);
+            _ = touch_syntax(|generic_parameters|::Syntax::MachineDeclaration);
             _ = touch_u8(|stp_sub_08|::BODY_MEMBER_STATEMENT);
             _ = touch_u32(|stp_sub_09|::TOKEN_EOF);
             _ = touch_u8(|stp_sub_10|::PREFIX_NONE);

@@ -8,7 +8,7 @@ proof-checked Omega (0 `Unsafe`), converting exact `|vr|::ValueRange` bounds fro
 `i16->i32` widen, `i32x4` add/sub/mul/mla/sra, and `i32x4->i16x8` saturating pack.
 */
 
-use representations/operation-evidence/value_ranges.omg as vr;
+use {operation_evidence}/value_ranges.omg as vr;
 
 public const I16_MIN_I64: i64 = -32768i64;
 public const I16_MAX_I64: i64 = 32767i64;

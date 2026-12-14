@@ -21,6 +21,7 @@ pub use rewrite::{
 };
 
 use source_syntax::SourceParseError;
+pub use source_syntax::parse_text;
 use std::path::Path;
 
 /// Check the named file's syntax without resolving imports.
@@ -46,15 +47,14 @@ pub fn parse_file(path: &Path) -> Result<(), String> {
             .map_or(bytes.len(), |length| start + length);
         diagnostic(start, end, "invalid UTF-8")
     })?;
-    source_syntax::parse_text(text)
-        .map(|_| ())
-        .map_err(|error| {
-            let (message, span) = match error {
-                SourceParseError::Lex { message, span }
-                | SourceParseError::Parse { message, span } => (message, span),
-            };
-            diagnostic(span.start, span.end, &message)
-        })
+    parse_text(text).map(|_| ()).map_err(|error| {
+        let (message, span) = match error {
+            SourceParseError::Lex { message, span } | SourceParseError::Parse { message, span } => {
+                (message, span)
+            }
+        };
+        diagnostic(span.start, span.end, &message)
+    })
 }
 
 #[cfg(test)]

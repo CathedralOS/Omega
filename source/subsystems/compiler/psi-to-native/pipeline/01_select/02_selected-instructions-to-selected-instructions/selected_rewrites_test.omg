@@ -3,6 +3,8 @@ use place_storage.omg as ps;
 use condition_state.omg as cs;
 use progress_measure.omg as pm;
 use selected_rewrites.omg as sr;
+use aegraph_ranges.omg as ranges;
+use {operation_evidence}/value_ranges.omg as evidence;
 
 public trait SelectedRewritesTests {
     machine run()
@@ -27,6 +29,19 @@ machine require_ok(
     {
         crash Trap;
     }
+}
+
+public machine test_selection_uses_exact_operation_bounds()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    let minimum: |evidence|::I128 = |evidence|::i128_from_i64(-7i64);
+    let maximum: |evidence|::I128 = |evidence|::i128_from_i64(12i64);
+    let bounds: |ranges|::AeRange = |ranges|::ae_range_from_vr(|evidence|::value_range_new(minimum, maximum));
+    require_ok(bounds.valid && bounds.min == -7i64 && bounds.max == 12i64);
+    let too_large: |evidence|::I128 = |evidence|::I128 { hi: 1i64, lo: 0u64 };
+    let unknown: |ranges|::AeRange = |ranges|::ae_range_from_vr(|evidence|::value_range_new(minimum, too_large));
+    require_ok(!unknown.valid);
 }
 
 public machine test_window_hazards_and_place_storage()

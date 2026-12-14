@@ -12,14 +12,14 @@ use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
-use {psi_artifact_wire}/block_wire/block_wire.omg as bwire;
-use {psi_artifact_wire}/storage_operations/storage_operations.omg as storage_ops;
+use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_artifact_wire}/structural_domain_catalog.omg as sdomain;
-use {psi_artifact_wire}/structural_field_wire/structural_field_wire.omg as sfield;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/structural_operation_encode.omg as sop_enc;
-use {psi_artifact_wire}/structural_place_wire/structural_place_wire.omg as spwire;
-use {psi_artifact_wire}/structural_type_wire/structural_type_wire.omg as stype;
-use {psi_artifact_wire}/terminator_wire/terminator_wire.omg as twire;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use inspection_records.omg as records;
 use module_inspection.omg as mi;
 use module_psi_report.omg as mrep;
@@ -802,7 +802,7 @@ public machine test_public_contracts(
         same(@bufs.scratch.semantic_bytes, bufs.scratch.decl_start[0] + header, expected, 0)
     }
     machine same(
-        encoded: @[u8; 65536],
+        encoded: @[u8; 524288],
         start: u64,
         expected: @[u8; 32],
         offset: u64
@@ -3936,7 +3936,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
 
     machine copy_digest_32(
         dst: @mutable [u8; 32],
-        src: @[u8; 65536],
+        src: @[u8; 524288],
         start: u64,
         idx: u64
     )
@@ -3954,7 +3954,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
 
     machine digest_eq_32(
         expected: @[u8; 32],
-        src: @[u8; 65536],
+        src: @[u8; 524288],
         start: u64,
         idx: u64
     ) -> bool

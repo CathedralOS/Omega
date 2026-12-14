@@ -1,6 +1,6 @@
 // Unit & parity tests for `obligations.omg`, `values.omg`, and `refusals.omg`.
 
-use contracts_and_math/contracts_and_math.omg as contracts;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg as contracts;
 use obligations.omg as obl;
 use refusals.omg as rf;
 use values.omg as val;

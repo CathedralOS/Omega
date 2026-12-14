@@ -3,13 +3,10 @@
 //! (`wiki/drafts/designs/compiler_pipeline_architecture.md`).
 //!
 //! All 20 pre-migration root files have moved into `pipeline/`, so non-test
-//! root `.omg` files (aside from `build.omg`), undeclared pipeline directories,
+//! root `.omg` files (aside from Build and the named package envelope), undeclared pipeline directories,
 //! cross-stage imports, and source leaks into `03_check/` are all forbidden.
 
-use super::{
-    collect_files_with_ext, normalize_lexical, parse_build_path_location, parse_omega_use_package,
-    read_audited_source,
-};
+use super::{normalize_lexical, source_graph::Module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -39,6 +36,7 @@ const LEGACY_MONOLITHS: &[&str] = &[
 struct CompilerHalfSpec {
     root: &'static str,
     package_name: &'static str,
+    envelope: &'static str,
     stages: &'static [&'static str],
     source_free_phase: Option<&'static str>,
     allowed_subdirs: &'static [&'static str],
@@ -48,6 +46,7 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
     CompilerHalfSpec {
         root: SOURCE_TO_PSI_ROOT,
         package_name: "compiler_source_to_psi",
+        envelope: "source_to_psi_envelope.omg",
         stages: &super::linear_pipeline::PSI_STAGES,
         source_free_phase: Some("03_check"),
         allowed_subdirs: &[
@@ -61,6 +60,7 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
     CompilerHalfSpec {
         root: PSI_TO_NATIVE_ROOT,
         package_name: "compiler_psi_to_native",
+        envelope: "psi_to_native_envelope.omg",
         stages: &super::linear_pipeline::NATIVE_STAGES,
         source_free_phase: None,
         allowed_subdirs: &[
@@ -84,6 +84,16 @@ fn stage_index_of(relative_path: &str, spec: &CompilerHalfSpec) -> Option<usize>
         .position(|path| stage_parts(path) == (phase, stage))
 }
 
+pub(super) fn forbidden_stage_edge(file: &str, dependency: &str) -> bool {
+    COMPILER_HALVES.iter().any(|spec| {
+        stage_index_of(dependency, spec).is_some_and(|target| {
+            stage_index_of(file, spec).is_some_and(|stage| stage != target)
+                || is_under_subdir(file, spec.root, "representations")
+                || (is_under_subdir(file, spec.root, "source-syntax") && target > 1)
+        })
+    })
+}
+
 /// The compiler build roots register the stages and supporting packages for
 /// their drivers. That does not grant code in build.omg an import.
 pub(super) fn root_registration(file: &str, dependency: &str) -> bool {
@@ -97,7 +107,7 @@ pub(super) fn root_registration(file: &str, dependency: &str) -> bool {
 }
 
 /// Resolve a directly registered helper by its owning directory. Only the
-/// driver and single-file syntax reader compose stages. A representation cannot
+/// driver, package envelope and single-file syntax reader compose stages. A representation cannot
 /// acquire a stage or driver dependency by using its package name.
 pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
     for spec in COMPILER_HALVES {
@@ -115,6 +125,10 @@ pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
         };
         fn area(path: &str) -> Option<&str> {
             path.split('/').next()
+        }
+        if relative == spec.envelope {
+            return area(provider)
+                .is_some_and(|directory| spec.allowed_subdirs.contains(&directory));
         }
         if relative.starts_with("driver/parse_source_batch/") {
             return provider == "representations/source-files";
@@ -137,20 +151,6 @@ pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
         };
     }
     false
-}
-
-fn parse_use_target(line: &str) -> Option<&str> {
-    let code = line.split("//").next().unwrap_or(line).trim_start();
-    let import_text = code.strip_prefix("use ")?.trim_start();
-    let target_end_offset = import_text
-        .find(|character: char| character.is_whitespace() || character == ';')
-        .unwrap_or(import_text.len());
-    let target = &import_text[..target_end_offset];
-    if target.is_empty() {
-        None
-    } else {
-        Some(target)
-    }
 }
 
 fn check_half_layout(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<String>) {
@@ -181,6 +181,7 @@ fn check_half_layout(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<
         if kind.is_file()
             && name.ends_with(".omg")
             && name != "build.omg"
+            && name != spec.envelope
             && !name.ends_with("_test.omg")
         {
             violations.push(format!(
@@ -251,137 +252,52 @@ fn is_under_subdir(resolved: &str, root: &str, subdir: &str) -> bool {
     resolved == prefix || resolved.starts_with(&format!("{prefix}/"))
 }
 
-fn check_use_targets(
-    target: &str,
-    parent_rel: &Path,
-    spec: &CompilerHalfSpec,
-    mut check: impl FnMut(&str),
-) {
-    if let Some(subpath) = target.strip_prefix(&format!("{{{}}}/", spec.package_name)) {
-        let resolved = normalize_lexical(&Path::new(spec.root).join(subpath));
-        check(&resolved);
-    } else if !target.starts_with('{') {
-        let file_resolved = normalize_lexical(&parent_rel.join(target));
-        check(&file_resolved);
-        let pkg_resolved = normalize_lexical(&Path::new(spec.root).join(target));
-        if pkg_resolved != file_resolved {
-            check(&pkg_resolved);
+fn check_module(module: &Module, spec: &CompilerHalfSpec, violations: &mut Vec<String>) {
+    let file = module.file.as_str();
+    let stage = stage_index_of(file, spec);
+    let source_free = stage
+        .is_some_and(|index| spec.source_free_phase == Some(stage_parts(spec.stages[index]).0));
+    let check = |line, resolved: &str, violations: &mut Vec<String>| {
+        if let Some(index) = stage {
+            let (phase, name) = stage_parts(spec.stages[index]);
+            check_stage_target(file, line, index, phase, name, resolved, spec, violations);
+        } else if is_under_subdir(file, spec.root, "representations") {
+            check_representation_target(file, line, resolved, spec, violations);
+        } else if spec.root == SOURCE_TO_PSI_ROOT
+            && is_under_subdir(file, spec.root, "source-syntax")
+        {
+            check_reader_target(file, line, resolved, spec, violations);
         }
-    }
-}
-
-fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<String>) {
-    let pipeline_dir = root.join(spec.root).join("pipeline");
-    if !pipeline_dir.is_dir() {
-        return;
-    }
-    let mut files = Vec::new();
-    collect_files_with_ext(&pipeline_dir, "omg", &mut files, violations);
-    for path in files {
-        let relative_path = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let Some(owner_stage_index) = stage_index_of(&relative_path, spec) else {
+    };
+    for import in &module.imports {
+        let line = import.line;
+        if source_free && import.package.as_deref() == Some("omega_source") {
+            violations.push(format!(
+                "{file}:{line}: source-free phase `03_check` must not import `{{omega_source}}`"
+            ));
+        }
+        if import
+            .package
+            .as_deref()
+            .is_some_and(|name| name != spec.package_name)
+        {
             continue;
-        };
-        let (owner_phase, owner_stage) = stage_parts(spec.stages[owner_stage_index]);
-        let Some(text) = read_audited_source(&path, &relative_path, violations) else {
-            continue;
-        };
-        let is_build_file = path.file_name().is_some_and(|name| name == "build.omg");
-        let relative_parent = Path::new(&relative_path)
-            .parent()
-            .unwrap_or_else(|| Path::new(""));
-
-        for (index, line) in text.lines().enumerate() {
-            let line_no = index + 1;
-            if let Some(package_name) = parse_omega_use_package(line)
-                && spec.source_free_phase == Some(owner_phase)
-                && package_name == "omega_source"
-            {
-                violations.push(format!(
-                    "{relative_path}:{line_no}: source-free phase `{owner_phase}` must not import `{{omega_source}}`"
-                ));
-            }
-            if let Some(target) = parse_use_target(line) {
-                check_use_targets(target, relative_parent, spec, |resolved| {
-                    check_stage_target(
-                        &relative_path,
-                        line_no,
-                        owner_stage_index,
-                        owner_phase,
-                        owner_stage,
-                        resolved,
-                        spec,
-                        violations,
-                    );
-                });
-            }
-            if is_build_file && let Some(location) = parse_build_path_location(line) {
-                let resolved = normalize_lexical(&relative_parent.join(location));
-                if spec.source_free_phase == Some(owner_phase)
-                    && resolved == "source/subsystems/source"
-                {
-                    violations.push(format!(
-                        "{relative_path}:{line_no}: source-free phase `{owner_phase}` must not depend on `source/subsystems/source`"
-                    ));
-                }
-                check_stage_target(
-                    &relative_path,
-                    line_no,
-                    owner_stage_index,
-                    owner_phase,
-                    owner_stage,
-                    &resolved,
-                    spec,
-                    violations,
-                );
+        }
+        let target = format!("{}/{}", spec.root, import.path);
+        check(line, &target, violations);
+        if import.package.is_none() {
+            let parent = Path::new(file).parent().expect("subsystem file parent");
+            let relative = normalize_lexical(&parent.join(&import.path));
+            if relative != target {
+                check(line, &relative, violations);
             }
         }
     }
-}
-
-fn check_support_edges(
-    root: &Path,
-    spec: &CompilerHalfSpec,
-    area: &str,
-    check_target: fn(&str, usize, &str, &CompilerHalfSpec, &mut Vec<String>),
-    violations: &mut Vec<String>,
-) {
-    let directory = root.join(spec.root).join(area);
-    if !directory.is_dir() {
-        return;
-    }
-    let mut files = Vec::new();
-    collect_files_with_ext(&directory, "omg", &mut files, violations);
-    for path in files {
-        let relative_path = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let Some(text) = read_audited_source(&path, &relative_path, violations) else {
-            continue;
-        };
-        let is_build_file = path.file_name().is_some_and(|name| name == "build.omg");
-        let relative_parent = Path::new(&relative_path)
-            .parent()
-            .unwrap_or_else(|| Path::new(""));
-
-        for (index, line) in text.lines().enumerate() {
-            let line_no = index + 1;
-            if let Some(target) = parse_use_target(line) {
-                check_use_targets(target, relative_parent, spec, |resolved| {
-                    check_target(&relative_path, line_no, resolved, spec, violations);
-                });
-            }
-            if is_build_file && let Some(location) = parse_build_path_location(line) {
-                let resolved = normalize_lexical(&relative_parent.join(location));
-                check_target(&relative_path, line_no, &resolved, spec, violations);
-            }
+    for dependency in &module.paths {
+        if source_free && dependency.directory == "source/subsystems/source" {
+            violations.push(format!("{file}:{}: source-free phase `03_check` must not depend on `source/subsystems/source`",dependency.line));
         }
+        check(dependency.line, &dependency.directory, violations);
     }
 }
 
@@ -489,35 +405,31 @@ fn check_retired_foundation_psi_files(root: &Path, violations: &mut Vec<String>)
 
 /// Audit `source/subsystems/compiler/{source-to-psi,psi-to-native}` layout and
 /// stage-to-stage DAG rules.
-pub(super) fn violations(root: &Path) -> Vec<String> {
-    let mut violations = Vec::new();
-    check_retired_foundation_psi_files(root, &mut violations);
+pub(super) fn check(root: &Path, modules: &[Module], violations: &mut Vec<String>) {
+    check_retired_foundation_psi_files(root, violations);
     for spec in COMPILER_HALVES {
-        check_half_layout(root, spec, &mut violations);
-        check_half_stage_edges(root, spec, &mut violations);
-        check_support_edges(
-            root,
-            spec,
-            "representations",
-            check_representation_target,
-            &mut violations,
-        );
-        if spec.root == SOURCE_TO_PSI_ROOT {
-            check_support_edges(
-                root,
-                spec,
-                "source-syntax",
-                check_reader_target,
-                &mut violations,
-            );
+        check_half_layout(root, spec, violations);
+        for module in modules
+            .iter()
+            .filter(|module| super::under(&module.file, &[spec.root]))
+        {
+            check_module(module, spec, violations);
         }
     }
+}
+
+#[cfg(test)]
+fn violations(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    let modules = super::source_graph::read(root, &mut violations);
+    check(root, &modules, &mut violations);
     violations.sort();
     violations
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::build_fixture;
     use super::*;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -527,26 +439,33 @@ mod tests {
     #[test]
     fn registration_only_checks_the_path_and_does_not_authorize_imports() {
         let root = temp_root("registration");
-        let interpreter = root.join("source/subsystems/interpreter");
-        for provider in ["host/host-imports", "other"] {
-            let package = interpreter.join(provider);
+        // The frontend registers wire for the publisher, but cannot read it itself.
+        let compiler = root.join("source/subsystems/compiler");
+        let frontend = compiler.join("source-to-psi");
+        fs::create_dir_all(&frontend).unwrap();
+        for provider in ["wire", "other"] {
+            let package = compiler.join("psi/artifact").join(provider);
             fs::create_dir_all(&package).unwrap();
             fs::write(
                 package.join("build.omg"),
-                r#"builder.product = BuildProduct::Package { name: "interpreter_host_imports" };"#,
+                build_fixture("psi_artifact_wire", &[]),
             )
             .unwrap();
         }
         fs::write(
-            interpreter.join("build.omg"),
-            "let host = Source::Path { location: \"host/host-imports\" };\n\
-             let other = Source::Path { location: \"other\" };\n\
-             use {interpreter_host_imports}/host.omg;\n",
+            frontend.join("build.omg"),
+            format!(
+                "use {{psi_artifact_wire}}/wire.omg as wire;\n{}",
+                build_fixture(
+                    "compiler_source_to_psi",
+                    &["../psi/artifact/wire", "../psi/artifact/other"]
+                )
+            ),
         )
         .unwrap();
         let findings = super::super::source_subsystem_violations(&root);
         assert_eq!(findings.len(), 2, "{findings:?}");
-        assert!(findings[0].contains("build.omg:2"));
+        assert!(findings[0].contains("build.omg:1"));
         assert!(findings[1].contains("build.omg:3"));
         fs::remove_dir_all(root).unwrap();
     }
@@ -589,14 +508,9 @@ mod tests {
         for directory in [&helper, &consumer, &other, &representation] {
             fs::create_dir_all(directory).unwrap();
         }
-        fs::write(
-            helper.join("build.omg"),
-            r#"builder.product = BuildProduct::Package { name: "helper" };"#,
-        )
-        .unwrap();
+        fs::write(helper.join("build.omg"), build_fixture("helper", &[])).unwrap();
         let import = "use {helper}/helper.omg;";
-        let register =
-            |location: &str| format!(r#"let input = Source::Path {{ location: "{location}" }};"#);
+        let register = |location: &str| build_fixture("consumer", &[location]);
         fs::write(
             compiler.join("build.omg"),
             register(&format!("{stage}/helper")),
@@ -757,6 +671,27 @@ mod tests {
             errs.iter().any(|error| error.contains("flat_ir.omg")),
             "expected retired foundation flat_ir.omg rejection: {errs:?}"
         );
+    }
+
+    #[test]
+    fn only_the_declared_envelope_can_assemble_registered_children() {
+        for spec in COMPILER_HALVES {
+            let envelope = format!("{}/{}", spec.root, spec.envelope);
+            let stage = format!("{}/pipeline/{}", spec.root, spec.stages[0]);
+            assert!(local_dependency(&envelope, &stage));
+            assert!(!local_dependency(
+                &format!("{}/another_envelope.omg", spec.root),
+                &stage
+            ));
+            assert!(!local_dependency(
+                &envelope,
+                "source/subsystems/interpreter"
+            ));
+            assert!(!local_dependency(
+                &envelope,
+                &format!("{}/unknown", spec.root)
+            ));
+        }
     }
 
     #[test]

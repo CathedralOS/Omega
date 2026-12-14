@@ -8,6 +8,7 @@ mod driver_calls;
 mod linear_pipeline;
 mod native_stages;
 mod psi_ir;
+mod source_graph;
 mod source_packages;
 mod source_pipeline;
 
@@ -1486,6 +1487,22 @@ fn source_rust_audit_violations(root: &Path) -> Vec<String> {
 /// Keeps `source/`'s layered DAG acyclic and enforces the same Psi/source firewall as `source-rust/`.
 const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     (
+        "source/subsystems/compiler/facade",
+        &["omega"],
+        "the compiler facade owns request and outcome data only",
+    ),
+    (
+        "source/subsystems/compiler/build",
+        &[
+            "omega",
+            "wire",
+            "omega_record_storage",
+            "omega_source_text",
+            "compiler_foundation",
+        ],
+        "Build may depend on Build packages, foundation data and declared input contracts",
+    ),
+    (
         "source/subsystems/source",
         &["omega", "omega_source_text", "wire"],
         "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
@@ -1724,30 +1741,18 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
 
 // A build root can register these exact input paths for its consumers.
 // A registration grants no import to the root or other stages.
-const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[
-    (
-        "source/subsystems/compiler/source-to-psi/build.omg",
-        &[
-            "source/subsystems/compiler/psi/artifact/wire",
-            "source/subsystems/compiler/psi/artifact/codec",
-            "source/subsystems/source/lexer-literals",
-            "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_bounds_and_open_terms",
-        ],
-    ),
-    (
-        "source/subsystems/interpreter/build.omg",
-        &["source/subsystems/interpreter/host/host-imports"],
-    ),
-    (
-        "source/subsystems/package-manager/build.omg",
-        &[
-            "source/subsystems/package-manager/review/inspect",
-            "source/subsystems/package-manager/reviewed-host-packages",
-        ],
-    ),
-];
+const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[(
+    "source/subsystems/compiler/source-to-psi/build.omg",
+    &[
+        "source/subsystems/compiler/psi/artifact/wire",
+        "source/subsystems/compiler/psi/artifact/codec",
+        "source/subsystems/source/lexer-literals",
+        "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_bounds_and_open_terms",
+    ],
+)];
 
 const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
+    ("source/library/system", "system"),
     ("source/subsystems/source", "omega_source"),
     (
         "source/subsystems/compiler/foundation",
@@ -2076,31 +2081,6 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ("source/foundation/arena", "omega_arena"),
 ];
 
-fn parse_omega_use_package(line: &str) -> Option<&str> {
-    let trimmed = line.trim_start();
-    let package_text = trimmed.strip_prefix("use ")?.trim_start();
-    let package_text = package_text.strip_prefix('{')?;
-    let closing_brace_offset = package_text.find('}')?;
-    Some(&package_text[..closing_brace_offset])
-}
-
-fn line_has_parent_relative_use(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    trimmed
-        .strip_prefix("use ")
-        .map(str::trim_start)
-        .is_some_and(|rest| rest.starts_with(".."))
-}
-
-fn parse_build_path_location(line: &str) -> Option<&str> {
-    let code = line.split("//").next().unwrap_or(line);
-    let location_field_offset = code.find("location:")?;
-    let location_text = code[location_field_offset + "location:".len()..].trim_start();
-    let location_text = location_text.strip_prefix('"')?;
-    let closing_quote_offset = location_text.find('"')?;
-    Some(&location_text[..closing_quote_offset])
-}
-
 fn normalize_lexical(path: &Path) -> String {
     let mut parts: Vec<String> = Vec::new();
     for component in path.components() {
@@ -2118,73 +2098,98 @@ fn normalize_lexical(path: &Path) -> String {
     parts.join("/")
 }
 
-/// Audit all `.omg` files under `source/subsystems/` for forbidden `use {<pkg>}/...`
-/// imports, parent-directory `use ../...` escapes, and forbidden `build.omg`
-/// `Source::Path` dependency registrations.
-pub fn source_subsystem_violations(root: &Path) -> Vec<String> {
-    let mut violations = Vec::new();
-    let subsystems_dir = root.join("source/subsystems");
-    if !subsystems_dir.is_dir() {
-        return violations;
-    }
-    let mut files = Vec::new();
-    collect_files_with_ext(&subsystems_dir, "omg", &mut files, &mut violations);
-    let packages = source_packages::Packages::collect(root, &files, &mut violations);
-    for path in files {
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
+fn check_subsystems(
+    modules: &[source_graph::Module],
+    packages: &source_packages::Packages<'_>,
+    violations: &mut Vec<String>,
+) {
+    for module in modules {
+        let file = module.file.as_str();
         let Some(&(owner, allowed, reason)) = SOURCE_SUBSYSTEM_RULES
             .iter()
-            .find(|(owner, _, _)| under(&rel, &[*owner]))
+            .find(|(owner, _, _)| under(file, &[*owner]))
         else {
+            violations.push(format!("{file}: no subsystem ownership rule"));
             continue;
         };
-        let Some(text) = read_audited_source(&path, &rel, &mut violations) else {
-            continue;
-        };
-        let is_build_file = path.file_name().is_some_and(|name| name == "build.omg");
-        for (index, line) in text.lines().enumerate() {
-            if line_has_parent_relative_use(line) {
-                violations.push(format!(
-                    "{rel}:{}: parent-directory `use` bypasses subsystem package boundaries ({owner})",
-                    index + 1
-                ));
-            }
-            if let Some(pkg) = parse_omega_use_package(line)
-                && !allowed.contains(&pkg)
-                && !packages.permits_import(&rel, pkg)
+        for import in &module.imports {
+            let Some(name) = import.package.as_deref() else {
+                continue;
+            };
+            let provider = packages.provider(file, name);
+            if (!allowed.contains(&name)
+                && !provider.is_some_and(|path| packages.permits_dependency(file, path)))
+                || provider.is_some_and(|path| source_pipeline::forbidden_stage_edge(file, path))
             {
                 violations.push(format!(
-                    "{rel}:{}: forbidden import `{{{pkg}}}` in `{owner}`: {reason}",
-                    index + 1
+                    "{file}:{}: forbidden import `{{{name}}}` in `{owner}`: {reason}",
+                    import.line
                 ));
             }
-            if is_build_file && let Some(location) = parse_build_path_location(line) {
-                let parent_rel = Path::new(&rel).parent().unwrap_or_else(|| Path::new(""));
-                let resolved = normalize_lexical(&parent_rel.join(location));
-                if let Some(pkg) = SOURCE_PACKAGE_DIRS
-                    .iter()
-                    .find(|(dir, _)| *dir == resolved)
-                    .map(|&(_, name)| name)
-                    .or_else(|| packages.name(&resolved))
-                    && !allowed.contains(&pkg)
-                    && !source_pipeline::root_registration(&rel, &resolved)
-                    && !source_packages::permits_dependency(&rel, &resolved)
-                    && !BUILD_ONLY_REGISTRATIONS
-                        .iter()
-                        .any(|(build, paths)| *build == rel && paths.contains(&resolved.as_str()))
-                {
-                    violations.push(format!(
-                        "{rel}:{}: forbidden build.omg path dependency `{location}` (`{pkg}`) in `{owner}`: {reason}",
-                        index + 1
-                    ));
-                }
+        }
+        for dependency in &module.paths {
+            let directory = dependency.directory.as_str();
+            if let Some(name) = packages.name(directory)
+                && (source_pipeline::forbidden_stage_edge(file, directory)
+                    || (!allowed.contains(&name)
+                        && !source_pipeline::root_registration(file, directory)
+                        && !packages.permits_dependency(file, directory)
+                        && !BUILD_ONLY_REGISTRATIONS
+                            .iter()
+                            .any(|(build, paths)| *build == file && paths.contains(&directory))))
+            {
+                violations.push(format!("{file}:{}: forbidden build.omg path dependency `{directory}` (`{name}`) in `{owner}`: {reason}",dependency.line));
             }
         }
     }
+}
+
+fn source_violations(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    let modules = source_graph::read(root, &mut violations);
+    let manifests = modules
+        .iter()
+        .filter(|module| module.file.ends_with("/build.omg"))
+        .count();
+    if modules.is_empty() || manifests == 0 {
+        violations.push("source/subsystems: no auditable Omega packages found".to_owned());
+    }
+    let imports: usize = modules.iter().map(|module| module.imports.len()).sum();
+    let dependencies: usize = modules.iter().map(|module| module.paths.len()).sum();
+    println!(
+        "Omega subsystem coverage: {} parsed files, {manifests} manifests, {imports} imports, {dependencies} dependency registrations",
+        modules.len()
+    );
+    let packages = source_packages::Packages::collect(&modules);
+    packages.validate(&modules, &mut violations);
+    check_subsystems(&modules, &packages, &mut violations);
+    source_pipeline::check(root, &modules, &mut violations);
+    violations.sort();
+    violations
+}
+
+#[cfg(test)]
+fn build_fixture(name: &str, paths: &[&str]) -> String {
+    let mut source = format!(
+        r#"use {{omega}}/build/dependency.omg; machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "{name}" }}; "#
+    );
+    for (index, path) in paths.iter().enumerate() {
+        if index != 0 {
+            source.push('\n');
+        }
+        source.push_str(&format!(r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "{path}" }}));"#));
+    }
+    source.push('}');
+    source
+}
+
+#[cfg(test)]
+fn source_subsystem_violations(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    let modules = source_graph::read(root, &mut violations);
+    let packages = source_packages::Packages::collect(&modules);
+    check_subsystems(&modules, &packages, &mut violations);
+    violations.sort();
     violations
 }
 
@@ -2233,8 +2238,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(stale_allowance_violations(&metadata, &rules)?);
         violations.extend(psi_ir::violations(&root)?);
         violations.extend(pipeline_dependency_violations(&metadata)?);
-        violations.extend(source_subsystem_violations(&root));
-        violations.extend(source_pipeline::violations(&root));
+        violations.extend(source_violations(&root));
         if ownership_only {
             return Ok(violations);
         }
@@ -3538,11 +3542,7 @@ mod tests {
             let source = package.join("reader.omg");
             let build = package.join("build.omg");
             fs::write(&source, format!("use {{{dependency}}}/records.omg;\n")).unwrap();
-            fs::write(
-                &build,
-                format!("let path = Source::Path {{ location: \"{location}\" }};\n"),
-            )
-            .unwrap();
+            fs::write(&build, build_fixture("consumer", &[location])).unwrap();
             let findings = source_subsystem_violations(&root);
             fs::remove_file(source).unwrap();
             fs::remove_file(build).unwrap();
@@ -3720,18 +3720,25 @@ mod tests {
         fs::create_dir_all(build.parent().unwrap()).unwrap();
         fs::write(
             &build,
-            "let wire = Source::Path { location: \"../psi/artifact/wire\" };\n\
-             let codec = Source::Path { location: \"../psi/artifact/codec\" };\n\
-             let private = Source::Path { location: \"../psi/artifact/callable-encoding\" };\n\
-             use {psi_artifact_wire}/semantic_prefix.omg;\n",
+            format!(
+                "use {{psi_artifact_wire}}/semantic_prefix.omg;\n{}",
+                build_fixture(
+                    "consumer",
+                    &[
+                        "../psi/artifact/wire",
+                        "../psi/artifact/codec",
+                        "../psi/artifact/callable-encoding"
+                    ]
+                )
+            ),
         )
         .unwrap();
         let findings = source_subsystem_violations(&root);
         assert_eq!(findings.len(), 2, "{findings:?}");
         assert!(
-            findings[0].contains("build.omg:3") && findings[0].contains("psi_callable_encoding")
+            findings[1].contains("build.omg:4") && findings[1].contains("psi_callable_encoding")
         );
-        assert!(findings[1].contains("build.omg:4") && findings[1].contains("psi_artifact_wire"));
+        assert!(findings[0].contains("build.omg:1") && findings[0].contains("psi_artifact_wire"));
         fs::remove_file(build).unwrap();
         for (package, directory) in [
             ("psi_artifact_wire", "wire"),
@@ -3791,7 +3798,7 @@ mod tests {
         .unwrap();
         fs::write(
             adapter.join("build.omg"),
-            "let s = Source::Path { location: \"../sync-model\" };\n",
+            build_fixture("consumer", &["../sync-model"]),
         )
         .unwrap();
         let source_to_psi = dir.join("source/subsystems/compiler/source-to-psi");
@@ -3809,8 +3816,10 @@ mod tests {
         .unwrap();
         fs::write(
             parse_batch.join("build.omg"),
-            "let source = Source::Path { location: \"../advisories\" };\n\
-             let diagnostics = Source::Path { location: \"../../../../../foundation/diagnostics\" };\n",
+            build_fixture(
+                "consumer",
+                &["../advisories", "../../../../../foundation/diagnostics"],
+            ),
         )
         .unwrap();
         let representations = source_to_psi.join("representations");
@@ -3834,7 +3843,7 @@ mod tests {
         .unwrap();
         fs::write(
             source_to_psi.join("build.omg"),
-            "let s = Source::Path { location: \"../psi/semantics/sync-model\" };\n",
+            build_fixture("consumer", &["../psi/semantics/sync-model"]),
         )
         .unwrap();
         fs::write(
@@ -3858,7 +3867,7 @@ mod tests {
         // Forbidden build.omg dependency inside psi-to-native is rejected.
         fs::write(
             psi_to_native.join("build.omg"),
-            "let s = Source::Path { location: \"../source-to-psi\" };\n",
+            build_fixture("consumer", &["../source-to-psi"]),
         )
         .unwrap();
         // Forbidden cross-layer import inside interpreter is rejected.
@@ -3875,10 +3884,15 @@ mod tests {
         .unwrap();
         fs::write(
             interpreter.join("build.omg"),
-            "let s = Source::Path { location: \"../compiler/psi/semantics/sync-model\" };\n\
-             let t = Source::Path { location: \"../compiler/source-to-psi/representations/tokens\" };\n\
-             let syntax = Source::Path { location: \"../compiler/source-to-psi/representations/syntax-trees\" };\n\
-             let advisories = Source::Path { location: \"../compiler/source-to-psi/driver/advisories\" };\n",
+            build_fixture(
+                "consumer",
+                &[
+                    "../compiler/psi/semantics/sync-model",
+                    "../compiler/source-to-psi/representations/tokens",
+                    "../compiler/source-to-psi/representations/syntax-trees",
+                    "../compiler/source-to-psi/driver/advisories",
+                ],
+            ),
         )
         .unwrap();
         fs::write(
@@ -4021,9 +4035,14 @@ mod tests {
         fs::create_dir_all(&psi_dir).unwrap();
         fs::write(
             psi_dir.join("build.omg"),
-            "let st = Source::Path { location: \"../../../foundation/source-text\" };\n\
-             let dil = Source::Path { location: \"semantics/default-integer-layouts\" };\n\
-             let ma = Source::Path { location: \"semantics/module-analyses\" };\n",
+            build_fixture(
+                "consumer",
+                &[
+                    "../../../foundation/source-text",
+                    "semantics/default-integer-layouts",
+                    "semantics/module-analyses",
+                ],
+            ),
         )
         .unwrap();
         fs::write(
@@ -4072,8 +4091,10 @@ mod tests {
         fs::create_dir_all(&source_dir).unwrap();
         fs::write(
             source_dir.join("build.omg"),
-            "let st = Source::Path { location: \"../../foundation/source-text\" };\n\
-             let w = Source::Path { location: \"../../foundation/wire\" };\n",
+            build_fixture(
+                "consumer",
+                &["../../foundation/source-text", "../../foundation/wire"],
+            ),
         )
         .unwrap();
         fs::write(

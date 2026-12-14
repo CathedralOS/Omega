@@ -4,8 +4,8 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
-use structural_place_wire/structural_place_wire.omg as operands;
-use storage_operations/storage_operations.omg as storage;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_wire_storage_operations}/storage_operations.omg as storage;
 
 public data ElementViewRead [copy] {
     source: |operands|::StructuralArgument;

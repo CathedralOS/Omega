@@ -1,127 +1,315 @@
-//! Resolve Omega dependencies using the nearest build file. A package name
-//! alone cannot distinguish a stage's own helper from another stage's package.
-use super::{normalize_lexical, parse_build_path_location, read_audited_source, source_pipeline};
-use std::path::{Path, PathBuf};
+//! Resolve named dependencies in the nearest Build root, including nested
+//! packages. Only direct registrations put a helper in scope.
+use super::{SOURCE_PACKAGE_DIRS, source_graph::Module, source_pipeline, under};
+use std::collections::VecDeque;
+use std::path::Path;
 
-struct Package {
-    directory: String,
-    name: Option<String>,
-    dependencies: Vec<String>,
+struct NestedImport<'source> {
+    consumer: usize,
+    child: usize,
+    file: &'source str,
+    line: usize,
+    target: String,
 }
 
-pub(super) struct Packages(Vec<Package>);
+struct Package<'source> {
+    directory: &'source str,
+    manifest: &'source Module,
+}
 
-impl Packages {
-    pub(super) fn collect(root: &Path, files: &[PathBuf], violations: &mut Vec<String>) -> Self {
-        let mut packages = Vec::new();
-        for file in files.iter().filter(|file| file.ends_with("build.omg")) {
-            let relative = normalize_lexical(file.strip_prefix(root).unwrap_or(file));
-            let Some(source) = read_audited_source(file, &relative, violations) else {
-                continue;
-            };
-            let parent = Path::new(&relative)
-                .parent()
-                .expect("subsystem build directory");
-            let dependencies = source
-                .lines()
-                .filter_map(parse_build_path_location)
-                .map(|location| normalize_lexical(&parent.join(location)))
-                .collect();
-            packages.push(Package {
-                directory: normalize_lexical(parent),
-                name: package_name(&source),
-                dependencies,
-            });
-        }
-        packages.sort_unstable_by(|left, right| left.directory.cmp(&right.directory));
+pub(super) struct Packages<'source>(Vec<Package<'source>>);
+
+impl<'source> Packages<'source> {
+    pub(super) fn collect(files: &'source [Module]) -> Self {
+        let mut packages: Vec<_> = files
+            .iter()
+            .filter_map(|manifest| {
+                let directory = manifest.file.strip_suffix("/build.omg")?;
+                Some(Package {
+                    directory,
+                    manifest,
+                })
+            })
+            .collect();
+        packages.sort_unstable_by_key(|package| package.directory);
         Self(packages)
     }
 
-    fn at(&self, directory: &str) -> Option<&Package> {
-        let index = self
-            .0
-            .binary_search_by(|package| package.directory.as_str().cmp(directory))
-            .ok()?;
-        self.0.get(index)
+    fn index(&self, directory: &str) -> Option<usize> {
+        self.0
+            .binary_search_by(|package| package.directory.cmp(directory))
+            .ok()
+    }
+
+    fn owner(&self, file: &str) -> Option<usize> {
+        Path::new(file)
+            .ancestors()
+            .skip(1)
+            .find_map(|parent| self.index(parent.to_str()?))
     }
 
     pub(super) fn name(&self, directory: &str) -> Option<&str> {
-        self.at(directory)?.name.as_deref()
+        self.index(directory)
+            .and_then(|index| self.0[index].manifest.product.as_deref())
+            .or_else(|| catalog_name(directory))
     }
 
-    /// Only a direct, unambiguous dependency can grant a local import.
-    /// Never inherit the registrations of a containing package.
-    pub(super) fn permits_import(&self, file: &str, name: &str) -> bool {
-        let Some(owner) = Path::new(file)
-            .ancestors()
-            .skip(1)
-            .find_map(|parent| self.at(parent.to_str()?))
-        else {
-            return false;
-        };
+    pub(super) fn provider(&self, file: &str, name: &str) -> Option<&str> {
+        let owner = &self.0[self.owner(file)?];
         let mut matches = owner
-            .dependencies
+            .manifest
+            .paths
             .iter()
-            .filter(|dependency| self.name(dependency) == Some(name));
-        let Some(dependency) = matches.next() else {
-            return false;
+            .filter(|edge| self.name(&edge.directory) == Some(name));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first.directory.as_str())
+    }
+
+    pub(super) fn validate(&self, modules: &[Module], violations: &mut Vec<String>) {
+        let mut edges = vec![Vec::new(); self.0.len()];
+        let mut nested = Vec::new();
+        for (index, package) in self.0.iter().enumerate() {
+            let file = &package.manifest.file;
+            if let Some(name) = package.manifest.product.as_deref()
+                && let Some(&(canonical, _)) = SOURCE_PACKAGE_DIRS
+                    .iter()
+                    .find(|(_, reserved)| *reserved == name)
+                && package.directory != canonical
+            {
+                violations.push(format!(
+                    "{file}: package `{name}` is owned by `{canonical}`"
+                ));
+            }
+            if package.manifest.product.is_none() {
+                violations.push(format!("{file}: missing unambiguous package declaration"));
+            }
+            for edge in &package.manifest.paths {
+                if let Some(target) = self.index(&edge.directory) {
+                    edges[index].push(target);
+                } else if !under(&edge.directory, &["source/foundation", "source/library"])
+                    || catalog_name(&edge.directory).is_none()
+                {
+                    violations.push(format!(
+                        "{file}:{}: unresolved Build package path `{}`",
+                        edge.line, edge.directory
+                    ));
+                }
+                if let Some(name) = self.name(&edge.directory)
+                    && self.provider(file, name).is_none()
+                {
+                    violations.push(format!(
+                        "{file}:{}: ambiguous direct dependency `{name}`",
+                        edge.line
+                    ));
+                }
+            }
+        }
+        for module in modules {
+            let file = &module.file;
+            let Some(owner) = self.owner(file) else {
+                violations.push(format!("{file}: no enclosing build.omg"));
+                continue;
+            };
+            let root = self.0[owner].directory;
+            for import in &module.imports {
+                let (provider, directory) = match import.package.as_deref() {
+                    Some("omega") => continue,
+                    Some(name) => {
+                        let Some(directory) = self.provider(file, name) else {
+                            violations.push(format!("{file}:{}: no unique direct registration for `{{{name}}}` in {root}/build.omg", import.line));
+                            continue;
+                        };
+                        let Some(provider) = self.index(directory) else {
+                            continue;
+                        };
+                        (provider, directory)
+                    }
+                    None => (owner, root),
+                };
+                let target = format!("{directory}/{}", import.path);
+                if modules
+                    .binary_search_by(|module| module.file.cmp(&target))
+                    .is_err()
+                {
+                    violations.push(format!(
+                        "{file}:{}: unresolved import `{target}`",
+                        import.line
+                    ));
+                }
+                // A named file below an independent build is legal. It only
+                // overlaps when the same Build also acquires the nested package.
+                if let Some(actual) = self.owner(&target)
+                    && actual != provider
+                {
+                    nested.push(NestedImport {
+                        consumer: owner,
+                        child: actual,
+                        file,
+                        line: import.line,
+                        target,
+                    });
+                }
+            }
+        }
+        self.check_paths(&edges, nested, violations);
+    }
+
+    fn check_paths(
+        &self,
+        edges: &[Vec<usize>],
+        mut nested: Vec<NestedImport<'_>>,
+        violations: &mut Vec<String>,
+    ) {
+        let mut parents = vec![usize::MAX; edges.len()];
+        let mut queue = VecDeque::new();
+        for (start, package) in self.0.iter().enumerate() {
+            if edges[start].is_empty() {
+                continue;
+            }
+            parents.fill(usize::MAX);
+            parents[start] = start;
+            queue.push_back(start);
+            while let Some(current) = queue.pop_front() {
+                for &target in &edges[current] {
+                    if target != start && parents[target] != usize::MAX {
+                        continue;
+                    }
+                    let provider = self.0[target].directory;
+                    if target == start || forbidden_path(package.directory, provider) {
+                        let mut path = vec![provider];
+                        let mut cursor = current;
+                        while cursor != start {
+                            path.push(self.0[cursor].directory);
+                            cursor = parents[cursor];
+                        }
+                        path.push(package.directory);
+                        path.reverse();
+                        let reason = if target == start {
+                            "dependency cycle"
+                        } else {
+                            "forbidden dependency chain"
+                        };
+                        violations.push(format!(
+                            "{}: {reason}: {}",
+                            package.manifest.file,
+                            path.join(" -> ")
+                        ));
+                    }
+                    if target != start {
+                        parents[target] = current;
+                        queue.push_back(target);
+                    }
+                }
+            }
+            // A sibling can activate the nested package through another
+            // branch. Report each overlap once, with a witnessing root.
+            nested.retain(|import| {
+                if parents[import.consumer] == usize::MAX || parents[import.child] == usize::MAX {
+                    return true;
+                }
+                violations.push(format!("{}:{}: import `{}` crosses active nested package root `{}` in `{}`; use its declared package",
+                    import.file, import.line, import.target, self.0[import.child].directory, package.directory));
+                false
+            });
+        }
+    }
+}
+
+fn catalog_name(directory: &str) -> Option<&'static str> {
+    SOURCE_PACKAGE_DIRS
+        .iter()
+        .find(|(path, _)| *path == directory)
+        .map(|&(_, name)| name)
+}
+
+fn forbidden_path(consumer: &str, provider: &str) -> bool {
+    const SOURCE: &str = "source/subsystems/source";
+    const FRONTEND: &str = "source/subsystems/compiler/source-to-psi";
+    const NATIVE: &str = "source/subsystems/compiler/psi-to-native";
+    const INTERPRETER: &str = "source/subsystems/interpreter";
+    const PSI: &str = "source/subsystems/compiler/psi";
+    const PACKAGES: &str = "source/subsystems/package-manager";
+    if source_pipeline::forbidden_stage_edge(consumer, provider) {
+        return true;
+    }
+    if under(consumer, &[PSI]) {
+        under(provider, &[SOURCE, FRONTEND, NATIVE, INTERPRETER, PACKAGES])
+    } else if under(consumer, &[NATIVE]) {
+        under(provider, &[SOURCE, FRONTEND, INTERPRETER, PACKAGES])
+    } else if under(consumer, &[FRONTEND]) {
+        under(provider, &[NATIVE, INTERPRETER, PACKAGES])
+    } else if under(consumer, &[SOURCE]) {
+        !under(provider, &[SOURCE])
+    } else if under(consumer, &[INTERPRETER, PACKAGES]) {
+        under(provider, &[SOURCE, FRONTEND, NATIVE])
+    } else {
+        false
+    }
+}
+
+impl Packages<'_> {
+    pub(super) fn permits_dependency(&self, file: &str, dependency: &str) -> bool {
+        // Only an assembling package can import its registered children.
+        // Its grants do not extend to other packages inside that directory.
+        let owner = self.owner(file).map(|index| self.0[index].directory);
+        let composition = match owner {
+            Some(
+                root @ ("source/subsystems/compiler/psi"
+                | "source/subsystems/compiler/psi/semantics"
+                | "source/subsystems/compiler/psi/semantics/proofs"
+                | "source/subsystems/package-manager"),
+            ) => under(dependency, &[root]),
+            Some(
+                "source/subsystems/compiler/psi/artifact/wire"
+                | "source/subsystems/compiler/psi/artifact/codec",
+            ) => dependency.starts_with("source/subsystems/compiler/psi/artifact/wire/"),
+            // The execution entry consumes saved Psi, never the writer's private publication records.
+            Some(root @ "source/subsystems/interpreter") => {
+                under(dependency, &[root])
+                    || matches!(
+                        dependency,
+                        "source/subsystems/compiler/psi/artifact/codec"
+                            | "source/subsystems/compiler/psi/artifact/wire"
+                            | "source/subsystems/compiler/psi/artifact/declaration-encoding"
+                            | "source/subsystems/compiler/psi/artifact/wire/structural_field_wire"
+                            | "source/subsystems/compiler/psi/artifact/wire/structural_type_wire"
+                    )
+            }
+            _ => false,
         };
-        matches.next().is_none() && permits_dependency(file, dependency)
+        composition
+            || (under(file, &["source/subsystems/compiler/build"])
+                && under(dependency, &["source/subsystems/compiler/build"]))
+            || source_pipeline::local_dependency(file, dependency)
+            || SHARED_INPUTS
+                .iter()
+                .any(|&(consumer, provider)| dependency == provider && under(file, &[consumer]))
     }
-}
-
-// The audit recognizes the literal product declaration used by the shipped
-// packages. An absent or computed name grants no additional permission.
-fn package_name(source: &str) -> Option<String> {
-    // The formatter wraps long names inside the package record. Keep line
-    // boundaries for recognizing assignments and strip comments per line.
-    let mut code = String::new();
-    for line in source.lines() {
-        code.push('\n');
-        code.push_str(
-            line.split_once("//")
-                .map_or(line, |(before, _)| before)
-                .trim(),
-        );
-    }
-    let mut assignments = code.split("\nbuilder.product").skip(1);
-    let assignment = assignments.next()?;
-    if assignments.next().is_some() {
-        return None;
-    }
-    let fields = assignment
-        .trim_start()
-        .strip_prefix('=')?
-        .trim_start()
-        .strip_prefix("BuildProduct::Package")?
-        .trim_start()
-        .strip_prefix('{')?;
-    let (name, tail) = fields
-        .trim_start()
-        .strip_prefix("name:")?
-        .trim_start()
-        .strip_prefix('"')?
-        .split_once('"')?;
-    let tail = tail.trim_start();
-    tail.strip_prefix(',')
-        .unwrap_or(tail)
-        .trim_start()
-        .strip_prefix('}')?
-        .trim_start()
-        .strip_prefix(';')?;
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
-pub(super) fn permits_dependency(file: &str, dependency: &str) -> bool {
-    source_pipeline::local_dependency(file, dependency)
-        || SHARED_INPUTS
-            .iter()
-            .any(|&(consumer, provider)| dependency == provider && super::under(file, &[consumer]))
 }
 
 // Cross-owner data inputs are explicit. In particular, the build model and
 // artifact store are leaf packages, not the Build driver or its evaluators.
 const SHARED_INPUTS: &[(&str, &str)] = &[
+    (
+        "source/subsystems/compiler/psi-to-native/targets/calling-conventions",
+        "source/subsystems/compiler/psi/semantics/default-integer-layouts",
+    ),
+    (
+        "source/subsystems/compiler/build/evaluation/host/requests",
+        "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
+    ),
+    (
+        "source/subsystems/compiler/build/evaluation/host/requests",
+        "source/subsystems/compiler/psi",
+    ),
+    (
+        "source/subsystems/compiler/build",
+        "source/subsystems/compiler/psi-to-native/targets/target",
+    ),
+    (
+        "source/subsystems/compiler/build",
+        "source/subsystems/compiler/psi/execution-inputs/target-layouts",
+    ),
     (
         "source/subsystems/compiler/psi/artifact/wire",
         "source/subsystems/compiler/psi/semantics/control-graph",
@@ -159,22 +347,3 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
         "source/subsystems/source/lexer-literals",
     ),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::package_name;
-
-    #[test]
-    fn reads_one_literal_product_even_when_the_formatter_wraps_its_name() {
-        let wrapped = r#"builder.product = BuildProduct::Package {
-            // builder.product = BuildProduct::Package { name: "ignored" };
-            name: "helper"
-        };"#;
-        assert_eq!(package_name(wrapped).as_deref(), Some("helper"));
-        assert_eq!(package_name(&format!("{wrapped}\n{wrapped}")), None);
-        assert_eq!(
-            package_name(&wrapped.replace("\"helper\"", "\"helper\" + suffix")),
-            None
-        );
-    }
-}

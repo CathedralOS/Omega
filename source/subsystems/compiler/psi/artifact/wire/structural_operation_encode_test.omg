@@ -3,11 +3,11 @@
 // interoperability with `block_wire`, `terminator_wire`, and
 // `machine_body_catalog::decode_machine_body_prefix`.
 
-use block_wire/block_wire.omg as bw;
+use {psi_wire_block_wire}/block_wire.omg as bw;
 use machine_body_catalog.omg as catalog;
 use structural_operation_encode.omg as enc;
-use structural_place_wire/structural_place_wire.omg as operands;
-use terminator_wire/terminator_wire.omg as tw;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_wire_terminator_wire}/terminator_wire.omg as tw;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/structural_fields.omg as fields;

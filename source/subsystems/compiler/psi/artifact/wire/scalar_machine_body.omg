@@ -8,9 +8,9 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_callable_encoding}/contracts.omg as contract;
-use terminator_wire/terminator_wire.omg as terminator;
-use block_wire/block_wire.omg as blocks;
-use machine_wire/machine_wire.omg as formation;
+use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
 
 // Operation tags from the public BlockRow schema. Proof-bearing operations
 // need their obligations and cannot be encoded as ordinary scalar leaves.
