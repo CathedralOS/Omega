@@ -12,6 +12,12 @@ public const BUILD_ENTRIES_ERR_COMPETING_SOURCE: u8 = 2u8;
 public const BUILD_ENTRIES_ERR_CAPTURE_MISMATCH: u8 = 3u8;
 public const BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED: u8 = 4u8;
 public const BUILD_ENTRIES_ERR_DUPLICATE_KEY: u8 = 5u8;
+public const BUILD_ENTRIES_ERR_INVALID_SPAN: u8 = 6u8;
+
+const NAME_CMP_LESS: u8 = 0u8;
+const NAME_CMP_EQUAL: u8 = 1u8;
+const NAME_CMP_GREATER: u8 = 2u8;
+const NAME_CMP_INVALID: u8 = 3u8;
 
 public data SelectedBuildDeclarationRow [copy] {
     is_default_toolchain_build: bool;
@@ -50,6 +56,16 @@ public data BuildEntriesOutcome [copy] {
     entry_count: u64;
 }
 
+machine name_span_in_bounds(
+    name_bytes: @[u8],
+    start: u32,
+    length: u32
+) -> bool {
+    let offset: u64 = start as u64;
+    let count: u64 = length as u64;
+    offset <= name_bytes.length && count <= name_bytes.length - offset
+}
+
 machine compare_name_ranges(
     name_bytes: @[u8],
     left_start: u32,
@@ -61,11 +77,10 @@ machine compare_name_ranges(
     let right_offset: u64 = right_start as u64;
     let left_count: u64 = left_length as u64;
     let right_count: u64 = right_length as u64;
-    let shared_count: u64 = match left_count < right_count {
-        true -> left_count,
-        false -> right_count
-    };
-    compare_bytes(name_bytes, left_offset, right_offset, left_count, right_count, shared_count, 0u64)
+    transition left_offset <= name_bytes.length && left_count <= name_bytes.length - left_offset && right_offset <= name_bytes.length && right_count <= name_bytes.length - right_offset {
+        false -> NAME_CMP_INVALID,
+        true -> compare_bytes(name_bytes, left_offset, right_offset, left_count, right_count, 0u64)
+    }
 
     machine compare_bytes(
         bytes: @[u8],
@@ -73,39 +88,33 @@ machine compare_name_ranges(
         right_base: u64,
         left_total: u64,
         right_total: u64,
-        shared_limit: u64,
         byte_index: u64
     ) -> u8
-        requires byte_index <= shared_limit
-        terminates by shared_limit - byte_index
+        requires left_base <= bytes.length && left_total <= bytes.length - left_base
+        requires right_base <= bytes.length && right_total <= bytes.length - right_base
+        requires byte_index <= left_total && byte_index <= right_total
+        terminates by left_total - byte_index
     {
-        transition byte_index >= shared_limit {
+        transition byte_index >= left_total || byte_index >= right_total {
             true ->
                 match left_total < right_total {
-                    true -> 0u8,
+                    true -> NAME_CMP_LESS,
                     false ->
                         match left_total > right_total {
-                            true -> 2u8,
-                            false -> 1u8
+                            true -> NAME_CMP_GREATER,
+                            false -> NAME_CMP_EQUAL
                         }
                 },
             false -> {
-                let left_slot: u64 = left_base +% byte_index;
-                let right_slot: u64 = right_base +% byte_index;
-                transition left_slot >= bytes.length || right_slot >= bytes.length {
-                    true -> 1u8,
-                    false -> {
-                        let left_byte: u8 = bytes[left_slot];
-                        let right_byte: u8 = bytes[right_slot];
-                        transition left_byte < right_byte {
-                            true -> 0u8,
-                            false ->
-                                match left_byte > right_byte {
-                                    true -> 2u8,
-                                    false -> compare_bytes(bytes, left_base, right_base, left_total, right_total, shared_limit, byte_index + 1u64)
-                                }
+                let left_byte: u8 = bytes[left_base + byte_index];
+                let right_byte: u8 = bytes[right_base + byte_index];
+                transition left_byte < right_byte {
+                    true -> NAME_CMP_LESS,
+                    false ->
+                        match left_byte > right_byte {
+                            true -> NAME_CMP_GREATER,
+                            false -> compare_bytes(bytes, left_base, right_base, left_total, right_total, byte_index + 1u64)
                         }
-                    }
                 }
             }
         }
@@ -120,51 +129,42 @@ machine compare_name_with_slice(
 ) -> u8 {
     let entry_offset: u64 = entry_start as u64;
     let entry_count: u64 = entry_length as u64;
-    let target_count: u64 = target_bytes.length;
-    let shared_count: u64 = match entry_count < target_count {
-        true -> entry_count,
-        false -> target_count
-    };
-    compare_bytes(name_bytes, entry_offset, entry_count, target_bytes, target_count, shared_count, 0u64)
+    transition entry_offset <= name_bytes.length && entry_count <= name_bytes.length - entry_offset {
+        false -> NAME_CMP_INVALID,
+        true -> compare_bytes(name_bytes, entry_offset, entry_count, target_bytes, 0u64)
+    }
 
     machine compare_bytes(
         bytes: @[u8],
         entry_base: u64,
         entry_total: u64,
         target: @[u8],
-        target_total: u64,
-        shared_limit: u64,
         byte_index: u64
     ) -> u8
-        requires byte_index <= shared_limit
-        terminates by shared_limit - byte_index
+        requires entry_base <= bytes.length && entry_total <= bytes.length - entry_base
+        requires byte_index <= entry_total && byte_index <= target.length
+        terminates by entry_total - byte_index
     {
-        transition byte_index >= shared_limit {
+        transition byte_index >= entry_total || byte_index >= target.length {
             true ->
-                match entry_total < target_total {
-                    true -> 0u8,
+                match entry_total < target.length {
+                    true -> NAME_CMP_LESS,
                     false ->
-                        match entry_total > target_total {
-                            true -> 2u8,
-                            false -> 1u8
+                        match entry_total > target.length {
+                            true -> NAME_CMP_GREATER,
+                            false -> NAME_CMP_EQUAL
                         }
                 },
             false -> {
-                let entry_slot: u64 = entry_base +% byte_index;
-                transition entry_slot >= bytes.length || byte_index >= target.length {
-                    true -> 1u8,
-                    false -> {
-                        let entry_byte: u8 = bytes[entry_slot];
-                        let target_byte: u8 = target [byte_index];
-                        transition entry_byte < target_byte {
-                            true -> 0u8,
-                            false ->
-                                match entry_byte > target_byte {
-                                    true -> 2u8,
-                                    false -> compare_bytes(bytes, entry_base, entry_total, target, target_total, shared_limit, byte_index + 1u64)
-                                }
+                let entry_byte: u8 = bytes[entry_base + byte_index];
+                let target_byte: u8 = target [byte_index];
+                transition entry_byte < target_byte {
+                    true -> NAME_CMP_LESS,
+                    false ->
+                        match entry_byte > target_byte {
+                            true -> NAME_CMP_GREATER,
+                            false -> compare_bytes(bytes, entry_base, entry_total, target, byte_index + 1u64)
                         }
-                    }
                 }
             }
         }
@@ -187,11 +187,10 @@ public machine verify_build_entries_capture(
     entry_count: u64,
     captured_files: @[CapturedBuildFileRow]
 ) -> u8 {
-    let bounded_count: u64 = match entry_count <= entries.length {
-        true -> entry_count,
-        false -> entries.length
-    };
-    verify_entry_loop(name_bytes, entries, bounded_count, captured_files, 0u64)
+    transition entry_count > entries.length {
+        true -> BUILD_ENTRIES_ERR_CAPTURE_MISMATCH,
+        false -> verify_entry_loop(name_bytes, entries, entry_count, captured_files, 0u64)
+    }
 
     machine find_captured_file(
         bytes: @[u8],
@@ -206,7 +205,7 @@ public machine verify_build_entries_capture(
             true -> false,
             false -> {
                 let candidate: CapturedBuildFileRow = files[file_index];
-                let name_matches: bool = compare_name_ranges(bytes, candidate.name_start, candidate.name_length, entry.name_start, entry.name_length) == 1u8;
+                let name_matches: bool = compare_name_ranges(bytes, candidate.name_start, candidate.name_length, entry.name_start, entry.name_length) == NAME_CMP_EQUAL;
                 transition name_matches {
                     true ->
                         (candidate.is_canonical_path && candidate.content_digest_low == entry.content_digest_low && candidate.content_digest_high == entry.content_digest_high
@@ -224,10 +223,10 @@ public machine verify_build_entries_capture(
         files: @[CapturedBuildFileRow],
         entry_index: u64
     ) -> u8
-        requires entry_index <= limit
+        requires limit <= rows.length && entry_index <= limit
         terminates by limit - entry_index
     {
-        transition entry_index >= limit || entry_index >= rows.length {
+        transition entry_index >= limit {
             true -> BUILD_ENTRIES_OK,
             false -> {
                 transition find_captured_file(bytes, files, rows[entry_index], 0u64) {
@@ -246,7 +245,7 @@ public machine build_entries_from_selected(
     captured_files: @[CapturedBuildFileRow],
     entries_out: @mutable [PackageBuildEntryRow]
 ) -> BuildEntriesOutcome {
-    let collected: BuildEntriesOutcome = collect_declarations(declarations, entries_out, 0u64, 0u64);
+    let collected: BuildEntriesOutcome = collect_declarations(name_bytes, declarations, entries_out, 0u64, 0u64);
     transition collected.status != BUILD_ENTRIES_OK {
         true -> collected,
         false -> {
@@ -305,6 +304,7 @@ public machine build_entries_from_selected(
     }
 
     machine collect_declarations(
+        bytes: @[u8],
         rows: @[SelectedBuildDeclarationRow],
         output: @mutable [PackageBuildEntryRow],
         declaration_index: u64,
@@ -318,7 +318,7 @@ public machine build_entries_from_selected(
             false -> {
                 let row: SelectedBuildDeclarationRow = rows[declaration_index];
                 transition row.is_default_toolchain_build {
-                    true -> collect_declarations(rows, output, declaration_index + 1u64, written_count),
+                    true -> collect_declarations(bytes, rows, output, declaration_index + 1u64, written_count),
                     false -> {
                         let valid_acquisition: bool = row.is_machine_kind && row.is_user_origin && row.is_build_scope && row.matches_package_root;
                         transition !valid_acquisition {
@@ -327,21 +327,29 @@ public machine build_entries_from_selected(
                                     entry_count: written_count
                                 },
                             false -> {
-                                transition written_count >= output.length {
+                                transition !name_span_in_bounds(bytes, row.name_start, row.name_length) {
                                     true -> BuildEntriesOutcome {
-                                            status: BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED,
+                                            status: BUILD_ENTRIES_ERR_INVALID_SPAN,
                                             entry_count: written_count
                                         },
                                     false -> {
-                                        output[written_count] = PackageBuildEntryRow {
-                                            name_start: row.name_start,
-                                            name_length: row.name_length,
-                                            content_digest_low: row.content_digest_low,
-                                            content_digest_high: row.content_digest_high,
-                                            span_start: row.span_start,
-                                            span_end: row.span_end
-                                        };
-                                        collect_declarations(rows, output, declaration_index + 1u64, written_count +% 1u64)
+                                        transition written_count >= output.length {
+                                            true -> BuildEntriesOutcome {
+                                                    status: BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED,
+                                                    entry_count: written_count
+                                                },
+                                            false -> {
+                                                output[written_count] = PackageBuildEntryRow {
+                                                    name_start: row.name_start,
+                                                    name_length: row.name_length,
+                                                    content_digest_low: row.content_digest_low,
+                                                    content_digest_high: row.content_digest_high,
+                                                    span_start: row.span_start,
+                                                    span_end: row.span_end
+                                                };
+                                                collect_declarations(bytes, rows, output, declaration_index + 1u64, written_count + 1u64)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -373,7 +381,7 @@ public machine build_entries_from_selected(
                 let previous_slot: u64 = insert_slot - 1u64;
                 let previous: PackageBuildEntryRow = buffer[previous_slot];
                 let ordering: u8 = compare_name_ranges(bytes, candidate.name_start, candidate.name_length, previous.name_start, previous.name_length);
-                transition ordering == 0u8 {
+                transition ordering == NAME_CMP_LESS {
                     true -> {
                         buffer[insert_slot] = previous;
                         shift_entry_down(bytes, buffer, previous_slot, candidate)
@@ -430,30 +438,35 @@ public machine build_entries_from_selected(
                             true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: unique_count },
                             false -> {
                                 let previous: PackageBuildEntryRow = buffer[last_unique_slot];
-                                let same_name: bool = compare_name_ranges(
-                                    bytes,
-                                    previous.name_start,
-                                    previous.name_length,
-                                    current.name_start,
-                                    current.name_length
-                                ) == 1u8;
-                                transition same_name {
-                                    true ->
-                                        match entry_commitment_equals(previous, current) {
-                                            true -> dedup_and_check_conflicts(bytes, buffer, limit, scan_index + 1u64, unique_count),
-                                            false -> BuildEntriesOutcome {
-                                                    status: BUILD_ENTRIES_ERR_COMPETING_SOURCE,
-                                                    entry_count: unique_count
-                                                }
+                                let cmp: u8 = compare_name_ranges(bytes, previous.name_start, previous.name_length, current.name_start, current.name_length);
+                                transition cmp == NAME_CMP_INVALID {
+                                    true -> BuildEntriesOutcome {
+                                            status: BUILD_ENTRIES_ERR_INVALID_SPAN,
+                                            entry_count: unique_count
                                         },
-                                    false ->
-                                        match unique_count < buffer.length {
-                                            true -> {
-                                                buffer[unique_count] = current;
-                                                dedup_and_check_conflicts(bytes, buffer, limit, scan_index + 1u64, unique_count +% 1u64)
-                                            },
-                                            false -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: unique_count }
+                                    false -> {
+                                        transition cmp == NAME_CMP_EQUAL {
+                                            true ->
+                                                match entry_commitment_equals(previous, current) {
+                                                    true -> dedup_and_check_conflicts(bytes, buffer, limit, scan_index + 1u64, unique_count),
+                                                    false -> BuildEntriesOutcome {
+                                                            status: BUILD_ENTRIES_ERR_COMPETING_SOURCE,
+                                                            entry_count: unique_count
+                                                        }
+                                                },
+                                            false ->
+                                                match unique_count < buffer.length {
+                                                    true -> {
+                                                        buffer[unique_count] = current;
+                                                        dedup_and_check_conflicts(bytes, buffer, limit, scan_index + 1u64, unique_count + 1u64)
+                                                    },
+                                                    false -> BuildEntriesOutcome {
+                                                            status: BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED,
+                                                            entry_count: unique_count
+                                                        }
+                                                }
                                         }
+                                    }
                                 }
                             }
                         }
@@ -471,20 +484,15 @@ public machine package_build_entries_contains(
     entry_count: u64,
     target_path: @[u8]
 ) -> bool {
-    let upper_bound: u64 = match entry_count <= sorted_entries.length {
-        true -> entry_count,
-        false -> sorted_entries.length
-    };
-    transition upper_bound == 0u64 {
+    transition entry_count == 0u64 || entry_count > sorted_entries.length {
         true -> false,
         false -> {
             let first: PackageBuildEntryRow = sorted_entries[0u64];
             let first_ord: u8 = compare_name_with_slice(name_bytes, first.name_start, first.name_length, target_path);
             transition first_ord {
                 1u8 -> true,
-                2u8 -> false,
-                _ -> {
-                    let last_idx: u64 = upper_bound - 1u64;
+                0u8 -> {
+                    let last_idx: u64 = entry_count - 1u64;
                     transition last_idx == 0u64 {
                         true -> false,
                         false -> {
@@ -492,17 +500,18 @@ public machine package_build_entries_contains(
                             let last_ord: u8 = compare_name_with_slice(name_bytes, last.name_start, last.name_length, target_path);
                             transition last_ord {
                                 1u8 -> true,
-                                0u8 -> false,
-                                _ -> {
+                                2u8 -> {
                                     transition last_idx > 1u64 {
                                         true -> search_entry(name_bytes, sorted_entries, target_path, 1u64, last_idx, last_idx - 1u64),
                                         false -> false
                                     }
-                                }
+                                },
+                                _ -> false
                             }
                         }
                     }
-                }
+                },
+                _ -> false
             }
         }
     }
@@ -528,8 +537,9 @@ public machine package_build_entries_contains(
                         let ordering: u8 = compare_name_with_slice(bytes, candidate.name_start, candidate.name_length, target);
                         transition ordering {
                             1u8 -> true,
-                            0u8 -> search_entry(bytes, entries, target, midpoint +% 1u64, high, remaining_steps - 1u64),
-                            _ -> search_entry(bytes, entries, target, low, midpoint, remaining_steps - 1u64)
+                            0u8 -> search_entry(bytes, entries, target, midpoint + 1u64, high, remaining_steps - 1u64),
+                            2u8 -> search_entry(bytes, entries, target, low, midpoint, remaining_steps - 1u64),
+                            _ -> false
                         }
                     }
                 }
@@ -566,8 +576,8 @@ public machine read_sorted_unique_build_entries(
                     false -> {
                         let candidate: PackageBuildEntryRow = entries[midpoint];
                         let ordering: u8 = compare_name_ranges(bytes, candidate.name_start, candidate.name_length, target.name_start, target.name_length);
-                        transition ordering == 0u8 {
-                            true -> find_insert_slot(bytes, entries, target, midpoint +% 1u64, high, remaining_steps - 1u64),
+                        transition ordering == NAME_CMP_LESS {
+                            true -> find_insert_slot(bytes, entries, target, midpoint + 1u64, high, remaining_steps - 1u64),
                             false -> find_insert_slot(bytes, entries, target, low, midpoint, remaining_steps - 1u64)
                         }
                     }
@@ -587,7 +597,7 @@ public machine read_sorted_unique_build_entries(
             false -> {
                 let first: PackageBuildEntryRow = entries[0u64];
                 let first_ord: u8 = compare_name_ranges(bytes, first.name_start, first.name_length, target.name_start, target.name_length);
-                transition first_ord != 0u8 {
+                transition first_ord != NAME_CMP_LESS {
                     true -> 0u64,
                     false -> {
                         let last_idx: u64 = count - 1u64;
@@ -596,10 +606,10 @@ public machine read_sorted_unique_build_entries(
                             false -> {
                                 let last: PackageBuildEntryRow = entries[last_idx];
                                 let last_ord: u8 = compare_name_ranges(bytes, last.name_start, last.name_length, target.name_start, target.name_length);
-                                transition last_ord == 1u8 {
+                                transition last_ord == NAME_CMP_EQUAL {
                                     true -> last_idx,
                                     false -> {
-                                        transition last_ord == 0u8 {
+                                        transition last_ord == NAME_CMP_LESS {
                                             true -> count,
                                             false -> {
                                                 transition last_idx == 1u64 {
@@ -648,51 +658,65 @@ public machine read_sorted_unique_build_entries(
         transition incoming_index >= incoming.length {
             true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: written_count },
             false -> {
-                transition written_count >= output.length {
+                let entry: PackageBuildEntryRow = incoming[incoming_index];
+                transition !name_span_in_bounds(bytes, entry.name_start, entry.name_length) {
                     true -> BuildEntriesOutcome {
-                            status: BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED,
+                            status: BUILD_ENTRIES_ERR_INVALID_SPAN,
                             entry_count: written_count
                         },
                     false -> {
-                        let entry: PackageBuildEntryRow = incoming[incoming_index];
-                        let can_fast_append: bool = match written_count == 0u64 {
-                            true -> true,
+                        transition written_count >= output.length {
+                            true -> BuildEntriesOutcome {
+                                    status: BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED,
+                                    entry_count: written_count
+                                },
                             false -> {
-                                let last_slot: u64 = written_count - 1u64;
-                                compare_name_ranges(bytes, output[last_slot].name_start, output[last_slot].name_length, entry.name_start, entry.name_length) == 0u8
-                            }
-                        };
-                        transition can_fast_append {
-                            true -> {
-                                output[written_count] = entry;
-                                insert_loop(bytes, incoming, output, incoming_index + 1u64, written_count +% 1u64)
-                            },
-                            false -> {
-                                let raw_insert_slot: u64 = lookup_insert_slot(bytes, output, entry, written_count);
-                                let insert_slot: u64 = match raw_insert_slot <= written_count {
-                                    true -> raw_insert_slot,
-                                    false -> written_count
-                                };
-                                let is_duplicate: bool = match insert_slot < written_count {
-                                    true ->
+                                let can_fast_append: bool = match written_count == 0u64 {
+                                    true -> true,
+                                    false -> {
+                                        let last_slot: u64 = written_count - 1u64;
                                         compare_name_ranges(
                                             bytes,
-                                            output[insert_slot].name_start,
-                                            output[insert_slot].name_length,
+                                            output[last_slot].name_start,
+                                            output[last_slot].name_length,
                                             entry.name_start,
                                             entry.name_length
-                                        ) == 1u8,
-                                    false -> false
+                                        ) == NAME_CMP_LESS
+                                    }
                                 };
-                                transition is_duplicate {
-                                    true -> BuildEntriesOutcome {
-                                            status: BUILD_ENTRIES_ERR_DUPLICATE_KEY,
-                                            entry_count: written_count
-                                        },
+                                transition can_fast_append {
+                                    true -> {
+                                        output[written_count] = entry;
+                                        insert_loop(bytes, incoming, output, incoming_index + 1u64, written_count + 1u64)
+                                    },
                                     false -> {
-                                        shift_right_from(output, insert_slot, written_count);
-                                        output[insert_slot] = entry;
-                                        insert_loop(bytes, incoming, output, incoming_index + 1u64, written_count +% 1u64)
+                                        let raw_insert_slot: u64 = lookup_insert_slot(bytes, output, entry, written_count);
+                                        let insert_slot: u64 = match raw_insert_slot <= written_count {
+                                            true -> raw_insert_slot,
+                                            false -> written_count
+                                        };
+                                        let is_duplicate: bool = match insert_slot < written_count {
+                                            true ->
+                                                compare_name_ranges(
+                                                    bytes,
+                                                    output[insert_slot].name_start,
+                                                    output[insert_slot].name_length,
+                                                    entry.name_start,
+                                                    entry.name_length
+                                                ) == NAME_CMP_EQUAL,
+                                            false -> false
+                                        };
+                                        transition is_duplicate {
+                                            true -> BuildEntriesOutcome {
+                                                    status: BUILD_ENTRIES_ERR_DUPLICATE_KEY,
+                                                    entry_count: written_count
+                                                },
+                                            false -> {
+                                                shift_right_from(output, insert_slot, written_count);
+                                                output[insert_slot] = entry;
+                                                insert_loop(bytes, incoming, output, incoming_index + 1u64, written_count + 1u64)
+                                            }
+                                        }
                                     }
                                 }
                             }
