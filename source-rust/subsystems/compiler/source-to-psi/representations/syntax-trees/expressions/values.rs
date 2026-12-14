@@ -90,6 +90,14 @@ impl ExpressionTable {
         self.match_capture_handles.span_or_empty(dispatch.subjects)
     }
 
+    pub(crate) fn set_match_capture(
+        &mut self,
+        slot: Handle<Handle<MatchSubjectCapture>>,
+        capture: Handle<MatchSubjectCapture>,
+    ) {
+        *self.match_capture_handles.get_mut(slot) = capture;
+    }
+
     pub fn insert_match_fields(
         &mut self,
         fields: impl IntoIterator<Item = TableMatchField>,

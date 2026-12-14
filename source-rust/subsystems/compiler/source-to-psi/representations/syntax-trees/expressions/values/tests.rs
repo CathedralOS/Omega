@@ -82,6 +82,74 @@ fn subtree_copy_rejoins_saved_subject_aliases_without_merging_dispatches() {
 }
 
 #[test]
+fn copying_tuple_subjects_keeps_nested_captures_separate_and_reuses_aliases() {
+    use crate::expression::{TableMatchArm, TableMatchExpression, TableSavedSubject};
+
+    let mut source = crate::SyntaxTrees::default();
+    let table = &mut source.expressions;
+    let value = table.insert(ExpressionNode::Boolean(true));
+    let outer_capture = table.insert_match_subject(value);
+    let inner_capture = table.insert_match_subject(value);
+    let inner_subjects = table.insert_match_captures([inner_capture]);
+    let nested = table.insert(ExpressionNode::Match(TableMatchExpression {
+        subjects: inner_subjects,
+        ..Default::default()
+    }));
+    let nested_capture = table.insert_match_subject(nested);
+    let read = table.insert(ExpressionNode::SavedSubject(TableSavedSubject {
+        capture: outer_capture,
+        ..Default::default()
+    }));
+    let last_value = table.insert(ExpressionNode::Boolean(false));
+    let last_capture = table.insert_match_subject(last_value);
+    let subjects = table.insert_match_captures([outer_capture, nested_capture, last_capture]);
+    let arms = table.insert_match_arms([TableMatchArm {
+        value: read,
+        ..Default::default()
+    }]);
+    let root = table.insert(ExpressionNode::Match(TableMatchExpression {
+        subjects,
+        arms,
+    }));
+
+    let mut destination = crate::SyntaxTrees::default();
+    let existing = destination
+        .expressions
+        .insert(ExpressionNode::Boolean(false));
+    destination.expressions.insert_match_subject(existing);
+    let copied = destination.copy_expression_from(&source, root);
+    let table = &destination.expressions;
+    let ExpressionNode::Match(dispatch) = table.expression(copied) else {
+        panic!("expected outer match");
+    };
+    let &[first, second, third] = table.match_captures(*dispatch) else {
+        panic!("expected three ordered subjects");
+    };
+    assert_ne!(first, outer_capture);
+    let ExpressionNode::Match(inner) = table.expression(table.match_subject(second).subject) else {
+        panic!("expected nested match");
+    };
+    let &[inner] = table.match_captures(*inner) else {
+        panic!("expected one nested subject");
+    };
+    assert_ne!(inner, first);
+    assert_eq!(
+        table.match_subject(inner).subject,
+        table.match_subject(first).subject
+    );
+    assert!(matches!(
+        table.expression(table.match_subject(third).subject),
+        ExpressionNode::Boolean(false)
+    ));
+    let ExpressionNode::SavedSubject(saved) =
+        table.expression(table.match_arms(dispatch.arms)[0].value)
+    else {
+        panic!("expected a saved read");
+    };
+    assert_eq!(saved.capture, first);
+}
+
+#[test]
 fn match_arms_preserve_order_source_and_nonnumeric_values() {
     use crate::expression::{MatchPattern, TableMatchArm, TableMatchExpression};
     let mut syntax = crate::SyntaxTrees::default();
