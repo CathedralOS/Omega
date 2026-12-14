@@ -26,7 +26,6 @@ source/subsystems/compiler/psi/artifact/wire structural_place_wire/structural_pl
 source/subsystems/compiler/psi/artifact/wire structural_type_foundations/structural_type_foundations.omg
 source/subsystems/compiler/psi/artifact/wire structural_type_wire/structural_type_wire.omg
 source/subsystems/compiler/psi/artifact/wire terminator_wire/terminator_wire.omg
-source/subsystems/compiler/source-to-psi pipeline/00_ingest/00_source-files-to-tokens/literals/numbers.omg
 source/subsystems/compiler/source-to-psi representations/prepared-source/finite_family.omg
 source/subsystems/source analysis/model.omg
 source/subsystems/source analysis/timings.omg
