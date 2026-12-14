@@ -112,6 +112,71 @@ fn a_returned_borrowing_opaque_preserves_its_hidden_contents() {
 }
 
 #[test]
+fn unknown_result_packets_match_each_array_carrier_once_in_any_order() {
+    use crate::descriptor_lifetimes::DescriptorPathSegment::{FixedIndex, UnknownContents};
+    use crate::descriptor_results::{
+        DescriptorResultContents, DescriptorResultSlot, DescriptorStoredOrigin,
+    };
+
+    let (mut types, _, result) = declarations(StructuralAccess::SharedBorrow);
+    let element = types[0].id;
+    types[0].shape = StructuralTypeShape::TypeParameter;
+    types[0].multiplicity = StructuralMultiplicity::Unrestricted;
+    types[1].shape = StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(3),
+    };
+    let input = terminal_psi::StructuralParameterDeclaration {
+        place: PlaceId::new(1).unwrap(),
+        position: 0,
+        structural_type: result.structural_type,
+        multiplicity: result.multiplicity,
+        access: StructuralAccess::SharedBorrow,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let packet = |index| DescriptorResultSlot {
+        path: vec![FixedIndex(index), UnknownContents],
+        origins: vec![DescriptorStoredOrigin::IncomingSlot {
+            position: 0,
+            path: vec![FixedIndex(index), UnknownContents],
+        }],
+    };
+    let check = |unknown_contents| {
+        let contents = DescriptorResultContents {
+            slots: Vec::new(),
+            unknown_contents,
+            unresolved_slots: Vec::new(),
+            package_referents: Default::default(),
+            case_facts: Default::default(),
+        };
+        crate::reference_result_contents(&types, std::slice::from_ref(&input), &result, &contents)
+    };
+    assert_eq!(check(vec![packet(0), packet(1), packet(2)]), Ok(Vec::new()));
+    assert_eq!(check(vec![packet(2), packet(0), packet(1)]), Ok(Vec::new()));
+    assert_eq!(
+        check(vec![packet(2), packet(0), packet(2)]),
+        Err("unknown result contents repeat or omit their origins")
+    );
+    let mut missing_marker = packet(1);
+    missing_marker.path.pop();
+    assert_eq!(
+        check(vec![packet(0), missing_marker, packet(2)]),
+        Err("unknown result contents lost their custody packet")
+    );
+    let mut address = packet(2);
+    address.origins.push(DescriptorStoredOrigin::IncomingSlot {
+        position: 0,
+        path: vec![FixedIndex(2)],
+    });
+    assert_eq!(
+        check(vec![packet(0), packet(1), address]),
+        Err("a reference address cannot stand for unknown value contents")
+    );
+}
+
+#[test]
 fn unresolved_views_keep_loans_without_becoming_reference_authority() {
     let (mut types, _, declaration) = declarations(StructuralAccess::SharedBorrow);
     let contents = crate::descriptor_results::DescriptorResultContents {
