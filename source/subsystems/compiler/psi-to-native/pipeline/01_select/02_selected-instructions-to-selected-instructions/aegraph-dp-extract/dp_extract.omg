@@ -877,8 +877,8 @@ public machine forest_score_lt(
     match left.bytes != right.bytes {
         true -> left.bytes < right.bytes,
         _ -> {
-            let left_total: u64 = left.cycles +% (left.spill as u64);
-            let right_total: u64 = right.cycles +% (right.spill as u64);
+            let left_total: u64 = sat_add_u64(left.cycles, left.spill as u64);
+            let right_total: u64 = sat_add_u64(right.cycles, right.spill as u64);
             match left_total != right_total {
                 true -> left_total < right_total,
                 _ ->
@@ -1063,10 +1063,10 @@ machine visit_forest(
                                     };
                                     let advanced: ForestScore = ForestScore {
                                         ok: true,
-                                        bytes: score.bytes +% node_bytes,
-                                        cycles: score.cycles +% (own.latency as u64),
-                                        throughput: score.throughput +% (own.recip_throughput_q4 as u64),
-                                        exact_losses: score.exact_losses +% (cost.exact_penalty as u64),
+                                        bytes: sat_add_u64(score.bytes, node_bytes),
+                                        cycles: sat_add_u64(score.cycles, own.latency as u64),
+                                        throughput: sat_add_u64(score.throughput, own.recip_throughput_q4 as u64),
+                                        exact_losses: sat_add_u64(score.exact_losses, cost.exact_penalty as u64),
                                         spill: match spill > score.spill {
                                             true -> spill,
                                             _ -> score.spill
