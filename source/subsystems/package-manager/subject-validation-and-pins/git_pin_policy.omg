@@ -9,6 +9,7 @@
 public const UPD_OK: u64 = 0u64;
 public const UPD_ERR_UNKNOWN_PACKAGE: u64 = 1u64;
 public const UPD_ERR_DUPLICATE_PACKAGE: u64 = 2u64;
+public const UPD_ERR_CAPACITY: u64 = 3u64;
 
 public const ACQ_OFFLINE: u64 = 0u64;
 public const ACQ_ALLOW_FETCH: u64 = 1u64;
@@ -21,6 +22,7 @@ public const PIN_RES_ERR_NON_GIT: u64 = 3u64;
 public const PIN_RES_ERR_DISAGREEING_REV: u64 = 4u64;
 public const PIN_RES_ERR_OFFLINE_NEEDS_HEX: u64 = 5u64;
 public const PIN_RES_ERR_OFFLINE_NEEDS_PIN: u64 = 6u64;
+public const PIN_RES_ERR_INVALID_INPUT: u64 = 7u64;
 
 public data AcceptedGitEntry [copy] {
     is_git_request: bool;
@@ -96,7 +98,10 @@ public machine validate_git_pin_updates(
     updates: @[u64; 16],
     update_len: u64
 ) -> u64 {
-    validate_updates_loop(accepted_pkgs, accepted_len, updates, update_len, 0u64)
+    transition (accepted_len > 16u64 || update_len > 16u64) {
+        true -> UPD_ERR_CAPACITY,
+        false -> validate_updates_loop(accepted_pkgs, accepted_len, updates, update_len, 0u64)
+    }
 }
 
 data SeenSearch [copy] {
@@ -161,8 +166,7 @@ machine shift_u64_right(
             buf[cursor] = buf[prev];
             shift_u64_right(buf, insert_at, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -180,8 +184,7 @@ machine copy_prefix_u64(
             dst[index] = src[index];
             copy_prefix_u64(src, dst, limit, index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -376,93 +379,104 @@ public machine resolve_git_exact_revision(
     req_is_full_hex_commit: bool,
     req_hex_commit_id: u64
 ) -> GitPinOutcome {
-    transition (has_pins) {
-        true -> {
-            let refreshed: bool = array_contains_u64(update_lineages, update_lineage_len, req_lineage, 0u64);
-            transition (refreshed) {
+    transition (update_lineage_len > 16u64 || accepted_entry_len > 16u64 || pin_policy_acq > ACQ_PIN_DEFAULT) {
+        true -> GitPinOutcome {
+                status: PIN_RES_ERR_INVALID_INPUT,
+                commit_id: 0u64,
+                has_tree: false,
+                tree_id: 0u64,
+                acquisition: ACQ_OFFLINE
+            },
+        false -> {
+            transition (has_pins) {
                 true -> {
-                    transition (offline) {
+                    let refreshed: bool = array_contains_u64(update_lineages, update_lineage_len, req_lineage, 0u64);
+                    transition (refreshed) {
                         true -> {
-                            GitPinOutcome {
-                                status: PIN_RES_ERR_OFFLINE_NEEDS_PIN,
-                                commit_id: 0u64,
-                                has_tree: false,
-                                tree_id: 0u64,
-                                acquisition: ACQ_OFFLINE
-                            }
-                        },
-                        false -> {
-                            GitPinOutcome {
-                                status: PIN_RES_NONE_FLOAT,
-                                commit_id: 0u64,
-                                has_tree: false,
-                                tree_id: 0u64,
-                                acquisition: ACQ_ALLOW_FETCH
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    let init_c: Consensus = Consensus {
-                        disagreed: false,
-                        found: false,
-                        is_git: false,
-                        commit_id: 0u64,
-                        tree_id: 0u64
-                    };
-                    let c: Consensus = scan_accepted_git_loop(accepted_entries, accepted_entry_len, req_locator, req_revision, 0u64, init_c);
-                    transition (c.disagreed) {
-                        true -> {
-                            GitPinOutcome {
-                                status: PIN_RES_ERR_DISAGREEING_REV,
-                                commit_id: 0u64,
-                                has_tree: false,
-                                tree_id: 0u64,
-                                acquisition: ACQ_OFFLINE
-                            }
-                        },
-                        false -> {
-                            transition (c.found) {
+                            transition (offline) {
                                 true -> {
-                                    transition (!c.is_git) {
-                                        true -> {
-                                            GitPinOutcome {
-                                                status: PIN_RES_ERR_NON_GIT,
-                                                commit_id: 0u64,
-                                                has_tree: false,
-                                                tree_id: 0u64,
-                                                acquisition: ACQ_OFFLINE
-                                            }
-                                        },
-                                        false -> {
-                                            GitPinOutcome {
-                                                status: PIN_RES_EXACT_PINNED,
-                                                commit_id: c.commit_id,
-                                                has_tree: true,
-                                                tree_id: c.tree_id,
-                                                acquisition: select_acq(offline, pin_policy_acq)
-                                            }
-                                        }
+                                    GitPinOutcome {
+                                        status: PIN_RES_ERR_OFFLINE_NEEDS_PIN,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_OFFLINE
                                     }
                                 },
                                 false -> {
-                                    transition (offline) {
+                                    GitPinOutcome {
+                                        status: PIN_RES_NONE_FLOAT,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_ALLOW_FETCH
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let init_c: Consensus = Consensus {
+                                disagreed: false,
+                                found: false,
+                                is_git: false,
+                                commit_id: 0u64,
+                                tree_id: 0u64
+                            };
+                            let c: Consensus = scan_accepted_git_loop(accepted_entries, accepted_entry_len, req_locator, req_revision, 0u64, init_c);
+                            transition (c.disagreed) {
+                                true -> {
+                                    GitPinOutcome {
+                                        status: PIN_RES_ERR_DISAGREEING_REV,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_OFFLINE
+                                    }
+                                },
+                                false -> {
+                                    transition (c.found) {
                                         true -> {
-                                            GitPinOutcome {
-                                                status: PIN_RES_ERR_OFFLINE_NEEDS_PIN,
-                                                commit_id: 0u64,
-                                                has_tree: false,
-                                                tree_id: 0u64,
-                                                acquisition: ACQ_OFFLINE
+                                            transition (!c.is_git) {
+                                                true -> {
+                                                    GitPinOutcome {
+                                                        status: PIN_RES_ERR_NON_GIT,
+                                                        commit_id: 0u64,
+                                                        has_tree: false,
+                                                        tree_id: 0u64,
+                                                        acquisition: ACQ_OFFLINE
+                                                    }
+                                                },
+                                                false -> {
+                                                    GitPinOutcome {
+                                                        status: PIN_RES_EXACT_PINNED,
+                                                        commit_id: c.commit_id,
+                                                        has_tree: true,
+                                                        tree_id: c.tree_id,
+                                                        acquisition: select_acq(offline, pin_policy_acq)
+                                                    }
+                                                }
                                             }
                                         },
                                         false -> {
-                                            GitPinOutcome {
-                                                status: PIN_RES_NONE_FLOAT,
-                                                commit_id: 0u64,
-                                                has_tree: false,
-                                                tree_id: 0u64,
-                                                acquisition: ACQ_ALLOW_FETCH
+                                            transition (offline) {
+                                                true -> {
+                                                    GitPinOutcome {
+                                                        status: PIN_RES_ERR_OFFLINE_NEEDS_PIN,
+                                                        commit_id: 0u64,
+                                                        has_tree: false,
+                                                        tree_id: 0u64,
+                                                        acquisition: ACQ_OFFLINE
+                                                    }
+                                                },
+                                                false -> {
+                                                    GitPinOutcome {
+                                                        status: PIN_RES_NONE_FLOAT,
+                                                        commit_id: 0u64,
+                                                        has_tree: false,
+                                                        tree_id: 0u64,
+                                                        acquisition: ACQ_ALLOW_FETCH
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -470,38 +484,38 @@ public machine resolve_git_exact_revision(
                             }
                         }
                     }
-                }
-            }
-        },
-        false -> {
-            transition (req_is_full_hex_commit) {
-                true -> {
-                    GitPinOutcome {
-                        status: PIN_RES_EXACT_UNPINNED_HEX,
-                        commit_id: req_hex_commit_id,
-                        has_tree: false,
-                        tree_id: 0u64,
-                        acquisition: select_acq(offline, ACQ_ALLOW_FETCH)
-                    }
                 },
                 false -> {
-                    transition (offline) {
+                    transition (req_is_full_hex_commit) {
                         true -> {
                             GitPinOutcome {
-                                status: PIN_RES_ERR_OFFLINE_NEEDS_HEX,
-                                commit_id: 0u64,
+                                status: PIN_RES_EXACT_UNPINNED_HEX,
+                                commit_id: req_hex_commit_id,
                                 has_tree: false,
                                 tree_id: 0u64,
-                                acquisition: ACQ_OFFLINE
+                                acquisition: select_acq(offline, ACQ_ALLOW_FETCH)
                             }
                         },
                         false -> {
-                            GitPinOutcome {
-                                status: PIN_RES_NONE_FLOAT,
-                                commit_id: 0u64,
-                                has_tree: false,
-                                tree_id: 0u64,
-                                acquisition: ACQ_ALLOW_FETCH
+                            transition (offline) {
+                                true -> {
+                                    GitPinOutcome {
+                                        status: PIN_RES_ERR_OFFLINE_NEEDS_HEX,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_OFFLINE
+                                    }
+                                },
+                                false -> {
+                                    GitPinOutcome {
+                                        status: PIN_RES_NONE_FLOAT,
+                                        commit_id: 0u64,
+                                        has_tree: false,
+                                        tree_id: 0u64,
+                                        acquisition: ACQ_ALLOW_FETCH
+                                    }
+                                }
                             }
                         }
                     }

@@ -159,42 +159,34 @@ public machine validate_subject_csr_walk(
 {
     match package_count == 0u64 || package_count > MAX_WALK_PACKAGES || package_count > edge_ranges.length || root_index >= package_count {
         true -> WALK_ERR_INVALID_GRAPH,
-        false ->
-            match edge_targets.length == 0u64 {
-                true ->
-                    match package_count == 1u64 {
-                        true -> WALK_OK,
-                        false -> WALK_ERR_UNREACHABLE
-                    },
-                false -> {
-                    let root_range: PackageEdgeRange = edge_ranges[root_index];
-                    match root_range.start_edge > root_range.end_edge || root_range.end_edge > edge_targets.length {
-                        true -> WALK_ERR_INVALID_GRAPH,
-                        false ->
-                            match root_range.start_edge == root_range.end_edge {
-                                true ->
-                                    match package_count == 1u64 {
-                                        true -> WALK_OK,
-                                        false -> WALK_ERR_UNREACHABLE
-                                    },
-                                false -> {
-                                    mutable states: [u8; 16];
-                                    mutable stack: [WalkFrame; 16];
-                                    states[root_index] = 1u8;
-                                    stack[0u64] = WalkFrame {
-                                        package_index: root_index,
-                                        next_edge: root_range.start_edge,
-                                        end_edge: root_range.end_edge
-                                    };
-                                    let step_budget: u64 = match edge_targets.length <= 1000000u64 {
-                                        true -> package_count + edge_targets.length + 1u64,
-                                        false -> 1000000u64
-                                    };
-                                    walk_dfs_loop(package_count, edge_ranges, edge_targets, @mutable states, @mutable stack, 1u64, 1u64, step_budget)
-                                }
-                            }
+        false -> {
+            let root_range: PackageEdgeRange = edge_ranges[root_index];
+            match root_range.start_edge > root_range.end_edge || root_range.end_edge > edge_targets.length {
+                true -> WALK_ERR_INVALID_GRAPH,
+                false ->
+                    match root_range.start_edge == root_range.end_edge {
+                        true ->
+                            match package_count == 1u64 {
+                                true -> WALK_OK,
+                                false -> WALK_ERR_UNREACHABLE
+                            },
+                        false -> {
+                            mutable states: [u8; 16];
+                            mutable stack: [WalkFrame; 16];
+                            states[root_index] = 1u8;
+                            stack[0u64] = WalkFrame {
+                                package_index: root_index,
+                                next_edge: root_range.start_edge,
+                                end_edge: root_range.end_edge
+                            };
+                            let step_budget: u64 = match edge_targets.length <= 1000000u64 {
+                                true -> package_count + edge_targets.length + 1u64,
+                                false -> 1000000u64
+                            };
+                            walk_dfs_loop(package_count, edge_ranges, edge_targets, @mutable states, @mutable stack, 1u64, 1u64, step_budget)
+                        }
                     }
-                }
             }
+        }
     }
 }

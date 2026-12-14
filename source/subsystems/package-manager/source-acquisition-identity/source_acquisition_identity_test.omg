@@ -607,6 +607,9 @@ public machine test_git_object_id_and_zero_alloc_resolution()
     assert_true(ok_res.evidence_len == 66u64);
     assert_true(|ir|::git_recovery_owned_bytes(|ir|::ALG_SHA1) == 130u64);
     assert_true(|ir|::git_recovery_owned_bytes(|ir|::ALG_SHA256) == 154u64);
+    assert_true(|ir|::git_recovery_owned_bytes(99u64) == 0u64);
     assert_true(|ir|::resolution_matches_lineage(|ir|::FAMILY_GIT, |ir|::FAMILY_GIT));
     assert_true(!|ir|::resolution_matches_lineage(|ir|::FAMILY_GIT, |ir|::FAMILY_BUNDLED));
+    assert_true(!|ir|::resolution_matches_lineage(0u64, 0u64));
+    assert_true(!|ir|::resolution_matches_lineage(99u64, 99u64));
 }

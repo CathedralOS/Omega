@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -158,6 +157,8 @@ public machine test_external_canonical_path_precheck_and_workspace_recursion()
 
     let ws_bad: |loc|::WorkspaceIdentityResult = |loc|::workspace_identity_from_root(|loc|::FAMILY_WORKSPACE, 123u64);
     assert_true(ws_bad.err == |loc|::ERR_RECURSIVE_WORKSPACE_LINEAGE);
+    assert_true(|loc|::workspace_identity_from_root(0u64, 123u64).err == |loc|::ERR_INVALID_FAMILY);
+    assert_true(|loc|::workspace_identity_from_root(257u64, 123u64).err == |loc|::ERR_INVALID_FAMILY);
     let ws_ok: |loc|::WorkspaceIdentityResult = |loc|::workspace_identity_from_root(|loc|::FAMILY_GIT, 123u64);
     assert_true(ws_ok.err == |loc|::LOCAL_OK);
 }
