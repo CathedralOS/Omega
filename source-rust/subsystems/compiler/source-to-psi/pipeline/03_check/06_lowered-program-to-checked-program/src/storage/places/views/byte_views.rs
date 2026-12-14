@@ -132,38 +132,36 @@ impl<'a> Storage<'a> {
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
         use semantic_vocabulary::{ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue};
+        let concerns = Construct::Operation(operation.id);
+        let field_source;
         let source = match &operation.kind {
-            OperationKind::ByteSequenceRead { source, .. } => source.clone(),
+            OperationKind::ByteSequenceRead { source, .. } => source,
             OperationKind::StructuralByteSequenceFieldRead {
                 source,
                 path,
                 field,
                 ..
             } => {
-                let mut path = path.clone();
-                let root = self.root_type(*source, Construct::Operation(operation.id))?;
+                let root = self.root_type(*source, concerns)?;
                 let declaration = terminal_semantics::projected_field_declaration(
                     self.type_index,
                     root,
-                    &path,
+                    path,
                     *field,
                 )
-                .ok_or_else(|| {
-                    self.foreign(
-                        Construct::Operation(operation.id),
-                        "a byte read names no declared field",
-                    )
-                })?;
-                path.push(StructuralPathSegment::Field(declaration.identity));
-                StructuralArgument {
+                .ok_or_else(|| self.foreign(concerns, "a byte read names no declared field"))?;
+                let mut field_path = Vec::with_capacity(path.len() + 1);
+                field_path.extend_from_slice(path);
+                field_path.push(StructuralPathSegment::Field(declaration.identity));
+                field_source = StructuralArgument {
                     place: *source,
-                    path,
+                    path: field_path,
                     access: StructuralAccess::SharedBorrow,
-                }
+                };
+                &field_source
             }
             _ => return Ok(Vec::new()),
         };
-        let concerns = Construct::Operation(operation.id);
         let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
         let result = operation
             .result
@@ -183,7 +181,8 @@ impl<'a> Storage<'a> {
             }
             return Err(self.foreign(concerns, "a byte read has another result carrier"));
         }
-        let actual = self.argument(&source, concerns)?;
+        let actual = self.argument(source, concerns)?;
+        let mut declared_predicates = None;
         let mut premises = Vec::new();
         for (predicate, bound, lower) in [
             (ByteSequencePredicate::AsciiOnly, 127u8, false),
@@ -195,15 +194,16 @@ impl<'a> Storage<'a> {
                 Ok(term) => term,
                 Err(crate::Unbound::Refused(refused)) => return Err(refused),
                 Err(_) => {
-                    let mut required = terminal_psi::ByteSequencePredicateSet::EMPTY;
-                    required.insert(predicate);
-                    if !terminal_semantics::byte_sequence_argument_predicates(
-                        self.module,
-                        self.lowered,
-                        &source,
-                    )
-                    .is_some_and(|known| known.implies(required))
-                    {
+                    // Both bounds fall back to the same declared facts.
+                    let known = declared_predicates.get_or_insert_with(|| {
+                        terminal_semantics::byte_sequence_argument_predicates(
+                            self.module,
+                            self.lowered,
+                            source,
+                        )
+                        .unwrap_or_default()
+                    });
+                    if known.bits() & predicate.mask_bit() == 0 {
                         continue;
                     }
                     ScalarTerm::Boolean(true)

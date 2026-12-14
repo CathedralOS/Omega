@@ -1,5 +1,6 @@
 // Verification tests for Stage 06 storage backing regions and byte views/predicates.
 
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 use backing_regions.omg as br;
 use byte_views_and_predicates.omg as bvp;
 
@@ -237,18 +238,28 @@ public machine test_only_carrier_above_referent_and_byte_view_predicates()
     assert_true(|bvp|::stable_byte_predicate_equation_allowed(true, false, false, false, 0u64));
     assert_true(|bvp|::stable_byte_predicate_equation_allowed(false, true, true, true, |bvp|::ACCESS_SHARED));
     assert_true(!|bvp|::stable_byte_predicate_equation_allowed(false, true, true, true, |bvp|::ACCESS_MUTABLE));
-    assert_true(|bvp|::byte_predicates_imply(|bvp|::PRED_ASCII_ONLY, |bvp|::PRED_UTF8));
-    assert_true(!|bvp|::byte_predicates_imply(|bvp|::PRED_UTF8, |bvp|::PRED_ASCII_ONLY));
 
-    // Byte read bounds: AsciiOnly + NoNul -> [1..=127]; Utf8 alone -> no bounds; u64 wide -> no bounds; i8 -> refused.
-    let b1: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, |bvp|::PRED_ASCII_ONLY | |bvp|::PRED_NO_NUL);
-    assert_true(b1.status == |bvp|::BYTE_READ_U8_BOUNDS && b1.has_upper_bound && b1.upper_bound == 127u64 && b1.has_lower_bound && b1.lower_bound == 1u64);
-    let b2: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, |bvp|::PRED_UTF8);
-    assert_true(b2.status == |bvp|::BYTE_READ_U8_BOUNDS && !b2.has_upper_bound && !b2.has_lower_bound);
-    let b3: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 64u64, |bvp|::PRED_ASCII_ONLY);
-    assert_true(b3.status == |bvp|::BYTE_READ_WIDE_NO_BOUNDS);
-    let b4: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, false, false, 8u64, |bvp|::PRED_ASCII_ONLY);
-    assert_true(b4.status == |bvp|::BYTE_READ_REFUSED);
+    let ascii: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_ASCII_ONLY };
+    let utf8: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_VALID_UTF8 };
+    let nonzero_ascii: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet {
+        bits: |predicates|::BP_ASCII_ONLY | |predicates|::BP_NO_NUL
+    };
+    let no_nul: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_NO_NUL };
+    assert_true(|predicates|::bp_set_implies(ascii, utf8));
+    assert_true(!|predicates|::bp_set_implies(utf8, ascii));
+
+    let ascii_read: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, ascii);
+    assert_true(ascii_read.has_upper_bound && ascii_read.upper_bound == 127u64 && !ascii_read.has_lower_bound);
+    let nonzero_read: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, no_nul);
+    assert_true(!nonzero_read.has_upper_bound && nonzero_read.has_lower_bound && nonzero_read.lower_bound == 1u64);
+    let both: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, nonzero_ascii);
+    assert_true(both.status == |bvp|::BYTE_READ_U8_BOUNDS && both.has_upper_bound && both.upper_bound == 127u64 && both.has_lower_bound && both.lower_bound == 1u64);
+    let utf8_read: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, utf8);
+    assert_true(utf8_read.status == |bvp|::BYTE_READ_U8_BOUNDS && !utf8_read.has_upper_bound && !utf8_read.has_lower_bound);
+    let wide_read: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 64u64, ascii);
+    assert_true(wide_read.status == |bvp|::BYTE_READ_WIDE_NO_BOUNDS);
+    let signed_read: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, false, false, 8u64, ascii);
+    assert_true(signed_read.status == |bvp|::BYTE_READ_REFUSED);
 
     // SavedBytePredicate classification.
     assert_true(|bvp|::classify_saved_byte_predicate(false, false) == |bvp|::SAVED_ABSENT);

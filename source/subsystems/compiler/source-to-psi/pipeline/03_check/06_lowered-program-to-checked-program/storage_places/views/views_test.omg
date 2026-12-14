@@ -1,6 +1,7 @@
 // Tests for Stage 06 storage view-cell resolution, byte-view predicate bounds,
 // structural alignment goals, view element arrival walks, and field shapes.
 
+use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
 use view_cells.omg as vc;
 use alignment_and_arrivals.omg as aa;
 
@@ -166,27 +167,32 @@ public machine test_byte_predicate_stability_and_elementwise_bounds_match_rust()
         formal_access: |vc|::ACCESS_MUTABLE_BORROW
     }));
 
+    let ascii: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_ASCII_ONLY };
+    let utf8: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_VALID_UTF8 };
+    let nonzero_ascii: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet {
+        bits: |predicates|::BP_ASCII_ONLY | |predicates|::BP_NO_NUL
+    };
+    let no_nul: |predicates|::ByteSequencePredicateSet = |predicates|::ByteSequencePredicateSet { bits: |predicates|::BP_NO_NUL };
+
+    let ascii_read: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 8u64, ascii);
+    assert_true(ascii_read.has_upper_bound && ascii_read.upper_bound == 127u64 && !ascii_read.has_lower_bound);
+    let nonzero_read: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_STRUCT_BYTE_FIELD_READ, true, true, false, 8u64, no_nul);
+    assert_true(!nonzero_read.has_upper_bound && nonzero_read.has_lower_bound && nonzero_read.lower_bound == 1u64);
+
     // AsciiOnly + NoNul on u8 yields [1..=127].
-    let both: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(
-        |vc|::OP_BYTE_SEQ_READ,
-        true,
-        true,
-        false,
-        8u64,
-        |vc|::PRED_ASCII_ONLY | |vc|::PRED_NO_NUL
-    );
+    let both: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 8u64, nonzero_ascii);
     assert_true(both.carrier_status == |vc|::BYTE_CARRIER_U8 && both.has_upper_bound && both.upper_bound == 127u64 && both.has_lower_bound && both.lower_bound == 1u64);
 
     // UTF-8 alone implies no per-byte bound.
-    let utf8_only: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 8u64, |vc|::PRED_UTF8);
+    let utf8_only: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 8u64, utf8);
     assert_true(utf8_only.carrier_status == |vc|::BYTE_CARRIER_U8 && !utf8_only.has_upper_bound && !utf8_only.has_lower_bound);
 
     // Wide u64 ByteSequenceRead is admitted as BYTE_CARRIER_WIDE_UNSIGNED with no per-byte bounds.
-    let wide_u64: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 64u64, |vc|::PRED_ASCII_ONLY);
+    let wide_u64: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 64u64, ascii);
     assert_true(wide_u64.carrier_status == |vc|::BYTE_CARRIER_WIDE_UNSIGNED && !wide_u64.has_upper_bound);
 
     // Signed i32 byte read is invalid.
-    let bad_i32: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, false, false, 32u64, |vc|::PRED_ASCII_ONLY);
+    let bad_i32: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, false, false, 32u64, ascii);
     assert_true(bad_i32.carrier_status == |vc|::BYTE_CARRIER_INVALID);
 }
 
