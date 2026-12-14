@@ -117,14 +117,21 @@ public machine overlapping_fields_sweep_test(
     bufs.intervals[2u64] = |tl|::BitInterval { start: 16u64, end: 20u64, field_id: 1u32 };
     bufs.intervals[3u64] = |tl|::BitInterval { start: 24u64, end: 32u64, field_id: 3u32 };
 
-    let plen: u64 = |tl|::overlapping_fields_from_sorted_intervals(@bufs.intervals[..], 4u64, @mutable bufs.pairs[..]);
-    require_true(plen == 2u64);
+    let res: |tl|::OverlapSweepResult = |tl|::overlapping_fields_from_sorted_intervals(@bufs.intervals[..], 4u64, @mutable bufs.pairs[..]);
+    require_true(res.ok && res.count == 2u64);
+    let plen: u64 = res.count;
     require_true(|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 1u32, 2u32));
     require_true(|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 2u32, 1u32));
     require_true(!|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 2u32, 3u32));
     require_true(!|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 1u32, 3u32));
     require_true(|tl|::overlapping_fields_siblings_count(@bufs.pairs[..], plen, 1u32) == 1u64);
     require_true(|tl|::overlapping_fields_siblings_count(@bufs.pairs[..], plen, 3u32) == 0u64);
+
+    // Negative: a 1-slot buffer cannot hold both symmetric pairs (1, 2) and (2, 1) and must fail closed.
+    let sentinel: |tl|::OverlapPair = |tl|::OverlapPair { a: 99u32, b: 99u32 };
+    bufs.pairs[0u64] = sentinel;
+    let short_res: |tl|::OverlapSweepResult = |tl|::overlapping_fields_from_sorted_intervals(@bufs.intervals[..], 4u64, @mutable bufs.pairs[0u64..1u64]);
+    require_true(!short_res.ok && short_res.count == 0u64 && bufs.pairs[0u64].a == 99u32 && bufs.pairs[0u64].b == 99u32);
 }
 
 // Test 3: Binary-search group lookups in OverlayFields and TargetLayoutRealization.
