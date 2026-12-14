@@ -42,6 +42,28 @@ pub(crate) fn spanned(
     expression
 }
 
+/// Skip constructing and rewinding a declaration reference when its first
+/// selected member is called. Longer selections still need the path parser.
+pub(crate) fn at_applied_requirement_call(separator: Input<'_, '_>) -> bool {
+    if !separator.at_path_member() {
+        return false;
+    }
+    let Ok((_, rest)) = separator
+        .take_path_separator()
+        .and_then(Input::take_identifier)
+    else {
+        return false;
+    };
+    if rest.at_expression_arguments() {
+        return rest
+            .take_path_separator()
+            .ok()
+            .and_then(|arguments| arguments.after_static_argument_list())
+            .is_some_and(|after| after.at_punctuation(PunctuationKind::LeftParen));
+    }
+    rest.at_punctuation(PunctuationKind::LeftParen)
+}
+
 #[inline(never)]
 pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
     syntax: &mut SyntaxTrees,

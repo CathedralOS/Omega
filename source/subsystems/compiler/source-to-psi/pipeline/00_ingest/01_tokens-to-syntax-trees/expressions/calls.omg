@@ -95,6 +95,31 @@ public machine is_applied_name(
     }
 }
 
+// expressions/parse.rs::ArgumentsPurpose::AppliedRequirement. There is
+// no ordinary callee node for a method on a type expression.
+public machine build_applied_requirement(
+    table: @mutable |values|::ExpressionTable,
+    receiver: |rel|::PageHandle,
+    target: |ids|::Identifier,
+    items: |generic|::StaticCallArguments,
+    arguments: |rel|::PageHandleSpan,
+    evidence: |rel|::PageHandleSpan,
+    location: |rel|::SyntaxSourceSpan
+) -> |rel|::PageHandle {
+    let call: |values|::TableCallExpression = |values|::TableCallExpression {
+        receiver: receiver,
+        target: target,
+        target_is_static: true,
+        machine_arguments: items.arguments,
+        lifetime_arguments: items.lifetimes,
+        arguments: arguments,
+        evidence_arguments: evidence,
+        operational_acknowledgement: |semantics|::ack_default(),
+        ..
+    };
+    |values|::insert(table, receiver.generation, location, |values|::ExpressionNode::Call { value: call })
+}
+
 public machine build_call_expression_handle(
     source: @[u8],
     table: @mutable |values|::ExpressionTable,

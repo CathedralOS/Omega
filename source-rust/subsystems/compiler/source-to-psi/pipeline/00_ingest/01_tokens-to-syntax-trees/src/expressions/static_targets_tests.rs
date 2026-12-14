@@ -264,6 +264,50 @@ fn applied_requirement_call_keeps_its_trait_application_as_static_receiver() {
 }
 
 #[test]
+fn applied_calls_keep_receiver_and_method_arguments_separate() {
+    let source = "machine f() { consume(A::Owner::<'a, T> /* gap */ ::run::<'b, U>(x; proof), Parent::<u64>::read()) }";
+    let syntax = crate::tests::parse_source(source);
+    let expressions = &syntax.expressions;
+    let mut calls = expressions.iter_expressions().filter_map(|(handle, node)| {
+        let ExpressionNode::Call(call) = node else {
+            return None;
+        };
+        Some((expressions.source_span(handle).span, call))
+    });
+    let (span, method) = calls.next().unwrap();
+    assert_eq!((span.start, span.end), (22, 74));
+    let receiver = expressions.source_span(method.receiver).span;
+    assert_eq!((receiver.start, receiver.end), (22, 39));
+    assert!(method.target_is_static && !method.callee.is_valid());
+    assert_eq!(method.target.as_str(&syntax), "run");
+    assert_eq!(method.lifetime_arguments[0].as_str(&syntax), "b");
+    assert_eq!(method.machine_arguments[0].path[0].as_str(&syntax), "U");
+    assert_eq!(method.arguments.count(), 1);
+    assert_eq!(method.evidence_arguments[0].as_str(&syntax), "proof");
+    let ExpressionNode::TypeExpression(reference) = expressions.expression(method.receiver) else {
+        panic!("receiver type");
+    };
+    let syntax_trees::types::TypeReferenceNode::Generic {
+        base_name,
+        lifetime_arguments,
+        arguments,
+    } = syntax.type_references.type_reference(*reference)
+    else {
+        panic!("generic receiver");
+    };
+    assert_eq!(base_name.as_str(&syntax), "A::Owner");
+    assert_eq!(lifetime_arguments[0].as_str(&syntax), "a");
+    assert_eq!(arguments.count(), 1);
+
+    let (_, read) = calls.next().unwrap();
+    assert!(!read.callee.is_valid() && read.target_is_static);
+    assert_eq!(read.target.as_str(&syntax), "read");
+    assert!(read.machine_arguments.is_empty() && read.arguments.is_empty());
+    assert_eq!(calls.next().unwrap().1.arguments.count(), 2);
+    crate::tests::parse_error("machine f() { Owner::<T>::run::<U>(x;) }");
+}
+
+#[test]
 fn generic_type_operands_require_a_delimiter_and_equality_context() {
     use crate::expressions::primary::try_generic_type_operand;
     use crate::token_input::cursor::Input;

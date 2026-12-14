@@ -254,7 +254,7 @@ public machine find_top_level_punctuation(
 
 public data StaticArgumentEnd [copy] {
     case Unclosed;
-    case Closed(rest: ParserCursor);
+    case Closed(closing: u64, rest: ParserCursor);
 }
 
 // token_input/cursor.rs::after_static_argument_list. Outside groups, angles
@@ -275,7 +275,7 @@ public machine after_static_argument_list(
                 true -> {
                     mutable last: ParserCursor = cursor;
                     last.pos = closing;
-                    StaticArgumentEnd::Closed { rest: cursor_advance(stream, last) }
+                    StaticArgumentEnd::Closed { closing: closing, rest: cursor_advance(stream, last) }
                 }
             }
         }
