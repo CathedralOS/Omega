@@ -153,3 +153,106 @@ fn a_value_binder_does_not_stand_where_data_takes_a_type() {
     assert_eq!(binders.len(), 1);
     assert_ne!(named, binders);
 }
+
+#[test]
+fn struct_literals_diagnose_unknown_constructors_and_cases_while_preserving_valid_forms() {
+    let valid = "
+        data Record { value: i32; }
+        data Sum { case Present(value: i32); case Absent; }
+        data SumAlias = Sum;
+        trait Ops { machine step(value: i32) -> i32; }
+        machine impl_step(value: i32) -> i32 { value }
+        machine take_ops(ops: Ops) {}
+        machine valid_forms() {
+            let record: Record = Record { value: 1i32 };
+            let variant: Sum = Sum::Present { value: 2i32 };
+            let aliased: SumAlias = SumAlias::Present { value: 3i32 };
+            take_ops(Ops { step: impl_step });
+        }
+    ";
+    crate::resolver::resolve_complete(source_request(valid)).unwrap_or_else(|diagnostics| {
+        panic!("valid struct literals must resolve: {diagnostics:?}")
+    });
+
+    for (snippet, expected_case_name, expected_span_text, expect_valid_type) in [
+        (
+            "data Sum { case Present(value: i32); } machine bad() -> Sum { MissingType { value: 1i32 } }",
+            None,
+            "MissingType",
+            false,
+        ),
+        (
+            "data Sum { case Present(value: i32); } machine bad() -> Sum { Sum::Executable { value: 1i32 } }",
+            Some("Executable"),
+            "Executable",
+            true,
+        ),
+        (
+            "data Sum { case Present(value: i32); } data SumAlias = Sum; machine bad() -> Sum { SumAlias::Executable { value: 1i32 } }",
+            Some("Executable"),
+            "Executable",
+            true,
+        ),
+    ] {
+        use crate::declaration_selection::{
+            AuthoredDeclarationSelectionKind as Kind,
+            AuthoredDeclarationSelectionLateBinding as LateBinding,
+            AuthoredDeclarationSelectionTarget as Target,
+        };
+        use crate::source_resolved::expression::ExpressionNode;
+
+        let trees = crate::resolver::resolve_complete(source_request(snippet))
+            .unwrap_or_else(|diagnostics| panic!("{snippet}: {diagnostics:?}"));
+        let (handle, literal) = trees
+            .tables
+            .bodies
+            .expressions
+            .iter_expressions()
+            .find_map(|(handle, node)| match node {
+                ExpressionNode::StructLiteral(literal) => Some((handle, literal)),
+                _ => None,
+            })
+            .expect("struct literal present");
+        assert_eq!(
+            literal.type_symbol.is_valid(),
+            expect_valid_type,
+            "{snippet}"
+        );
+        assert_eq!(
+            literal.case_name.as_ref().map(|name| name.as_str()),
+            expected_case_name,
+            "{snippet}"
+        );
+        if expect_valid_type {
+            assert_eq!(literal.case_symbol, Some(symbols::SymbolHandle::invalid()));
+        }
+        let selections: Vec<_> = trees
+            .tables
+            .bodies
+            .expressions
+            .authored_selection_occurrences(handle)
+            .filter_map(|occurrence| trees.authored_declaration_selections().get(occurrence))
+            .collect();
+        let target_selection = if expect_valid_type {
+            selections
+                .iter()
+                .find(|row| row.kind() == Kind::StructLiteralCase)
+                .expect("case selection recorded")
+        } else {
+            selections
+                .iter()
+                .find(|row| row.kind() == Kind::StructLiteralType)
+                .expect("type selection recorded")
+        };
+        assert_eq!(
+            target_selection.target(),
+            Target::LateBound(if expect_valid_type {
+                LateBinding::CheckedStructLiteralCase
+            } else {
+                LateBinding::CheckedStructLiteralType
+            })
+        );
+        let span = target_selection.source_span().span;
+        assert_eq!(&snippet[span.start..span.end], expected_span_text);
+    }
+}

@@ -61,6 +61,94 @@ pub(super) fn generic_value_type(
     None
 }
 
+/// Read the declared type of a binder (generic const/value parameter, ordinary
+/// parameter, dependent-arrow binder, or arrow type binder) in a mathematical
+/// definition.
+fn mathematical_definition_value_type(
+    program: &TypedTrees,
+    definition: &crate::source_state::mathematical::MathematicalDefinition,
+    binder: SymbolHandle,
+) -> Option<TypeReferenceHandle> {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
+
+    if let Some(parameter) = program
+        .data_type_parameters
+        .span_or_empty(definition.binders)
+        .iter()
+        .find(|parameter| parameter.symbol == binder)
+    {
+        let (TypeParameterKind::Const { type_reference }
+        | TypeParameterKind::Value { type_reference }) = parameter.kind
+        else {
+            return None;
+        };
+        return Some(type_reference);
+    }
+    let ordinary_type = |handle| {
+        program
+            .mathematical_types
+            .is_valid(handle)
+            .then(|| match program.mathematical_type(handle) {
+                MathematicalType::Ordinary(reference) => Some(*reference),
+                _ => None,
+            })
+            .flatten()
+    };
+    if let Some(parameter) = program
+        .mathematical_parameters(definition.parameters)
+        .iter()
+        .find(|parameter| parameter.symbol == binder)
+    {
+        return ordinary_type(parameter.ty);
+    }
+    if let MathematicalBody::DependentArrow { binders, .. } = definition.body
+        && let Some(parameter) = program
+            .mathematical_parameters(binders)
+            .iter()
+            .find(|parameter| parameter.symbol == binder)
+    {
+        return ordinary_type(parameter.ty);
+    }
+    let mut pending = Vec::new();
+    pending.push(definition.result);
+    for parameter in program.mathematical_parameters(definition.parameters) {
+        pending.push(parameter.ty);
+    }
+    if let MathematicalBody::DependentArrow { binders, .. } = definition.body {
+        for parameter in program.mathematical_parameters(binders) {
+            pending.push(parameter.ty);
+        }
+    }
+    let limit = program.mathematical_types.len();
+    let mut steps = 0usize;
+    while let Some(handle) = pending.pop() {
+        if steps >= limit {
+            break;
+        }
+        steps += 1;
+        if !program.mathematical_types.is_valid(handle) {
+            continue;
+        }
+        match program.mathematical_type(handle) {
+            MathematicalType::Arrow {
+                binder: arrow_binder,
+                domain,
+                codomain,
+            } => {
+                if *arrow_binder == Some(binder) {
+                    return ordinary_type(*domain);
+                }
+                pending.push(*codomain);
+                pending.push(*domain);
+            }
+            MathematicalType::Application { callee, .. } => pending.push(*callee),
+            MathematicalType::Ordinary(_) => {}
+        }
+    }
+    generic_value_type(program, definition.symbol, binder)
+}
+
 /// Read the declared type of a value in its exact callable context. A
 /// contract's reserved result is a value of its declared return type, never
 /// writable storage or a name resolved again by spelling.
@@ -186,7 +274,7 @@ pub(crate) fn declared_callable_value_type(
                 .find(|signature| signature.symbol == owner),
         ),
         SymbolKind::TypeParameter => (None, None, program.proof_parameter_contract(owner)),
-        SymbolKind::Data => (None, None, None),
+        SymbolKind::Data | SymbolKind::MathematicalDefinition => (None, None, None),
         _ => (
             None,
             None,
@@ -196,6 +284,29 @@ pub(crate) fn declared_callable_value_type(
         ),
     };
     if states.is_none() && state.is_none() && signature.is_none() {
+        if owner_kind == SymbolKind::MathematicalDefinition {
+            let Some(definition) = program.mathematical_definition_by_symbol(owner) else {
+                return Err(crate::unavailable_judgment("contract callable declaration"));
+            };
+            return declared_projection_type(program, target, |path| {
+                if path.static_application.is_valid() || path.reserved_result_of.is_valid() {
+                    return Err(crate::unavailable_judgment("mathematical clause value"));
+                }
+                let binder = path
+                    .resolved_symbol()
+                    .ok_or_else(|| crate::unavailable_judgment("contract value binder"))?;
+                if !program.symbols.symbols().nodes().is_valid(binder) {
+                    return Err(crate::unavailable_judgment("contract value binder"));
+                }
+                let reference = mathematical_definition_value_type(program, definition, binder)
+                    .ok_or_else(|| crate::unavailable_judgment("contract value declaration"))?;
+                program
+                    .type_reference_table
+                    .contains_type_reference(reference)
+                    .then_some(reference)
+                    .ok_or_else(|| crate::unavailable_judgment("contract value declared type"))
+            });
+        }
         // A data declaration's own `requires` names its fields bare
         // (`requires (root as -Handle) != 0`), each a value of the type the
         // declaration gives it.

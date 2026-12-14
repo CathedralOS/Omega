@@ -390,6 +390,17 @@ impl DeclaredExpressionTypes {
                             .trait_machine_signature(call.target_symbol)
                             .map(|(_, signature)| signature.return_type)
                     }),
+                SymbolKind::MathematicalDefinition => program
+                    .mathematical_definition_by_symbol(call.target_symbol)
+                    .filter(|definition| program.mathematical_types.is_valid(definition.result))
+                    .and_then(
+                        |definition| match program.mathematical_type(definition.result) {
+                            crate::source_state::mathematical::MathematicalType::Ordinary(
+                                reference,
+                            ) => Some(*reference),
+                            _ => None,
+                        },
+                    ),
                 _ => program
                     .trait_machine_signature(call.target_symbol)
                     .map(|(_, signature)| signature.return_type),

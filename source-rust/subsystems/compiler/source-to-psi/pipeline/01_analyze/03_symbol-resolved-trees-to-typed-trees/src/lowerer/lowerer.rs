@@ -915,7 +915,8 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
-    );
+        &mut owners,
+    )?;
     progress::settle_machine_ranking_defaults(&mut lowerer.typed_trees, cohort);
     Ok(())
 }

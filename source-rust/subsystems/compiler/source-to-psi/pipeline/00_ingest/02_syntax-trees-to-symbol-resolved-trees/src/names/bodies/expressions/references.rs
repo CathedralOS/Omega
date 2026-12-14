@@ -761,11 +761,40 @@ pub(in crate::names) fn assign_struct_literal_symbols(
     let (fields_span, type_symbol, case_symbol, split_names, header_needs_write) =
         match expression_table.expression(expression) {
             ExpressionNode::StructLiteral(literal) => {
-                let (split_names, type_symbol) = if literal.case_name.is_some() {
+                let split_owner_case = |symbol: SymbolHandle, case: &str| {
+                    let name = literal.type_name.as_str();
+                    let source_span = literal.type_name.source_span();
+                    let owner = &name[..name.len() - case.len() - 2];
+                    let mut case_span = source_span;
+                    if case_span.span.end >= case.len() {
+                        case_span.span.start = case_span.span.end - case.len();
+                    }
                     (
-                        None,
-                        top_level_symbol_for_source(symbols, SymbolKind::Data, &literal.type_name),
+                        Some((
+                            DiagnosticName::new(owner, source_span),
+                            DiagnosticName::new(case, case_span),
+                        )),
+                        symbol,
                     )
+                };
+                let (split_names, type_symbol) = if literal.case_name.is_some() {
+                    let data_symbol =
+                        top_level_symbol_for_source(symbols, SymbolKind::Data, &literal.type_name);
+                    let resolved_symbol = if data_symbol.is_valid() {
+                        data_symbol
+                    } else {
+                        aliases
+                            .and_then(|aliases| {
+                                crate::names::lookup::alias_data_carrier(
+                                    symbols,
+                                    aliases,
+                                    literal.type_name.as_str(),
+                                    literal.type_name.source_span(),
+                                )
+                            })
+                            .unwrap_or_else(SymbolHandle::invalid)
+                    };
+                    (None, resolved_symbol)
                 } else if let Ok(Some((symbol, case))) =
                     crate::names::constructor_type_through_aliases(
                         symbols,
@@ -775,24 +804,18 @@ pub(in crate::names) fn assign_struct_literal_symbols(
                     )
                 {
                     match case {
-                        Some(case) => {
-                            let name = literal.type_name.as_str();
-                            let source_span = literal.type_name.source_span();
-                            let owner = &name[..name.len() - case.len() - 2];
-                            let mut case_span = source_span;
-                            if case_span.span.end >= case.len() {
-                                case_span.span.start = case_span.span.end - case.len();
-                            }
-                            (
-                                Some((
-                                    DiagnosticName::new(owner, source_span),
-                                    DiagnosticName::new(case, case_span),
-                                )),
-                                symbol,
-                            )
-                        }
+                        Some(case) => split_owner_case(symbol, case),
                         None => (None, symbol),
                     }
+                } else if let Ok(Some((symbol, case))) =
+                    crate::names::lookup::constructor_case_owner_through_aliases(
+                        symbols,
+                        aliases,
+                        literal.type_name.as_str(),
+                        literal.type_name.source_span(),
+                    )
+                {
+                    split_owner_case(symbol, case)
                 } else {
                     (None, SymbolHandle::invalid())
                 };

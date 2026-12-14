@@ -39,7 +39,8 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
     source: &resolved::SymbolResolvedTrees,
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
-) {
+    owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
+) -> Result<(), diagnostics::Diagnostic> {
     let declarations = &source.tables.declarations;
     // Each row is the symbol the type belongs to and the type it writes.
     let parameters = declarations
@@ -106,6 +107,84 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
             );
         }
     }
+
+    let struct_literal_span = |handle, kind| {
+        program
+            .expression_table
+            .authored_selection_occurrences(handle)
+            .filter_map(|occurrence| program.authored_declaration_selections().get(occurrence))
+            .find(|selection| selection.kind() == kind)
+            .map(|selection| selection.source_span())
+            .filter(|span| span.span.start < span.span.end)
+            .unwrap_or_else(|| program.expression_table.source_span(handle))
+    };
+    let missing_constructors = program
+        .expression_table
+        .iter_expressions_from(cohort.typed_expressions + 1)
+        .filter_map(|(handle, node)| {
+            let crate::source_state::expression::ExpressionNode::StructLiteral(literal) = node
+            else {
+                return None;
+            };
+            if !literal.type_symbol.is_valid() {
+                return Some((
+                    handle,
+                    struct_literal_span(
+                        handle,
+                        crate::declaration_selection::AuthoredDeclarationSelectionKind::StructLiteralType,
+                    ),
+                    format!("`{}`", literal.type_name.as_str()),
+                ));
+            }
+            if let Some(case_name) = &literal.case_name
+                && !literal.case_symbol.is_some_and(|symbol| symbol.is_valid())
+            {
+                return Some((
+                    handle,
+                    struct_literal_span(
+                        handle,
+                        crate::declaration_selection::AuthoredDeclarationSelectionKind::StructLiteralCase,
+                    ),
+                    format!(
+                        "`{}::{}`",
+                        program.symbols.display_path(literal.type_symbol, "::"),
+                        case_name.as_str()
+                    ),
+                ));
+            }
+            None
+        })
+        .collect::<Vec<_>>();
+    if !missing_constructors.is_empty() {
+        owners.ensure(program, cohort);
+        let mut refusals = Vec::new();
+        for (handle, source_span, detail) in missing_constructors {
+            let mut owned = false;
+            for owner in owners
+                .expression_owners(handle)
+                .filter(|owner| owner.is_valid())
+            {
+                owned = true;
+                refusals.push((owner, source_span, detail.clone()));
+            }
+            if !owned {
+                return Err(diagnostics::Diagnostic::error(format!(
+                    "no product route yet: an expression outside every declaration names an undeclared constructor {detail}"
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::NoProductRoute)
+                .with_source_span(source_span));
+            }
+        }
+        for (owner, source_span, detail) in refusals {
+            program.record_deferred_refusal_with_detail(
+                owner,
+                DeferredRequest::UndeclaredTypeName,
+                source_span,
+                detail,
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The written name of the type `reference` holds, when resolution bound it
