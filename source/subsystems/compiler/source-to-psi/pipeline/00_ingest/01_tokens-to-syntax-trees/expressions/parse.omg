@@ -154,7 +154,7 @@ public data ExpressionStack {
     // A suffix chain starts at the operand, including a possible grouping
     // parenthesis. Member nodes carry only the member spelling.
     starts: [u64; 129];
-    pending_fields: [|values|::TableStructLiteralField; 128];
+    pending_fields: [|values|::TableStructLiteralField; |values|::STRUCT_FIELD_CAPACITY];
     field_lists: ExpressionLists;
     frames: [Frame; 128];
     // A nested list shares this stack with unfinished outer lists.

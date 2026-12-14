@@ -138,6 +138,7 @@ public data ExpressionQualifier [copy] {
 // one file-wide handle list. Their parent nodes also need source spans.
 public const EXPRESSION_HANDLE_CAPACITY: u64 = 1536u64;
 const EXPRESSION_CAPACITY: u64 = 2048u64;
+public const STRUCT_FIELD_CAPACITY: u64 = 512u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; 128];
@@ -156,7 +157,7 @@ public data ExpressionTable {
     path_members: [|identifiers|::Identifier; EXPRESSION_CAPACITY];
     path_count: u32;
     path_text: |identifiers|::IdentifierTextArena;
-    fields: [TableStructLiteralField; 128];
+    fields: [TableStructLiteralField; STRUCT_FIELD_CAPACITY];
     field_count: u32;
     match_field_count: u32;
     evidence: [|identifiers|::Identifier; 128];
