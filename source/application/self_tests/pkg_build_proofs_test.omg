@@ -3507,3 +3507,119 @@ machine inactive_native_operations(
     |bchk|::pol_resolve_all_nat(build_source, @cfg, reachable, prog, @mutable prov, @mutable ids, @mutable symbols, @mutable count, @mutable imports);
     |fix|::require_true(prov.count == 1 && prog.sat_row_count == 2);
 }
+
+machine build_selection_target_conflicts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let product: @[u8] = "public boundary trait Clock { machine read() -> u32 reaches none; } public A satisfies Clock { machine read() -> u32 { 1 } } public B satisfies Clock { machine read() -> u32 { 2 } }";
+    |fix|::require_true(|index|::scan_file(product, ts, prog));
+    let separate: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_provider::<Clock, A>(b, linux_x86_64); Build::select_provider::<Clock, B>(b, windows_x86_64); }";
+    let repeated: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_provider::<Clock, A>(b, linux_x86_64); Build::select_provider::<Clock, A>(b, linux_x86_64); }";
+    let inactive: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_provider::<Clock, A>(b, windows_x86_64); Build::select_provider::<Clock, B>(b, windows_x86_64); }";
+    let overlap: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_provider::<Clock, B>(b); Build::select_provider::<Clock, A>(b, linux_x86_64); }";
+    let scoped: @[u8] = "machine build(b: @mutable BuildPlan) { let group = b.tests.group::<Checks::run>(); Build::select_provider::<Clock, B>(b, linux_x86_64, group); Build::select_provider::<Clock, A>(b, linux_x86_64); }";
+    let composed: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_provider::<Clock, A>(b, linux_x86_64, CompositionMode::Independent); Build::select_provider::<Clock, B>(b, cross_platform_cli, CompositionMode::Fused); }";
+    let default_mode: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_provider::<Clock, A>(b, CompositionMode::Fused); Build::select_provider::<Clock, B>(b, linux_x86_64, CompositionMode::Independent); }";
+    |fix|::require_true(resolve(composed, product, ts, prog, true));
+    |fix|::require_true(resolve(default_mode, product, ts, prog, false));
+    |fix|::require_true(resolve(separate, product, ts, prog, true));
+    |fix|::require_true(resolve(repeated, product, ts, prog, false));
+    |fix|::require_true(resolve(inactive, product, ts, prog, false));
+    |fix|::require_true(resolve(overlap, product, ts, prog, false));
+    |fix|::require_true(resolve(scoped, product, ts, prog, true));
+    let missing: @[u8] = "machine build(b: @mutable BuildPlan) { Build::select_provider::<Clock, A>(b, linux_x86_64); Build::select_provider::<Clock, Missing>(b, linux_x86_64); }";
+    |fix|::require_true(defaults(separate, overlap, missing, product, ts, prog));
+
+    machine defaults(
+        root: @[u8],
+        overlap: @[u8],
+        missing: @[u8],
+        product: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        mutable cfg: |sa_cor|::BuildConfig;
+        mutable prov: |ptab|::ProviderTable;
+        mutable step: |ptab|::ProviderTable;
+        mutable mask: u64 = 0;
+        mutable pos: u64 = 0;
+        let selected: bool = |cli|::parse_build_file_policies(root, ts, @mutable cfg, @mutable prov) && |cli|::resolve_build_policies_with_prog(
+            root,
+            @cfg,
+            product,
+            prog,
+            |cli|::TGT_LINUX_X86_64,
+            @mutable prov,
+            @mutable mask,
+            @mutable pos
+        ) == 0 && prov.count == 1;
+        let defaults_ok: bool = |cli|::parse_build_file_policies(overlap, ts, @mutable cfg, @mutable step);
+        cfg.owner_pkg_id = 1;
+        let retained: bool = |cli|::resolve_build_policies_with_prog(
+            overlap,
+            @cfg,
+            product,
+            prog,
+            |cli|::TGT_LINUX_X86_64,
+            @mutable prov,
+            @mutable mask,
+            @mutable pos
+        ) == 0 && prov.count == 1;
+        let parsed: bool = |cli|::parse_build_file_policies(missing, ts, @mutable cfg, @mutable step);
+        cfg.owner_pkg_id = 1;
+        selected && defaults_ok && retained && parsed && |cli|::resolve_build_policies_with_prog(
+            missing,
+            @cfg,
+            product,
+            prog,
+            |cli|::TGT_LINUX_X86_64,
+            @mutable prov,
+            @mutable mask,
+            @mutable pos
+        ) == |arena|::CHK_BOUNDARY_UNBOUND && prov.count == 1
+    }
+
+    machine resolve(
+        build_src: @[u8],
+        product: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        valid: bool
+    ) -> bool
+        terminates?
+    {
+        mutable cfg: |sa_cor|::BuildConfig;
+        mutable prov: |ptab|::ProviderTable;
+        mutable mask: u64 = 0;
+        mutable pos: u64 = 0;
+        let parsed: bool = |cli|::parse_build_file_policies(build_src, ts, @mutable cfg, @mutable prov);
+        let rc: u8 = |cli|::resolve_build_policies_with_prog(
+            build_src,
+            @cfg,
+            product,
+            prog,
+            |cli|::TGT_LINUX_X86_64,
+            @mutable prov,
+            @mutable mask,
+            @mutable pos
+        );
+        let implementation: u64 = prov.prov_decl[1];
+        parsed && cfg.selection_count == 2 && match valid {
+            true ->
+                rc == 0 && prov.count == 1 && implementation > 0 && implementation < |arena|::MAX_DECLS && |sa_cor|::span_eq(
+                    product,
+                    prog.decls[implementation].name_start,
+                    prog.decls[implementation].name_len,
+                    "A"
+                ),
+            _ -> rc == |arena|::CHK_BOUNDARY_UNBOUND && prov.count == 0 && pos == cfg.selections[1].provider.name_start
+        }
+    }
+}

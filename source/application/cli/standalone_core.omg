@@ -63,6 +63,7 @@ public data SelectionName [copy] {
 }
 
 public data ProviderSelection [copy] {
+    test_only: bool;
     slot: SelectionName;
     provider: SelectionName;
     target: u8;
