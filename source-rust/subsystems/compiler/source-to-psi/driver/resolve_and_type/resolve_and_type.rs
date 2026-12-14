@@ -1542,10 +1542,11 @@ impl SourcePreparation {
         }
     }
 
-    /// Drop Build-stage typing snapshots and retained parse/catalogue caches.
+    /// Drop Build-stage typing snapshots while keeping reusable parses and the
+    /// admitted source catalogue for packages and targets that the invocation
+    /// still has to prepare.
     pub fn release_retained_frontends(&self) {
         self.frontends.clear();
-        self.release_catalogue();
     }
 
     pub fn catalogue(

@@ -826,3 +826,62 @@ fn declaration_entry_files_reuses_finalized_core_entry_and_distinguishes_entry_f
         Some(MachineBodyStatus::Complete)
     );
 }
+
+#[test]
+fn release_retained_frontends_preserves_source_catalogue_for_rejoins() {
+    let preparation = SourcePreparation::default();
+    let package_root = std::path::PathBuf::from("rejoin_fixture");
+    let source_path = package_root.join("build.omg");
+    let source_text = "machine build() {}";
+    let original_id = {
+        let mut catalogue = preparation.catalogue().unwrap();
+        let mut initial_selection = catalogue.admission.begin_selection();
+        let admitted = catalogue
+            .admission
+            .admit_checked_instance(
+                &mut initial_selection,
+                source_path.clone(),
+                source_text,
+                package_root.clone(),
+                None,
+                source_files::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .unwrap();
+        admitted.source_id
+    };
+
+    // Releasing Build-stage frontends during dependency validation must keep
+    // the shared source catalogue intact so later target/product opening can
+    // reselect files and record source rejoins against original coordinates.
+    preparation.release_retained_frontends();
+    let owner = semantic_vocabulary::PackageKeyIdentity::from_digest([7u8; 32]).unwrap();
+    {
+        let mut catalogue = preparation.catalogue().unwrap();
+        let mut next_selection = catalogue.admission.begin_selection();
+        let current_id = catalogue
+            .admission
+            .admit_checked_instance(
+                &mut next_selection,
+                source_path,
+                source_text,
+                package_root,
+                Some(owner),
+                source_files::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .unwrap()
+            .source_id;
+        assert_ne!(original_id, current_id);
+        next_selection
+            .retain_source_rejoin(original_id, current_id)
+            .expect("source catalogue must retain original file across release_retained_frontends");
+    }
+
+    // Explicit `release_catalogue` drops the admitted catalogue entries once
+    // project opening has finished.
+    preparation.release_catalogue();
+    assert!(preparation.catalogue().unwrap().admission.is_empty());
+}
