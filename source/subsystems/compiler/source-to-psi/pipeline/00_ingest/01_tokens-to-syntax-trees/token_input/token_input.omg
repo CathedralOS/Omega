@@ -148,84 +148,51 @@ public machine cursor_deepen(
     }
 }
 
-// Computes the semantic span from `start_cursor` up to (excluding) `rest_cursor`,
-// using the invariant that `start_cursor` already sits on a non-trivia token and
-// fast-pathing single-token spans without reverse scanning.
+// A consumed span needs at least one semantic token. Only the trivia at its
+// edges is excluded. The final start offset is the end sentinel for the stream.
 public machine cursor_source_span_until(
     stream: @|cm|::CompactTokenStream,
     start_cursor: ParserCursor,
     rest_cursor: ParserCursor
-) -> SourceSpan {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
-    let s_pos: u64 = match start_cursor.pos <= limit {
-        true -> start_cursor.pos,
-        _ -> limit
-    };
-    let e_pos: u64 = match rest_cursor.pos <= limit {
-        true -> rest_cursor.pos,
-        _ -> limit
-    };
-    transition s_pos < e_pos {
-        false -> SourceSpan {
-                source_id: start_cursor.source_id,
-                start: stream.source_len,
-                end: stream.source_len
-            },
-        _ -> {
-            let first_token_index: u64 = match !|cm|::compact_is_trivia(stream.kinds[s_pos]) {
-                true -> s_pos,
-                _ -> skip_trivia_from(stream, s_pos)
-            };
-            transition first_token_index < e_pos {
-                false -> SourceSpan {
+) -> SourceSpan
+    crashes? Trap
+{
+    transition stream.finished && start_cursor.source_id == rest_cursor.source_id && start_cursor.pos <= rest_cursor.pos && rest_cursor.pos <= stream.token_len
+            && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let first_token: u64 = skip_trivia_within(stream, start_cursor.pos, rest_cursor.pos);
+            transition first_token < rest_cursor.pos {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let semantic_end: u64 = trim_trailing_trivia(stream, first_token, rest_cursor.pos);
+                    SourceSpan {
                         source_id: start_cursor.source_id,
-                        start: stream.source_len,
-                        end: stream.source_len
-                    },
-                _ -> {
-                    let first_span: |cm|::TokenSpan = |cm|::stream_span(stream, first_token_index);
-                    transition e_pos == first_token_index + 1u64 {
-                        true -> SourceSpan {
-                                source_id: start_cursor.source_id,
-                                start: first_span.start,
-                                end: first_span.end
-                            },
-                        _ -> {
-                            let last_token_index: u64 = find_last_semantic(stream, first_token_index, e_pos);
-                            let last_span: |cm|::TokenSpan = |cm|::stream_span(stream, last_token_index);
-                            SourceSpan {
-                                source_id: start_cursor.source_id,
-                                start: first_span.start,
-                                end: last_span.end
-                            }
-                        }
+                        start: stream.starts[first_token],
+                        end: stream.starts[semantic_end]
                     }
                 }
             }
         }
     }
 
-    machine find_last_semantic(
+    machine trim_trailing_trivia(
         stream: @|cm|::CompactTokenStream,
-        first_token_index: u64,
-        cursor: u64
+        first_token: u64,
+        token_end: u64
     ) -> u64
-        requires first_token_index < cursor && cursor <= |cm|::COMPACT_MAX_TOKENS
-        ensures result < |cm|::COMPACT_MAX_TOKENS
-        terminates by cursor - first_token_index
+        requires first_token < token_end && token_end <= |cm|::COMPACT_MAX_TOKENS
+        ensures result > first_token && result <= token_end
+        terminates by token_end - first_token
     {
-        let token_index: u64 = cursor - 1u64;
-        transition !|cm|::compact_is_trivia(stream.kinds[token_index]) {
-            true -> token_index,
-            _ -> {
-                transition token_index > first_token_index {
-                    true -> find_last_semantic(stream, first_token_index, token_index),
-                    _ -> first_token_index
-                }
-            }
+        let last_token: u64 = token_end - 1u64;
+        transition last_token > first_token && |cm|::compact_is_trivia(stream.kinds[last_token]) {
+            true -> trim_trailing_trivia(stream, first_token, last_token),
+            false -> token_end
         }
     }
 }

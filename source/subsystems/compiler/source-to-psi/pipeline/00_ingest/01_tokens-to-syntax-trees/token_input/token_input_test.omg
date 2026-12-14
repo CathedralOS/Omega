@@ -1,6 +1,7 @@
 // Unit & parity tests for `token_input.omg`.
 
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/punctuation.omg;
 use token_input.omg as ti;
 
 public data TokenInputTestBufs {
@@ -97,6 +98,41 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
             _ -> require_true(false)
         }
     }
+}
+
+public machine test_qualified_head_span_trims_only_the_outer_trivia(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    // " |m|:: /*x*/ item /*y*/ "
+    let pipe: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_PIPE);
+    let separator: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON);
+    |cm|::stream_init(@mutable bufs.stream, 24u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, pipe, 1u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 2u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, pipe, 3u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, separator, 4u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 6u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 7u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 12u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 13u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 17u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 18u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 23u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+
+    mutable input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    input.pos = 0u64;
+    mutable declaration: |ti|::ParserCursor = input;
+    declaration.pos = 8u64;
+    let rest: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, declaration);
+    let head_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, input, rest);
+    require_true(head_span.source_id == 7u32 && head_span.start == 1u32 && head_span.end == 17u32);
+    let declaration_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, declaration, rest);
+    require_true(declaration_span.start == 13u32 && declaration_span.end == 17u32);
 }
 
 public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
