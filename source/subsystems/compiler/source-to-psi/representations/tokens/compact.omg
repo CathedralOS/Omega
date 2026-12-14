@@ -167,6 +167,27 @@ public machine compact_is_keyword(
     code >= KEYWORD_BASE && code < PUNCT_BASE
 }
 
+// The slice end is the cursor limit, which can precede the end of the stream.
+public machine next_semantic(
+    kinds: @[u8],
+    index: u64
+) -> u64
+    requires index <= kinds.length
+    ensures result >= index && result <= kinds.length
+    terminates by kinds.length - index
+{
+    transition index < kinds.length && compact_is_trivia(kinds[index]) {
+        true -> next_semantic(kinds, index + 1u64),
+        false -> index
+    }
+}
+
+public machine compact_is_identifier_for_parser(
+    code: u8
+) -> bool {
+    code == KIND_IDENTIFIER || (compact_is_keyword(code) && code != KEYWORD_BASE + |keywords|::KW_SELF_VALUE)
+}
+
 public machine compact_is_punctuation(
     code: u8
 ) -> bool {

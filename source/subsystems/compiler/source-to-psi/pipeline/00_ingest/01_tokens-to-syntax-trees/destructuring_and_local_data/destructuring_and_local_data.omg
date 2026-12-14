@@ -3,18 +3,18 @@
 // Mirrors `01_tokens-to-syntax-trees/src/statements/{destructuring,local_data,expressions}.rs`.
 
 use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
 
-public const TOKEN_OTHER: u8 = 0u8;
-public const TOKEN_LET: u8 = 1u8;
-public const TOKEN_MUTABLE: u8 = 2u8;
-public const TOKEN_IDENT: u8 = 3u8;
-public const TOKEN_LBRACE: u8 = 4u8;
-public const TOKEN_LPAREN: u8 = 5u8;
-public const TOKEN_COLON: u8 = 6u8;
-public const TOKEN_COLON_COLON: u8 = 7u8;
-public const TOKEN_SEMICOLON: u8 = 8u8;
-public const TOKEN_LESS: u8 = 9u8;
-public const TOKEN_EQUAL: u8 = 10u8;
+public const KW_LET: u8 = |cm|::KEYWORD_BASE + |keywords|::KW_LET;
+public const PUNCT_LEFT_BRACE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
+public const PUNCT_LEFT_PAREN: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+public const PUNCT_COLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
+public const PUNCT_COLON_COLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON;
+public const PUNCT_SEMICOLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
+public const PUNCT_LESS: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+public const PUNCT_PIPE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
+public const PUNCT_AT: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_AT;
 
 public const LET_FORM_NONE: u8 = 0u8;
 public const LET_FORM_ORDINARY_LOCAL: u8 = 1u8;
@@ -53,151 +53,157 @@ public data CallDescriptor [copy] {
     receiver_is_roots_member: bool;
 }
 
-// Mirrors `opens_proof_output_binding` without allocating parse errors on non-matching tokens.
-public machine opens_proof_output_binding(
-    tokens: @[u8],
-    start_index: u64
-) -> bool
-    requires start_index <= tokens.length
-{
-    match start_index < tokens.length {
-        false -> false,
-        true ->
-            match tokens[start_index] == TOKEN_LPAREN {
-                false -> false,
-                true -> {
-                    let second_index: u64 = start_index + 1u64;
-                    match second_index < tokens.length {
-                        false -> false,
-                        true ->
-                            match {
-                                tokens[second_index] == TOKEN_SEMICOLON -> true,
-                                tokens[second_index] == TOKEN_IDENT -> {
-                                    let third_index: u64 = second_index + 1u64;
-                                    match third_index < tokens.length {
-                                        false -> false,
-                                        true -> tokens[third_index] == TOKEN_SEMICOLON
-                                    }
-                                },
-                                _ -> false
-                            }
-                    }
-                }
-            }
+// End of input cannot be confused with the compact identifier code (zero).
+machine code_at(
+    kinds: @[u8],
+    index: u64
+) -> u8 {
+    match index < kinds.length {
+        true -> kinds[index],
+        false -> |cm|::TAG_INVALID
     }
 }
 
-machine scan_path_tail_loop(
-    tokens: @[u8],
-    cursor: u64
+machine following(
+    kinds: @[u8],
+    index: u64
 ) -> u64
-    requires cursor <= tokens.length
-    ensures result <= tokens.length
-    terminates by (tokens.length - cursor)
+    ensures result <= kinds.length
 {
-    transition cursor < tokens.length {
-        false -> cursor,
-        true ->
-            match tokens[cursor] == TOKEN_COLON_COLON {
-                false -> cursor,
-                true -> {
-                    let member_index: u64 = cursor + 1u64;
-                    match member_index < tokens.length {
-                        false -> cursor,
-                        true ->
-                            match tokens[member_index] == TOKEN_IDENT {
-                                false -> cursor,
-                                true -> scan_path_tail_loop(tokens, member_index + 1u64)
-                            }
-                    }
-                }
-            }
+    match index < kinds.length {
+        true -> |cm|::next_semantic(kinds, index + 1u64),
+        false -> kinds.length
     }
 }
 
-// Mirrors `names_pattern_head`: path followed by `{` or `<`.
+// Only a semicolon after zero or one name opens a proof-output binding.
+public machine opens_proof_output_binding(
+    kinds: @[u8],
+    opening: u64
+) -> bool {
+    let first: u64 = following(kinds, opening);
+    let separator: u64 = match |cm|::compact_is_identifier_for_parser(code_at(kinds, first)) {
+        true -> following(kinds, first),
+        false -> first
+    };
+    code_at(kinds, opening) == PUNCT_LEFT_PAREN && code_at(kinds, separator) == PUNCT_SEMICOLON
+}
+
+// A path may start with a file qualifier such as |env|::Pair.
 public machine names_pattern_head(
-    tokens: @[u8],
-    start_index: u64
+    kinds: @[u8],
+    start: u64
 ) -> bool
-    requires start_index <= tokens.length
+    requires start <= kinds.length
 {
-    match start_index < tokens.length && tokens[start_index] == TOKEN_IDENT {
-        false -> false,
+    match code_at(kinds, start) == PUNCT_PIPE {
+        false -> scan(kinds, start, true),
         true -> {
-            let tail_index: u64 = scan_path_tail_loop(tokens, start_index + 1u64);
-            match tail_index < tokens.length {
-                false -> false,
-                true -> (tokens[tail_index] == TOKEN_LBRACE || tokens[tail_index] == TOKEN_LESS)
+            let alias: u64 = following(kinds, start);
+            let closing: u64 = following(kinds, alias);
+            let separator: u64 = following(kinds, closing);
+            |cm|::compact_is_identifier_for_parser(code_at(kinds, alias)) && code_at(kinds, closing) == PUNCT_PIPE && code_at(kinds, separator) == PUNCT_COLON_COLON
+                && scan(kinds, following(kinds, separator), true)
+        }
+    }
+
+    machine scan(
+        kinds: @[u8],
+        index: u64,
+        expect_member: bool
+    ) -> bool
+        requires index <= kinds.length
+        terminates by kinds.length - index
+    {
+        transition index < kinds.length {
+            false -> false,
+            true -> {
+                let code: u8 = kinds[index];
+                transition {
+                    |cm|::compact_is_trivia(code) -> scan(kinds, index + 1u64, expect_member),
+                    expect_member && |cm|::compact_is_identifier_for_parser(code) -> scan(kinds, index + 1u64, false),
+                    expect_member -> false,
+                    code == PUNCT_COLON_COLON -> scan(kinds, index + 1u64, true),
+                    _ -> code == PUNCT_LEFT_BRACE || code == PUNCT_LESS
+                }
             }
         }
     }
 }
 
-// Mirrors `reject_retired_proof_output_binding`: `let { name: ...` rejected cleanly via lookahead.
-public machine is_retired_proof_output_binding(
-    tokens: @[u8],
-    start_index: u64
-) -> bool
-    requires start_index <= tokens.length
-{
-    match start_index < tokens.length {
+machine is_binding_mutability(
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64
+) -> bool {
+    let next: u8 = code_at(kinds, following(kinds, index));
+    match code_at(kinds, index) == |cm|::KIND_IDENTIFIER && (next == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(next) || next == PUNCT_AT) {
         false -> false,
-        true ->
-            match tokens[start_index] == TOKEN_LET {
-                false -> false,
-                true -> {
-                    let brace_index: u64 = start_index + 1u64;
-                    match brace_index < tokens.length {
-                        false -> false,
-                        true ->
-                            match tokens[brace_index] == TOKEN_LBRACE {
-                                false -> false,
-                                true -> {
-                                    let ident_index: u64 = brace_index + 1u64;
-                                    match ident_index < tokens.length {
-                                        false -> false,
-                                        true ->
-                                            match tokens[ident_index] == TOKEN_IDENT {
-                                                false -> false,
-                                                true -> {
-                                                    let colon_index: u64 = ident_index + 1u64;
-                                                    match colon_index < tokens.length {
-                                                        false -> false,
-                                                        true -> tokens[colon_index] == TOKEN_COLON
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
+        true -> {
+            let span: |cm|::TokenSpan = |cm|::stream_span(stream, index);
+            let start: u64 = span.start as u64;
+            let end: u64 = span.end as u64;
+            start <= end && end <= source.length && spells_mutable(@source[start..end], "mutable", 0u64)
+        }
+    }
+
+    machine spells_mutable(
+        bytes: @[u8],
+        word: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= word.length
+        terminates by word.length - index
+    {
+        transition {
+            bytes.length != word.length -> false,
+            index == word.length -> true,
+            bytes[index] != word[index] -> false,
+            _ -> spells_mutable(bytes, word, index + 1u64)
+        }
     }
 }
 
-// Mirrors statement-head classification across `destructuring.rs` and `local_data.rs`.
+// Classify only the current input range. Whitespace and comments can occur
+// between any two grammar tokens.
 public machine classify_let_statement_head(
-    tokens: @[u8]
-) -> u8 {
-    match tokens.length == 0u64 {
-        true -> LET_FORM_NONE,
+    source: @[u8],
+    stream: @|cm|::CompactTokenStream,
+    start: u64,
+    end: u64
+) -> u8
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let first: u64 = |cm|::next_semantic(kinds, start);
+    match code_at(kinds, first) == KW_LET {
         false ->
+            match is_binding_mutability(source, stream, kinds, first) {
+                true -> LET_FORM_ORDINARY_LOCAL,
+                false -> LET_FORM_NONE
+            },
+        true -> {
+            let head: u64 = following(kinds, first);
+            let code: u8 = code_at(kinds, head);
             match {
-                tokens[0u64] == TOKEN_MUTABLE -> LET_FORM_ORDINARY_LOCAL,
-                tokens[0u64] != TOKEN_LET -> LET_FORM_NONE,
-                is_retired_proof_output_binding(tokens, 0u64) -> LET_FORM_RETIRED_PROOF_PACKAGE,
-                tokens.length > 1u64 && tokens[1u64] == TOKEN_MUTABLE -> LET_FORM_RETIRED_LET_MUTABLE,
-                tokens.length > 1u64 && tokens[1u64] == TOKEN_LBRACE -> LET_FORM_NAMED_DESTRUCTURE,
-                tokens.length > 1u64 && tokens[1u64] == TOKEN_LPAREN ->
-                    match opens_proof_output_binding(tokens, 1u64) {
+                code == PUNCT_LEFT_BRACE -> {
+                    let field: u64 = following(kinds, head);
+                    match |cm|::compact_is_identifier_for_parser(code_at(kinds, field)) && code_at(kinds, following(kinds, field)) == PUNCT_COLON {
+                        true -> LET_FORM_RETIRED_PROOF_PACKAGE,
+                        false -> LET_FORM_NAMED_DESTRUCTURE
+                    }
+                },
+                code == PUNCT_LEFT_PAREN ->
+                    match opens_proof_output_binding(kinds, head) {
                         true -> LET_FORM_PROOF_OUTPUT_BINDING,
                         false -> LET_FORM_POSITIONAL_DESTRUCTURE
                     },
-                tokens.length > 1u64 && names_pattern_head(tokens, 1u64) -> LET_FORM_TYPED_DESTRUCTURE,
+                names_pattern_head(kinds, head) -> LET_FORM_TYPED_DESTRUCTURE,
+                is_binding_mutability(source, stream, kinds, head) -> LET_FORM_RETIRED_LET_MUTABLE,
                 _ -> LET_FORM_ORDINARY_LOCAL
             }
+        }
     }
 }
 

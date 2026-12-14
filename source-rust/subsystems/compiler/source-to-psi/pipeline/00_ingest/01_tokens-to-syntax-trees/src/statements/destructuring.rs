@@ -5,14 +5,15 @@ use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{StatementHandle, StatementNode, TableLocalData};
-use tokens::{KeywordKind, PunctuationKind};
+use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 
 /// `let Pattern = expression;`, the binding of `wiki/spec/language/patterns.md`,
 /// "Irrefutable data bindings". The pattern is one of the data patterns a
 /// dispatch arm takes: named fields in braces, the same behind the record's
 /// name, or positional components in parentheses.
 ///
-/// Returns `None` for every other `let`, which declares one ordinary local.
+/// A semicolon inside the opening parenthesis selects a proof-output binding.
+/// Ordinary locals fall through to the local declaration parser.
 pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -26,6 +27,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     }
     let after_let = input.take_keyword(KeywordKind::Let, "let")?;
     let (head, rows, after_pattern) = if after_let.at_punctuation(PunctuationKind::LeftBrace) {
+        reject_retired_proof_output_binding(input, after_let)?;
         let (rows, rest) = named_rows(syntax_trees, after_let)?;
         (
             syntax_trees::types::TypeReferenceHandle::invalid(),
@@ -34,7 +36,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
         )
     } else if after_let.at_punctuation(PunctuationKind::LeftParen) {
         if opens_proof_output_binding(after_let) {
-            return Ok(None);
+            return Ok(try_parse_proof_output_binding(syntax_trees, after_let));
         }
         let (pattern, rest) =
             crate::patterns::positional::parse_positional_pattern(syntax_trees, after_let)?;
@@ -163,39 +165,60 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     Ok(Some((statements, after_statement)))
 }
 
-/// `(value; proof: term)` and `(; proof: term)` bind a call's proof outputs.
-/// A `;` after at most one name tells them from a positional pattern, whose
-/// components are separated by commas.
-fn opens_proof_output_binding(input: Input<'_, '_>) -> bool {
-    if !input.at_punctuation(PunctuationKind::LeftParen) {
-        return false;
-    }
-    let Ok(rest) = input.take_punctuation(PunctuationKind::LeftParen, "(") else {
-        return false;
-    };
-    rest.at_punctuation(PunctuationKind::Semicolon)
-        || rest
-            .take_identifier()
-            .is_ok_and(|(_, rest)| rest.at_punctuation(PunctuationKind::Semicolon))
+// Lookahead only reads compact codes. Parsing the chosen branch owns
+// identifier construction, file qualifier tracking and diagnostics.
+fn semantic_kinds(kinds: &[u8]) -> impl Iterator<Item = CompactTokenKind> + '_ {
+    kinds
+        .iter()
+        .copied()
+        .map(CompactTokenKind)
+        .filter(|kind| !kind.is_trivia())
 }
 
-/// Whether a type path followed by `{` or by type arguments comes next, as in
-/// `let Pair { first, second } = pair;` or `let |env|::Envelope<u32>::Marker { flag } = m;`.
-/// An ordinary local's name is followed by `:`, `=` or a relevance bracket, never by either.
-fn names_pattern_head(input: Input<'_, '_>) -> bool {
-    let Ok((_, mut rest)) = input.take_path_head() else {
+/// Only `(;` and `(name;` start proof outputs.
+fn opens_proof_output_binding(input: Input<'_, '_>) -> bool {
+    const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+    let [LEFT_PAREN, body @ ..] = input.compact_kinds() else {
         return false;
     };
-    while rest.at_path_member() {
-        let Ok(after_separator) = rest.take_path_separator() else {
-            return false;
-        };
-        let Ok((_, after_member)) = after_separator.take_identifier() else {
-            return false;
-        };
-        rest = after_member;
+    let mut kinds = semantic_kinds(body);
+    let mut separator = kinds.next();
+    if separator.is_some_and(CompactTokenKind::is_identifier_for_parser) {
+        separator = kinds.next();
     }
-    rest.at_punctuation(PunctuationKind::LeftBrace) || rest.at_punctuation(PunctuationKind::Less)
+    separator.is_some_and(|kind| {
+        kind.0 == CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon)
+    })
+}
+
+/// A type path followed by `{` or `<`, including `|env|::Envelope<u32>`.
+fn names_pattern_head(input: Input<'_, '_>) -> bool {
+    const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
+    const SEPARATOR: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+    const OPEN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+    const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+
+    let mut kinds = semantic_kinds(input.compact_kinds());
+    let mut member = kinds.next();
+    if member == Some(CompactTokenKind(PIPE)) {
+        if !kinds
+            .next()
+            .is_some_and(CompactTokenKind::is_identifier_for_parser)
+            || kinds.next() != Some(CompactTokenKind(PIPE))
+            || kinds.next() != Some(CompactTokenKind(SEPARATOR))
+        {
+            return false;
+        }
+        member = kinds.next();
+    }
+    while member.is_some_and(CompactTokenKind::is_identifier_for_parser) {
+        match kinds.next().map(|kind| kind.0) {
+            Some(SEPARATOR) => member = kinds.next(),
+            Some(OPEN | LESS) => return true,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The rows between `{` and `}` of a named `let` pattern: `field` binds the
@@ -286,21 +309,14 @@ fn named_rows<'tokens, 'source>(
     Ok((rows, rest))
 }
 
-pub(crate) fn try_parse_proof_output_binding<'tokens, 'source>(
+fn try_parse_proof_output_binding<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
+    after_let: Input<'tokens, 'source>,
 ) -> Option<(HandleSpan<StatementHandle>, Input<'tokens, 'source>)> {
     use syntax_trees::expression::ExpressionNode;
     use syntax_trees::statement::{TableProofOutputBindingStatement, TableProofOutputSelector};
 
-    if !input.at_keyword(KeywordKind::Let) {
-        return None;
-    }
-    let rest = input.take_keyword(KeywordKind::Let, "let").ok()?;
-    if !rest.at_punctuation(PunctuationKind::LeftParen) {
-        return None;
-    }
-    let mut rest = rest
+    let mut rest = after_let
         .take_punctuation(PunctuationKind::LeftParen, "(")
         .ok()?;
     let mut bindings = Vec::new();
@@ -371,26 +387,88 @@ pub(crate) fn try_parse_proof_output_binding<'tokens, 'source>(
     Some((HandleSpan::from_parts(statement, 1), rest))
 }
 
-pub(crate) fn reject_retired_proof_output_binding(input: Input<'_, '_>) -> Result<(), ParseError> {
-    if !input.at_keyword(KeywordKind::Let) {
-        return Ok(());
-    }
-    let Ok(rest) = input.take_keyword(KeywordKind::Let, "let") else {
-        return Ok(());
-    };
-    if !rest.at_punctuation(PunctuationKind::LeftBrace) {
-        return Ok(());
-    }
-    let Ok(rest) = rest.take_punctuation(PunctuationKind::LeftBrace, "{") else {
-        return Ok(());
-    };
-    let Ok((_, rest)) = rest.take_identifier() else {
-        return Ok(());
-    };
-    if rest.at_punctuation(PunctuationKind::Colon) {
+fn reject_retired_proof_output_binding(
+    input: Input<'_, '_>,
+    after_let: Input<'_, '_>,
+) -> Result<(), ParseError> {
+    let mut kinds = semantic_kinds(after_let.compact_kinds());
+    if kinds
+        .nth(1)
+        .is_some_and(CompactTokenKind::is_identifier_for_parser)
+        && kinds.next().is_some_and(|kind| {
+            kind.0 == CompactTokenKind::encode_punctuation(PunctuationKind::Colon)
+        })
+    {
         return Err(input.error_here(
             "generated proof-output packages were removed; bind results and proofs with `let (value; out: local) = call();` or `let (; out: local) = call();`",
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend_fixture::Lexer;
+    use source_text::SourceId;
+
+    #[test]
+    fn typed_pattern_lookahead_accepts_only_complete_paths() {
+        for (source, expected) in [
+            ("Pair {", true),
+            ("|env| /* gap */ ::Envelope<u32>", true),
+            ("|env|::Pair::Item {", true),
+            ("module::data {", true),
+            ("|env|:: {", false),
+            ("|env::Pair {", false),
+            ("Pair::<", false),
+            ("self {", false),
+            ("name: Type", false),
+        ] {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            let source_id = SourceId::default();
+            let mut trees = SyntaxTrees::new(source_id);
+            let input = Input::new(source_id, &tokens, &mut trees);
+            assert_eq!(names_pattern_head(input), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn let_heads_keep_their_statement_diagnostics() {
+        crate::tests::parse_source(
+            "machine inspect() { let mutable: u8 = 1; let (first, second) = pair; let (; proof: bound) = produce(); }",
+        );
+        for (source, expected) in [
+            (
+                "machine inspect() { let mutable name: u8 = 1; }",
+                "declare a writable local",
+            ),
+            (
+                "machine inspect() { let { value /* gap */ : first } = produce(); }",
+                "generated proof-output packages were removed",
+            ),
+        ] {
+            crate::tests::expect_error(&crate::tests::parse_error(source), expected);
+        }
+    }
+
+    #[test]
+    fn only_a_semicolon_after_an_optional_name_opens_proof_outputs() {
+        for (source, expected) in [
+            ("(; proof: bound)", true),
+            ("(value /* gap */ ; proof: bound)", true),
+            ("(data; proof: bound)", true),
+            ("(self; proof: bound)", false),
+            ("(value, other)", false),
+            ("value;", false),
+            ("(value", false),
+            ("(", false),
+        ] {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            let source_id = SourceId::default();
+            let mut trees = SyntaxTrees::new(source_id);
+            let input = Input::new(source_id, &tokens, &mut trees);
+            assert_eq!(opens_proof_output_binding(input), expected, "{source}");
+        }
+    }
 }
