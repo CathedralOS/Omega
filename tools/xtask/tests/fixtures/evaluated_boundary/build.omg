@@ -1,0 +1,28 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, false);
+}
+
+machine build_profile_blocked(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, true);
+}
+
+machine configure(
+    builder: @mutable BuildPlan,
+    blocked: bool
+) {
+    builder.product = BuildProduct::Package { name: "omega_interpreter" };
+    transition blocked {
+        true -> {
+            _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/source-to-psi" }));
+        },
+        false -> {
+            _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allowed" }));
+        }
+    }
+}

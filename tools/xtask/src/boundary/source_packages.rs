@@ -91,7 +91,7 @@ impl<'source> Packages<'source> {
                 {
                     violations.push(format!(
                         "{file}:{}: unresolved Build package path `{}`",
-                        edge.line, edge.directory
+                        edge.site, edge.directory
                     ));
                 }
                 if let Some(name) = self.name(&edge.directory)
@@ -99,7 +99,7 @@ impl<'source> Packages<'source> {
                 {
                     violations.push(format!(
                         "{file}:{}: ambiguous direct dependency `{name}`",
-                        edge.line
+                        edge.site
                     ));
                 }
             }
@@ -229,6 +229,11 @@ fn forbidden_path(consumer: &str, provider: &str) -> bool {
     const INTERPRETER: &str = "source/subsystems/interpreter";
     const PSI: &str = "source/subsystems/compiler/psi";
     const PACKAGES: &str = "source/subsystems/package-manager";
+    // External foundation and library packages can appear in the evaluated
+    // graph. Retain them as intermediate nodes without treating them as stages.
+    if !under(provider, &["source/subsystems"]) {
+        return false;
+    }
     if source_pipeline::forbidden_stage_edge(consumer, provider) {
         return true;
     }
@@ -240,7 +245,9 @@ fn forbidden_path(consumer: &str, provider: &str) -> bool {
         under(provider, &[NATIVE, INTERPRETER, PACKAGES])
     } else if under(consumer, &[SOURCE]) {
         !under(provider, &[SOURCE])
-    } else if under(consumer, &[INTERPRETER, PACKAGES]) {
+    } else if under(consumer, &[PACKAGES]) {
+        under(provider, &[SOURCE, FRONTEND, NATIVE, INTERPRETER])
+    } else if under(consumer, &[INTERPRETER]) {
         under(provider, &[SOURCE, FRONTEND, NATIVE])
     } else {
         false

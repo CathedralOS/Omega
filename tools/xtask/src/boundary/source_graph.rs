@@ -18,8 +18,25 @@ pub(super) struct Import {
     pub path: String,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Site {
+    Line(usize),
+    #[cfg(feature = "evaluated-boundary")]
+    Executed(&'static str),
+}
+
+impl std::fmt::Display for Site {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Line(line) => write!(output, "{line}"),
+            #[cfg(feature = "evaluated-boundary")]
+            Self::Executed(purpose) => write!(output, "executed {purpose} dependency"),
+        }
+    }
+}
+
 pub(super) struct Dependency {
-    pub line: usize,
+    pub site: Site,
     pub directory: String,
 }
 
@@ -65,7 +82,10 @@ pub(super) fn read(root: &Path, violations: &mut Vec<String>) -> Vec<Module> {
             product: None,
             paths: Vec::new(),
         };
-        if path.ends_with("build.omg") {
+        let manifest = path.ends_with("build.omg");
+        // Helpers outside the entry file can issue registrations, too. Only
+        // an unconditional call in the actual entry grants a static edge.
+        if manifest || source.contains("dependency") {
             let stream = &parsed.tokens;
             let tokens: Vec<_> = (0..stream.len())
                 .filter(|&index| !stream.is_trivia(index))
@@ -77,13 +97,15 @@ pub(super) fn read(root: &Path, violations: &mut Vec<String>) -> Vec<Module> {
                     offset: stream.span(index).start,
                 })
                 .collect();
-            let calls = parsed.entry_call_spans("build");
+            let calls = manifest.then(|| parsed.entry_call_spans("build"));
             module.registrations(
                 &tokens,
                 |offset| {
-                    calls
-                        .binary_search_by_key(&offset, |span| span.start)
-                        .is_ok()
+                    calls.as_ref().is_some_and(|calls| {
+                        calls
+                            .binary_search_by_key(&offset, |span| span.start)
+                            .is_ok()
+                    })
                 },
                 line_at,
                 violations,
@@ -141,11 +163,11 @@ fn binding<'tokens, 'source>(
     Some(&statement[assignment + 1..end])
 }
 
-fn resolve_source(
+fn resolve_source<'alias>(
     parent: &Path,
     before: &[Token<'_>],
     argument: &[Token<'_>],
-    dependency_module: Option<&str>,
+    mut dependency_modules: impl Iterator<Item = &'alias str>,
 ) -> Option<String> {
     let mut value = argument;
     if argument
@@ -154,8 +176,8 @@ fn resolve_source(
     {
         value = binding(before, argument.first()?.spelling)?;
     }
-    if let Some(alias) = dependency_module
-        && starts_with(value, &["|", alias, "|", "::", "from_source", "("])
+    if dependency_modules
+        .any(|alias| starts_with(value, &["|", alias, "|", "::", "from_source", "("]))
     {
         value = &value[6..];
     }
@@ -208,17 +230,18 @@ impl Module {
         let parent = Path::new(&self.file)
             .parent()
             .expect("subsystem build root");
+        let manifest = Path::new(&self.file).ends_with("build.omg");
         let mut has_product = false;
-        let dependency_module = self
+        let dependency_modules = self
             .imports
             .iter()
-            .find(|import| {
+            .filter(|import| {
                 import.package.as_deref() == Some("omega") && import.path == "build/dependency.omg"
             })
             .map(|import| import.alias.as_str());
         for (index, token) in tokens.iter().enumerate() {
             let rest = &tokens[index..];
-            if starts_with(rest, &["builder", ".", "product", "="]) {
+            if manifest && starts_with(rest, &["builder", ".", "product", "="]) {
                 let name = record_value(
                     &rest[4..],
                     &["BuildProduct", "::", "Package", "{", "name", ":"],
@@ -239,8 +262,9 @@ impl Module {
             }
             let target = if starts_with(rest, &["Build", "::", "dependency"]) {
                 2
-            } else if dependency_module
-                .is_some_and(|alias| starts_with(rest, &["|", alias, "|", "::", "add"]))
+            } else if dependency_modules
+                .clone()
+                .any(|alias| starts_with(rest, &["|", alias, "|", "::", "add"]))
             {
                 4
             } else {
@@ -250,10 +274,17 @@ impl Module {
             let call = &rest[target + 1..];
             if direct_call(token.offset)
                 && starts_with(call, &["(", "builder", ","])
-                && let Some(directory) =
-                    resolve_source(parent, &tokens[..index], &call[3..], dependency_module)
+                && let Some(directory) = resolve_source(
+                    parent,
+                    &tokens[..index],
+                    &call[3..],
+                    dependency_modules.clone(),
+                )
             {
-                self.paths.push(Dependency { line, directory });
+                self.paths.push(Dependency {
+                    site: Site::Line(line),
+                    directory,
+                });
             } else {
                 violations.push(format!("{}:{line}: cannot resolve Build dependency; expected a local or bundled source with a known location", self.file));
             }
@@ -471,6 +502,30 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     #[test]
+    fn helpers_outside_build_cannot_hide_dependency_registrations() {
+        let project = Project::new("separate-helper");
+        project.package("interpreter", "omega_interpreter", &[]);
+        project.write(
+            "interpreter/other.omg",
+            r#"use {omega}/build/dependency.omg as deps;
+            machine build(builder: @mutable BuildPlan) {
+                _ = |deps|::add(builder, |deps|::from_source(Source::Path { location: "child" }));
+                _ = Build::dependency(builder, unknown);
+            }"#,
+        );
+        let findings = project.findings();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|row| row.contains("other.omg")
+                    && row.contains("cannot resolve Build dependency"))
+                .count(),
+            2,
+            "{findings:?}"
+        );
+    }
+
+    #[test]
     fn rejects_a_registration_in_an_uninvoked_helper() {
         let project = Project::new("helper-registration");
         project.package("compiler/build/model", "compiler_build_model", &[]);
@@ -608,6 +663,18 @@ machine helper(builder: @mutable BuildPlan) {
         );
         project.write("compiler/build/planning/inputs.omg", "");
         project.clean();
+    }
+
+    #[test]
+    fn package_manager_cannot_reach_the_interpreter_through_a_helper() {
+        let project = Project::new("manager-chain");
+        project.package("package-manager", "omega_package_manager", &["adapter"]);
+        project.package("package-manager/adapter", "adapter", &["../../interpreter"]);
+        project.package("interpreter", "omega_interpreter", &[]);
+        let findings = project.findings();
+        assert!(findings.iter().any(|finding| finding.contains(
+            "forbidden dependency chain: source/subsystems/package-manager -> source/subsystems/package-manager/adapter -> source/subsystems/interpreter"
+        )), "{findings:?}");
     }
 
     #[test]

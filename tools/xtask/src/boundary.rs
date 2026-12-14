@@ -5,6 +5,8 @@
 //! to enforce the Psi/Omega firewall and stage boundaries.
 
 mod driver_calls;
+#[cfg(feature = "evaluated-boundary")]
+mod evaluated;
 mod linear_pipeline;
 mod native_stages;
 mod psi_ir;
@@ -2098,8 +2100,8 @@ fn normalize_lexical(path: &Path) -> String {
     parts.join("/")
 }
 
-fn check_subsystems(
-    modules: &[source_graph::Module],
+fn check_subsystems<'source>(
+    modules: impl IntoIterator<Item = &'source source_graph::Module>,
     packages: &source_packages::Packages<'_>,
     violations: &mut Vec<String>,
 ) {
@@ -2138,7 +2140,7 @@ fn check_subsystems(
                             .iter()
                             .any(|(build, paths)| *build == file && paths.contains(&directory))))
             {
-                violations.push(format!("{file}:{}: forbidden build.omg path dependency `{directory}` (`{name}`) in `{owner}`: {reason}",dependency.line));
+                violations.push(format!("{file}:{}: forbidden build.omg path dependency `{directory}` (`{name}`) in `{owner}`: {reason}",dependency.site));
             }
         }
     }
@@ -2194,11 +2196,39 @@ fn source_subsystem_violations(root: &Path) -> Vec<String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), u8> {
+    if matches!(args.first(), Some(flag) if flag == "--evaluate") {
+        #[cfg(feature = "evaluated-boundary")]
+        return evaluated::run(&args[1..]);
+        #[cfg(not(feature = "evaluated-boundary"))]
+        {
+            // Only the invocation that executes Build needs the production planner.
+            let status = Command::new("mbx")
+                .args([
+                    "run",
+                    "--release",
+                    "-p",
+                    "xtask",
+                    "--features",
+                    "evaluated-boundary",
+                    "--",
+                    "check-boundary",
+                ])
+                .args(args)
+                .status()
+                .map_err(|error| {
+                    eprintln!("cannot launch evaluated boundary check: {error}");
+                    2
+                })?;
+            return if status.success() { Ok(()) } else { Err(1) };
+        }
+    }
     let ownership_only = match args {
         [] => false,
         [flag] if flag == "--ownership" => true,
         _ => {
-            eprintln!("usage: cargo xtask check-boundary [--ownership]");
+            eprintln!(
+                "usage: mbx xtask check-boundary [--ownership | --evaluate <build.omg> [--target <name>] [--profile <name>] [-- <build args>...]]"
+            );
             return Err(2);
         }
     };

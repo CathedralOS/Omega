@@ -6,7 +6,10 @@
 //! root `.omg` files (aside from Build and the named package envelope), undeclared pipeline directories,
 //! cross-stage imports, and source leaks into `03_check/` are all forbidden.
 
-use super::{normalize_lexical, source_graph::Module};
+use super::{
+    normalize_lexical,
+    source_graph::{Module, Site},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -270,7 +273,7 @@ fn check_module(module: &Module, spec: &CompilerHalfSpec, violations: &mut Vec<S
         }
     };
     for import in &module.imports {
-        let line = import.line;
+        let line = Site::Line(import.line);
         if source_free && import.package.as_deref() == Some("omega_source") {
             violations.push(format!(
                 "{file}:{line}: source-free phase `03_check` must not import `{{omega_source}}`"
@@ -295,16 +298,16 @@ fn check_module(module: &Module, spec: &CompilerHalfSpec, violations: &mut Vec<S
     }
     for dependency in &module.paths {
         if source_free && dependency.directory == "source/subsystems/source" {
-            violations.push(format!("{file}:{}: source-free phase `03_check` must not depend on `source/subsystems/source`",dependency.line));
+            violations.push(format!("{file}:{}: source-free phase `03_check` must not depend on `source/subsystems/source`",dependency.site));
         }
-        check(dependency.line, &dependency.directory, violations);
+        check(dependency.site, &dependency.directory, violations);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn check_stage_target(
     rel: &str,
-    line_no: usize,
+    line_no: Site,
     owner_idx: usize,
     owner_phase: &str,
     owner_stage: &str,
@@ -343,7 +346,7 @@ fn check_stage_target(
 // parser. Its integration tests use the same two stages.
 fn check_reader_target(
     rel: &str,
-    line_no: usize,
+    line_no: Site,
     resolved: &str,
     spec: &CompilerHalfSpec,
     violations: &mut Vec<String>,
@@ -358,7 +361,7 @@ fn check_reader_target(
 
 fn check_representation_target(
     rel: &str,
-    line_no: usize,
+    line_no: Site,
     resolved: &str,
     spec: &CompilerHalfSpec,
     violations: &mut Vec<String>,
@@ -409,6 +412,12 @@ pub(super) fn check(root: &Path, modules: &[Module], violations: &mut Vec<String
     check_retired_foundation_psi_files(root, violations);
     for spec in COMPILER_HALVES {
         check_half_layout(root, spec, violations);
+    }
+    check_edges(modules, violations);
+}
+
+pub(super) fn check_edges(modules: &[Module], violations: &mut Vec<String>) {
+    for spec in COMPILER_HALVES {
         for module in modules
             .iter()
             .filter(|module| super::under(&module.file, &[spec.root]))

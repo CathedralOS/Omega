@@ -76,6 +76,7 @@ usage: cargo xtask <command> [options]
 verification and gates:
   check-rules               Verify commit lane, PR provenance, ratchets, and board hygiene
   check-boundary            Verify native/runtime production dependency and Psi/Omega boundaries
+    --evaluate <build.omg> [--target <name>] [--profile <name>] [-- <build arguments>...]
   check-portable-services   Diff system's POSIX and Windows adapters for each portable call against a baseline
   sample-gate               Run differential native + Psi sample verification
   status-pack               Pack sample-gate JSON reports into the public /status/ snapshot
