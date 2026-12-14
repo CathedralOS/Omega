@@ -26,6 +26,7 @@ public const POOL_OK: u8 = 0u8;
 public const POOL_ERR_BAD_ALIGNMENT: u8 = 1u8;
 public const POOL_ERR_OVERFLOW: u8 = 2u8;
 public const POOL_ERR_CAPACITY: u8 = 3u8;
+public const POOL_ERR_BAD_SLICE: u8 = 4u8;
 
 public data BlockRange [copy] {
     block_id: u32;
@@ -78,6 +79,7 @@ public data ImportKey [copy] {
 }
 
 public data ImportTableSummary [copy] {
+    ok: bool;
     import_count: u64;
     fixed_activation_count: u64;
     unresolved_import_call_count: u64;
@@ -947,19 +949,24 @@ machine sort_import_keys_insert(
     }
 }
 
+data DedupImportsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine dedup_and_number_imports(
     keys: @mutable [ImportKey],
     raw_count: u64,
     function_symbol_count: u64,
     read_idx: u64,
     write_idx: u64
-) -> u64
-    requires read_idx <= raw_count && write_idx <= read_idx
-    ensures result <= raw_count
+) -> DedupImportsResult
+    requires raw_count <= keys.length && read_idx <= raw_count && write_idx <= read_idx
+    ensures result.count <= raw_count
     terminates by raw_count - read_idx
 {
-    transition (read_idx < raw_count && read_idx < keys.length) {
-        false -> write_idx,
+    transition read_idx < raw_count {
+        false -> DedupImportsResult { ok: true, count: write_idx },
         true -> {
             let cur: ImportKey = keys[read_idx];
             let is_dup: bool = match write_idx > 0u64 {
@@ -971,14 +978,15 @@ machine dedup_and_number_imports(
             };
             match is_dup {
                 true -> dedup_and_number_imports(keys, raw_count, function_symbol_count, read_idx + 1u64, write_idx),
-                false -> {
-                    let sym: u64 = match function_symbol_count <= 1000000000u64 && write_idx <= 1000000000u64 {
-                        true -> function_symbol_count + write_idx,
-                        false -> 0u64
-                    };
-                    keys[write_idx] = ImportKey { boundary: cur.boundary, ordinal: cur.ordinal, symbol_id: sym };
-                    dedup_and_number_imports(keys, raw_count, function_symbol_count, read_idx + 1u64, write_idx + 1u64)
-                }
+                false ->
+                    match write_idx <= 18446744073709551615u64 - function_symbol_count {
+                        false -> DedupImportsResult { ok: false, count: 0u64 },
+                        true -> {
+                            let sym: u64 = function_symbol_count + write_idx;
+                            keys[write_idx] = ImportKey { boundary: cur.boundary, ordinal: cur.ordinal, symbol_id: sym };
+                            dedup_and_number_imports(keys, raw_count, function_symbol_count, read_idx + 1u64, write_idx + 1u64)
+                        }
+                    }
             }
         }
     }
@@ -1034,15 +1042,17 @@ machine collect_import_calls_loop(
     sites: @[ForeignCallSite],
     site_count: u64,
     keys_out: @mutable [ImportKey],
+    bound_capacity: u64,
     idx: u64,
     import_calls: u64,
     fixed_calls: u64
 ) -> ImportTableSummary
-    requires idx <= site_count
+    requires site_count <= sites.length && idx <= site_count && import_calls <= idx && fixed_calls <= idx
     terminates by site_count - idx
 {
-    transition (idx < site_count && idx < sites.length) {
+    transition idx < site_count {
         false -> ImportTableSummary {
+                ok: true,
                 import_count: import_calls,
                 fixed_activation_count: fixed_calls,
                 unresolved_import_call_count: import_calls
@@ -1050,30 +1060,30 @@ machine collect_import_calls_loop(
         true -> {
             let site: ForeignCallSite = sites[idx];
             match site.state == FOREIGN_STATE_IMPORT {
-                true -> {
-                    match import_calls < keys_out.length {
+                true ->
+                    match import_calls < keys_out.length && import_calls < bound_capacity {
+                        false -> ImportTableSummary {
+                                ok: false,
+                                import_count: 0u64,
+                                fixed_activation_count: 0u64,
+                                unresolved_import_call_count: 0u64
+                            },
                         true -> {
                             keys_out[import_calls] = ImportKey {
                                 boundary: site.boundary,
                                 ordinal: site.ordinal,
                                 symbol_id: 0u64
                             };
-                        },
-                        false -> {}
-                    };
-                    let next_imp: u64 = match import_calls < 1000000000u64 {
-                        true -> import_calls + 1u64,
-                        false -> import_calls
-                    };
-                    collect_import_calls_loop(sites, site_count, keys_out, idx + 1u64, next_imp, fixed_calls)
-                },
+                            collect_import_calls_loop(sites, site_count, keys_out, bound_capacity, idx + 1u64, import_calls + 1u64, fixed_calls)
+                        }
+                    },
                 false -> {
                     let next_fix: u64 = match site.
-                    state == FOREIGN_STATE_FIXED_ACTIVATION && fixed_calls < 1000000000u64 {
+                    state == FOREIGN_STATE_FIXED_ACTIVATION {
                         true -> fixed_calls + 1u64, false -> fixed_calls
                     }
                     ;
-                    collect_import_calls_loop(sites, site_count, keys_out, idx + 1u64, import_calls, next_fix)
+                    collect_import_calls_loop(sites, site_count, keys_out, bound_capacity, idx + 1u64, import_calls, next_fix)
                 }
             }
         }
@@ -1089,10 +1099,10 @@ machine bind_import_calls_loop(
     idx: u64,
     write_idx: u64
 )
-    requires idx <= site_count
+    requires site_count <= sites.length && idx <= site_count && write_idx <= idx
     terminates by site_count - idx
 {
-    transition (idx < site_count && idx < sites.length) {
+    transition idx < site_count {
         false -> {},
         true -> {
             let site: ForeignCallSite = sites[idx];
@@ -1105,11 +1115,7 @@ machine bind_import_calls_loop(
                         },
                         false -> {}
                     };
-                    let next_w: u64 = match write_idx < 1000000000u64 {
-                        true -> write_idx + 1u64,
-                        false -> write_idx
-                    };
-                    bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_out, idx + 1u64, next_w)
+                    bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_out, idx + 1u64, write_idx + 1u64)
                 },
                 false -> bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_out, idx + 1u64, write_idx)
             }
@@ -1124,23 +1130,51 @@ public machine build_sorted_import_symbols(
     imports_out: @mutable [ImportKey],
     bound_symbols_out: @mutable [u64]
 ) -> ImportTableSummary {
-    let raw: ImportTableSummary = collect_import_calls_loop(sites, site_count, imports_out, 0u64, 0u64, 0u64);
-    let raw_imports: u64 = match raw.unresolved_import_call_count <= imports_out.length {
-        true -> raw.unresolved_import_call_count,
-        false -> imports_out.length
-    };
-    match raw_imports > 1u64 {
-        true -> {
-            sort_import_keys_outer(imports_out, raw_imports, 1u64);
-        },
-        false -> {}
-    };
-    let unique_count: u64 = dedup_and_number_imports(imports_out, raw_imports, function_symbol_count, 0u64, 0u64);
-    bind_import_calls_loop(sites, site_count, imports_out, unique_count, bound_symbols_out, 0u64, 0u64);
-    ImportTableSummary {
-        import_count: unique_count,
-        fixed_activation_count: raw.fixed_activation_count,
-        unresolved_import_call_count: raw.unresolved_import_call_count
+    match site_count > sites.length {
+        true -> ImportTableSummary {
+                ok: false,
+                import_count: 0u64,
+                fixed_activation_count: 0u64,
+                unresolved_import_call_count: 0u64
+            },
+        false -> {
+            let raw: ImportTableSummary = collect_import_calls_loop(sites, site_count, imports_out, bound_symbols_out.length, 0u64, 0u64, 0u64);
+            match !raw.ok || raw.unresolved_import_call_count > imports_out.length || raw.unresolved_import_call_count > bound_symbols_out.length {
+                true -> ImportTableSummary {
+                        ok: false,
+                        import_count: 0u64,
+                        fixed_activation_count: 0u64,
+                        unresolved_import_call_count: 0u64
+                    },
+                false -> {
+                    let raw_imports: u64 = raw.unresolved_import_call_count;
+                    match raw_imports > 1u64 {
+                        true -> {
+                            sort_import_keys_outer(imports_out, raw_imports, 1u64);
+                        },
+                        false -> {}
+                    };
+                    let deduped: DedupImportsResult = dedup_and_number_imports(imports_out, raw_imports, function_symbol_count, 0u64, 0u64);
+                    match !deduped.ok {
+                        true -> ImportTableSummary {
+                                ok: false,
+                                import_count: 0u64,
+                                fixed_activation_count: 0u64,
+                                unresolved_import_call_count: 0u64
+                            },
+                        false -> {
+                            bind_import_calls_loop(sites, site_count, imports_out, deduped.count, bound_symbols_out, 0u64, 0u64);
+                            ImportTableSummary {
+                                ok: true,
+                                import_count: deduped.count,
+                                fixed_activation_count: raw.fixed_activation_count,
+                                unresolved_import_call_count: raw.unresolved_import_call_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1174,7 +1208,7 @@ machine slices_equal(
     b_start: u64,
     b_len: u64
 ) -> bool {
-    match a_len != b_len {
+    match a_len != b_len || a_start > source_bytes.length || a_len > source_bytes.length - a_start || b_start > source_bytes.length || b_len > source_bytes.length - b_start {
         true -> false,
         false -> slices_equal_loop(source_bytes, a_start, b_start, a_len, 0u64)
     }
@@ -1187,23 +1221,18 @@ machine slices_equal_loop(
     len: u64,
     idx: u64
 ) -> bool
+    requires a_start <= source_bytes.length && len <= source_bytes.length - a_start
+    requires b_start <= source_bytes.length && len <= source_bytes.length - b_start
     requires idx <= len
     terminates by len - idx
 {
-    transition (idx < len && a_start <= 1000000000u64 && b_start <= 1000000000u64 && idx <= 1000000000u64) {
+    transition idx < len {
         false -> true,
-        true -> {
-            let ai: u64 = a_start + idx;
-            let bi: u64 = b_start + idx;
-            match ai < source_bytes.length && bi < source_bytes.length {
+        true ->
+            match source_bytes[a_start + idx] == source_bytes[b_start + idx] {
                 false -> false,
-                true ->
-                    match source_bytes[ai] == source_bytes[bi] {
-                        false -> false,
-                        true -> slices_equal_loop(source_bytes, a_start, b_start, len, idx + 1u64)
-                    }
+                true -> slices_equal_loop(source_bytes, a_start, b_start, len, idx + 1u64)
             }
-        }
     }
 }
 
@@ -1268,21 +1297,16 @@ machine copy_literal_bytes(
     dst_start: u64,
     idx: u64
 )
+    requires src_start <= source_bytes.length && len <= source_bytes.length - src_start
+    requires dst_start <= pool_out.length && len <= pool_out.length - dst_start
     requires idx <= len
     terminates by len - idx
 {
-    transition (idx < len && src_start <= 1000000000u64 && dst_start <= 1000000000u64 && idx <= 1000000000u64) {
+    transition idx < len {
         false -> {},
         true -> {
-            let si: u64 = src_start + idx;
-            let di: u64 = dst_start + idx;
-            match si < source_bytes.length && di < pool_out.length {
-                true -> {
-                    pool_out[di] = source_bytes[si];
-                    copy_literal_bytes(source_bytes, src_start, len, pool_out, dst_start, idx + 1u64)
-                },
-                false -> {}
-            }
+            pool_out[dst_start + idx] = source_bytes[src_start + idx];
+            copy_literal_bytes(source_bytes, src_start, len, pool_out, dst_start, idx + 1u64)
         }
     }
 }
@@ -1299,10 +1323,11 @@ machine pack_literals_loop(
     pool_len: u64,
     dedup_count: u64
 ) -> PoolPackSummary
-    requires idx <= slice_count
+    requires slice_count <= slices.length && slice_count <= offsets_out.length && idx <= slice_count
+    requires dedup_count <= dedup_scratch.length
     terminates by slice_count - idx
 {
-    transition (idx < slice_count && idx < slices.length && idx < offsets_out.length) {
+    transition idx < slice_count {
         false -> {
             let non_empty_len: u64 = match pool_len == 0u64 {
                 true -> 1u64,
@@ -1354,117 +1379,131 @@ machine pack_literals_loop(
                         pool_len: 0u64,
                         unique_entries: 0u64
                     },
-                false -> {
-                    let found: u64 = find_dedup_entry(source_bytes, dedup_scratch, dedup_count, lit.data_start, lit_len, 0u64);
-                    let align_mask: u64 = lit_align - 1u64;
-                    let can_reuse: bool = match found < dedup_count && found < dedup_scratch.length {
-                        false -> false,
-                        true -> {
-                            let existing_off: u64 = dedup_scratch[found].pool_offset;
-                            match text_offset <= 1000000000000u64 && existing_off <= 1000000000000u64 {
-                                true -> ((text_offset + existing_off) & align_mask) == 0u64,
-                                false -> false
-                            }
-                        }
-                    };
-                    match can_reuse && found < dedup_scratch.length {
-                        true -> {
-                            offsets_out[idx] = dedup_scratch[found].pool_offset;
-                            pack_literals_loop(
-                                source_bytes,
-                                slices,
-                                slice_count,
-                                text_offset,
-                                pool_out,
-                                offsets_out,
-                                dedup_scratch,
-                                idx + 1u64,
-                                pool_len,
-                                dedup_count
-                            )
-                        },
-                        false ->
-                            match text_offset > 1000000000000u64 || pool_len > 1000000000000u64 || lit_len > 1000000000000u64 {
-                                true -> PoolPackSummary {
-                                        status: POOL_ERR_OVERFLOW,
-                                        pool_len: 0u64,
-                                        unique_entries: 0u64
-                                    },
-                                false -> {
-                                    let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_len, lit_align);
-                                    match aligned_abs == 18446744073709551615u64 || aligned_abs < text_offset {
+                false ->
+                    match lit.data_start > source_bytes.length || lit_len > source_bytes.length - lit.data_start {
+                        true -> PoolPackSummary {
+                                status: POOL_ERR_BAD_SLICE,
+                                pool_len: 0u64,
+                                unique_entries: 0u64
+                            },
+                        false -> {
+                            let found: u64 = find_dedup_entry(source_bytes, dedup_scratch, dedup_count, lit.data_start, lit_len, 0u64);
+                            let align_mask: u64 = lit_align - 1u64;
+                            let can_reuse: bool = match found < dedup_count && found < dedup_scratch.length {
+                                false -> false,
+                                true -> {
+                                    let existing_off: u64 = dedup_scratch[found].pool_offset;
+                                    match text_offset <= 1000000000000u64 && existing_off <= 1000000000000u64 {
+                                        true -> ((text_offset + existing_off) & align_mask) == 0u64,
+                                        false -> false
+                                    }
+                                }
+                            };
+                            match can_reuse && found < dedup_scratch.length {
+                                true -> {
+                                    offsets_out[idx] = dedup_scratch[found].pool_offset;
+                                    pack_literals_loop(
+                                        source_bytes,
+                                        slices,
+                                        slice_count,
+                                        text_offset,
+                                        pool_out,
+                                        offsets_out,
+                                        dedup_scratch,
+                                        idx + 1u64,
+                                        pool_len,
+                                        dedup_count
+                                    )
+                                },
+                                false ->
+                                    match text_offset > 1000000000000u64 || pool_len > 1000000000000u64 || lit_len > 1000000000000u64 {
                                         true -> PoolPackSummary {
                                                 status: POOL_ERR_OVERFLOW,
                                                 pool_len: 0u64,
                                                 unique_entries: 0u64
                                             },
                                         false -> {
-                                            let off: u64 = aligned_abs - text_offset;
-                                            let new_len: u64 = safe_add_u64(off, lit_len);
-                                            match new_len == 18446744073709551615u64 {
+                                            let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_len, lit_align);
+                                            match aligned_abs == 18446744073709551615u64 || aligned_abs < text_offset {
                                                 true -> PoolPackSummary {
                                                         status: POOL_ERR_OVERFLOW,
                                                         pool_len: 0u64,
                                                         unique_entries: 0u64
                                                     },
                                                 false -> {
-                                                    match new_len > pool_out.length {
-                                                        true -> PoolPackSummary {
+                                                    let off: u64 = aligned_abs - text_offset;
+                                                    match off <= pool_out.length && lit_len <= pool_out.length - off && lit_len <= 18446744073709551615u64 - off {
+                                                        false -> PoolPackSummary {
                                                                 status: POOL_ERR_CAPACITY,
                                                                 pool_len: 0u64,
                                                                 unique_entries: 0u64
                                                             },
-                                                        false -> {
-                                                            zero_fill_pool(pool_out, pool_len, off);
-                                                            copy_literal_bytes(source_bytes, lit.data_start, lit.data_len, pool_out, off, 0u64);
-                                                            offsets_out[idx] = off;
-                                                            let next_dedup: u64 = match found < dedup_count && found < dedup_scratch.length {
+                                                        true -> {
+                                                            let new_len: u64 = off + lit_len;
+                                                            match found < dedup_count && found < dedup_scratch.length {
                                                                 true -> {
+                                                                    zero_fill_pool(pool_out, pool_len, off);
+                                                                    copy_literal_bytes(source_bytes, lit.data_start, lit_len, pool_out, off, 0u64);
+                                                                    offsets_out[idx] = off;
                                                                     dedup_scratch[found] = LiteralDedupEntry {
                                                                         data_start: lit.data_start,
-                                                                        data_len: lit.data_len,
+                                                                        data_len: lit_len,
                                                                         pool_offset: off
                                                                     };
-                                                                    dedup_count
+                                                                    pack_literals_loop(
+                                                                        source_bytes,
+                                                                        slices,
+                                                                        slice_count,
+                                                                        text_offset,
+                                                                        pool_out,
+                                                                        offsets_out,
+                                                                        dedup_scratch,
+                                                                        idx + 1u64,
+                                                                        new_len,
+                                                                        dedup_count
+                                                                    )
                                                                 },
                                                                 false ->
                                                                     match dedup_count < dedup_scratch.length {
+                                                                        false ->
+                                                                            PoolPackSummary {
+                                                                                status: POOL_ERR_CAPACITY,
+                                                                                pool_len: 0u64,
+                                                                                unique_entries: 0u64
+                                                                            },
                                                                         true -> {
+                                                                            zero_fill_pool(pool_out, pool_len, off);
+                                                                            copy_literal_bytes(source_bytes, lit.data_start, lit_len, pool_out, off, 0u64);
+                                                                            offsets_out[idx] = off;
                                                                             dedup_scratch[dedup_count] = LiteralDedupEntry {
                                                                                 data_start: lit.data_start,
-                                                                                data_len: lit.data_len,
+                                                                                data_len: lit_len,
                                                                                 pool_offset: off
                                                                             };
-                                                                            match dedup_count < 1000000000u64 {
-                                                                                true -> dedup_count + 1u64,
-                                                                                false -> dedup_count
-                                                                            }
-                                                                        },
-                                                                        false -> dedup_count
+                                                                            pack_literals_loop(
+                                                                                source_bytes,
+                                                                                slices,
+                                                                                slice_count,
+                                                                                text_offset,
+                                                                                pool_out,
+                                                                                offsets_out,
+                                                                                dedup_scratch,
+                                                                                idx + 1u64,
+                                                                                new_len,
+                                                                                dedup_count + 1u64
+                                                                            )
+                                                                        }
                                                                     }
-                                                            };
-                                                            pack_literals_loop(
-                                                                source_bytes,
-                                                                slices,
-                                                                slice_count,
-                                                                text_offset,
-                                                                pool_out,
-                                                                offsets_out,
-                                                                dedup_scratch,
-                                                                idx + 1u64,
-                                                                new_len,
-                                                                next_dedup
-                                                            )
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -1479,5 +1518,12 @@ public machine pack_byte_literal_pool(
     offsets_out: @mutable [u64],
     dedup_scratch: @mutable [LiteralDedupEntry]
 ) -> PoolPackSummary {
-    pack_literals_loop(source_bytes, slices, slice_count, text_offset, pool_out, offsets_out, dedup_scratch, 0u64, 0u64, 0u64)
+    match slice_count > slices.length || slice_count > offsets_out.length {
+        true -> PoolPackSummary {
+                status: POOL_ERR_CAPACITY,
+                pool_len: 0u64,
+                unique_entries: 0u64
+            },
+        false -> pack_literals_loop(source_bytes, slices, slice_count, text_offset, pool_out, offsets_out, dedup_scratch, 0u64, 0u64, 0u64)
+    }
 }

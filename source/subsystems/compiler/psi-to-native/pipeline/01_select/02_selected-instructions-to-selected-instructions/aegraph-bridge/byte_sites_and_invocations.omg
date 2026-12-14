@@ -702,9 +702,20 @@ machine collect_forwarded_arguments_loop(
         false -> invocation_index,
         true -> {
             let call: CallableInvocationInput = invocations[invocation_index];
-            $total_arguments = $total_arguments +% call.scalar_arguments_len;
-            let bounds_valid: bool = call.scalar_arguments_start <= scalar_arguments.length && call.scalar_arguments_len <= scalar_arguments.length - call.scalar_arguments_start
-                && call.callee_params_start <= parameter_entries.length && call.callee_params_len <= parameter_entries.length - call.callee_params_start
+            let scalar_args_valid: bool = call.scalar_arguments_start <= scalar_arguments.length && call.scalar_arguments_len <= scalar_arguments.length - call.scalar_arguments_start;
+            match scalar_args_valid {
+                true -> {
+                    let prev_total: u64 = $total_arguments;
+                    $total_arguments = match call.scalar_arguments_len <= 18446744073709551615u64 - prev_total {
+                        true -> prev_total + call.scalar_arguments_len,
+                        false -> 18446744073709551615u64
+                    };
+                },
+                false -> {
+                    $truncated_flag = true;
+                }
+            };
+            let bounds_valid: bool = scalar_args_valid && call.callee_params_start <= parameter_entries.length && call.callee_params_len <= parameter_entries.length - call.callee_params_start
                 && call.caller_params_start <= parameter_entries.length && call.caller_params_len <= parameter_entries.length - call.caller_params_start;
             let eligible_call: bool = bounds_valid && call.has_operation && call.operation_registered && call.target_is_direct_machine && call.selected_machine_count == 1u64
                 && call.first_selected_machine_id == call.target_machine_id && call.scalar_arguments_len == call.callee_params_len;
