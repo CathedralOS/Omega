@@ -1,0 +1,35 @@
+use compiler_build_envelope.omg as env;
+
+public trait CompilerBuildEnvelopeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_compiler_build_envelope()
+    satisfies CompilerBuildEnvelopeTests::run
+    crashes? Trap
+{
+    let ok_res: |env|::CompilerBuildEnvelopeResult = |env|::validate_compiler_build_envelope(1u64);
+    require_ok(ok_res.status == |env|::CB_OK);
+    require_ok(ok_res.scope_capture_active);
+    require_ok(ok_res.checked_subpackages == 53u64);
+    require_ok(|env|::compiler_build_envelope_ready());
+
+    // Negative twin: zero executed entries must be refused by the scope capture gate.
+    let bad_res: |env|::CompilerBuildEnvelopeResult = |env|::validate_compiler_build_envelope(0u64);
+    require_ok(bad_res.status == |env|::CB_ERR_SCOPE);
+    require_ok(!bad_res.scope_capture_active);
+}
