@@ -58,6 +58,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     mutable input: |ti|::ParserCursor = |ti|::ParserCursor {
         source_id: 7u32,
         pos: 1u64,
+        end: bufs.stream.token_len,
         depth: |ti|::PARSER_MAX_NESTING_DEPTH - 1u16,
         constant_position: true
     };
@@ -135,6 +136,27 @@ public machine test_qualified_head_span_trims_only_the_outer_trivia(
     require_true(declaration_span.start == 13u32 && declaration_span.end == 17u32);
 }
 
+public machine test_unmatched_closers_leave_other_delimiter_depths_unchanged(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    // " ]{);};"
+    |cm|::stream_init(@mutable bufs.stream, 7u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 1u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 2u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 4u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 5u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 6u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    let semicolon: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_SEMICOLON);
+    require_true(semicolon.found && semicolon.offset == 5u64);
+}
+
 public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     bufs: @mutable TokenInputTestBufs
 )
@@ -174,42 +196,45 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     |cm|::stream_finish(@mutable bufs.stream);
 
     // cursor_new skips leading whitespace to token 1 ('f').
-    let c0: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
-    require_true(c0.pos == 1u64);
+    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    require_true(input.pos == 1u64);
 
-    // Top-level ';' skips the nested ';' at index 8 and finds index 13.
-    let semi: |ti|::OptionalPos = |ti|::find_top_level_punctuation(@bufs.stream, c0, |ti|::PUNCT_SEMICOLON);
-    require_true(semi.found && semi.pos == 13u64);
+    // The semicolon at token 13 is 12 raw tokens from the first identifier.
+    let semicolon: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_SEMICOLON);
+    require_true(semicolon.found && semicolon.offset == 12u64);
+    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_COMMA).found);
+    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, input, |cm|::KIND_IDENTIFIER).found);
+    let inside: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, |ti|::cursor_advance(@bufs.stream, input));
+    require_true(inside.pos == 3u64);
+    let close_paren: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, inside, |ti|::PUNCT_RIGHT_PAREN);
+    require_true(close_paren.found && close_paren.offset == 9u64);
 
-    // Top-level ',' is absent (only appears inside parens at index 4).
-    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, c0, |ti|::PUNCT_COMMA).found);
-
-    // Starting inside '(' (token 3), top-level ')' matches the closing ')' at index 12!
-    let c_in_paren: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, |ti|::cursor_advance(@bufs.stream, c0));
-    require_true(c_in_paren.pos == 3u64);
-    let close_paren: |ti|::OptionalPos = |ti|::find_top_level_punctuation(@bufs.stream, c_in_paren, |ti|::PUNCT_RIGHT_PAREN);
-    require_true(close_paren.found && close_paren.pos == 12u64);
+    mutable rest: |ti|::ParserCursor = input;
+    rest.pos = 13u64;
+    let before: |ti|::ParserCursor = |ti|::cursor_slice_before(input, rest);
+    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, before, |ti|::PUNCT_SEMICOLON).found);
+    let at_start: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, rest, |ti|::PUNCT_SEMICOLON);
+    require_true(at_start.found && at_start.offset == 0u64);
+    let empty: |ti|::ParserCursor = |ti|::cursor_slice_before(rest, rest);
+    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, empty, |ti|::PUNCT_SEMICOLON).found);
+    require_true(|ti|::cursor_advance(@bufs.stream, empty).pos == rest.pos);
+    require_true(|ti|::expected_one_of_here(@bufs.stream, empty, 1u8).found_eof);
 
     // Single-token span fast path and multi-token trailing-trivia trimming.
-    let c1: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, c0);
-    let sp_single: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, c0, c1);
-    require_true(sp_single.source_id == 7u32 && sp_single.start == 1u32 && sp_single.end == 2u32);
-    let c_after_comma: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, |ti|::cursor_advance(@bufs.stream, c_in_paren));
-    require_true(c_after_comma.pos == 6u64);
-    let sp_multi: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, c_in_paren, c_after_comma);
-    require_true(sp_multi.start == 3u32 && sp_multi.end == 5u32);
+    let after_name: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, input);
+    let name_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, input, after_name);
+    require_true(name_span.source_id == 7u32 && name_span.start == 1u32 && name_span.end == 2u32);
+    let after_comma: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, |ti|::cursor_advance(@bufs.stream, inside));
+    require_true(after_comma.pos == 6u64);
+    let pair_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, inside, after_comma);
+    require_true(pair_span.start == 3u32 && pair_span.end == 5u32);
 
     // Expected-token refusal at token vs EOF.
-    let tok_err: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, c0, 2u8);
-    require_true(tok_err.expected_count == 2u8);
-    require_true(tok_err.kind == |ti|::REFUSAL_UNEXPECTED_TOKEN && !tok_err.found_eof && tok_err.found_kind == |cm|::KIND_IDENTIFIER);
-    let eof_cursor: |ti|::ParserCursor = |ti|::ParserCursor {
-        source_id: 7u32,
-        pos: 14u64,
-        depth: 0u16,
-        constant_position: false
-    };
-    let eof_err: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, eof_cursor, 1u8);
-    require_true(eof_err.expected_count == 1u8);
-    require_true(eof_err.kind == |ti|::REFUSAL_UNEXPECTED_END && eof_err.found_eof && eof_err.source_span.start == 14u32);
+    let token_error: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, input, 2u8);
+    require_true(token_error.expected_count == 2u8);
+    require_true(token_error.kind == |ti|::REFUSAL_UNEXPECTED_TOKEN && !token_error.found_eof && token_error.found_kind == |cm|::KIND_IDENTIFIER);
+    let eof_cursor: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, rest);
+    let end_error: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, eof_cursor, 1u8);
+    require_true(end_error.expected_count == 1u8);
+    require_true(end_error.kind == |ti|::REFUSAL_UNEXPECTED_END && end_error.found_eof && end_error.source_span.start == 14u32);
 }
