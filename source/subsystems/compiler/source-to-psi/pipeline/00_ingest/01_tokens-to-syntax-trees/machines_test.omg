@@ -157,3 +157,61 @@ public machine test_operational_clause_refusal_and_reset()
     check(|syntax|::parse_text("machine f() reaches none reaches none {}", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.clauses.used == 2);
 }
+
+public machine test_parameter_ranges_and_shared_type_table()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    let source: @[u8] = "data D { x: u64; } machine f(const x[erased]: D, b: @mutable [u8]) -> u64 blocks?; machine g(y: @D) {}";
+    check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.count == 3 && text.roots.parameters.used == 3);
+    check(text.roots.definitions.types.count == 8 && text.roots.definitions.types.used == 5);
+    match text.roots.items[1] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.parameters.start.arena_index == 1 && declaration.parameters.count == 2);
+            check(declaration.parameters.start.generation == 1 && declaration.return_type.arena_index == 6);
+            check(declaration.block_modality == |semantics|::MODALITY_MAY && declaration.bodyless);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let x: |declarations|::StateParameterNode = text.roots.parameters.items[0];
+    check(x.is_const && x.is_erased && !x.is_mutable && x.type_reference.arena_index == 2);
+    check(x.name.source_span.span.start == 35 && x.name.source_span.span.end == 36);
+    let b: |declarations|::StateParameterNode = text.roots.parameters.items[1];
+    check(!b.is_const && !b.is_erased && b.is_mutable && b.type_reference.arena_index == 5);
+    match text.roots.items[2] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.parameters.start.arena_index == 3 && declaration.parameters.count == 1);
+            check(declaration.return_type.arena_index == 0 && !declaration.bodyless);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!text.roots.parameters.items[2].is_mutable && text.roots.parameters.items[2].type_reference.arena_index == 8);
+}
+
+public machine test_parameter_refusal_rolls_back_the_file()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine f(a: @mutable u8) {} machine g(x:) {}", @mutable text) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 41 && error.end == 42);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(text.roots.count == 0 && text.roots.parameters.used == 0);
+    check(text.roots.definitions.types.count == 0 && text.roots.definitions.types.used == 0);
+    check(|syntax|::parse_text("machine f(@mutable self) {}", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f(x[erased, erased]: u8) {}", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f(a: u8,) {}", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f(@write x: u8, mutable: u8) {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.parameters.used == 2 && text.roots.parameters.items[0].is_mutable && !text.roots.parameters.items[1].is_mutable);
+}
