@@ -13,6 +13,7 @@ use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and
 use {system}/filesystem_host.omg as fshost;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/digest_encoder.omg as digest;
+use {build_input_trees}/captured_source.omg as sources;
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
 
@@ -79,6 +80,25 @@ public machine local_owner(
             true -> path_length(path, at + 1),
             _ -> at
         }
+    }
+}
+
+// A bundled key carries the full installation's normalized content identity
+// and the catalog directory. The host path and requester alias are absent.
+public machine bundled_owner(
+    name: @[u8],
+    library: @|sources|::ToolchainTreeIdentity,
+    directory: @[u8]
+) -> PublicationOwner {
+    transition library.ok && |declarations|::project_name_is_valid(name) && |sources|::snapshot_path_is_canonical(directory, false) {
+        true -> {
+            let identity: |pkey|::PackageKeyIdentity = |pkey|::compute_key_digest_path(name, |pkey|::LIN_BUNDLED, @library.digest[..], directory);
+            transition identity.ok {
+                true -> PublicationOwner::Selected { key: identity.digest.bytes },
+                _ -> PublicationOwner::Failed
+            }
+        },
+        _ -> PublicationOwner::Failed
     }
 }
 

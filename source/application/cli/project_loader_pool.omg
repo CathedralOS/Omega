@@ -111,6 +111,8 @@ public data ImportRange [copy] {
 
 public data ProjectPool {
     inventory: |inv|::Inventory;
+    library: |inv|::Library;
+    capture_owner: bool;
     // Both modes preserve names, paths and the entry name below META_CAP.
     // Direct source and streamed windows share one contiguous address space.
     buf: [u8; POOL_CAP];
@@ -352,6 +354,8 @@ public machine project_pool_init(
     pool.file_count = 0;
     pool.is_build = false;
     pool.inventory.active = false;
+    pool.library.active = false;
+    pool.capture_owner = false;
     pool.sibling_build = |capture|::SiblingBuild::Unsupported;
     pool.publication = PublicationStatus::Unsupported;
     pool.entry_fid = 0;
@@ -515,6 +519,52 @@ public machine begin_file_batch(
     }
 }
 
+public machine is_bundled(
+    pool: @ProjectPool,
+    package: u64
+) -> bool {
+    package < pool.pkg_count && package < MAX_PKG_ROOTS && pool.pkg_is_bundled[package] != 0
+}
+
+public machine open_project_file(
+    pool: @ProjectPool,
+    package: u16,
+    path: @[u8]
+) -> |inv|::Input
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    let index: u64 = package as u64;
+    transition pool.library.active && is_bundled(pool, index) && index < MAX_PKG_ROOTS {
+        true -> {
+            let dir: u64 = pool.pkg_dir_start[index];
+            let len: u64 = pool.pkg_dir_len[index];
+            transition len > 0 && len < path.length && path[len] == 47 && buf_span_eq_lit(@pool.buf[..], dir, len, @path[..len]) {
+                true -> |inv|::bundled_cursor(|inv|::library_file(@pool.library, path)),
+                _ -> |inv|::Input::Missing
+            }
+        },
+        _ -> blocks? |inv|::open_source(@pool.inventory, package == |arena|::PKG_ROOT, path)
+    }
+}
+
+public machine read_dependency_build(
+    library: @|inv|::Library,
+    bundled: bool,
+    path: @[u8],
+    buffer: @mutable [u8]
+) -> u64
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition bundled && library.active {
+        true -> |inv|::read_library_file(library, path, buffer),
+        _ -> blocks? read_complete_build_source(path, buffer)
+    }
+}
+
 // Read through EOF into separate scratch storage. Return zero if the
 // source cannot be read in full within the caller's buffer.
 public machine read_complete_build_source(
@@ -609,7 +659,7 @@ public machine read_complete_build_source(
 // byte is verified readable and counted in `out_total_len` / `pool.total_source_bytes`.
 public machine pool_read_file_streaming(
     pool: @mutable ProjectPool,
-    root: bool,
+    package: u16,
     path: @[u8],
     out_start: @mutable u64,
     out_avail_len: @mutable u64,
@@ -622,7 +672,7 @@ public machine pool_read_file_streaming(
     $out_start = META_CAP;
     $out_avail_len = 0;
     $out_total_len = 0;
-    mutable file: |inv|::Input = blocks? |inv|::open_source(@pool.inventory, root, path);
+    mutable file: |inv|::Input = blocks? open_project_file(pool, package, path);
     transition |inv|::available(file) {
         true -> blocks? read_opened(pool, @mutable file, out_start, out_avail_len, out_total_len),
         _ -> false
@@ -724,7 +774,7 @@ public machine pool_read_file_streaming(
         reaches |fsauth|::FilesystemContentRead
         terminates?
     {
-        let rres: |fs|::IoResult = blocks? |inv|::read(@pool.inventory, file, @mutable pool.buf[pos..end_w], want);
+        let rres: |fs|::IoResult = blocks? |inv|::read_project(@pool.inventory, @pool.library, file, @mutable pool.buf[pos..end_w], want);
         transition rres {
             |fs|::IoResult::Ok { count } ->
                 match count == 0 {
@@ -870,7 +920,13 @@ public machine pool_read_file_streaming(
         terminates?
     {
         let want: u64 = STREAM_READ_CHUNK - kept;
-        let rres: |fs|::IoResult = blocks? |inv|::read(@pool.inventory, file, @mutable pool.buf[META_CAP + kept..META_CAP + STREAM_READ_CHUNK], want);
+        let rres: |fs|::IoResult = blocks? |inv|::read_project(
+            @pool.inventory,
+            @pool.library,
+            file,
+            @mutable pool.buf[META_CAP + kept..META_CAP + STREAM_READ_CHUNK],
+            want
+        );
         transition rres {
             |fs|::IoResult::Ok { count } ->
                 match count == 0 {
@@ -898,8 +954,9 @@ public machine pool_read_file_streaming(
         reaches |fsauth|::FilesystemContentRead
         terminates?
     {
-        let rres: |fs|::IoResult = blocks? |inv|::read(
+        let rres: |fs|::IoResult = blocks? |inv|::read_project(
             @pool.inventory,
+            @pool.library,
             file,
             @mutable pool.buf[META_CAP + STREAM_READ_CHUNK..META_CAP + STREAM_READ_CHUNK + STREAM_READ_CHUNK],
             STREAM_READ_CHUNK
@@ -1206,7 +1263,7 @@ public machine load_catalog(
             };
             transition end <= path.length {
                 true -> {
-                    let size: u64 = blocks? read_complete_build_source(@path[..end], @mutable pool.catalog_bytes[..]);
+                    let size: u64 = blocks? read_dependency_build(@pool.library, true, @path[..end], @mutable pool.catalog_bytes[..]);
                     transition size > 0 && size <= BUILD_BUFFER_SIZE {
                         true -> {
                             pool.catalog_count = |packages|::index_catalog(@pool.catalog_bytes[..size], @mutable pool.catalog_entries[..]);
@@ -1256,18 +1313,42 @@ public machine bundled_path(
     }
 }
 
+public machine bundled_owner(
+    pool: @ProjectPool,
+    name: @[u8],
+    path: @[u8]
+) -> |capture|::PublicationOwner
+    terminates?
+{
+    let count: u64 = pool.catalog_count;
+    transition pool.library.active && pool.library.identity.ok && count > 0 && count <= MAX_PKG_ROOTS {
+        true -> {
+            let directory: |views|::FieldSpan = |packages|::directory_for(@pool.catalog_bytes[..], @pool.catalog_entries[..count], name);
+            let offset: u64 = directory.offset;
+            let size: u64 = directory.length;
+            mutable expected: [u8; 512];
+            let length: u64 = bundled_path(pool, name, @mutable expected[..]);
+            transition size > 0 && offset <= BUILD_BUFFER_SIZE && size <= BUILD_BUFFER_SIZE - offset && length <= expected.length && buf_span_eq_lit(
+                    @expected[..],
+                    0,
+                    length,
+                    path
+                ) {
+                true -> |capture|::bundled_owner(name, @pool.library.identity, @pool.catalog_bytes[offset..offset + size]),
+                _ -> |capture|::PublicationOwner::Failed
+            }
+        },
+        _ -> |capture|::PublicationOwner::Failed
+    }
+}
+
 // Only the bundled system adapters still use intrinsic boundary operations.
 // Other catalog entries follow the same product path as local dependencies.
 public machine is_system_bundle(
     pool: @ProjectPool,
     package: u64
 ) -> bool {
-    package < pool.pkg_count && package < MAX_PKG_ROOTS && pool.pkg_is_bundled[package] != 0 && buf_span_eq_lit(
-        @pool.buf[..],
-        pool.pkg_name_start[package],
-        pool.pkg_name_len[package],
-        "system"
-    )
+    package < MAX_PKG_ROOTS && is_bundled(pool, package) && buf_span_eq_lit(@pool.buf[..], pool.pkg_name_start[package], pool.pkg_name_len[package], "system")
 }
 
 public machine find_pkg_by_dir(

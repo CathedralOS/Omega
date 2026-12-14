@@ -1,5 +1,6 @@
 use cli/project_inventory.omg as inventory;
 use cli/project_capture.omg as capture;
+use {build_input_trees}/captured_source.omg as sources;
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/codec_bytes.omg as bytes;
 use {system}/filesystem.omg as fs;
@@ -190,6 +191,108 @@ machine captured_file_cursor()
             _ -> false
         }
     }
+}
+
+machine bundled_package_owner()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    // Independent BLAKE3 vector for a zero library digest. The directory
+    // intentionally differs from the declaring name.
+    mutable identity: |sources|::ToolchainTreeIdentity = |sources|::ToolchainTreeIdentity { ok: true, .. };
+    let expected: [u8; 32] = [
+        60,
+        200,
+        204,
+        184,
+        114,
+        57,
+        246,
+        215,
+        128,
+        223,
+        170,
+        228,
+        162,
+        193,
+        133,
+        111,
+        91,
+        150,
+        23,
+        155,
+        255,
+        241,
+        200,
+        99,
+        204,
+        109,
+        139,
+        69,
+        219,
+        221,
+        160,
+        134
+    ];
+    |fix|::require_true(matches(|capture|::bundled_owner("widget", @identity, "packages/tools"), @expected[..]));
+    |fix|::require_true(!matches(|capture|::bundled_owner("widget", @identity, "widget"), @expected[..]));
+    |fix|::require_true(!matches(|capture|::bundled_owner("alias", @identity, "packages/tools"), @expected[..]));
+    identity.digest[0] = 1;
+    |fix|::require_true(!matches(|capture|::bundled_owner("widget", @identity, "packages/tools"), @expected[..]));
+    |fix|::require_true(refused(|capture|::bundled_owner("widget", @identity, "../tools")));
+    identity.ok = false;
+    |fix|::require_true(refused(|capture|::bundled_owner("widget", @identity, "packages/tools")));
+
+    machine matches(
+        owner: |capture|::PublicationOwner,
+        expected: @[u8]
+    ) -> bool {
+        match owner {
+            |capture|::PublicationOwner::Selected { key } -> |tree|::cmp_bytes(@key[..], expected) == 0,
+            _ -> false
+        }
+    }
+
+    machine refused(
+        owner: |capture|::PublicationOwner
+    ) -> bool {
+        match owner {
+            |capture|::PublicationOwner::Failed -> true,
+            _ -> false
+        }
+    }
+}
+
+machine bundled_library_view()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable library: |inventory|::Library;
+    library.active = true;
+    library.identity = |sources|::ToolchainTreeIdentity { ok: true, .. };
+    library.prefix_len = 4;
+    |fix|::require_true(|bytes|::write_bytes(@mutable library.prefix[..], 0, "/lib").ok);
+    library.files.count = 1;
+    library.files.end = 15;
+    library.files.rows[0] = |tree|::TreeEntryRef {
+        kind: |tree|::ENTRY_FILE,
+        path_start: 0,
+        path_len: 12,
+        payload_start: 12,
+        payload_len: 3,
+        ..
+    };
+    |fix|::require_true(|bytes|::write_bytes(@mutable library.pool[..], 0, "packages.tsvabc").ok);
+    mutable out: [u8; 4] = "....";
+    |fix|::require_true(|inventory|::read_library_file(@library, "/lib/packages.tsv", @mutable out[..]) == 3 && |tree|::cmp_bytes(@out[..], "abc.") == 0);
+    |fix|::require_true(|inventory|::read_library_file(@library, "/lib/packages.tsv", @mutable out[..3]) == 0);
+    |fix|::require_true(!|inventory|::available(|inventory|::library_file(@library, "/lib2/packages.tsv")));
+    |fix|::require_true(!|inventory|::available(|inventory|::library_file(@library, "/lib/../packages.tsv")));
+    |fix|::require_true(!|inventory|::available(|inventory|::library_file(@library, "/lib/missing.omg")));
+    library.identity.ok = false;
+    |fix|::require_true(!|inventory|::available(|inventory|::library_file(@library, "/lib/packages.tsv")));
 }
 
 // The selector follows enough inventory arguments to cross both the old

@@ -2057,7 +2057,7 @@ machine run_one_file(
     );
     let ok: bool = match dlen > 0 && dlen <= 512 {
         true -> {
-            let ores: |inv|::Input = blocks? |inv|::open_source(@pool.inventory, pkg_id == |arena|::PKG_ROOT, @dpath[0..dlen]);
+            let ores: |inv|::Input = blocks? |pl_pool|::open_project_file(pool, pkg_id, @dpath[0..dlen]);
             blocks? open_file(
                 ores,
                 pool,

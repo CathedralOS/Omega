@@ -385,7 +385,7 @@ public machine fill_source_window(
             reaches |fsauth|::FilesystemContentRead
             terminates?
         {
-            let read_result: |fs|::IoResult = blocks? |inv|::read(@pool.inventory, file, @mutable pool.buf[start..end], requested);
+            let read_result: |fs|::IoResult = blocks? |inv|::read_project(@pool.inventory, @pool.library, file, @mutable pool.buf[start..end], requested);
             transition read_result {
                 |fs|::IoResult::Ok { count } ->
                     match count == 0 {
@@ -1177,8 +1177,9 @@ machine read_package_dependencies(
     info.pkg_name_s = 0;
     info.pkg_name_l = 0;
     deps.count = 0;
+    let bundled: bool = |pl_pool|::is_bundled(pool, owner as u64);
     let size: u64 = match len > 0 && len <= |pl_pool|::PATH_BUF_CAP && start <= |pl_pool|::POOL_CAP && |pl_pool|::BUILD_BUFFER_SIZE <= |pl_pool|::POOL_CAP - start {
-        true -> blocks? |pl_pool|::read_complete_build_source(@path[0..len], @mutable pool.buf[start..start + |pl_pool|::BUILD_BUFFER_SIZE]),
+        true -> blocks? |pl_pool|::read_dependency_build(@pool.library, bundled, @path[0..len], @mutable pool.buf[start..start + |pl_pool|::BUILD_BUFFER_SIZE]),
         _ -> 0
     };
     transition {
@@ -1416,7 +1417,11 @@ public machine register_build_deps(
             true -> e_al_l,
             _ -> pool.pkg_name_len[existing as u64]
         };
-        let reg_ok: bool = ns < |pl_pool|::POOL_CAP && nl > 0 && |arena|::register_pkg_dep(prog, parent_pid, existing, ns, nl, 0);
+        // Equal host directories cannot substitute a local lineage for a
+        // bundled one or vice versa when assigning publication keys.
+        let bundled: bool = deps.entries[i].kind == |cli|::DEP_SRC_BUNDLED;
+        let same_origin: bool = !pool.library.active || bundled == |pl_pool|::is_bundled(pool, existing as u64);
+        let reg_ok: bool = same_origin && ns < |pl_pool|::POOL_CAP && nl > 0 && |arena|::register_pkg_dep(prog, parent_pid, existing, ns, nl, 0);
         transition reg_ok {
             true -> blocks? walk(pool, parent_pid, rds, rdl, deps, i + 1, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)

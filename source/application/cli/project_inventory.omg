@@ -21,6 +21,7 @@ public data Input [copy] {
     case Missing;
     case Host(file: |fs|::File);
     case Captured(offset: u64, remaining: u64);
+    case Bundled(offset: u64, remaining: u64);
 }
 
 public machine lookup(
@@ -218,4 +219,112 @@ public machine source_name(
     root: bool
 ) -> bool {
     name.length > 4 && |tree|::cmp_bytes(@name[name.length - 4..], ".omg") == 0 && (!root || |tree|::cmp_bytes(name, "build.omg") != 0)
+}
+
+// The command's page-backed project storage owns the library independently
+// of the explicit root inventory. A failed capture never permits a host read.
+public data Library {
+    active: bool;
+    identity: |sources|::ToolchainTreeIdentity;
+    prefix: [u8; 512];
+    prefix_len: u64;
+    files: |capture|::Selection;
+    pool: [u8; 6291456];
+}
+
+public machine capture_library(
+    library: @mutable Library,
+    root: @[u8]
+)
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    library.active = true;
+    library.identity = |sources|::ToolchainTreeIdentity { .. };
+    library.prefix_len = root.length;
+    let copied: bool = root.length > 0 && |bytes|::write_bytes(@mutable library.prefix[..], 0, root).ok;
+    let ok: bool = copied && blocks? |capture|::capture_tree(root, @mutable library.pool[..], @mutable library.files);
+    let count: u64 = library.files.count;
+    let used: u64 = library.files.end;
+    match ok && count > 0 && count <= library.files.rows.length && used <= library.pool.length {
+        true -> {
+            library.identity = |sources|::toolchain_tree_identity(@library.files.rows[..count], @library.pool[..used], @library.pool[..used]);
+        },
+        _ -> {}
+    };
+}
+
+public machine library_file(
+    library: @Library,
+    path: @[u8]
+) -> Input {
+    let base: u64 = library.prefix_len;
+    transition library.active && library.identity.ok && base > 0 && base <= library.prefix.length && base < path.length && path[base] == 47 && |tree|::cmp_bytes(
+            @library.prefix[..base],
+            @path[..base]
+        ) == 0 {
+        true -> lookup_file(@library.files, @library.pool[..], @path[base + 1..]),
+        _ -> Input::Missing
+    }
+}
+
+public machine read_library_file(
+    library: @Library,
+    path: @[u8],
+    buffer: @mutable [u8]
+) -> u64 {
+    let input: Input = library_file(library, path);
+    transition input {
+        Input::Captured { offset, remaining } -> {
+            transition remaining < buffer.length && offset <= library.pool.length && remaining <= library.pool.length - offset && |bytes|::write_bytes(
+                    buffer,
+                    0,
+                    @library.pool[offset..offset + remaining]
+                ).ok {
+                true -> remaining,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+// Keep the source of each cursor through partial reads and streamed replays.
+public machine read_project(
+    inventory: @Inventory,
+    library: @Library,
+    cursor: @mutable Input,
+    buffer: @mutable [u8],
+    requested: u64
+) -> |fs|::IoResult
+    blocks?
+    reaches |auth|::FilesystemContentRead
+    terminates?
+{
+    let current: Input = $cursor;
+    transition current {
+        Input::Bundled { offset, remaining } -> {
+            let used: u64 = library.files.end;
+            transition library.active && library.identity.ok && used <= library.pool.length {
+                true -> {
+                    mutable file: Input = Input::Captured { offset: offset, remaining: remaining };
+                    let result: |fs|::IoResult = read_captured(@library.pool[..used], @mutable file, buffer, requested);
+                    $cursor = bundled_cursor(file);
+                    result
+                },
+                _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+            }
+        },
+        _ -> blocks? read(inventory, cursor, buffer, requested)
+    }
+}
+
+public machine bundled_cursor(
+    file: Input
+) -> Input {
+    match file {
+        Input::Captured { offset, remaining } -> Input::Bundled { offset: offset, remaining: remaining },
+        _ -> Input::Missing
+    }
 }

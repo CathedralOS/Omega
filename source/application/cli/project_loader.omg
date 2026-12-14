@@ -223,12 +223,13 @@ machine read_staged_dep_file(
         let pds: u64 = pool.pkg_dir_start[pid_u];
         let pdl: u64 = pool.pkg_dir_len[pid_u];
         transition pds <= |pl_pool|::POOL_CAP && pdl <= |pl_pool|::POOL_CAP - pds {
-            true -> blocks? read_pkg_build(pool, pds, pdl, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
+            true -> blocks? read_pkg_build(pool, pid_u as u16, pds, pdl, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
             _ -> false
         }
     }
     machine read_pkg_build(
         pool: @mutable |pl_pool|::ProjectPool,
+        package: u16,
         pds: u64,
         pdl: u64,
         rel_s: u64,
@@ -246,12 +247,13 @@ machine read_staged_dep_file(
         mutable bpath: [u8; 512];
         let blen: u64 = |pl_stm|::join_paths(@pool.buf[pds..pds + pdl], "build.omg", @mutable bpath[..]);
         transition blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? load_and_map(pool, @bpath[0..blen], pds, pdl, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
+            true -> blocks? load_and_map(pool, package, @bpath[0..blen], pds, pdl, rel_s, rel_l, ts, out_src_s, out_avail_l, out_total_l),
             _ -> false
         }
     }
     machine load_and_map(
         pool: @mutable |pl_pool|::ProjectPool,
+        package: u16,
         bpath: @[u8],
         pds: u64,
         pdl: u64,
@@ -270,7 +272,7 @@ machine read_staged_dep_file(
         // Keep the temporary Build source separate from the Product's
         // contiguous buffer or current streaming window.
         mutable build_src: [u8; 65536];
-        let bl: u64 = blocks? |pl_pool|::read_complete_build_source(bpath, @mutable build_src[..]);
+        let bl: u64 = blocks? |pl_pool|::read_dependency_build(@pool.library, |pl_pool|::is_bundled(pool, package as u64), bpath, @mutable build_src[..]);
         mutable mapped: [u8; 256];
         mutable mlen: u64 = 0;
         let found: bool = bl > 0 && bl <= build_src.length && pl_find_copy_src_for_rel(
@@ -282,12 +284,13 @@ machine read_staged_dep_file(
         );
         let ml: u64 = mlen;
         transition found && ml > 0 && ml <= 256 {
-            true -> blocks? read_mapped(pool, pds, pdl, @mapped[0..ml], out_src_s, out_avail_l, out_total_l),
+            true -> blocks? read_mapped(pool, package, pds, pdl, @mapped[0..ml], out_src_s, out_avail_l, out_total_l),
             _ -> false
         }
     }
     machine read_mapped(
         pool: @mutable |pl_pool|::ProjectPool,
+        package: u16,
         pds: u64,
         pdl: u64,
         mapped: @[u8],
@@ -303,7 +306,7 @@ machine read_staged_dep_file(
         mutable spath: [u8; 512];
         let slen: u64 = |pl_stm|::join_paths(@pool.buf[pds..pds + pdl], mapped, @mutable spath[..]);
         transition slen > 0 && slen <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? |pl_pool|::pool_read_file_streaming(pool, false, @spath[0..slen], out_src_s, out_avail_l, out_total_l),
+            true -> blocks? |pl_pool|::pool_read_file_streaming(pool, package, @spath[0..slen], out_src_s, out_avail_l, out_total_l),
             _ -> false
         }
     }
@@ -466,14 +469,7 @@ machine load_and_index_queued_files(
         mutable src_s: u64 = 0;
         mutable avail_l: u64 = 0;
         mutable total_l: u64 = 0;
-        let ok_r: bool = blocks? |pl_pool|::pool_read_file_streaming(
-            pool,
-            pkg_id == |arena|::PKG_ROOT,
-            dpath,
-            @mutable src_s,
-            @mutable avail_l,
-            @mutable total_l
-        );
+        let ok_r: bool = blocks? |pl_pool|::pool_read_file_streaming(pool, pkg_id, dpath, @mutable src_s, @mutable avail_l, @mutable total_l);
         transition ok_r {
             true -> blocks? after_read_one(pool, cur, pkg_id, rel_s, rel_l, src_s, avail_l, total_l, ts, prog),
             _ -> blocks? try_staged(pool, cur, pkg_id, rel_s, rel_l, ts, prog)
@@ -1157,7 +1153,7 @@ machine do_stream_scan(
     terminates?
 {
     |pl_pool|::reset_file_imports(pool);
-    mutable input: |inv|::Input = blocks? |inv|::open_source(@pool.inventory, scan.package == |arena|::PKG_ROOT, dpath);
+    mutable input: |inv|::Input = blocks? |pl_pool|::open_project_file(pool, scan.package, dpath);
     transition |inv|::available(input) {
         true -> {
             let ok: bool = blocks? stream_opened_file(pool, scan, @mutable input, ts, prog, sidx);
@@ -1594,6 +1590,7 @@ public machine load_project_from_disk(
 {
     |pl_pool|::project_pool_init(pool);
     pool.requested_target = request.target;
+    pool.capture_owner = request.capture_owner;
     pool.streaming_mode = request.require_stream_index;
     pool.include_test_uses = request.include_test_uses;
     match request.capture_owner {
@@ -1697,7 +1694,6 @@ public machine load_project_from_disk(
                 |pl_pool|::PublicationStatus::Ready
             },
             index >= pool.pkg_count -> |pl_pool|::PublicationStatus::Failed,
-            pool.pkg_is_bundled[index] != 0 -> |pl_pool|::PublicationStatus::Unsupported,
             _ -> {
                 let name: u64 = pool.pkg_name_start[index];
                 let length: u64 = pool.pkg_name_len[index];
@@ -1705,7 +1701,10 @@ public machine load_project_from_disk(
                 let size: u64 = pool.pkg_dir_len[index];
                 transition length > 0 && name <= pool.len && length <= pool.len - name && dir <= pool.len && size <= pool.len - dir {
                     true -> {
-                        let selected: |capture|::PublicationOwner = blocks? |capture|::local_owner(@pool.buf[name..name + length], @pool.buf[dir..dir + size]);
+                        let selected: |capture|::PublicationOwner = match pool.pkg_is_bundled[index] != 0 {
+                            true -> |pl_pool|::bundled_owner(pool, @pool.buf[name..name + length], @pool.buf[dir..dir + size]),
+                            _ -> blocks? |capture|::local_owner(@pool.buf[name..name + length], @pool.buf[dir..dir + size])
+                        };
                         transition selected {
                             |capture|::PublicationOwner::Selected { key } -> {
                                 modules.package_keys[index] = key;
@@ -1977,7 +1976,7 @@ public machine load_project_from_disk(
             pool.streaming_mode = false;
             let ok_r: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_file_streaming(
                 pool,
-                true,
+                |arena|::PKG_ROOT,
                 @bpath[0..blen],
                 @mutable bsrc_s,
                 @mutable bsrc_l,
@@ -2120,6 +2119,14 @@ public machine load_project_from_disk(
         terminates?
     {
         pool.is_build = true;
+        // Capture once before the first catalog lookup. A local-only Build
+        // can still complete when no installed package is available.
+        let root: u64 = pool.library_root_start;
+        let len: u64 = pool.library_root_len;
+        match chain_depth == 0 && pool.capture_owner && pool.has_lib_root && root <= |pl_pool|::POOL_CAP && len <= |pl_pool|::POOL_CAP - root {
+            true -> blocks? |inv|::capture_library(@mutable pool.library, @pool.buf[root..root + len]),
+            _ -> {}
+        };
         match chain_depth == 0 {
             true -> {
                 pool.build_chain_count = 0;
@@ -2163,7 +2170,7 @@ public machine load_project_from_disk(
         mutable total: u64 = 0;
         let ok_r: bool = visit_ok && blocks? |pl_pool|::pool_read_file_streaming(
             pool,
-            true,
+            |arena|::PKG_ROOT,
             @bpath_copy[0..clen],
             @mutable bsrc_s,
             @mutable bsrc_l,

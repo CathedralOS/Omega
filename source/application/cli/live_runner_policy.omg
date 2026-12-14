@@ -728,7 +728,19 @@ public machine load_build_policies_leaf(
             let ds: u64 = pool.pkg_dir_start[pidx];
             let dl: u64 = pool.pkg_dir_len[pidx];
             match !|pl_pool|::is_system_bundle(pool, pidx) && dl > 0 && ds <= |loader|::POOL_CAP && dl <= |loader|::POOL_CAP - ds {
-                true -> blocks? read_dep_build(@pool.buf[ds..ds + dl], pidx as u16, prog_src, prog, sidx, active_target, ts, pol),
+                true ->
+                    blocks? read_dep_build(
+                        @pool.library,
+                        |pl_pool|::is_bundled(pool, pidx),
+                        @pool.buf[ds..ds + dl],
+                        pidx as u16,
+                        prog_src,
+                        prog,
+                        sidx,
+                        active_target,
+                        ts,
+                        pol
+                    ),
                 _ -> {}
             };
             transition {
@@ -736,6 +748,8 @@ public machine load_build_policies_leaf(
             }
         }
         machine read_dep_build(
+            library: @|inv|::Library,
+            bundled: bool,
             pkg_dir: @[u8],
             owner_pkg: u16,
             prog_src: @[u8],
@@ -753,7 +767,7 @@ public machine load_build_policies_leaf(
             let plen: u64 = |lr_hlp|::join_dir_file(pkg_dir, "build.omg", @mutable pbuf[..]);
             mutable source: [u8; |pl_pool|::BUILD_BUFFER_SIZE];
             let size: u64 = match plen > 0 && plen <= pbuf.length {
-                true -> blocks? |pl_pool|::read_complete_build_source(@pbuf[0..plen], @mutable source[..]),
+                true -> blocks? |pl_pool|::read_dependency_build(library, bundled, @pbuf[0..plen], @mutable source[..]),
                 _ -> 0
             };
             transition size > 0 && size < source.length {
