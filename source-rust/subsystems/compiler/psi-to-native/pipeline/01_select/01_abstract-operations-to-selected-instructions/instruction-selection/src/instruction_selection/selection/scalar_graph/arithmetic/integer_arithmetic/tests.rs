@@ -244,7 +244,8 @@ fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
 #[test]
 fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_constants() {
     let v_x = ValueId::new(1).unwrap();
-    let v_shift = ValueId::new(2).unwrap();
+    // Exercise folding and pinning beyond the dense prefix of both tables.
+    let v_shift = ValueId::new(65_535).unwrap();
     let v_shifted = ValueId::new(3).unwrap();
     let v_mask_shared = ValueId::new(4).unwrap();
     let v_and1 = ValueId::new(5).unwrap();
@@ -265,7 +266,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         ),
         inst(
             2,
-            Some(def(2, u64_type())),
+            Some(def(v_shift.get(), u64_type())),
             LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(13)),
         ),
         inst(

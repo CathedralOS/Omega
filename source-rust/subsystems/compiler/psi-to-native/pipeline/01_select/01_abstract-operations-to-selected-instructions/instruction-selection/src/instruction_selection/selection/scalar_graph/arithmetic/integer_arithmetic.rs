@@ -4,6 +4,7 @@ use super::super::{
     SelectedInstructionKind, SelectedInstructionProvenance, TrappingForm, TrappingOperation,
     VirtualRegisterId,
 };
+use super::value_slots::ValueSlots;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
 use target_vocabulary::arithmetic::fixed_integer_word;
@@ -86,12 +87,10 @@ pub(crate) struct ImmediateCapabilities {
     pub compare_i64_immediate: bool,
 }
 
-const DENSE_CONSTANT_LIMIT: usize = 65_536;
-
 #[derive(Default)]
 struct ConstantTable<'a> {
     entries: Vec<ConstantEntry<'a>>,
-    dense_slots: Vec<u32>,
+    slots: ValueSlots,
 }
 
 impl<'a> ConstantTable<'a> {
@@ -99,42 +98,13 @@ impl<'a> ConstantTable<'a> {
         if !entries.is_sorted_by_key(|entry| entry.value) {
             entries.sort_unstable_by_key(|entry| entry.value);
         }
-        let max_dense_id = entries
-            .iter()
-            .filter_map(|entry| {
-                let value_index = entry.value.get() as usize;
-                (value_index < DENSE_CONSTANT_LIMIT).then_some(value_index)
-            })
-            .max();
-        let mut dense_slots = match max_dense_id {
-            Some(max_id) => vec![u32::MAX; max_id + 1],
-            None => Vec::new(),
-        };
-        for (slot, entry) in entries.iter().enumerate() {
-            let value_index = entry.value.get() as usize;
-            if value_index < dense_slots.len() {
-                dense_slots[value_index] = slot as u32;
-            }
-        }
-        Self {
-            entries,
-            dense_slots,
-        }
+        let slots = ValueSlots::new(&entries, |entry| entry.value);
+        Self { entries, slots }
     }
 
     #[inline]
     fn slot(&self, value: semantic_vocabulary::ValueId) -> Option<usize> {
-        let value_index = value.get() as usize;
-        if value_index < self.dense_slots.len() {
-            let slot = self.dense_slots[value_index];
-            return (slot != u32::MAX).then_some(slot as usize);
-        }
-        if value_index < DENSE_CONSTANT_LIMIT {
-            return None;
-        }
-        self.entries
-            .binary_search_by_key(&value, |entry| entry.value)
-            .ok()
+        self.slots.lookup(value, &self.entries, |entry| entry.value)
     }
 
     #[inline]

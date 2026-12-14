@@ -32,6 +32,7 @@ mod relations;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+use super::value_slots::ValueSlots;
 use guards::{EdgeGuard, GuardComparison, GuardComparisons};
 pub(crate) use queries::{BooleanGuard, BooleanGuards};
 
@@ -1020,28 +1021,13 @@ fn carrier_range(ty: ClosedScalarType) -> Option<ValueRange> {
 
 struct ValueSlotTable {
     carriers: Vec<(ValueId, ValueRange)>,
-    dense_slots: Vec<u32>,
+    slots: ValueSlots,
 }
 
 impl ValueSlotTable {
     fn new(carriers: Vec<(ValueId, ValueRange)>) -> Self {
-        let max_id = carriers.last().map_or(0, |(id, _)| id.get() as usize);
-        let dense_slots = if max_id > 0
-            && max_id <= 65536
-            && max_id <= carriers.len().saturating_mul(8).max(64)
-        {
-            let mut slots = vec![u32::MAX; max_id + 1];
-            for (slot, &(id, _)) in carriers.iter().enumerate() {
-                slots[id.get() as usize] = slot as u32;
-            }
-            slots
-        } else {
-            Vec::new()
-        };
-        Self {
-            carriers,
-            dense_slots,
-        }
+        let slots = ValueSlots::new(&carriers, |&(value, _)| value);
+        Self { carriers, slots }
     }
 
     fn len(&self) -> usize {
@@ -1053,14 +1039,8 @@ impl ValueSlotTable {
     }
 
     fn slot_of(&self, value: ValueId) -> Option<usize> {
-        if !self.dense_slots.is_empty() {
-            let raw = self.dense_slots.get(value.get() as usize).copied()?;
-            (raw != u32::MAX).then_some(raw as usize)
-        } else {
-            self.carriers
-                .binary_search_by_key(&value, |(id, _)| *id)
-                .ok()
-        }
+        self.slots
+            .lookup(value, &self.carriers, |&(value, _)| value)
     }
 
     fn into_carriers(self) -> Vec<(ValueId, ValueRange)> {
