@@ -63,9 +63,15 @@ public data DataDefinition [copy] {
     members: |spans|::PageHandleSpan;
 }
 
+public data DataField [copy] {
+    name: |ids|::Identifier;
+    type_reference: |spans|::PageHandle;
+    is_erased: bool;
+}
+
 public data DataMember [copy] {
-    case Field(name: |ids|::Identifier, type_reference: |spans|::PageHandle);
-    case Variant(name: |ids|::Identifier);
+    case Field(value: DataField);
+    case Variant(name: |ids|::Identifier, payload: |spans|::PageHandleSpan);
 }
 
 public data CapabilityDefinition [copy] {
