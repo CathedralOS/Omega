@@ -9,7 +9,6 @@
 //! declaration names", and "An explicit `..` may waive the remaining
 //! components."
 
-use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{MatchFieldAction, TableMatchField};
@@ -102,7 +101,9 @@ pub(crate) fn parse_positional_pattern<'tokens, 'source>(
         }
         let position = u32::try_from(rows.len())
             .map_err(|_| input.error_here("a positional pattern has too many components"))?;
-        let written = input.current_source_span();
+        let written = input
+            .first_source_span()
+            .ok_or_else(|| input.error_here("expected a positional pattern component or `)`"))?;
         let (action, rest) = component(syntax_trees, input, &rows)?;
         rows.push(TableMatchField {
             component: language_core::PatternComponent::Fields,
@@ -149,19 +150,21 @@ fn component<'tokens, 'source>(
             "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value",
         )
     };
-    if input.at_contextual("_") {
-        return Ok((MatchFieldAction::Waive, input.take_contextual("_")?));
-    }
-    if !input.at_identifier() || input.at_contextual("true") || input.at_contextual("false") {
+    if !input.at_identifier() {
         return Err(refused());
     }
-    let (binding, rest) = input.take_identifier().map_err(|_: ParseError| refused())?;
+    let (binding, rest) = input.take_identifier()?;
+    let binding_name = binding.as_str(syntax_trees);
+    match binding_name {
+        "_" => return Ok((MatchFieldAction::Waive, rest)),
+        "true" | "false" => return Err(refused()),
+        _ => {}
+    }
     if !rest.at_punctuation(PunctuationKind::Comma)
         && !rest.at_punctuation(PunctuationKind::RightParen)
     {
         return Err(refused());
     }
-    let binding_name = binding.as_str(syntax_trees);
     let repeated = earlier.iter().any(|row| {
         matches!(&row.action, MatchFieldAction::Bind(other)
             if other.as_str(syntax_trees) == binding_name)

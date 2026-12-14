@@ -270,12 +270,36 @@ fn a_rest_that_is_not_final_is_refused_where_the_pattern_continues() {
     assert_eq!(at, "first");
 }
 
+#[test]
+fn truncated_positional_patterns_report_the_end_of_input() {
+    for source in [
+        "machine f(x: Pair) { let (",
+        "machine f(x: Pair) { let (first, /* trailing trivia */ ",
+        "machine f(x: Pair) { let (_,",
+    ] {
+        let error = parse(source).expect_err(source);
+        assert_eq!(
+            error.kind,
+            diagnostics::ParseRefusalKind::UnexpectedEnd,
+            "{source}"
+        );
+        assert_eq!(error.source_span.span.start, source.len(), "{source}");
+        assert_eq!(error.source_span.span.end, source.len(), "{source}");
+    }
+}
+
 /// What a component may be. A value test, a repeated binding and one name
 /// in parentheses are each refused at the token that makes them so.
 #[test]
 fn a_component_is_a_binding_name_or_a_waiver() {
     for (pattern, at, says) in [
         ("(first, 0)", "0", "positional patterns only allow bindings"),
+        (
+            "(name other)",
+            "name",
+            "positional patterns only allow bindings",
+        ),
+        ("(_ other)", "other", "expected `,` or `)`"),
         (
             "(first, true)",
             "true",
