@@ -119,6 +119,38 @@ machine main() crashes? Trap {
     );
     drop(scratch_neg);
 
+    let c_layout_non_pow2_align = r#"use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/memory/layout.omg;
+data Record [copy] { first: u8; second: u64; last: u16; }
+BadAlignPolicy satisfies |layout|::FixedLayout<Record> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable bad: |layout|::Schema = move schema;
+        bad.fields[0].align = 3;
+        |c_layout|::CAbiPolicy::<Record>::plan(move bad, target)
+    }
+}
+machine main() {
+    mutable record: |layout|::LayoutStorage<Record, BadAlignPolicy>;
+    record.first = 1u8;
+    record.second = 2u64;
+    record.last = 3u16;
+    _ = record.first;
+}
+"#;
+    let scratch_bad_align = project::stage(
+        "c-layout-e2e-non-pow2-align",
+        &[
+            ("main.omg", c_layout_non_pow2_align),
+            ("build.omg", &c_layout_build),
+        ],
+    );
+    let bad_align = run_psi(scratch_bad_align.path(), &library);
+    assert!(
+        !bad_align.status.success(),
+        "CAbiPolicy must refuse non-power-of-two field alignment"
+    );
+    drop(scratch_bad_align);
+
     // 2. Constant domain fact carried through plan-laid storage (`const SAVED`)
     //    verifying both the domain predicate and authored byte offsets on Psi
     //    and native, with its 41u64 negative twin refused.
