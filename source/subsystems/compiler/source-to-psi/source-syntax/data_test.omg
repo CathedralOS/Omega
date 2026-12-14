@@ -267,3 +267,66 @@ public machine test_case_payload_refusals_clear_partial_fields()
     check(|syntax|::parse_text("data D { case A(x: T,) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.payload_field_count == 1);
 }
+
+public machine test_boundary_data_shares_the_generic_header()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "public boundary data Ptr<T, const N: u64> [linear]; data Ordinary<T> requires true { value: T; }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.tables.generics.type_count == 3 && file.roots.tables.data_member_count == 1);
+    match file.roots.items[0] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Definition { definition } -> {
+                    check(definition.requires_facts.count == 0u32);
+                    check(definition.is_public && definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE);
+                    check(definition.members.count == 0 && definition.generics.type_parameters.count == 2);
+                    check(definition.properties.multiplicity == |semantics|::MULTIPLICITY_LINEAR);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.items[1] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Definition { definition } -> {
+                    check(definition.requires_facts.count == 1u32);
+                    check(!definition.is_public && definition.supply_mode == |semantics|::SUPPLY_CHECKED_SHAPE);
+                    check(definition.members.count == 1 && definition.generics.type_parameters.start.arena_index == 3);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("boundary data Ptr<T> requires false;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.generics.type_count == 0 && file.roots.count == 0);
+    check(|syntax|::parse_text("boundary data Ptr<T> {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary data Ptr<T> = T;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Ptr<T>;", @mutable file) in |syntax|::ParseResult::Parse);
+}
+
+public machine test_retired_contracts_on_declarations()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("boundary data B requires machine F();", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data A<T> requires machine F satisfies X;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine a() suspends requires machine A::b();", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T { machine a() requires machine A(); }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T<A> requires machine ;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T<A>: Parent<A> requires machine Op();", @mutable file) in |syntax|::ParseResult::Parse);
+}
