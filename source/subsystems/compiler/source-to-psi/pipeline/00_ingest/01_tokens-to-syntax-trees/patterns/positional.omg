@@ -49,54 +49,6 @@ public data PositionalPatternResult {
     rows: [PositionalFieldRow; 16];
 }
 
-// Compare binding spellings directly in the source buffer.
-public machine bytes_eq_slice(
-    src: @[u8; 512],
-    a_start: u32,
-    a_end: u32,
-    b_start: u32,
-    b_end: u32
-) -> bool {
-    let a_s: u64 = a_start as u64;
-    let a_e: u64 = a_end as u64;
-    let b_s: u64 = b_start as u64;
-    let b_e: u64 = b_end as u64;
-    transition a_s <= a_e && b_s <= b_e && a_e <= POS_MAX_SOURCE_BYTES && b_e <= POS_MAX_SOURCE_BYTES {
-        true -> {
-            let len_a: u64 = a_e - a_s;
-            let len_b: u64 = b_e - b_s;
-            transition len_a == len_b {
-                true -> cmp_loop(src, a_s, a_e, b_s, b_e),
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-
-    machine cmp_loop(
-        buf: @[u8; 512],
-        sa: u64,
-        ea: u64,
-        sb: u64,
-        eb: u64
-    ) -> bool
-        requires sa <= ea && ea <= POS_MAX_SOURCE_BYTES && sb <= eb && eb <= POS_MAX_SOURCE_BYTES
-        terminates by ea - sa
-    {
-        transition sa < ea && sb < eb {
-            true -> {
-                transition buf[sa] == buf[sb] {
-                    true -> cmp_loop(buf, sa + 1u64, ea, sb + 1u64, eb),
-                    _ -> false
-                }
-            },
-            _ -> {
-                sa == ea && sb == eb
-            }
-        }
-    }
-}
-
 machine span_is_underscore(
     src: @[u8; 512],
     s: u32,
@@ -141,7 +93,7 @@ machine has_duplicate_binding(
     transition row_index < row_count {
         true -> {
             let row: PositionalFieldRow = pattern.rows[row_index];
-            transition row.action_kind == ACTION_BIND && bytes_eq_slice(source, row.written.start, row.written.end, written.start, written.end) {
+            transition row.action_kind == ACTION_BIND && |cm|::same_spelling(@source[..], row.written, written) {
                 true -> true,
                 _ -> has_duplicate_binding(source, pattern, row_index + 1u64, row_count, written)
             }
