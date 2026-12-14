@@ -108,6 +108,11 @@ data ServiceParentStep [copy] {
     covered_mask: u64;
 }
 
+data BfsEdgeStep [copy] {
+    ok: bool;
+    tail: u64;
+}
+
 public machine canonical_stage03_init(
     module: @mutable CanonicalStage03Module
 ) {
@@ -586,7 +591,8 @@ public machine canonical_stage03_collect_declarations(
             false
         },
         _ -> {
-            let reserved_ok: bool = reserve_decls(module, prog, 1u64) && reserve_domains(module, prog, 1u64);
+            let ref_svc_mask: u64 = compute_referenced_service_mask(prog);
+            let reserved_ok: bool = reserve_decls(module, prog, ref_svc_mask, 1u64) && reserve_domains(module, prog, 1u64);
             let populated_ok: bool = reserved_ok && populate_types(module, src, prog, 1u64) && populate_domains(module, src, prog, 1u64) && populate_services(
                 module,
                 src,
@@ -596,6 +602,79 @@ public machine canonical_stage03_collect_declarations(
             module.declarations_collected = true;
             module.ok = populated_ok;
             populated_ok
+        }
+    }
+
+    machine compute_referenced_service_mask(
+        prog: @|pops|::ProgramArena
+    ) -> u64 {
+        let base_mask: u64 = scan_user_refs(prog, 1u64, 0u64);
+        expand_omega_parents(prog, base_mask, 64u64)
+
+        machine scan_user_refs(
+            prog: @|pops|::ProgramArena,
+            did: u64,
+            acc: u64
+        ) -> u64
+            requires did <= |arena|::MAX_DECLS
+            terminates by |arena|::MAX_DECLS - did
+        {
+            transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+                true -> acc,
+                _ -> {
+                    let d: |ptab|::Decl = prog.decls[did];
+                    let skip: bool = is_omega_pkg_decl(prog, d) || (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0u8;
+                    let add: u64 = match {
+                        skip -> 0u64,
+                        d.kind == |arena|::DECL_MACHINE -> prog.effects.decl_reaches[did] | prog.effects.derived_reaches[did],
+                        d.kind == |arena|::DECL_BOUNDARY -> prog.effects.boundary_parent_mask[did],
+                        _ -> 0u64
+                    };
+                    scan_user_refs(prog, did + 1u64, acc | add)
+                }
+            }
+        }
+
+        machine expand_omega_parents(
+            prog: @|pops|::ProgramArena,
+            mask: u64,
+            remaining: u64
+        ) -> u64
+            terminates by remaining
+        {
+            transition remaining == 0u64 {
+                true -> mask,
+                _ -> {
+                    let next: u64 = scan_omega_once(prog, 1u64, mask);
+                    transition next == mask {
+                        true -> mask,
+                        _ -> expand_omega_parents(prog, next, remaining - 1u64)
+                    }
+                }
+            }
+        }
+
+        machine scan_omega_once(
+            prog: @|pops|::ProgramArena,
+            did: u64,
+            acc: u64
+        ) -> u64
+            requires did <= |arena|::MAX_DECLS
+            terminates by |arena|::MAX_DECLS - did
+        {
+            transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+                true -> acc,
+                _ -> {
+                    let d: |ptab|::Decl = prog.decls[did];
+                    let is_om_bnd: bool = is_omega_pkg_decl(prog, d) && d.kind == |arena|::DECL_BOUNDARY && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0u8;
+                    let bmask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
+                    let next_acc: u64 = match is_om_bnd && bmask != 0u64 && (acc & bmask) != 0u64 {
+                        true -> acc | prog.effects.boundary_parent_mask[did],
+                        _ -> acc
+                    };
+                    scan_omega_once(prog, did + 1u64, next_acc)
+                }
+            }
         }
     }
 
@@ -619,9 +698,11 @@ public machine canonical_stage03_collect_declarations(
     ) -> bool
         requires did < |arena|::MAX_DECLS
     {
+        let is_omega: bool = is_omega_pkg_decl(prog, d);
         let hdr_ok: bool = d.name_len > 0u64 && d.parent_decl == 0u64 && d.lifetime_count == 0u64 && d.gparam_count == 0u64 && d.mono_origin_decl == 0u64;
         let bit: u8 = prog.effects.boundary_bit[did];
-        hdr_ok && ops_slice_ok(prog, d.first_member, d.member_count) && bit >= 1u8 && bit <= |arena|::MAX_BOUNDARY_BITS
+        let ops_ok: bool = is_omega || ops_slice_ok(prog, d.first_member, d.member_count);
+        hdr_ok && ops_ok && bit >= 1u8 && bit <= |arena|::MAX_BOUNDARY_BITS
 
         machine ops_slice_ok(
             prog: @|pops|::ProgramArena,
@@ -667,6 +748,7 @@ public machine canonical_stage03_collect_declarations(
     machine reserve_decls(
         module: @mutable CanonicalStage03Module,
         prog: @|pops|::ProgramArena,
+        ref_svc_mask: u64,
         did: u64
     ) -> bool
         requires did <= |arena|::MAX_DECLS
@@ -679,8 +761,22 @@ public machine canonical_stage03_collect_declarations(
                 let is_omega: bool = is_omega_pkg_decl(prog, d);
                 let is_bnd_op: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0u8;
                 let skip_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0u8;
+                let omega_svc_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
+                let admit_omega_svc: bool = is_omega && !skip_tpl && d.kind == |arena|::DECL_BOUNDARY && omega_svc_mask != 0u64 && (ref_svc_mask & omega_svc_mask) != 0u64;
                 transition {
-                    is_omega -> reserve_decls(module, prog, did + 1u64),
+                    admit_omega_svc -> {
+                        let count: u64 = module.input.service_count;
+                        transition boundary_decl_supported(prog, did, d) && count < |canon|::CANONICAL_MAX_SERVICES {
+                            true -> {
+                                let assigned: u64 = count + 1u64;
+                                module.input.service_count = assigned;
+                                module.decl_to_service_id[did] = assigned;
+                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
+                            },
+                            _ -> false
+                        }
+                    },
+                    is_omega -> reserve_decls(module, prog, ref_svc_mask, did + 1u64),
                     is_bnd_op -> {
                         let count: u64 = module.input.boundary_machine_count;
                         transition boundary_op_decl_supported(module, prog, did, d) && count < |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
@@ -688,12 +784,12 @@ public machine canonical_stage03_collect_declarations(
                                 let assigned: u64 = count + 1u64;
                                 module.input.boundary_machine_count = assigned;
                                 module.decl_to_boundary_id[did] = assigned;
-                                reserve_decls(module, prog, did + 1u64)
+                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
                             },
                             _ -> false
                         }
                     },
-                    skip_tpl -> reserve_decls(module, prog, did + 1u64),
+                    skip_tpl -> reserve_decls(module, prog, ref_svc_mask, did + 1u64),
                     d.kind == |arena|::DECL_DATA -> {
                         let count: u64 = module.input.structural_type_count;
                         transition data_decl_supported(prog, did, d) && count < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
@@ -701,7 +797,7 @@ public machine canonical_stage03_collect_declarations(
                                 let assigned: u64 = count + 1u64;
                                 module.input.structural_type_count = assigned;
                                 module.decl_to_type_id[did] = assigned;
-                                reserve_decls(module, prog, did + 1u64)
+                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
                             },
                             _ -> false
                         }
@@ -713,12 +809,12 @@ public machine canonical_stage03_collect_declarations(
                                 let assigned: u64 = count + 1u64;
                                 module.input.service_count = assigned;
                                 module.decl_to_service_id[did] = assigned;
-                                reserve_decls(module, prog, did + 1u64)
+                                reserve_decls(module, prog, ref_svc_mask, did + 1u64)
                             },
                             _ -> false
                         }
                     },
-                    _ -> reserve_decls(module, prog, did + 1u64)
+                    _ -> reserve_decls(module, prog, ref_svc_mask, did + 1u64)
                 }
             }
         }
@@ -842,7 +938,7 @@ public machine canonical_stage03_collect_declarations(
         let first_field: u64 = module.input.structural_field_count;
         let ok: bool = lower_field_slice(module, src, prog, d.first_member, d.member_count);
         let end_field: u64 = module.input.structural_field_count;
-        transition ok && end_field >= first_field {
+        transition ok && end_field >= first_field && end_field - first_field <= |canon|::CANONICAL_MAX_RECORD_FIELDS {
             true -> {
                 mutable spec: |canon|::PublishedStructuralTypeSpec;
                 spec.id = type_id;
@@ -1200,7 +1296,7 @@ public machine canonical_stage03_collect_declarations(
                 transition !named || name_end <= name_start || self_mask == 0u64 || (want_mask & 9223372036854775808u64) != 0u64 {
                     true -> false,
                     _ -> {
-                        let ops_ok: bool = verify_boundary_trait_ops(module, prog, did, d.first_member, d.member_count);
+                        let ops_ok: bool = is_omega_pkg_decl(prog, d) || verify_boundary_trait_ops(module, prog, did, d.first_member, d.member_count);
                         let step: ServiceParentStep = append_service_parents(module, prog, did, svc_id, want_mask, 1u64, 0u64, 0u64);
                         let end_parent: u64 = module.input.service_parent_count;
                         transition ops_ok && step.ok && step.covered_mask == want_mask && end_parent >= first_parent {
@@ -1307,7 +1403,7 @@ public machine canonical_stage03_collect_declarations(
                     true -> append_service_parents(module, prog, did, svc_id, want_mask, p_did + 1u64, prev_parent, covered_mask),
                     _ -> {
                         let pidx: u64 = module.input.service_parent_count;
-                        transition p_svc != svc_id && p_svc > prev_parent && pidx < |canon|::CANONICAL_MAX_SERVICE_PARENTS {
+                        transition (covered_mask & p_mask) == 0u64 && p_svc != svc_id && p_svc > prev_parent && pidx < |canon|::CANONICAL_MAX_SERVICE_PARENTS {
                             true -> {
                                 module.input.service_parents[pidx] = p_svc;
                                 module.input.service_parent_count = pidx + 1u64;
@@ -2750,8 +2846,310 @@ public machine canonical_stage03_append_checked(
     }
 }
 
+public machine canonical_stage03_set_root_reach(
+    module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
+    entry_decl_id: u64
+) -> bool {
+    transition !module.ok {
+        true -> false,
+        _ -> {
+            module.input.root_service_reach_concrete_count = 0u64;
+            module.input.root_reach_dep_count = 0u64;
+            module.input.root_reach_dep_bound_count = 0u64;
+            transition {
+                entry_decl_id == 0u64 -> true,
+                prog.decl_count >= |arena|::MAX_DECLS || entry_decl_id >= |arena|::MAX_DECLS || entry_decl_id > prog.decl_count -> {
+                    module.ok = false;
+                    false
+                },
+                _ -> {
+                    let concrete_ok: bool = populate_root_reach_concrete(module, prog, entry_decl_id);
+                    let deps_ok: bool = concrete_ok && populate_root_reach_deps(module, prog, entry_decl_id);
+                    module.ok = deps_ok;
+                    deps_ok
+                }
+            }
+        }
+    }
+
+    machine populate_root_reach_concrete(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        entry_decl_id: u64
+    ) -> bool
+        requires entry_decl_id < |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+    {
+        let raw_mask: u64 = prog.effects.decl_reaches[entry_decl_id] | prog.effects.derived_reaches[entry_decl_id];
+        transition (raw_mask & 9223372036854775808u64) != 0u64 {
+            true -> false,
+            _ -> {
+                let want_mask: u64 = expand_collected_service_parents(module, prog, raw_mask, 64u64);
+                transition (want_mask & 9223372036854775808u64) != 0u64 {
+                    true -> false,
+                    _ -> {
+                        let step: ServiceParentStep = append_root_reach_concrete(module, prog, want_mask, 1u64, 0u64, 0u64);
+                        step.ok && step.covered_mask == want_mask
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_collected_service_parents(
+        module: @CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        mask: u64,
+        remaining: u64
+    ) -> u64
+        requires prog.decl_count < |arena|::MAX_DECLS
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> mask,
+            _ -> {
+                let next: u64 = scan_expand(module, prog, 1u64, mask);
+                transition next == mask {
+                    true -> mask,
+                    _ -> expand_collected_service_parents(module, prog, next, remaining - 1u64)
+                }
+            }
+        }
+
+        machine scan_expand(
+            module: @CanonicalStage03Module,
+            prog: @|pops|::ProgramArena,
+            did: u64,
+            acc: u64
+        ) -> u64
+            requires did <= |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+            terminates by |arena|::MAX_DECLS - did
+        {
+            transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+                true -> acc,
+                _ -> {
+                    let svc: u64 = module.decl_to_service_id[did];
+                    let bmask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[did]);
+                    let next_acc: u64 = match svc != 0u64 && bmask != 0u64 && (acc & bmask) != 0u64 {
+                        true -> acc | prog.effects.boundary_parent_mask[did],
+                        _ -> acc
+                    };
+                    scan_expand(module, prog, did + 1u64, next_acc)
+                }
+            }
+        }
+    }
+
+    machine append_root_reach_concrete(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        want_mask: u64,
+        s_did: u64,
+        prev_svc: u64,
+        covered_mask: u64
+    ) -> ServiceParentStep
+        requires s_did <= |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - s_did
+    {
+        transition s_did > prog.decl_count || s_did >= |arena|::MAX_DECLS {
+            true -> ServiceParentStep { ok: true, covered_mask: covered_mask },
+            _ -> {
+                let s_svc: u64 = module.decl_to_service_id[s_did];
+                let s_mask: u64 = |arena|::bit_u64(prog.effects.boundary_bit[s_did]);
+                transition s_svc == 0u64 || s_mask == 0u64 || (want_mask & s_mask) == 0u64 {
+                    true -> append_root_reach_concrete(module, prog, want_mask, s_did + 1u64, prev_svc, covered_mask),
+                    _ -> {
+                        let ridx: u64 = module.input.root_service_reach_concrete_count;
+                        transition (covered_mask & s_mask) == 0u64 && s_svc > prev_svc && ridx < |canon|::CANONICAL_MAX_ROOT_REACH {
+                            true -> {
+                                module.input.root_service_reach_concrete[ridx] = s_svc;
+                                module.input.root_service_reach_concrete_count = ridx + 1u64;
+                                append_root_reach_concrete(module, prog, want_mask, s_did + 1u64, s_svc, covered_mask | s_mask)
+                            },
+                            _ -> ServiceParentStep { ok: false, covered_mask: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine populate_root_reach_deps(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        entry_decl_id: u64
+    ) -> bool
+        requires entry_decl_id > 0u64, entry_decl_id < |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+    {
+        mutable visited: [u64; 64];
+        mutable queue: [u16; 4096];
+        clear_visited(@mutable visited, 0u64);
+        let marked: bool = mark_visited(@mutable visited, entry_decl_id);
+        queue[0] = entry_decl_id as u16;
+        let walked: bool = marked && walk_call_graph_bfs(prog, @mutable visited, @mutable queue, 0u64, 1u64);
+        walked && collect_reachable_inst_deps(module, prog, @visited, 1u64)
+    }
+
+    machine clear_visited(
+        visited: @mutable [u64; 64],
+        word: u64
+    )
+        requires word <= 64u64
+        terminates by 64u64 - word
+    {
+        transition word < 64u64 {
+            true -> {
+                visited[word] = 0u64;
+                clear_visited(visited, word + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine is_visited(
+        visited: @[u64; 64],
+        did: u64
+    ) -> bool {
+        let word: u64 = did >>% 6u64;
+        let mask: u64 = 1u64 <<% did;
+        transition did < |arena|::MAX_DECLS && word < 64u64 {
+            true -> (visited[word] & mask) != 0u64,
+            _ -> false
+        }
+    }
+
+    machine mark_visited(
+        visited: @mutable [u64; 64],
+        did: u64
+    ) -> bool {
+        let word: u64 = did >>% 6u64;
+        let mask: u64 = 1u64 <<% did;
+        transition did < |arena|::MAX_DECLS && word < 64u64 {
+            true -> {
+                visited[word] = visited[word] | mask;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    // Returns 0 on out-of-range decl ID, 1 if already visited, 2 if newly marked.
+    machine mark_if_unvisited(
+        visited: @mutable [u64; 64],
+        did: u64
+    ) -> u8 {
+        let word: u64 = did >>% 6u64;
+        let mask: u64 = 1u64 <<% did;
+        transition did < |arena|::MAX_DECLS && word < 64u64 {
+            false -> 0u8,
+            _ ->
+                match (visited[word] & mask) != 0u64 {
+                    true -> 1u8,
+                    _ -> {
+                        visited[word] = visited[word] | mask;
+                        2u8
+                    }
+                }
+        }
+    }
+
+    machine walk_call_graph_bfs(
+        prog: @|pops|::ProgramArena,
+        visited: @mutable [u64; 64],
+        queue: @mutable [u16; 4096],
+        head: u64,
+        tail: u64
+    ) -> bool
+        requires head <= tail, tail <= 4096u64, prog.decl_count < |arena|::MAX_DECLS
+        terminates by 4096u64 - head
+    {
+        transition head == tail {
+            true -> true,
+            _ -> {
+                let cur: u64 = queue[head] as u64;
+                transition cur == 0u64 || cur >= |arena|::MAX_DECLS {
+                    true -> false,
+                    _ -> {
+                        let first_edge: u64 = prog.term.cg_head[cur] as u64;
+                        let step: BfsEdgeStep = scan_call_edges(prog, visited, queue, first_edge, tail, 0u64);
+                        transition step.ok && step.tail >= tail && step.tail <= 4096u64 {
+                            true -> walk_call_graph_bfs(prog, visited, queue, head + 1u64, step.tail),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_call_edges(
+        prog: @|pops|::ProgramArena,
+        visited: @mutable [u64; 64],
+        queue: @mutable [u16; 4096],
+        edge: u64,
+        tail: u64,
+        steps: u64
+    ) -> BfsEdgeStep
+        requires tail <= 4096u64, steps <= |ptab|::MAX_CALL_EDGES, prog.decl_count < |arena|::MAX_DECLS
+        terminates by |ptab|::MAX_CALL_EDGES - steps
+    {
+        transition {
+            edge == 0u64 -> BfsEdgeStep { ok: true, tail: tail },
+            edge >= |ptab|::MAX_CALL_EDGES || steps >= |ptab|::MAX_CALL_EDGES -> BfsEdgeStep { ok: false, tail: tail },
+            _ -> {
+                let callee: u64 = prog.term.edge_to[edge] as u64;
+                let next_edge: u64 = prog.term.edge_next[edge] as u64;
+                transition callee == 0u64 || callee > prog.decl_count || callee >= |arena|::MAX_DECLS {
+                    true -> BfsEdgeStep { ok: false, tail: tail },
+                    _ -> {
+                        let st: u8 = mark_if_unvisited(visited, callee);
+                        transition {
+                            st == 1u8 -> scan_call_edges(prog, visited, queue, next_edge, tail, steps + 1u64),
+                            st == 2u8 && tail < 4096u64 -> {
+                                queue[tail] = callee as u16;
+                                scan_call_edges(prog, visited, queue, next_edge, tail + 1u64, steps + 1u64)
+                            },
+                            _ -> BfsEdgeStep { ok: false, tail: tail }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_reachable_inst_deps(
+        module: @mutable CanonicalStage03Module,
+        prog: @|pops|::ProgramArena,
+        visited: @[u64; 64],
+        did: u64
+    ) -> bool
+        requires did <= |arena|::MAX_DECLS, prog.decl_count < |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - did
+    {
+        transition did > prog.decl_count || did >= |arena|::MAX_DECLS {
+            true -> true,
+            _ -> {
+                let d: |ptab|::Decl = prog.decls[did];
+                let is_inst_bop: bool = is_visited(visited, did) && d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0u8
+                    && prog.effects.decl_reach_is_bound[did] != 0u8;
+                transition !is_inst_bop {
+                    true -> collect_reachable_inst_deps(module, prog, visited, did + 1u64),
+                    _ -> {
+                        let bm_id: u64 = module.decl_to_boundary_id[did];
+                        transition bm_id >= 1u64 && |canon|::push_root_reach_dep_sorted(@mutable module.input, bm_id - 1u64) {
+                            true -> collect_reachable_inst_deps(module, prog, visited, did + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine canonical_stage03_encode_psiart_v4(
     module: @mutable CanonicalStage03Module,
+    prog: @|pops|::ProgramArena,
     entry_decl_id: u64,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     out: @mutable [u8]
@@ -2768,12 +3166,17 @@ public machine canonical_stage03_encode_psiart_v4(
             transition entry_decl_id != 0u64 && entry_mid == 0u64 {
                 true -> fail,
                 _ -> {
-                    module.entry_decl_id = entry_decl_id;
-                    module.input.entry = match entry_mid != 0u64 {
-                        true -> |prefix|::CallableEntry::Machine { id: entry_mid },
-                        _ -> |prefix|::CallableEntry::None
-                    };
-                    |canon|::publish_canonical_psiart_v4(@module.input, scratch, out)
+                    transition canonical_stage03_set_root_reach(module, prog, entry_decl_id) {
+                        false -> fail,
+                        _ -> {
+                            module.entry_decl_id = entry_decl_id;
+                            module.input.entry = match entry_mid != 0u64 {
+                                true -> |prefix|::CallableEntry::Machine { id: entry_mid },
+                                _ -> |prefix|::CallableEntry::None
+                            };
+                            |canon|::publish_canonical_psiart_v4(@module.input, scratch, out)
+                        }
+                    }
                 }
             }
         }

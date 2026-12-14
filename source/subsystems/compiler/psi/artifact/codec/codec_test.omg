@@ -561,7 +561,7 @@ public machine test_scalar_inspection_refusals(
 public data PublishTestBufs {
     input: |canon|::CanonicalPublishInput;
     scratch: |canon|::CanonicalPublishScratch;
-    artifact: [u8; 8192];
+    artifact: [u8; 16384];
     parameters: [|scalar|::ScalarValue; 16];
     operations: [|scalar|::ScalarOperation; 16];
     arguments: [u64; 16];
@@ -3361,4 +3361,161 @@ public machine test_canonical_publish_boundary_machines(
 
     // Restored fixture still publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+public machine test_canonical_publish_floor_structural_capacity(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let unit: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() };
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(23u8),
+        promises: |canon|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: unit
+    };
+    bufs.input.machine_count = 1u64;
+
+    let f0: u64 = |canon|::push_name_bytes(@mutable bufs.input, "f0");
+    let f1: u64 = |canon|::push_name_bytes(@mutable bufs.input, "f1");
+    let f2: u64 = |canon|::push_name_bytes(@mutable bufs.input, "f2");
+    require_ok(f0 < |canon|::CANONICAL_MAX_NAMES && f1 < |canon|::CANONICAL_MAX_NAMES && f2 < |canon|::CANONICAL_MAX_NAMES);
+
+    let wire_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    require_ok(seed_floor_types(@mutable bufs.input, f0, f1, f2, wire_u32, 0u64, 48u64));
+    bufs.input.structural_type_count = 48u64;
+    bufs.input.structural_field_count = 144u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK && decoded_env.slices.marker == 4u16 && decoded_env.slices.has_publication);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(module.counts.structural_type_count == 48u64 && module.counts.native_layout_record_count == 48u64 && module.counts.machine_count == 1u64);
+    require_ok(tables.structural_types[0].header.type_id == 1u64 && tables.structural_types[0].field_count == 3u64);
+    require_ok(tables.structural_types[47].header.type_id == 48u64 && tables.structural_types[47].field_count == 3u64);
+    require_ok(tables.native_layouts[47].record_id == 48u64 && tables.native_layouts[47].field_count == 3u64);
+
+    // Negative twin 1: exceeding CANONICAL_MAX_STRUCTURAL_TYPES (65) fails closed.
+    bufs.input.structural_type_count = 65u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_type_count = 48u64;
+
+    // Negative twin 2: single record exceeding CANONICAL_MAX_RECORD_FIELDS (129) fails closed.
+    bufs.input.structural_types[0].field_count = 129u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[0].field_count = 3u64;
+
+    // Restored fixture still publishes cleanly.
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    machine seed_floor_types(
+        input: @mutable |canon|::CanonicalPublishInput,
+        f0: u64,
+        f1: u64,
+        f2: u64,
+        wire_u32: |places|::ScalarTypeWire,
+        idx: u64,
+        total: u64
+    ) -> bool
+        requires idx <= total, total <= 48u64
+        terminates by total - idx
+    {
+        transition idx == total {
+            true -> true,
+            _ -> {
+                let tens: u8 = (48u64 + (idx / 10u64)) as u8;
+                let ones: u8 = (48u64 + (idx % 10u64)) as u8;
+                let name_bytes: [u8; 8] = [112u8, 107u8, 103u8, 58u8, 58u8, 84u8, tens, ones];
+                let ns: u64 = |canon|::push_name_bytes(input, @name_bytes[..]);
+                let ff: u64 = idx * 3u64;
+                transition ns < |canon|::CANONICAL_MAX_NAMES && ff + 2u64 < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
+                    true -> {
+                        input.structural_fields[ff] = |canon|::PublishedStructuralField {
+                            id: 1u64,
+                            name_start: f0,
+                            name_len: 2u64,
+                            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                            field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
+                        };
+                        input.structural_fields[ff + 1u64] = |canon|::PublishedStructuralField {
+                            id: 2u64,
+                            name_start: f1,
+                            name_len: 2u64,
+                            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                            field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
+                        };
+                        input.structural_fields[ff + 2u64] = |canon|::PublishedStructuralField {
+                            id: 3u64,
+                            name_start: f2,
+                            name_len: 2u64,
+                            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                            field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
+                        };
+                        input.structural_types[idx] = |canon|::PublishedStructuralTypeSpec {
+                            id: idx + 1u64,
+                            name_start: ns,
+                            name_len: 8u64,
+                            multiplicity: 1u8,
+                            owns_linear_claim: false,
+                            no_code_affine_cleanup: false,
+                            descriptor_cleanup: false,
+                            shape_tag: |stype|::TAG_RECORD_PACKED,
+                            first_field: ff,
+                            field_count: 3u64,
+                            first_case: 0u64,
+                            case_count: 0u64,
+                            target_type: 0u64,
+                            target_access: 0u8,
+                            has_target_access: false,
+                            array_length: 0u64,
+                            primitive_scalar: wire_u32
+                        };
+                        seed_floor_types(input, f0, f1, f2, wire_u32, idx + 1u64, total)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
 }

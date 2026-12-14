@@ -38,14 +38,15 @@ public const CANONICAL_MAX_MACHINES: u64 = 128u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 public const CANONICAL_MAX_OPS: u64 = 2048u64;
 public const CANONICAL_MAX_ARGS: u64 = 1024u64;
-public const CANONICAL_MAX_NAMES: u64 = 8192u64;
+public const CANONICAL_MAX_NAMES: u64 = 16384u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 32768u64;
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 65536u64;
 public const CANONICAL_MAX_PUB_BYTES: u64 = 8192u64;
-public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 32u64;
-public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 64u64;
+public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 64u64;
+public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 256u64;
+public const CANONICAL_MAX_RECORD_FIELDS: u64 = 128u64;
+public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 128u64;
 public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 32u64;
 public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 32u64;
 public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 64u64;
@@ -243,13 +244,13 @@ public data CanonicalPublishInput {
     arg_count: u64;
     args: [u64; 1024];
     name_len: u64;
-    name_pool: [u8; 8192];
+    name_pool: [u8; 16384];
     structural_type_count: u64;
-    structural_types: [PublishedStructuralTypeSpec; 32];
+    structural_types: [PublishedStructuralTypeSpec; 64];
     structural_field_count: u64;
-    structural_fields: [PublishedStructuralField; 128];
+    structural_fields: [PublishedStructuralField; 256];
     structural_case_count: u64;
-    structural_cases: [PublishedStructuralCase; 64];
+    structural_cases: [PublishedStructuralCase; 128];
     structural_referent_count: u64;
     structural_referents: [PublishedStructuralReferentSpec; 32];
     structural_domain_count: u64;
@@ -293,9 +294,9 @@ public data CanonicalPublishScratch {
     callable_id_idx: [u32; 128];
     result_type_idx: [u32; 128];
     param_type_idx: [u32; 1024];
-    structural_type_id_idx: [u32; 32];
-    structural_field_id_idx: [u32; 128];
-    structural_case_id_idx: [u32; 64];
+    structural_type_id_idx: [u32; 64];
+    structural_field_id_idx: [u32; 256];
+    structural_case_id_idx: [u32; 128];
     structural_referent_id_idx: [u32; 32];
     structural_domain_id_idx: [u32; 32];
     structural_domain_subject_idx: [u32; 32];
@@ -471,6 +472,148 @@ machine slices_equal_u64(
         idx == left.length -> true,
         left[idx] != right[idx] -> false,
         _ -> slices_equal_u64(left, right, idx + 1u64)
+    }
+}
+
+public machine push_root_reach_dep_sorted(
+    input: @mutable CanonicalPublishInput,
+    bm_slot: u64
+) -> bool {
+    transition bm_slot < input.boundary_machine_count && input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES && input.name_len <= CANONICAL_MAX_NAMES
+            && input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
+            && input.root_reach_dep_bound_count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS {
+        false -> false,
+        _ -> {
+            let bm: PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
+            let ns: u64 = bm.name_start;
+            let nl: u64 = bm.name_len;
+            let fc: u64 = bm.first_service_ceiling;
+            let cc: u64 = bm.service_ceiling_count;
+            transition bm.service_reach_is_installation_bound && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && fc <= input.boundary_service_id_count
+                    && cc <= input.boundary_service_id_count - fc && fc <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && cc <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS - fc {
+                false -> false,
+                _ -> {
+                    let dep_count: u64 = input.root_reach_dep_count;
+                    let first_bound: u64 = input.root_reach_dep_bound_count;
+                    let slot: u64 = find_insert_slot(input, ns, nl, 0u64);
+                    transition {
+                        slot > dep_count -> false,
+                        slot < input.root_reach_dep_count && is_same_dep_name(input, slot, ns, nl) -> {
+                            let existing: PublishedRootReachDependencySpec = input.root_reach_deps[slot];
+                            let efb: u64 = existing.first_bound;
+                            let ebc: u64 = existing.bound_count;
+                            efb <= input.root_reach_dep_bound_count && ebc <= input.root_reach_dep_bound_count - efb && slices_equal_u64(
+                                @input.root_reach_dep_bounds[efb..efb + ebc],
+                                @input.boundary_service_ids[fc..fc + cc],
+                                0u64
+                            )
+                        },
+                        dep_count >= CANONICAL_MAX_ROOT_REACH_DEPS -> false,
+                        cc > CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS - first_bound -> false,
+                        _ -> {
+                            copy_dep_bounds(input, fc, first_bound, cc, 0u64);
+                            input.root_reach_dep_bound_count = first_bound + cc;
+                            shift_deps_right(input, slot, dep_count);
+                            input.root_reach_deps[slot] = PublishedRootReachDependencySpec {
+                                req_name_start: ns,
+                                req_name_len: nl,
+                                first_bound: first_bound,
+                                bound_count: cc
+                            };
+                            input.root_reach_dep_count = dep_count + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_same_dep_name(
+        input: @CanonicalPublishInput,
+        idx: u64,
+        ns: u64,
+        nl: u64
+    ) -> bool
+        requires idx < input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
+        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
+    {
+        let cur: PublishedRootReachDependencySpec = input.root_reach_deps[idx];
+        let cs: u64 = cur.req_name_start;
+        let cl: u64 = cur.req_name_len;
+        transition cs <= input.name_len && cl <= input.name_len - cs {
+            true -> bytes_equal(@input.name_pool[ns..ns + nl], @input.name_pool[cs..cs + cl], 0u64),
+            _ -> false
+        }
+    }
+
+    machine find_insert_slot(
+        input: @CanonicalPublishInput,
+        ns: u64,
+        nl: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
+        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
+        terminates by input.root_reach_dep_count - idx
+    {
+        transition idx == input.root_reach_dep_count {
+            true -> idx,
+            _ -> {
+                let cur: PublishedRootReachDependencySpec = input.root_reach_deps[idx];
+                let cs: u64 = cur.req_name_start;
+                let cl: u64 = cur.req_name_len;
+                transition cl > 0u64 && cs <= input.name_len && cl <= input.name_len - cs {
+                    false -> CANONICAL_MAX_ROOT_REACH_DEPS + 1u64,
+                    _ -> {
+                        let target: @[u8] = @input.name_pool[ns..ns + nl];
+                        let existing: @[u8] = @input.name_pool[cs..cs + cl];
+                        transition bytes_equal(target, existing, 0u64) || bytes_less_than(target, existing, 0u64) {
+                            true -> idx,
+                            _ -> find_insert_slot(input, ns, nl, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_dep_bounds(
+        input: @mutable CanonicalPublishInput,
+        src_first: u64,
+        dst_first: u64,
+        count: u64,
+        offset: u64
+    )
+        requires offset <= count
+        requires src_first <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS - src_first
+        requires dst_first <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS, count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS - dst_first
+        terminates by count - offset
+    {
+        transition offset < count {
+            true -> {
+                input.root_reach_dep_bounds[dst_first + offset] = input.boundary_service_ids[src_first + offset];
+                copy_dep_bounds(input, src_first, dst_first, count, offset + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine shift_deps_right(
+        input: @mutable CanonicalPublishInput,
+        pos: u64,
+        idx: u64
+    )
+        requires pos <= idx, idx < CANONICAL_MAX_ROOT_REACH_DEPS
+        terminates by idx - pos
+    {
+        transition idx > pos {
+            true -> {
+                input.root_reach_deps[idx] = input.root_reach_deps[idx - 1u64];
+                shift_deps_right(input, pos, idx - 1u64)
+            },
+            _ -> {}
+        }
     }
 }
 
@@ -922,7 +1065,7 @@ machine build_identities(
                             1u8 -> {
                                 let ff: u64 = spec.first_field;
                                 let fc: u64 = spec.field_count;
-                                match ff <= input.structural_field_count && fc <= input.structural_field_count - ff {
+                                match ff <= input.structural_field_count && fc <= input.structural_field_count - ff && fc <= CANONICAL_MAX_RECORD_FIELDS {
                                     true -> validate_field_slice(input, scratch, ff, fc, 0u64, 0u64),
                                     _ -> false
                                 }
@@ -3371,7 +3514,7 @@ machine encode_semantic_module(
                         false -> walk_records(input, scratch, writer, type_index + 1u64),
                         true ->
                             match spec.first_field <= input.structural_field_count && spec.field_count <= input.structural_field_count - spec.first_field
-                                    && spec.field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS {
+                                    && spec.field_count <= CANONICAL_MAX_RECORD_FIELDS {
                                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                 _ -> {
                                     mutable nominal_fields: [|layout|::NativeNominalField; 128];
