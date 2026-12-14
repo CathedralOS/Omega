@@ -8,6 +8,7 @@ use identifiers.omg as ids;
 // Contract keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
     case TerminatesQuestion;
+    case TerminatesBy;
     case ReachesNone;
     case Suspends;
     case Blocks;
@@ -59,6 +60,10 @@ public data Machine [copy] {
     bodyless: bool;
     statements: |spans|::PageHandleSpan;
     terminates_guarantee: bool;
+    ranking_subjects: |spans|::PageHandleSpan;
+    ranking_view: |spans|::PageHandleSpan;
+    ranking_view_arguments: |spans|::PageHandleSpan;
+    ranking_range: |spans|::PageHandle;
     suspend_modality: u8;
     block_modality: u8;
     declares_no_crash_route: bool;
