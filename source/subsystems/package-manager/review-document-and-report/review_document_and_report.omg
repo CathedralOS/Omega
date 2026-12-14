@@ -134,18 +134,24 @@ machine contains_cr_loop(
     }
 }
 
+data SplitLinesResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine split_lf_lines_loop(
     buf: @[u8],
     idx: u64,
     start: u64,
     count: u64,
     out: @mutable [LineSpan; 16]
-) -> u64
+) -> SplitLinesResult
     requires idx <= buf.length, start <= idx, count <= MAX_LINES
+    ensures result.count <= MAX_LINES
     terminates by buf.length - idx
 {
     transition idx < buf.length {
-        false -> count,
+        false -> SplitLinesResult { ok: start == buf.length, count: count },
         true -> {
             match buf[idx] == 10u8 {
                 true -> {
@@ -154,7 +160,7 @@ machine split_lf_lines_loop(
                             out[count] = LineSpan { start: start, len: idx - start };
                             split_lf_lines_loop(buf, idx + 1u64, idx + 1u64, count + 1u64, out)
                         },
-                        false -> count
+                        false -> SplitLinesResult { ok: false, count: count }
                     }
                 },
                 false -> split_lf_lines_loop(buf, idx + 1u64, start, count, out)
@@ -426,17 +432,17 @@ public machine recover_review_document(
                         first_unresolved_idx: 0
                     },
                 false -> {
-                    let tcount: u64 = split_lf_lines_loop(tmpl, 0u64, 0u64, 0u64, tmpl_lines_scratch);
-                    let ecount: u64 = split_lf_lines_loop(edited, 0u64, 0u64, 0u64, edit_lines_scratch);
-                    transition tcount <= MAX_LINES && ecount <= MAX_LINES {
+                    let t_split: SplitLinesResult = split_lf_lines_loop(tmpl, 0u64, 0u64, 0u64, tmpl_lines_scratch);
+                    let e_split: SplitLinesResult = split_lf_lines_loop(edited, 0u64, 0u64, 0u64, edit_lines_scratch);
+                    transition t_split.ok && e_split.ok {
                         true ->
                             recover_lines_loop(
                                 tmpl,
                                 @tmpl_lines_scratch[..],
-                                tcount,
+                                t_split.count,
                                 edited,
                                 @edit_lines_scratch[..],
-                                ecount,
+                                e_split.count,
                                 0u64,
                                 0u64,
                                 0u64,

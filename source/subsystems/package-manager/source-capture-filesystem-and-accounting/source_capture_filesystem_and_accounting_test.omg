@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -178,6 +177,21 @@ public machine test_capture_routing_deepest_mount_and_escape_refusal()
     // 64 symlink hops triggers alias cycle limit
     let cycle_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @phys_steps, 1u64, 64u64);
     assert_eq_u64(cycle_route.status, |scfa|::ERR_ALIAS_CYCLE);
+
+    // Oversized mount_count, step_count, and unknown step.kind fail closed.
+    assert_eq_u64(|scfa|::route_capture_path(@mounts, 9u64, @ok_steps, 1u64, 0u64).status, |scfa|::ERR_INVALID_ROOT);
+    assert_eq_u64(|scfa|::route_capture_path(@mounts, 2u64, @ok_steps, 9u64, 0u64).status, |scfa|::ERR_INVALID_ROOT);
+    let bad_kind_steps: [|scfa|::PathStep; 8] = [
+        |scfa|::PathStep { kind: 99u64, node_id: 100u64 },
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step
+    ];
+    assert_eq_u64(|scfa|::route_capture_path(@mounts, 2u64, @bad_kind_steps, 1u64, 0u64).status, |scfa|::ERR_INVALID_ROOT);
 }
 
 public machine test_read_accounting_monotonic_counter()
@@ -189,6 +203,10 @@ public machine test_read_accounting_monotonic_counter()
     let s2: |scfa|::ReadAccountingState = |scfa|::record_source_file_read(s1, 29u64);
     assert_eq_u64(s2.read_count, 2u64);
     assert_eq_u64(s2.total_bytes, 40u64);
+    // Reads >= 1 MiB (1048576) and large totals are preserved without 20-bit/30-bit bitmask truncation.
+    let s3: |scfa|::ReadAccountingState = |scfa|::record_source_file_read(s2, 1048576u64);
+    assert_eq_u64(s3.read_count, 3u64);
+    assert_eq_u64(s3.total_bytes, 1048616u64);
 }
 
 public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
@@ -256,6 +274,10 @@ public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
     let bad_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures(@existing, 2u64, @supplied_conflict, 2u64, @mutable merged);
     assert_eq_u64(bad_join.status, |scfa|::ERR_CAPTURE_DISAGREES);
     assert_eq_u64(merged[0u64].root_id, 10u64);
+
+    // Oversized capture counts (> 8) fail closed instead of clamping.
+    assert_eq_u64(|scfa|::join_sorted_captures(@existing, 9u64, @supplied_ok, 1u64, @mutable merged).status, |scfa|::ERR_INVALID_ROOT);
+    assert_eq_u64(|scfa|::join_sorted_captures(@existing, 1u64, @supplied_ok, 9u64, @mutable merged).status, |scfa|::ERR_INVALID_ROOT);
 }
 
 machine assert_bool_eq(
@@ -265,8 +287,7 @@ machine assert_bool_eq(
     crashes? Trap
 {
     transition actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }

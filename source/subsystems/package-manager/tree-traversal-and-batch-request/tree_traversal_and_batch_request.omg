@@ -139,9 +139,7 @@ public machine directory_cache_size_after_insert(
         false -> {
             transition (current_len >= MAX_OPEN_DIRECTORIES) {
                 true -> 1u64,
-                false -> {
-                    (current_len & 1023u64) + 1u64
-                }
+                false -> current_len + 1u64
             }
         }
     }
@@ -176,15 +174,12 @@ public machine verify_directory_member_names(
     closed: @[u64; 8],
     closed_len: u64
 ) -> u64 {
-    transition (listed_len != closed_len) {
+    transition (listed_len != closed_len || listed_len > 8u64) {
         true -> ERR_SOURCE_CHANGED,
         false -> {
             transition (listed_len == 0u64) {
                 true -> STATUS_OK,
-                false -> {
-                    let capped: u64 = min_u64(listed_len, 8u64);
-                    verify_sorted_names_loop(listed, closed, capped, 0u64)
-                }
+                false -> verify_sorted_names_loop(listed, closed, listed_len, 0u64)
             }
         }
     }

@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -26,8 +25,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -82,6 +80,18 @@ public machine test_open_nofollow_components_and_unchanged_entry()
         0u64
     ];
     assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@bad_parent, 3u64).status, |tfcs|::OPEN_PLAN_ERR_PARENT_DIR);
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@unix_path, 9u64).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
+    let bad_kind_path: [u64; 8] = [
+        |tfcs|::COMP_ROOT_DIR,
+        99u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@bad_kind_path, 2u64).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
 
     let rel_path: [u64; 8] = [
         |tfcs|::COMP_NORMAL,
@@ -156,6 +166,7 @@ public machine test_single_pass_canonical_unix_path_validation()
     ];
     assert_true(|tfcs|::native_capture_path_is_canonical_unix(@valid, 7u64));
     assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@valid, 0u64));
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@valid, 33u64));
 
     // "/a" -> leading slash rejected
     let leading: [u8; 32] = [

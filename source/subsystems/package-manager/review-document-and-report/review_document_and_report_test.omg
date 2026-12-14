@@ -31,8 +31,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -118,6 +117,19 @@ machine test_review_document_recovery(
         @mutable bufs.dispositions
     );
     require_true(r6.err == |rd|::ERR_BYTE_LIMIT);
+
+    // Documents exceeding MAX_LINES (17 lines) fail closed with ERR_BYTE_LIMIT instead of truncating line 17.
+    let too_many_a: @[u8] = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\n";
+    let too_many_b: @[u8] = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nTAMPERED\n";
+    let r7: |rd|::RecoveryResult = |rd|::recover_review_document(
+        too_many_a,
+        too_many_b,
+        1024u64,
+        @mutable bufs.tmpl_lines,
+        @mutable bufs.edit_lines,
+        @mutable bufs.dispositions
+    );
+    require_true(r7.err == |rd|::ERR_BYTE_LIMIT);
 }
 
 // Test 2: Report context validation & short-circuit package name disambiguation.

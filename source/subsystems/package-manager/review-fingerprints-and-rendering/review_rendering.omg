@@ -252,19 +252,7 @@ machine push_token_loop(
             push_byte(buf, tok.bytes[idx]);
             push_token_loop(buf, tok, idx + 1u64, len)
         },
-        false -> {
-        }
-    }
-}
-
-machine clamp_token_len(
-    len: u64
-) -> u64
-    ensures result <= 8u64
-{
-    transition (len <= 8u64) {
-        true -> len,
-        false -> 8u64
+        false -> {}
     }
 }
 
@@ -272,8 +260,14 @@ public machine push_token(
     buf: @mutable RenderBuf,
     tok: ShortToken
 ) {
-    let bounded: u64 = clamp_token_len(tok.len);
-    push_token_loop(buf, tok, 0u64, bounded);
+    transition (tok.len > 8u64) {
+        true -> {
+            buf.overflow = true;
+        },
+        false -> {
+            push_token_loop(buf, tok, 0u64, tok.len);
+        }
+    }
 }
 
 public machine push_quoted_token(
@@ -554,8 +548,7 @@ machine push_opt_label_user(
             push_byte(buf, 114u8);
             push_space(buf);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -571,8 +564,7 @@ machine push_opt_label_host(
             push_byte(buf, 116u8);
             push_space(buf);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -588,8 +580,7 @@ machine push_opt_label_port(
             push_byte(buf, 116u8);
             push_space(buf);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -605,8 +596,7 @@ machine push_opt_label_path(
             push_byte(buf, 104u8);
             push_space(buf);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
