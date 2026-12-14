@@ -14,6 +14,7 @@ public const STATUS_OK: u32 = 0u32;
 public const STATUS_OVERFLOW: u32 = 1u32;
 public const STATUS_DIFFERENT_PUBLICATION: u32 = 2u32;
 public const STATUS_ALREADY_HAS_REPLAY: u32 = 3u32;
+public const STATUS_UNSUPPORTED_ARCHITECTURE: u32 = 4u32;
 
 const MAX_U32: u32 = 4294967295u32;
 const MAX_U32_AS_U64: u64 = 4294967295u64;
@@ -137,35 +138,62 @@ public machine project_function_stack(
     is_unit_result: bool,
     calls: @[StackCallInput]
 ) -> FunctionStackProjection {
-    let empty_overflow: FunctionStackProjection = FunctionStackProjection {
-        status: STATUS_OVERFLOW,
-        has_unit_stack: false,
-        has_scalar_stack: false,
-        frame_bytes: 0u32,
-        local_peak_bytes: 0u32,
-        stack_alignment: 0u32,
-        unit_call_stack_count: 0u64,
-        scalar_call_stack_count: 0u64,
-        max_caller_live_bytes: 0u32
-    };
-    let effective_frame_u64: u64 = match has_frame_geometry {
-        true -> frame_size_bytes,
-        _ -> 0u64
-    };
-    let effective_alignment: u32 = match has_frame_geometry {
-        true -> abi_stack_alignment_bytes,
-        _ -> 16u32
-    };
-    match effective_frame_u64 > MAX_U32_AS_U64 {
-        true -> empty_overflow,
+    match architecture <= ARCH_WASM64 {
+        false ->
+            FunctionStackProjection {
+                status: STATUS_UNSUPPORTED_ARCHITECTURE,
+                has_unit_stack: false,
+                has_scalar_stack: false,
+                frame_bytes: 0u32,
+                local_peak_bytes: 0u32,
+                stack_alignment: 0u32,
+                unit_call_stack_count: 0u64,
+                scalar_call_stack_count: 0u64,
+                max_caller_live_bytes: 0u32
+            },
         _ -> {
-            let frame_bytes: u32 = effective_frame_u64 as u32;
-            match frame_bytes > MAX_U32 - temporary_stack_bytes {
+            let empty_overflow: FunctionStackProjection = FunctionStackProjection {
+                status: STATUS_OVERFLOW,
+                has_unit_stack: false,
+                has_scalar_stack: false,
+                frame_bytes: 0u32,
+                local_peak_bytes: 0u32,
+                stack_alignment: 0u32,
+                unit_call_stack_count: 0u64,
+                scalar_call_stack_count: 0u64,
+                max_caller_live_bytes: 0u32
+            };
+            let effective_frame_u64: u64 = match has_frame_geometry {
+                true -> frame_size_bytes,
+                _ -> 0u64
+            };
+            let effective_alignment: u32 = match has_frame_geometry {
+                true -> abi_stack_alignment_bytes,
+                _ -> 16u32
+            };
+            match effective_frame_u64 > MAX_U32_AS_U64 {
                 true -> empty_overflow,
                 _ -> {
-                    let base_local_peak: u32 = frame_bytes + temporary_stack_bytes;
-                    let linkage_bytes: u32 = call_linkage_bytes(architecture);
-                    accumulate_stack_calls(frame_bytes, linkage_bytes, is_unit_result, calls, 0u64, base_local_peak, 0u32, 0u64, 0u64, effective_alignment)
+                    let frame_bytes: u32 = effective_frame_u64 as u32;
+                    match frame_bytes > MAX_U32 - temporary_stack_bytes {
+                        true -> empty_overflow,
+                        _ -> {
+                            let base_local_peak: u32 = frame_bytes + temporary_stack_bytes;
+                            let linkage_bytes: u32 = call_linkage_bytes(architecture);
+                            accumulate_stack_calls(
+                                frame_bytes,
+                                linkage_bytes,
+                                is_unit_result,
+                                calls,
+                                0u64,
+                                base_local_peak,
+                                0u32,
+                                0u64,
+                                0u64,
+                                effective_alignment
+                            )
+                        }
+                    }
                 }
             }
         }

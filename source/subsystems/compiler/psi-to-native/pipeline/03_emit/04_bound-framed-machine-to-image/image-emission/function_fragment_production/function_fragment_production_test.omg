@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -61,6 +60,10 @@ public machine test_function_stack_projection_tail_vs_normal_calls()
         @tail_only[..]
     );
     assert_true(overflow_proj.status == |ffp|::STATUS_OVERFLOW);
+
+    // Unknown architecture (>= 4) fails closed with STATUS_UNSUPPORTED_ARCHITECTURE
+    let bad_arch_proj: |ffp|::FunctionStackProjection = |ffp|::project_function_stack(99u32, 32u64, true, 16u32, 4u32, true, @mixed_calls[..]);
+    assert_true(bad_arch_proj.status == |ffp|::STATUS_UNSUPPORTED_ARCHITECTURE);
 }
 
 public machine test_attribution_offsets_and_replay_attachment_custody()

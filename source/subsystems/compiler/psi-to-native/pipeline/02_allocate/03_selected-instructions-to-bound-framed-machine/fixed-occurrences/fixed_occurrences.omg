@@ -676,7 +676,7 @@ public machine select_and_admit_copy(
                 true ->
                     match scalar_kind == SCALAR_INT {
                         true -> has_known_bits && bits >= 1u64 && bits <= 64u64,
-                        false -> true
+                        false -> scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_FLOAT || scalar_kind == SCALAR_CALLABLE
                     },
                 false ->
                     match chosen == COPY_PACKED128 {
@@ -771,14 +771,14 @@ machine count_block_settlements_step(
     settlements: @[SettlementEntry],
     settlement_index: u64,
     counts: @mutable [u64]
-) -> u64
+) -> bool
     requires settlement_index <= settlements.length
     requires
     blocks.length <= counts.length
     terminates by settlements.length - settlement_index
 {
     match settlement_index < settlements.length {
-        false -> settlement_index,
+        false -> true,
         true -> {
             let block_index: u64 = block_index_by_id(blocks, settlements[settlement_index].block_id);
             match block_index != NO_INDEX && counts[block_index] < 4611686018427387903u64 {
@@ -786,7 +786,7 @@ machine count_block_settlements_step(
                     counts[block_index] = counts[block_index] + 1u64;
                     count_block_settlements_step(blocks, settlements, settlement_index + 1u64, counts)
                 },
-                false -> count_block_settlements_step(blocks, settlements, settlement_index + 1u64, counts)
+                false -> false
             }
         }
     }
@@ -799,7 +799,7 @@ machine prefix_sum_offsets_step(
     cursor: u64,
     offsets: @mutable [u64],
     next_pos: @mutable [u64]
-) -> u64
+) -> CsrBuildResult
     requires block_count <= counts.length
     requires block_count < offsets.length
     requires block_count <= next_pos.length
@@ -810,17 +810,16 @@ machine prefix_sum_offsets_step(
     match block_index < block_count {
         false -> {
             offsets[block_count] = cursor;
-            cursor
+            CsrBuildResult { ok: true, total_grouped: cursor }
         },
         true -> {
             offsets[block_index] = cursor;
             next_pos[block_index] = cursor;
             let count: u64 = counts[block_index];
-            let next_cursor: u64 = match count <= 4611686018427387903u64 - cursor {
-                true -> cursor + count,
-                false -> cursor
-            };
-            prefix_sum_offsets_step(counts, block_count, block_index + 1u64, next_cursor, offsets, next_pos)
+            match count <= 4611686018427387903u64 - cursor {
+                false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
+                true -> prefix_sum_offsets_step(counts, block_count, block_index + 1u64, cursor + count, offsets, next_pos)
+            }
         }
     }
 }
@@ -831,27 +830,27 @@ machine scatter_block_settlements_step(
     settlement_index: u64,
     next_pos: @mutable [u64],
     indices_out: @mutable [u64]
-) -> u64
+) -> bool
     requires settlement_index <= settlements.length
     requires
     blocks.length <= next_pos.length
     terminates by settlements.length - settlement_index
 {
     match settlement_index < settlements.length {
-        false -> settlement_index,
+        false -> true,
         true -> {
             let block_index: u64 = block_index_by_id(blocks, settlements[settlement_index].block_id);
             match block_index != NO_INDEX {
-                false -> scatter_block_settlements_step(blocks, settlements, settlement_index + 1u64, next_pos, indices_out),
+                false -> false,
                 true -> {
                     let slot: u64 = next_pos[block_index];
-                    match slot < indices_out.length {
+                    match slot < indices_out.length && slot < 4611686018427387903u64 {
                         true -> {
                             indices_out[slot] = settlement_index;
                             next_pos[block_index] = slot + 1u64;
                             scatter_block_settlements_step(blocks, settlements, settlement_index + 1u64, next_pos, indices_out)
                         },
-                        false -> scatter_block_settlements_step(blocks, settlements, settlement_index + 1u64, next_pos, indices_out)
+                        false -> false
                     }
                 }
             }
@@ -876,13 +875,21 @@ public machine build_block_settlements_csr(
     blocks.length < offsets_out.length
 {
     let _z: u64 = zero_u64_step(counts_scratch, blocks.length, 0u64);
-    let _c: u64 = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
-    let total: u64 = prefix_sum_offsets_step(@counts_scratch[..], blocks.length, 0u64, 0u64, offsets_out, next_pos_scratch);
-    match total <= indices_out.length {
-        false -> CsrBuildResult { ok: false, total_grouped: total },
+    let count_ok: bool = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
+    match count_ok {
+        false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
         true -> {
-            let _s: u64 = scatter_block_settlements_step(blocks, settlements, 0u64, next_pos_scratch, indices_out);
-            CsrBuildResult { ok: true, total_grouped: total }
+            let prefix: CsrBuildResult = prefix_sum_offsets_step(@counts_scratch[..], blocks.length, 0u64, 0u64, offsets_out, next_pos_scratch);
+            match prefix.ok && prefix.total_grouped <= indices_out.length {
+                false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
+                true -> {
+                    let scatter_ok: bool = scatter_block_settlements_step(blocks, settlements, 0u64, next_pos_scratch, indices_out);
+                    match scatter_ok {
+                        false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
+                        true -> CsrBuildResult { ok: true, total_grouped: prefix.total_grouped }
+                    }
+                }
+            }
         }
     }
 }

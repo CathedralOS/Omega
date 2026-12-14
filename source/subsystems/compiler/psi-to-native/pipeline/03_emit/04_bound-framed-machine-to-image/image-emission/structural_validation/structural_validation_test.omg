@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -89,6 +88,52 @@ public machine test_incoming_owned_and_borrowed_homes()
     let homes_ok: [|sv|::IncomingHomeRow; 2] = [owned_reg_ok, borrowed_indirect_ok];
     assert_true(|sv|::validate_incoming_homes(@homes_ok[..]) == |sv|::STATUS_OK);
     assert_true(|sv|::validate_incoming_location(unaligned_borrowed) == |sv|::STATUS_INCOMING_LOCATION_MISMATCH);
+
+    // Negative twins: unknown access (>= 2) and unknown ptr_kind (>= 2) must fail closed.
+    let bad_access_home: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
+        access: 99u32,
+        indirect: true,
+        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        location_count: 1u32,
+        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_reg: 0u32,
+        place_value_byte_offset: 0u64,
+        place_stack_byte_offset: 32u64,
+        place_byte_size: 16u64,
+        place_alignment: 8u64,
+        place_has_copy_slot: false,
+        place_ptr_kind: |sv|::PTR_LOC_STACK,
+        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
+        source_ptr_kind: |sv|::PTR_LOC_STACK,
+        source_reg: 0u32,
+        source_stack_byte_offset: 32u64,
+        source_alignment: 8u64
+    };
+    let bad_ptr_home: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
+        access: |sv|::ACCESS_BORROWED,
+        indirect: true,
+        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        location_count: 1u32,
+        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_reg: 0u32,
+        place_value_byte_offset: 0u64,
+        place_stack_byte_offset: 32u64,
+        place_byte_size: 16u64,
+        place_alignment: 8u64,
+        place_has_copy_slot: false,
+        place_ptr_kind: 99u32,
+        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
+        source_ptr_kind: 99u32,
+        source_reg: 0u32,
+        source_stack_byte_offset: 32u64,
+        source_alignment: 8u64
+    };
+    assert_true(|sv|::validate_incoming_location(bad_access_home) == |sv|::STATUS_INCOMING_LOCATION_MISMATCH);
+    assert_true(|sv|::validate_incoming_location(bad_ptr_home) == |sv|::STATUS_INCOMING_LOCATION_MISMATCH);
 }
 
 public machine test_unit_stack_envelope_with_normal_and_tail_calls()
@@ -206,4 +251,6 @@ public machine test_scalar_stack_envelope_aarch64_and_overflow_refusal()
         @empty_unit[..],
         @recorded_scalar[..]
     ) == |sv|::STATUS_OVERFLOW);
+    // Negative twin: unknown architecture (>= 4) fails closed instead of defaulting to 0 linkage bytes.
+    assert_true(|sv|::validate_function_stack_envelope(envelope, 32u64, 16u16, true, 99u32, 16u32, @calls[..], @empty_unit[..], @recorded_scalar[..]) == |sv|::STATUS_STACK_ENVELOPE_MISMATCH);
 }
