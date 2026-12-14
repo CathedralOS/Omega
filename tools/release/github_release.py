@@ -97,7 +97,7 @@ def notes(commit, verified):
             f"[Release workflow]({run}). This smoke coverage is not a compiler-completeness claim.\n\n"
             "Extract the entire archive and add its `bin` directory to PATH. Keep the executable "
             "and `lib/omega/library` together. Rust is not required for local compilation; Git-source "
-            "acquisition requires Git. `omega update` updates project packages, not this installation.\n\n"
+            "acquisition requires Git. `omega packages update` updates project packages, not this installation.\n\n"
             "Test hosts: Windows Server 2022 x64, macOS 15 ARM64, Ubuntu 22.04 x64/ARM64. "
             "No broader minimum-OS compatibility or platform code signing is claimed.\n")
 
@@ -114,7 +114,7 @@ def publish(tag, repository, commit, directory):
     assets = checked_assets(directory, version, commit)
     if existing_release(repository, tag):
         raise ValueError("release already exists; refusing to replace its assets")
-    command("git", "merge-base", "--is-ancestor", commit, "origin/main")
+    require_main_ancestor(repository, commit)
     if not verify_tag(tag, commit):
         api(f"repos/{repository}/git/refs", "--method", "POST", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={commit}")
     command("gh", "release", "create", tag, *map(str, assets), "--repo", repository,
