@@ -284,7 +284,9 @@ machine run_project(
     slots: @mutable [|lr_stm|::ProjectWorkspace]
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     transition slots.length == 1 {
@@ -301,7 +303,9 @@ machine dispatch_project(
     workspace: @mutable |lr_stm|::ProjectWorkspace
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     transition {
@@ -384,7 +388,9 @@ machine dispatch_project(
         link: @mutable |pl_pool|::StreamLinkView
     ) -> i32
         blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -476,7 +482,9 @@ machine dispatch_project(
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
         blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         match pool.streaming_mode {
@@ -548,7 +556,9 @@ machine dispatch_project(
         ) -> i32
             requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
             blocks?
-            reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
             terminates?
         {
             match pool.streaming_mode {
@@ -1078,7 +1088,9 @@ machine dispatch_project(
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
         blocks?
-        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let ms: u64 = plan.inspect_machine_start as u64;

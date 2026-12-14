@@ -60,6 +60,7 @@ use cli/scalar_psi_report.omg as report;
 use {omega}/language/core/memory/run.omg;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/module_psi_report.omg as mrep;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {system}/virtual_memory.omg as vm;
 use {omega}/language/core/memory/unsafe.omg as foreign_authority;
@@ -2071,7 +2072,9 @@ public machine os_publish_loaded_psi(
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     let command: @[u8] = match selected_did == 0 {
@@ -2151,9 +2154,9 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, selected, "published entry does not match the selected machine");
             1
         },
-        selected_did != 0 && scratch.publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES ->
+        selected_did != 0 && scratch.publication.bytes.len <= |cli|::CANONICAL_ARTIFACT_MAX_BYTES ->
             blocks? inspect_publication(selected, out_path, @scratch.publication.bytes),
-        scratch.publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(command, out_path, @scratch.publication.bytes),
+        scratch.publication.bytes.len <= |cli|::CANONICAL_ARTIFACT_MAX_BYTES -> blocks? check_path(command, out_path, @scratch.publication.bytes),
         _ -> {
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds buffer capacity");
             1
@@ -2165,11 +2168,13 @@ public machine os_publish_loaded_psi(
     machine inspect_publication(
         selected: @[u8],
         out_path: @[u8],
-        buffer: @|pw_cod|::PsiBuffer
+        buffer: @|cli|::CanonicalArtifactBuffer
     ) -> i32
-        requires buffer.len <= |psi_wire|::PSI_MAX_BYTES
+        requires buffer.len <= |cli|::CANONICAL_ARTIFACT_MAX_BYTES
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
         mutable parameters: [|scalar|::ScalarValue; 1024];
@@ -2193,9 +2198,82 @@ public machine os_publish_loaded_psi(
                     }
                 }
             },
+            |inspect|::Inspection::UnsupportedShape -> blocks? inspect_non_scalar_publication(selected, out_path, buffer),
             _ -> {
                 |lr_hlp|::report_err_simple("psi inspect", selected, "unsupported or invalid named Psi artifact");
                 1
+            }
+        }
+
+        machine inspect_non_scalar_publication(
+            selected: @[u8],
+            out_path: @[u8],
+            buffer: @|cli|::CanonicalArtifactBuffer
+        ) -> i32
+            requires buffer.len <= |cli|::CANONICAL_ARTIFACT_MAX_BYTES
+            blocks?
+            crashes? Trap
+            crashes? Abort
+            reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
+            match |vm|::VirtualMemoryHost::try_allocate(|saved|::MODULE_REPORT_BUFFER_BYTES) {
+                |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
+                    mutable report_storage: |saved_input|::Bytes in |run|::Run::Live<u8 in |saved_input|::FileBytes, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in |saved_input|::FileBytes>(move pages);
+                    let status: i32 = blocks? format_and_emit(selected, out_path, buffer, @mutable report_storage);
+                    |saved_input|::release(move report_storage);
+                    status
+                },
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |lr_hlp|::report_err_simple("psi inspect", selected, "cannot allocate inspection report buffer");
+                    1
+                }
+            }
+
+            machine format_and_emit(
+                selected: @[u8],
+                out_path: @[u8],
+                buffer: @|cli|::CanonicalArtifactBuffer,
+                report_storage: @mutable |saved_input|::Bytes in |run|::Run::Live<u8 in |saved_input|::FileBytes, u8>
+            ) -> i32
+                requires buffer.len <= |cli|::CANONICAL_ARTIFACT_MAX_BYTES
+                blocks?
+                reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+                terminates?
+            {
+                let report_out: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |saved_input|::FileBytes, u8>(report_storage);
+                let result: |mrep|::ReportWriteResult = |mrep|::inspect_non_scalar_selected(
+                    @buffer.bytes[0..buffer.len],
+                    |closed|::default_load_limits(),
+                    selected,
+                    report_out
+                );
+                let written: u64 = result.written;
+                transition result.ok && written > 0 && written <= report_out.length {
+                    true ->
+                        match out_path.length > 0 && blocks? check_path("psi inspect", out_path, buffer) != 0 {
+                            true -> 1,
+                            _ ->
+                                match |console|::Console::write_stdout_bytes(@report_out[0..written]) {
+                                    |fs|::IoResult::Ok { count } ->
+                                        match count == written {
+                                            true -> 0,
+                                            _ -> {
+                                                |lr_hlp|::report_err_simple("psi inspect", selected, "cannot write inspection report");
+                                                1
+                                            }
+                                        },
+                                    _ -> {
+                                        |lr_hlp|::report_err_simple("psi inspect", selected, "cannot write inspection report");
+                                        1
+                                    }
+                                }
+                        },
+                    _ -> {
+                        |lr_hlp|::report_err_simple("psi inspect", selected, "unsupported or invalid named Psi artifact");
+                        1
+                    }
+                }
             }
         }
     }
@@ -2203,9 +2281,9 @@ public machine os_publish_loaded_psi(
     machine check_path(
         command: @[u8],
         out_path: @[u8],
-        psi_buf: @|pw_cod|::PsiBuffer
+        psi_buf: @|cli|::CanonicalArtifactBuffer
     ) -> i32
-        requires psi_buf.len <= |psi_wire|::PSI_MAX_BYTES
+        requires psi_buf.len <= |cli|::CANONICAL_ARTIFACT_MAX_BYTES
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -2221,9 +2299,9 @@ public machine os_publish_loaded_psi(
     machine write_psi(
         command: @[u8],
         out_path: @[u8],
-        psi_buf: @|pw_cod|::PsiBuffer
+        psi_buf: @|cli|::CanonicalArtifactBuffer
     ) -> i32
-        requires psi_buf.len <= |psi_wire|::PSI_MAX_BYTES && |bytes|::no_nul(out_path)
+        requires psi_buf.len <= |cli|::CANONICAL_ARTIFACT_MAX_BYTES && |bytes|::no_nul(out_path)
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -2251,7 +2329,9 @@ public machine os_handle_psi_inspect_machine_loaded(
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     let src: @[u8] = @pool.buf[0..pool.len];

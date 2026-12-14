@@ -49,9 +49,10 @@ public const CANONICAL_MAX_OPS: u64 = 2048u64;
 public const CANONICAL_MAX_ARGS: u64 = 1024u64;
 public const CANONICAL_MAX_NAMES: u64 = 16384u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
-public const CANONICAL_MAX_ID_TEXT: u64 = 32768u64;
-public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 65536u64;
-public const CANONICAL_MAX_PUB_BYTES: u64 = 32768u64;
+public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
+public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 524288u64;
+public const CANONICAL_MAX_META_BYTES: u64 = 16384u64;
+public const CANONICAL_MAX_PUB_BYTES: u64 = 49152u64;
 public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 128u64;
 public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 24576u64;
@@ -83,17 +84,17 @@ public const CANONICAL_MAX_RANK_TUPLE_WIDTH: u64 = 8u64;
 public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 32u64;
 
 public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 512u64;
-public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 192u64;
-public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCT_IDS: u64 = 512u64;
-public const CANONICAL_MAX_PATH_SEGS: u64 = 192u64;
+public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 512u64;
+public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 512u64;
+public const CANONICAL_MAX_STRUCT_IDS: u64 = 1024u64;
+public const CANONICAL_MAX_PATH_SEGS: u64 = 512u64;
 public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCT_ARGS: u64 = 192u64;
+public const CANONICAL_MAX_STRUCT_ARGS: u64 = 1024u64;
 public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 192u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = 192u64;
-public const CANONICAL_MAX_STRUCT_OPS: u64 = 192u64;
-public const CANONICAL_MAX_BLOCK_EXTS: u64 = 96u64;
+public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = 512u64;
+public const CANONICAL_MAX_STRUCT_OPS: u64 = 1024u64;
+public const CANONICAL_MAX_BLOCK_EXTS: u64 = 512u64;
 public const CANONICAL_MAX_CASE_SUCCS: u64 = 96u64;
 public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
 
@@ -520,31 +521,31 @@ public data CanonicalPublishInput {
     rank_values: [PublishedRankValue; 128];
     external_exit_count: u64;
     external_exits: [PublishedExternalExit; 32];
-    // Slice D1 structural machine pools (~71.6 KiB pools + 8.0 KiB machine spec ext = ~79.6 KiB).
+    // Slice D1/E2 structural machine pools.
     machine_param_order_count: u64;
     machine_param_order: [u8; 512];
     structural_place_count: u64;
-    structural_places: [PublishedStructuralPlace; 192];
+    structural_places: [PublishedStructuralPlace; 512];
     structural_param_count: u64;
-    structural_params: [PublishedStructuralParam; 128];
+    structural_params: [PublishedStructuralParam; 512];
     struct_id_count: u64;
-    struct_ids: [u64; 512];
+    struct_ids: [u64; 1024];
     path_seg_count: u64;
-    path_segs: [PublishedPathSeg; 192];
+    path_segs: [PublishedPathSeg; 512];
     path_qual_count: u64;
     path_quals: [PublishedPathQual; 128];
     struct_arg_count: u64;
-    struct_args: [PublishedStructArg; 192];
+    struct_args: [PublishedStructArg; 1024];
     record_field_init_count: u64;
     record_field_inits: [PublishedRecordFieldInit; 192];
     cleanup_action_count: u64;
     cleanup_actions: [PublishedCleanupAction; 128];
     struct_op_result_count: u64;
-    struct_op_results: [PublishedStructOpResult; 192];
+    struct_op_results: [PublishedStructOpResult; 512];
     struct_op_count: u64;
-    struct_ops: [PublishedStructOp; 192];
+    struct_ops: [PublishedStructOp; 1024];
     block_ext_count: u64;
-    block_exts: [PublishedBlockExt; 96];
+    block_exts: [PublishedBlockExt; 512];
     case_succ_count: u64;
     case_succs: [PublishedCaseSucc; 96];
     evidence_seal_count: u64;
@@ -585,7 +586,7 @@ public data CanonicalPublishScratch {
     identity_count: u64;
     identity_slots: [|prefix|::IdentitySlot; 1024];
     identity_text_len: u64;
-    identity_text: [u8; 32768];
+    identity_text: [u8; 262144];
     machine_id_idx: [u32; 128];
     state_id_idx: [u32; 128];
     semantic_decl_idx: [u32; 128];
@@ -610,10 +611,10 @@ public data CanonicalPublishScratch {
     ext_exit_count: [u64; 128];
     decl_start: [u64; 128];
     decl_end: [u64; 128];
-    semantic_bytes: [u8; 65536];
-    meta_bytes: [u8; 4096];
+    semantic_bytes: [u8; 524288];
+    meta_bytes: [u8; 16384];
     evidence_bytes: [u8; 24576];
-    pub_bytes: [u8; 32768];
+    pub_bytes: [u8; 49152];
     metadata: |pub_entry|::PublishedEntryMetadata;
 }
 
@@ -11587,7 +11588,7 @@ public machine publish_canonical_psiart_v4(
                                         @mutable writer,
                                         @mutable scratch.meta_bytes[..]
                                     );
-                                    transition meta_st.code != |record_limits|::REC_OK || writer.pos > 4096u64 {
+                                    transition meta_st.code != |record_limits|::REC_OK || writer.pos > CANONICAL_MAX_META_BYTES {
                                         true -> fail,
                                         _ -> {
                                             let ev_res: |codec_bytes|::WriteResult = encode_operation_evidence_section(

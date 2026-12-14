@@ -2876,9 +2876,24 @@ public data PsiDestination [copy] {
     case PackageArtifact;
 }
 
+public const CANONICAL_ARTIFACT_MAX_BYTES: u64 = 589824u64;
+
+public data CanonicalArtifactBuffer {
+    bytes: [u8; 589824];
+    len: u64;
+    ok: bool;
+}
+
+public machine reset_canonical_artifact_buffer(
+    buf: @mutable CanonicalArtifactBuffer
+) {
+    buf.len = 0u64;
+    buf.ok = false;
+}
+
 public data PsiPublication {
     destination: PsiDestination;
-    bytes: |pw_cod|::PsiBuffer;
+    bytes: CanonicalArtifactBuffer;
     canonical: |pub_canon|::CanonicalStage03Module;
     layouts: NativeLayoutRetention;
     scratch: |codec_canon|::CanonicalPublishScratch;
@@ -2901,6 +2916,12 @@ public data NativeLayoutRetention {
     output: |obuf|::OutputBuffer;
 }
 
+data PublishDiscovery [copy] {
+    ok: bool;
+    main_id: u64;
+    layouts_needed: bool;
+}
+
 machine has_code_layout_query(
     body: @|psi|::TerminalMachine,
     instruction: u64
@@ -2911,6 +2932,455 @@ machine has_code_layout_query(
         instruction > body.inst_count || instruction >= |psi|::MAX_INSTS -> false,
         body.insts[instruction].op == |psi|::OP_CODE_LAYOUT && (body.inst_flags[instruction] & |psi|::INST_ERASED) == 0 -> true,
         _ -> has_code_layout_query(body, instruction + 1)
+    }
+}
+
+machine publish_discover_emitted(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    deferred: @[bool; 4096],
+    entry_only_did: u64,
+    layouts_enabled: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    check_prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    mt: @mutable |mcor|::MonoTable,
+    emitted: @mutable [bool; 4096],
+    needed: @mutable [bool; 4096],
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> PublishDiscovery
+    terminates?
+{
+    let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        true,
+        ts,
+        prog,
+        check_prov,
+        ir,
+        cs
+    ));
+    let use_entry_only: bool = entry_only_did > 0 && entry_only_did <= prog.decl_count && entry_only_did < |arena|::MAX_DECLS;
+    match use_entry_only {
+        true -> {
+            needed[entry_only_did] = true;
+        },
+        false -> {}
+    };
+    mutable layouts_needed: bool = false;
+    match ok_pp && prov.ok {
+        true ->
+            match use_entry_only {
+                true -> {
+                    let ok: bool = drain_needed(src, ts, prog, check_prov, ef, mt, emitted, needed, layouts_enabled, @mutable layouts_needed, ir, cs, 0);
+                    PublishDiscovery {
+                        ok: ok,
+                        main_id: entry_only_did,
+                        layouts_needed: layouts_needed
+                    }
+                },
+                false ->
+                    walk(
+                        src,
+                        entry_fid,
+                        entry_name_s,
+                        entry_name_l,
+                        deferred,
+                        ts,
+                        prog,
+                        check_prov,
+                        ef,
+                        mt,
+                        emitted,
+                        needed,
+                        layouts_enabled,
+                        @mutable layouts_needed,
+                        1,
+                        0,
+                        ir,
+                        cs
+                    )
+            },
+        _ -> {
+            match !prov.ok {
+                true -> {
+                    cs.ok = false;
+                    cs.err_kind = match prov.err_code != 0 {
+                        true -> prov.err_code,
+                        _ -> |arena|::CHK_UNSAFE_NOT_ADMITTED
+                    };
+                },
+                _ -> {}
+            };
+            PublishDiscovery { ok: false, main_id: 0, layouts_needed: false }
+        }
+    }
+
+    machine walk(
+        src: @[u8],
+        efid: u64,
+        ens: u64,
+        enl: u64,
+        deferred: @[bool; 4096],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        check_prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096],
+        needed: @mutable [bool; 4096],
+        layouts_enabled: bool,
+        layouts_needed: @mutable bool,
+        did: u64,
+        main_id: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState
+    ) -> PublishDiscovery
+        terminates?
+    {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step(src, efid, ens, enl, deferred, ts, prog, check_prov, ef, mt, emitted, needed, layouts_enabled, layouts_needed, did, main_id, ir, cs),
+            _ -> {
+                let ok: bool = drain_needed(src, ts, prog, check_prov, ef, mt, emitted, needed, layouts_enabled, layouts_needed, ir, cs, 0);
+                PublishDiscovery { ok: ok, main_id: main_id, layouts_needed: $layouts_needed }
+            }
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        efid: u64,
+        ens: u64,
+        enl: u64,
+        deferred: @[bool; 4096],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        check_prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096],
+        needed: @mutable [bool; 4096],
+        layouts_enabled: bool,
+        layouts_needed: @mutable bool,
+        did: u64,
+        main_id: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState
+    ) -> PublishDiscovery
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[did];
+        let is_m: bool = |driver|::selects_body(prog, did, true) && !deferred[did] && !emitted[did];
+        let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) {
+            true -> did,
+            _ -> main_id
+        };
+        match is_m {
+            true -> {
+                emitted[did] = true;
+            },
+            _ -> {}
+        };
+        let ok: bool = match is_m {
+            true -> check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, layouts_enabled, layouts_needed),
+            _ -> true
+        };
+        transition ok {
+            true ->
+                walk(src, efid, ens, enl, deferred, ts, prog, check_prov, ef, mt, emitted, needed, layouts_enabled, layouts_needed, did + 1, next_main, ir, cs),
+            _ -> PublishDiscovery { ok: false, main_id: 0, layouts_needed: false }
+        }
+    }
+
+    machine drain_needed(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        check_prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096],
+        needed: @mutable [bool; 4096],
+        layouts_enabled: bool,
+        layouts_needed: @mutable bool,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        steps: u64
+    ) -> bool
+        terminates?
+    {
+        let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
+        transition {
+            nd == 0 -> true,
+            nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
+                step_need(src, ts, prog, check_prov, ef, mt, emitted, needed, layouts_enabled, layouts_needed, nd, ir, cs, steps),
+            _ -> false
+        }
+    }
+
+    machine step_need(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        check_prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096],
+        needed: @mutable [bool; 4096],
+        layouts_enabled: bool,
+        layouts_needed: @mutable bool,
+        nd: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        steps: u64
+    ) -> bool
+        requires nd < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS
+        terminates?
+    {
+        emitted[nd] = true;
+        let ok: bool = check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, layouts_enabled, layouts_needed);
+        transition ok {
+            true -> drain_needed(src, ts, prog, check_prov, ef, mt, emitted, needed, layouts_enabled, layouts_needed, ir, cs, steps + 1),
+            _ -> false
+        }
+    }
+
+    // Use the same lowered-form proof as --check while finding the bodies to
+    // emit, including calls inserted by cleanup. Optimize each checked body
+    // when it is appended in declaration order.
+    machine check_and_discover_callees(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        emitted: @[bool; 4096],
+        needed: @mutable [bool; 4096],
+        did: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        layouts_enabled: bool,
+        layouts_needed: @mutable bool
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let ok: bool = check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs);
+        match ok && !mt.used_unbound_bnd {
+            true -> {
+                cli_mark_needed_callees(prog, ir, emitted, needed);
+                match layouts_enabled && !$layouts_needed && has_code_layout_query(ir, 1) {
+                    true -> {
+                        $layouts_needed = true;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        ok
+    }
+}
+
+machine filter_emitted_unbound(
+    selected: @mutable [bool; 4096],
+    exclusions: @|sa_cor|::ExclFacts,
+    declaration_count: u64,
+    declaration: u64
+)
+    requires declaration <= |arena|::MAX_DECLS
+    terminates by |arena|::MAX_DECLS - declaration
+{
+    transition declaration <= declaration_count && declaration < |arena|::MAX_DECLS {
+        true -> {
+            selected[declaration] = selected[declaration] && !exclusions.unbound_reach[declaration];
+            filter_emitted_unbound(selected, exclusions, declaration_count, declaration + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_publication_closure(
+    src: @[u8],
+    efid: u64,
+    ens: u64,
+    enl: u64,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @|sa_cor|::ExclFacts,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    let term_ok: bool = |chk|::verify_program_termination(prog, cs);
+    let unb_rc: u8 = match term_ok {
+        true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, efid, ens, enl, 0, 9223372036854775808u64),
+        _ -> 0
+    };
+    match unb_rc != 0 {
+        true -> {
+            cs.ok = false;
+            cs.err_kind = unb_rc;
+        },
+        _ -> {}
+    };
+    term_ok && unb_rc == 0
+}
+
+// Execution-only Psi publication without stack-allocating `PsiPublication`.
+public machine cli_publish_loaded_psi_execution(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    psi_mod: @mutable |pw_cod|::PsiModule
+) -> bool
+    terminates?
+{
+    |sa_cor|::reset_excl_facts(ef);
+    |psi_wire|::reset_psi_module(psi_mod);
+    mutable mt: |mcor|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    mutable check_prov: |ptab|::ProviderTable;
+    copy_providers(prov, @mutable check_prov);
+    check_prov.allow_unbound = true;
+    let none_deferred: [bool; 4096];
+    mutable emitted: [bool; 4096];
+    mutable needed: [bool; 4096];
+    let disc: PublishDiscovery = publish_discover_emitted(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        @none_deferred,
+        0,
+        false,
+        ts,
+        prog,
+        prov,
+        @check_prov,
+        ef,
+        @mutable mt,
+        @mutable emitted,
+        @mutable needed,
+        ir,
+        cs
+    );
+    let result: bool = match disc.ok {
+        true -> {
+            filter_emitted_unbound(@mutable emitted, ef, prog.decl_count, 1);
+            |chk|::reset_return_summaries(prog, cs);
+            emit_sorted_exec(
+                src,
+                entry_fid,
+                entry_name_s,
+                entry_name_l,
+                disable_opt_mask,
+                ts,
+                prog,
+                prov,
+                @check_prov,
+                ef,
+                @mutable mt,
+                @emitted,
+                1,
+                disc.main_id,
+                ir,
+                cs,
+                psi_mod
+            )
+        },
+        _ -> false
+    };
+    prog.private_progress_checked = false;
+    result
+
+    machine emit_sorted_exec(
+        src: @[u8],
+        efid: u64,
+        ens: u64,
+        enl: u64,
+        disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        check_prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        emitted: @[bool; 4096],
+        did: u64,
+        main_id: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        psi_mod: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step_sorted_exec(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod),
+            _ ->
+                match |driver|::check_finite_types(src, prog, check_prov, mt, ts, ir, cs) {
+                    true ->
+                        match verify_publication_closure(src, efid, ens, enl, prog, prov, ef, cs) && prog.ok && main_id != 0 {
+                            true -> {
+                                psi_mod.entry_machine_id = main_id;
+                                |psi_wire|::prepare_execution(prog, psi_mod)
+                            },
+                            _ -> false
+                        },
+                    _ -> false
+                }
+        }
+    }
+
+    machine step_sorted_exec(
+        src: @[u8],
+        efid: u64,
+        ens: u64,
+        enl: u64,
+        disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        check_prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts,
+        mt: @mutable |mcor|::MonoTable,
+        emitted: @[bool; 4096],
+        did: u64,
+        main_id: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        psi_mod: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let ok: bool = match {
+            !emitted[did] -> true,
+            !optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask) -> false,
+            _ -> |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod)
+        };
+        transition ok {
+            true -> emit_sorted_exec(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did + 1, main_id, ir, cs, psi_mod),
+            _ -> false
+        }
     }
 }
 
@@ -2975,7 +3445,7 @@ public machine cli_publish_loaded_psi_scoped(
 {
     |sa_cor|::reset_excl_facts(ef);
     |psi_wire|::reset_psi_module(psi_mod);
-    |pw_cod|::reset_psi_buffer(@mutable publication.bytes);
+    reset_canonical_artifact_buffer(@mutable publication.bytes);
     publication.layouts.enabled = match destination {
         PsiDestination::ExecutionWithLayouts -> true,
         _ -> false
@@ -3004,229 +3474,72 @@ public machine cli_publish_loaded_psi_scoped(
     check_prov.allow_unbound = true;
     mutable emitted: [bool; 4096];
     mutable needed: [bool; 4096];
-    let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
+    let disc: PublishDiscovery = publish_discover_emitted(
         src,
         entry_fid,
         entry_name_s,
         entry_name_l,
-        true,
+        deferred,
+        entry_only_did,
+        publication.layouts.enabled,
         ts,
         prog,
+        prov,
         @check_prov,
+        ef,
+        @mutable mt,
+        @mutable emitted,
+        @mutable needed,
         ir,
         cs
-    ));
-    let use_entry_only: bool = entry_only_did > 0 && entry_only_did <= prog.decl_count && entry_only_did < |arena|::MAX_DECLS;
-    match use_entry_only {
+    );
+    match publication.layouts.enabled && disc.layouts_needed {
         true -> {
-            needed[entry_only_did] = true;
+            publication.layouts.needed = true;
         },
-        false -> {}
+        _ -> {}
     };
-    let result: bool = match ok_pp && prov.ok {
-        true ->
-            match use_entry_only {
-                true ->
-                    drain_needed(
-                        src,
-                        entry_fid,
-                        entry_name_s,
-                        entry_name_l,
-                        disable_opt_mask,
-                        ts,
-                        prog,
-                        prov,
-                        @check_prov,
-                        ef,
-                        @mutable mt,
-                        @mutable emitted,
-                        @mutable needed,
-                        entry_only_did,
-                        ir,
-                        cs,
-                        psi_mod,
-                        publication,
-                        0
-                    ),
-                false ->
-                    walk(
-                        src,
-                        entry_fid,
-                        entry_name_s,
-                        entry_name_l,
-                        disable_opt_mask,
-                        deferred,
-                        ts,
-                        prog,
-                        prov,
-                        @check_prov,
-                        ef,
-                        @mutable mt,
-                        @mutable emitted,
-                        @mutable needed,
-                        1,
-                        0,
-                        ir,
-                        cs,
-                        psi_mod,
-                        publication
-                    )
-            },
-        _ -> {
-            match !prov.ok {
+    let result: bool = match disc.ok {
+        true -> {
+            // Collect structural types, domains, and marker services before
+            // assigning machine identities and emitting checked bodies.
+            match requests_artifact(publication.destination) {
                 true -> {
-                    cs.ok = false;
-                    cs.err_kind = match prov.err_code != 0 {
-                        true -> prov.err_code,
-                        _ -> |arena|::CHK_UNSAFE_NOT_ADMITTED
-                    };
+                    _ = |pub_canon|::canonical_stage03_collect_declarations(@mutable publication.canonical, src, prog);
                 },
                 _ -> {}
             };
-            false
-        }
+            // Assign identities before visiting any body, including forward calls.
+            select_publication(@mutable emitted, ef, prog.decl_count, @mutable publication.canonical, 1);
+            // Replay the checks in declaration order with the same initial
+            // return-summary state as --check.
+            |chk|::reset_return_summaries(prog, cs);
+            emit_sorted(
+                src,
+                entry_fid,
+                entry_name_s,
+                entry_name_l,
+                disable_opt_mask,
+                ts,
+                prog,
+                prov,
+                @check_prov,
+                ef,
+                @mutable mt,
+                @emitted,
+                1,
+                disc.main_id,
+                ir,
+                cs,
+                psi_mod,
+                publication
+            )
+        },
+        _ -> false
     };
     prog.private_progress_checked = false;
     result
-    machine walk(
-        src: @[u8],
-        efid: u64,
-        ens: u64,
-        enl: u64,
-        disable_opt_mask: u64,
-        deferred: @[bool; 4096],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        check_prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        emitted: @mutable [bool; 4096],
-        needed: @mutable [bool; 4096],
-        did: u64,
-        main_id: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |pw_cod|::PsiModule,
-        publication: @mutable PsiPublication
-    ) -> bool
-        terminates?
-    {
-        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true ->
-                step(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    deferred,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    needed,
-                    did,
-                    main_id,
-                    ir,
-                    cs,
-                    psi_mod,
-                    publication
-                ),
-            _ ->
-                drain_needed(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    needed,
-                    main_id,
-                    ir,
-                    cs,
-                    psi_mod,
-                    publication,
-                    0
-                )
-        }
-    }
-    machine drain_needed(
-        src: @[u8],
-        efid: u64,
-        ens: u64,
-        enl: u64,
-        disable_opt_mask: u64,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        check_prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        emitted: @mutable [bool; 4096],
-        needed: @mutable [bool; 4096],
-        main_id: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |pw_cod|::PsiModule,
-        publication: @mutable PsiPublication,
-        steps: u64
-    ) -> bool
-        terminates?
-    {
-        let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
-        transition {
-            nd == 0 -> {
-                // Collect structural types, domains, and marker services before
-                // assigning machine identities and emitting checked bodies.
-                match requests_artifact(publication.destination) {
-                    true -> {
-                        _ = |pub_canon|::canonical_stage03_collect_declarations(@mutable publication.canonical, src, prog);
-                    },
-                    _ -> {}
-                };
-                // Assign identities before visiting any body, including forward calls.
-                select_publication(emitted, ef, prog.decl_count, @mutable publication.canonical, 1);
-                // Replay the checks in declaration order with the same initial
-                // return-summary state as --check.
-                |chk|::reset_return_summaries(prog, cs);
-                emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, 1, main_id, ir, cs, psi_mod, publication)
-            },
-            nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
-                step_need(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    needed,
-                    main_id,
-                    nd,
-                    ir,
-                    cs,
-                    psi_mod,
-                    publication,
-                    steps
-                ),
-            _ -> false
-        }
-    }
+
     machine select_publication(
         selected: @mutable [bool; 4096],
         exclusions: @|sa_cor|::ExclFacts,
@@ -3277,7 +3590,11 @@ public machine cli_publish_loaded_psi_scoped(
             true -> step_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod, publication),
             _ ->
                 match |driver|::check_finite_types(src, prog, check_prov, mt, ts, ir, cs) {
-                    true -> finish_check_encode(src, efid, ens, enl, prog, prov, ef, main_id, cs, psi_mod, publication),
+                    true ->
+                        match verify_publication_closure(src, efid, ens, enl, prog, prov, ef, cs) {
+                            true -> finish_publication(prog, main_id, psi_mod, publication),
+                            _ -> false
+                        },
                     _ -> false
                 }
         }
@@ -3331,194 +3648,6 @@ public machine cli_publish_loaded_psi_scoped(
             _ -> false
         }
     }
-    machine step_need(
-        src: @[u8],
-        efid: u64,
-        ens: u64,
-        enl: u64,
-        disable_opt_mask: u64,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        check_prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        emitted: @mutable [bool; 4096],
-        needed: @mutable [bool; 4096],
-        main_id: u64,
-        nd: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |pw_cod|::PsiModule,
-        publication: @mutable PsiPublication,
-        steps: u64
-    ) -> bool
-        requires nd < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS
-        terminates?
-    {
-        emitted[nd] = true;
-        let ok: bool = check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, @mutable publication.layouts);
-        transition ok {
-            true ->
-                drain_needed(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    needed,
-                    main_id,
-                    ir,
-                    cs,
-                    psi_mod,
-                    publication,
-                    steps + 1
-                ),
-            _ -> false
-        }
-    }
-    machine finish_check_encode(
-        src: @[u8],
-        efid: u64,
-        ens: u64,
-        enl: u64,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ef: @|sa_cor|::ExclFacts,
-        main_id: u64,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |pw_cod|::PsiModule,
-        publication: @mutable PsiPublication
-    ) -> bool
-        terminates?
-    {
-        let term_ok: bool = |chk|::verify_program_termination(prog, cs);
-        let unb_rc: u8 = match term_ok {
-            true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, efid, ens, enl, 0, 9223372036854775808u64),
-            _ -> 0
-        };
-        match unb_rc != 0 {
-            true -> {
-                cs.ok = false;
-                cs.err_kind = unb_rc;
-            },
-            _ -> {}
-        };
-        transition term_ok && unb_rc == 0 {
-            true -> finish_publication(prog, main_id, psi_mod, publication),
-            _ -> false
-        }
-    }
-    machine step(
-        src: @[u8],
-        efid: u64,
-        ens: u64,
-        enl: u64,
-        disable_opt_mask: u64,
-        deferred: @[bool; 4096],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        check_prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        emitted: @mutable [bool; 4096],
-        needed: @mutable [bool; 4096],
-        did: u64,
-        main_id: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |pw_cod|::PsiModule,
-        publication: @mutable PsiPublication
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true) && !deferred[did] && !emitted[did];
-        let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) {
-            true -> did,
-            _ -> main_id
-        };
-        match is_m {
-            true -> {
-                emitted[did] = true;
-            },
-            _ -> {}
-        };
-        let ok: bool = match is_m {
-            true -> check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, @mutable publication.layouts),
-            _ -> true
-        };
-        transition ok {
-            true ->
-                walk(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    deferred,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    needed,
-                    did + 1,
-                    next_main,
-                    ir,
-                    cs,
-                    psi_mod,
-                    publication
-                ),
-            _ -> false
-        }
-    }
-    // Use the same lowered-form proof as --check while finding the bodies to
-    // emit, including calls inserted by cleanup. Optimize each checked body
-    // when it is appended in declaration order.
-    machine check_and_discover_callees(
-        src: @[u8],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        emitted: @[bool; 4096],
-        needed: @mutable [bool; 4096],
-        did: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        retention: @mutable NativeLayoutRetention
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let ok: bool = check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs);
-        match ok && !mt.used_unbound_bnd {
-            true -> {
-                cli_mark_needed_callees(prog, ir, emitted, needed);
-                match retention.enabled && !retention.needed && has_code_layout_query(ir, 1) {
-                    true -> {
-                        retention.needed = true;
-                    },
-                    _ -> {}
-                };
-            },
-            _ -> {}
-        };
-        ok
-    }
     machine finish_publication(
         program: @|pops|::ProgramArena,
         entry: u64,
@@ -3550,7 +3679,7 @@ public machine cli_publish_loaded_psi_scoped(
         program: @|pops|::ProgramArena,
         entry: u64,
         scratch: @mutable |codec_canon|::CanonicalPublishScratch,
-        bytes: @mutable |pw_cod|::PsiBuffer
+        bytes: @mutable CanonicalArtifactBuffer
     ) -> bool
         terminates?
     {
@@ -3561,7 +3690,7 @@ public machine cli_publish_loaded_psi_scoped(
             scratch,
             @mutable bytes.bytes[..]
         );
-        bytes.ok = result.ok && result.written <= |pw_cod|::PSI_MAX_BYTES;
+        bytes.ok = result.ok && result.written <= CANONICAL_ARTIFACT_MAX_BYTES;
         bytes.len = result.written;
         bytes.ok
     }
@@ -4605,9 +4734,18 @@ public machine cli_run_source_psi(
 ) -> |pw_cod|::PsiExecResult
     terminates?
 {
+    mutable providers: |ptab|::ProviderTable;
     mutable facts: |sa_cor|::ExclFacts;
-    mutable publication: PsiPublication;
-    cli_run_source_psi_with_publication(src, budget, ts, prog, @mutable facts, ir, cs, psi_mod, @mutable publication, exec_st)
+    |arena|::reset_providers(@mutable providers, TGT_NONE);
+    |sa_cor|::reset_excl_facts(@mutable facts);
+    transition |index|::scan_file(src, ts, prog) && cli_publish_loaded_psi_execution(src, 0, 0, 0, 0, ts, prog, @providers, @mutable facts, ir, cs, psi_mod) {
+        true -> |psi_wire|::run_psi_module(psi_mod, budget, exec_st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
+    }
 }
 
 public machine cli_stream_find_item_end(

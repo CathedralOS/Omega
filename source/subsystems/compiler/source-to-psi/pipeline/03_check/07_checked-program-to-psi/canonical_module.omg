@@ -205,7 +205,7 @@ data CasePlan [copy] {
 }
 
 data BlockRefs [copy] {
-    ids: [u64; 16];
+    ids: [u64; 64];
     count: u64;
 }
 
@@ -3782,7 +3782,7 @@ machine push_block_ref(
     pid: u64
 ) -> bool {
     let c: u64 = blk_refs.count;
-    transition pid != 0u64 && c < 16u64 {
+    transition pid != 0u64 && c < 64u64 {
         false -> false,
         _ -> {
             blk_refs.ids[c] = pid;
@@ -4016,6 +4016,7 @@ machine unwrap_ref_or_borrow_target(
 }
 
 machine mark_val_origin_moved(
+    module: @CanonicalStage03Module,
     sframe: @mutable StructFrame,
     val_id: u64
 ) {
@@ -4024,7 +4025,15 @@ machine mark_val_origin_moved(
             let orig: u64 = sframe.val_src_place[val_id] as u64;
             match orig > 0u64 && orig < |psi|::MAX_PLACES {
                 true -> {
-                    sframe.place_moved[orig] = true;
+                    let stid: u64 = sframe.place_stid[orig];
+                    let is_copy: bool = stid >= 1u64 && stid <= module.input.structural_type_count && stid <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+                        && module.input.structural_types[stid - 1u64].multiplicity == 1u8;
+                    match is_copy {
+                        true -> {},
+                        _ -> {
+                            sframe.place_moved[orig] = true;
+                        }
+                    };
                 },
                 _ -> {}
             };
@@ -4171,7 +4180,7 @@ machine try_coalesce_record_init(
                                 transition sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
                                     false -> false,
                                     _ -> {
-                                        mark_val_origin_moved(sframe, arg0);
+                                        mark_val_origin_moved(module, sframe, arg0);
                                         module.input.record_field_inits[init_idx] = |canon|::PublishedRecordFieldInit {
                                             field_id: rf.field_id,
                                             value_tag: |sop_enc|::RECORD_FIELD_STRUCTURAL,
@@ -4236,7 +4245,7 @@ machine lower_struct_field_read(
                         true -> unwrap_ref_or_borrow_target(module, sframe, ins.arg0, false),
                         _ ->
                             StructDerefTarget {
-                                ok: !sframe.place_is_ref[ins.arg0] && sframe.place_stid[ins.arg0] != 0u64,
+                                ok: !sframe.place_is_ref[ins.arg0] && !sframe.place_moved[ins.arg0] && sframe.place_stid[ins.arg0] != 0u64,
                                 target_stid: sframe.place_stid[ins.arg0],
                                 add_ref_seg: false
                             }
@@ -4431,7 +4440,7 @@ machine lower_struct_field_write(
                                         transition sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
                                             false -> false,
                                             _ -> {
-                                                mark_val_origin_moved(sframe, ins.arg0);
+                                                mark_val_origin_moved(module, sframe, ins.arg0);
                                                 let st_tag: u8 = match vacant {
                                                     true -> |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT,
                                                     _ -> |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
@@ -4615,7 +4624,7 @@ machine lower_struct_make_case(
                                                 transition sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
                                                     false -> false,
                                                     _ -> {
-                                                        mark_val_origin_moved(sframe, av);
+                                                        mark_val_origin_moved(module, sframe, av);
                                                         module.input.record_field_inits[init_idx] = |canon|::PublishedRecordFieldInit {
                                                             field_id: f.id,
                                                             value_tag: |sop_enc|::RECORD_FIELD_STRUCTURAL,
@@ -4876,90 +4885,115 @@ machine lower_struct_borrow(
     requires at < |psi|::MAX_INSTS
 {
     let pid: u64 = ins.arg0;
-    transition ins.dst == 0u64 || ins.dst >= |psi|::MAX_VALS || pid == 0u64 || pid >= |psi|::MAX_PLACES || !ensure_local_established(
-            module,
-            frame,
-            sframe,
-            ir,
-            pid,
-            true
-        ) {
+    transition ins.dst == 0u64 || ins.dst >= |psi|::MAX_VALS || pid == 0u64 || pid >= |psi|::MAX_PLACES {
         true -> false,
-        _ -> {
-            let res_ty: u16 = resolve_inst_type(ir, ins);
-            let bref: BoundaryStructParamRef = classify_borrow_type_and_elem(prog, res_ty, ir.val_elem_types[ins.dst]);
-            let acc: u8 = bref.access;
-            let acc_ok: bool = acc == |sfield|::TAG_ACCESS_SHARED_BORROW || acc == |sfield|::TAG_ACCESS_MUTABLE_BORROW || acc == |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW;
-            let mut_ok: bool = acc == |sfield|::TAG_ACCESS_SHARED_BORROW || sframe.place_access[pid] != |sfield|::TAG_ACCESS_SHARED_BORROW;
-            let ref_mult: u8 = match acc == |sfield|::TAG_ACCESS_SHARED_BORROW {
-                true -> 1u8,
-                _ -> 2u8
-            };
-            transition !acc_ok || !mut_ok {
+        _ ->
+            match sframe.place_moved[pid] || !ensure_local_established(module, frame, sframe, ir, pid, true) {
                 true -> false,
-                _ ->
-                    match is_field {
-                        false -> {
-                            let target_stid: u64 = sframe.place_stid[pid];
-                            let ref_stid: u64 = intern_reference_type(module, target_stid, acc, ref_mult);
-                            let sa_idx: u64 = push_struct_arg(module, sframe.place_pub_id[pid], acc, 0u32, 0u32);
-                            transition ref_stid != 0u64 && sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
-                                false -> false,
-                                _ -> {
-                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-                                        op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
-                                        first_a: sa_idx as u32,
-                                        count_a: 1u32,
-                                        ..
-                                    };
-                                    let new_pid: u64 = emit_struct_op_result(module, frame, sframe, ref_stid, sop, 0u64, 0u64);
-                                    transition new_pid != 0u64 && push_block_ref(blk_refs, new_pid) {
-                                        true -> {
-                                            sframe.val_struct_place[ins.dst] = new_pid;
-                                            sframe.val_struct_type[ins.dst] = ref_stid;
-                                            sframe.val_struct_access[ins.dst] = acc;
-                                            sframe.val_src_place[ins.dst] = 0u8;
-                                            true
-                                        },
-                                        _ -> false
-                                    }
-                                }
-                            }
-                        },
-                        _ -> {
-                            let rf: ResolvedFieldInfo = resolve_record_field(module, prog, ir, at, sframe.place_stid[pid], 0u64, ins.arg1);
-                            transition !rf.ok || rf.field_idx > 4294967295u64 {
-                                true -> false,
-                                _ -> {
-                                    let target_stid: u64 = match rf.is_scalar {
-                                        true -> intern_structural_type_for_ty(module, prog, bref.pointee_tid, 8u64),
-                                        _ -> rf.struct_type
-                                    };
-                                    let seg_idx: u64 = push_path_seg(module, SEG_WIRE_FIELD, rf.field_idx as u32, rf.field_id, 0u64);
+                _ -> {
+                    let res_ty: u16 = resolve_inst_type(ir, ins);
+                    let bref: BoundaryStructParamRef = classify_borrow_type_and_elem(prog, res_ty, ir.val_elem_types[ins.dst]);
+                    let acc: u8 = bref.access;
+                    let acc_ok: bool = acc == |sfield|::TAG_ACCESS_SHARED_BORROW || acc == |sfield|::TAG_ACCESS_MUTABLE_BORROW || acc == |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW;
+                    let mut_ok: bool = acc == |sfield|::TAG_ACCESS_SHARED_BORROW || sframe.place_access[pid] != |sfield|::TAG_ACCESS_SHARED_BORROW;
+                    let ref_mult: u8 = match acc == |sfield|::TAG_ACCESS_SHARED_BORROW {
+                        true -> 1u8,
+                        _ -> 2u8
+                    };
+                    transition !acc_ok || !mut_ok {
+                        true -> false,
+                        _ ->
+                            match is_field {
+                                false -> {
+                                    let target_stid: u64 = sframe.place_stid[pid];
                                     let ref_stid: u64 = intern_reference_type(module, target_stid, acc, ref_mult);
-                                    transition seg_idx < |canon|::CANONICAL_MAX_PATH_SEGS && ref_stid != 0u64 {
+                                    let sa_idx: u64 = push_struct_arg(module, sframe.place_pub_id[pid], acc, 0u32, 0u32);
+                                    transition ref_stid != 0u64 && sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
                                         false -> false,
                                         _ -> {
-                                            let sa_idx: u64 = push_struct_arg(module, sframe.place_pub_id[pid], acc, seg_idx as u32, 1u32);
-                                            transition sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
+                                            let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                                op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
+                                                first_a: sa_idx as u32,
+                                                count_a: 1u32,
+                                                ..
+                                            };
+                                            let new_pid: u64 = emit_struct_op_result(module, frame, sframe, ref_stid, sop, 0u64, 0u64);
+                                            transition new_pid != 0u64 && push_block_ref(blk_refs, new_pid) {
+                                                true -> {
+                                                    sframe.val_struct_place[ins.dst] = new_pid;
+                                                    sframe.val_struct_type[ins.dst] = ref_stid;
+                                                    sframe.val_struct_access[ins.dst] = acc;
+                                                    sframe.val_src_place[ins.dst] = 0u8;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let dt: StructDerefTarget = match sframe.place_is_ref[pid] {
+                                        true -> unwrap_ref_or_borrow_target(module, sframe, pid, acc != |sfield|::TAG_ACCESS_SHARED_BORROW),
+                                        _ -> StructDerefTarget {
+                                                ok: sframe.place_stid[pid] != 0u64,
+                                                target_stid: sframe.place_stid[pid],
+                                                add_ref_seg: false
+                                            }
+                                    };
+                                    let rf: ResolvedFieldInfo = match dt.ok {
+                                        true -> resolve_record_field(module, prog, ir, at, dt.target_stid, 0u64, ins.arg1),
+                                        _ -> ResolvedFieldInfo {
+                                                ok: false,
+                                                field_idx: 0u64,
+                                                field_id: 0u64,
+                                                is_scalar: false,
+                                                struct_type: 0u64
+                                            }
+                                    };
+                                    transition !dt.ok || !rf.ok || rf.field_idx > 4294967295u64 {
+                                        true -> false,
+                                        _ -> {
+                                            let target_stid: u64 = match rf.is_scalar {
+                                                true -> intern_structural_type_for_ty(module, prog, bref.pointee_tid, 8u64),
+                                                _ -> rf.struct_type
+                                            };
+                                            let seg_start: u64 = module.input.path_seg_count;
+                                            let ref_seg_ok: bool = !dt.add_ref_seg || push_path_seg(module, SEG_WIRE_REFERENT, 0u32, 0u64, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                                            let fld_seg_ok: bool = ref_seg_ok && push_path_seg(module, SEG_WIRE_FIELD, rf.field_idx as u32, rf.field_id, 0u64) < |canon|::CANONICAL_MAX_PATH_SEGS;
+                                            let seg_end: u64 = module.input.path_seg_count;
+                                            let ref_stid: u64 = intern_reference_type(module, target_stid, acc, ref_mult);
+                                            transition fld_seg_ok && seg_end > seg_start && seg_start <= 4294967295u64 && seg_end - seg_start <= 4294967295u64
+                                                    && ref_stid != 0u64 {
                                                 false -> false,
                                                 _ -> {
-                                                    let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-                                                        op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
-                                                        first_a: sa_idx as u32,
-                                                        count_a: 1u32,
-                                                        ..
-                                                    };
-                                                    let new_pid: u64 = emit_struct_op_result(module, frame, sframe, ref_stid, sop, 0u64, 0u64);
-                                                    transition new_pid != 0u64 && push_block_ref(blk_refs, new_pid) {
-                                                        true -> {
-                                                            sframe.val_struct_place[ins.dst] = new_pid;
-                                                            sframe.val_struct_type[ins.dst] = ref_stid;
-                                                            sframe.val_struct_access[ins.dst] = acc;
-                                                            sframe.val_src_place[ins.dst] = 0u8;
-                                                            true
-                                                        },
-                                                        _ -> false
+                                                    let sa_idx: u64 = push_struct_arg(
+                                                        module,
+                                                        sframe.place_pub_id[pid],
+                                                        acc,
+                                                        seg_start as u32,
+                                                        (seg_end - seg_start) as u32
+                                                    );
+                                                    transition sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
+                                                        false -> false,
+                                                        _ -> {
+                                                            let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+                                                                op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
+                                                                first_a: sa_idx as u32,
+                                                                count_a: 1u32,
+                                                                ..
+                                                            };
+                                                            let new_pid: u64 = emit_struct_op_result(module, frame, sframe, ref_stid, sop, 0u64, 0u64);
+                                                            transition new_pid != 0u64 && push_block_ref(blk_refs, new_pid) {
+                                                                true -> {
+                                                                    sframe.val_struct_place[ins.dst] = new_pid;
+                                                                    sframe.val_struct_type[ins.dst] = ref_stid;
+                                                                    sframe.val_struct_access[ins.dst] = acc;
+                                                                    sframe.val_src_place[ins.dst] = 0u8;
+                                                                    true
+                                                                },
+                                                                _ -> false
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -4967,10 +5001,9 @@ machine lower_struct_borrow(
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -5506,7 +5539,7 @@ machine lower_struct_index_write(
                                             transition path.ok && sa_idx < |canon|::CANONICAL_MAX_STRUCT_ARGS {
                                                 false -> false,
                                                 _ -> {
-                                                    mark_val_origin_moved(sframe, val_v);
+                                                    mark_val_origin_moved(module, sframe, val_v);
                                                     let sop: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
                                                         op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
                                                         id_a: dst_pub,
@@ -5696,7 +5729,7 @@ machine lower_struct_call(
                                                 false -> false,
                                                 _ -> {
                                                     match acc == |sfield|::TAG_ACCESS_OWNED {
-                                                        true -> mark_val_origin_moved(sframe, av),
+                                                        true -> mark_val_origin_moved(module, sframe, av),
                                                         _ -> {}
                                                     };
                                                     walk(module, ir, frame, sframe, first_ca, argc, k + 1u64)
@@ -5732,7 +5765,7 @@ machine emit_block_ref_releases(
     skip_pid: u64,
     idx: u64
 ) -> bool
-    requires idx <= blk_refs.count, blk_refs.count <= 16u64
+    requires idx <= blk_refs.count, blk_refs.count <= 64u64
     terminates by blk_refs.count - idx
 {
     transition idx == blk_refs.count {
@@ -5799,13 +5832,12 @@ machine emit_block_cleanups(
                                 false -> false,
                                 _ -> {
                                     let ts: |canon|::PublishedStructuralTypeSpec = module.input.structural_types[stid - 1u64];
-                                    // Unconsumed linear local at block exit fails closed!
-                                    transition ts.multiplicity != 3u8 && ts.no_code_affine_cleanup && push_cleanup_action(
-                                            module,
-                                            |spwire|::TAG_CLEANUP_DISCARD_ROOT,
-                                            pub_pid
-                                        ) {
-                                        true -> emit_block_cleanups(module, ir, sframe, live_in_target, has_target, skip_pid, pid + 1u64),
+                                    // Unrestricted ([copy]) locals have no affine obligation;
+                                    // unconsumed linear locals at block exit fail closed!
+                                    transition {
+                                        ts.multiplicity == 1u8 -> emit_block_cleanups(module, ir, sframe, live_in_target, has_target, skip_pid, pid + 1u64),
+                                        ts.multiplicity == 2u8 && ts.no_code_affine_cleanup && push_cleanup_action(module, |spwire|::TAG_CLEANUP_DISCARD_ROOT, pub_pid) ->
+                                            emit_block_cleanups(module, ir, sframe, live_in_target, has_target, skip_pid, pid + 1u64),
                                         _ -> false
                                     }
                                 }
@@ -7105,7 +7137,7 @@ public machine canonical_stage03_append_checked(
                     true -> sframe.val_struct_place[term.arg0],
                     _ -> 0u64
                 };
-                let rel_ok: bool = insts_ok && (term.op == |psi|::OP_CRASH || (blk_refs.count <= 16u64 && emit_block_ref_releases(
+                let rel_ok: bool = insts_ok && (term.op == |psi|::OP_CRASH || (blk_refs.count <= 64u64 && emit_block_ref_releases(
                     module,
                     frame,
                     @blk_refs,
@@ -7255,7 +7287,7 @@ public machine canonical_stage03_append_checked(
                                     true -> {
                                         let orig: u64 = sframe.val_src_place[ins.arg0] as u64;
                                         match orig != 0u64 && orig != ins.dst {
-                                            true -> mark_val_origin_moved(sframe, ins.arg0),
+                                            true -> mark_val_origin_moved(module, sframe, ins.arg0),
                                             _ -> {}
                                         };
                                         sframe.place_pub_id[ins.dst] = sframe.val_struct_place[ins.arg0];
@@ -7321,7 +7353,7 @@ public machine canonical_stage03_append_checked(
                 transition !ret_ty_ok || !ret_acc_ok {
                     true -> false,
                     _ -> {
-                        mark_val_origin_moved(sframe, term.arg0);
+                        mark_val_origin_moved(module, sframe, term.arg0);
                         mutable empty_in: BlockInputs;
                         let cl_start: u64 = module.input.cleanup_action_count;
                         let cl_ok: bool = emit_block_cleanups(module, ir, sframe, @empty_in, false, 0u64, 1u64);

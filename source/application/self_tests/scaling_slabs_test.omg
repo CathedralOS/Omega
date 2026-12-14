@@ -2196,7 +2196,7 @@ machine m20_g9_zero_stack_policy_and_workspace_scratch(
     let scratch_bytes: u64 = size_of::<|lr_hlp|::CompilerScratch>();
     let workspace_bytes: u64 = size_of::<|lr_stm|::ProjectWorkspace>();
     let pub_bytes: u64 = size_of::<|cli|::PsiPublication>();
-    let layout_ok: bool = pub_bytes > size_of::<|pw_cod|::PsiBuffer>() + 200000 && scratch_bytes > size_of::<|psi|::TerminalMachine>() + size_of::<|pw_cod|::PsiModule>() + size_of::<|cli|::PsiPublication>() + size_of::<|pw_cod|::PsiExecState>() + 589824
+    let layout_ok: bool = pub_bytes > size_of::<|cli|::CanonicalArtifactBuffer>() + 200000 && scratch_bytes > size_of::<|psi|::TerminalMachine>() + size_of::<|pw_cod|::PsiModule>() + size_of::<|cli|::PsiPublication>() + size_of::<|pw_cod|::PsiExecState>() + 589824
         && workspace_bytes > size_of::<|lr_hlp|::CompilerScratch>() + size_of::<|pl_pool|::StreamLinkView>();
     let pass_reset_ok: bool = check_reset_pass_state();
     let exec_reset_ok: bool = check_reset_exec_state();
