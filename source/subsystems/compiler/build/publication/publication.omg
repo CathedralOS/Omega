@@ -150,6 +150,28 @@ public machine format_component_export_index(
         }
     }
 
+    machine span_is_tsv_safe(
+        pool: @[u8],
+        s: TextSpan
+    ) -> bool {
+        match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+            true -> requirement_is_tsv_safe(@pool[s.start..s.start + s.len]),
+            _ -> false
+        }
+    }
+
+    machine fail_status(
+        status: u8
+    ) -> FormatIndexResult {
+        FormatIndexResult {
+            status: match status != PUB_OK {
+                true -> status,
+                _ -> PUB_ERR_BUFFER_SMALL
+            },
+            len: 0u64
+        }
+    }
+
     machine loop_rows(
         exp_t: u8,
         rows: @[ComponentExportRow],
@@ -173,36 +195,35 @@ public machine format_component_export_index(
                             2u8 -> FormatIndexResult { status: PUB_ERR_SHARED_DISAGREE, len: 0u64 },
                             1u8 -> loop_rows(exp_t, rows, pool, out, i + 1u64, pos),
                             _ ->
-                                match r.requirement.start <= pool.length && r.requirement.len <= pool.length - r.requirement.start && r.requirement.start <= U64_MAX - r.requirement.len {
+                                match span_is_tsv_safe(pool, r.requirement) && span_is_tsv_safe(pool, r.image_filename) && span_is_tsv_safe(
+                                        pool,
+                                        r.export_symbol
+                                    ) {
                                     false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: 0u64 },
-                                    true ->
-                                        match !requirement_is_tsv_safe(@pool[r.requirement.start..r.requirement.start + r.requirement.len]) {
-                                            true -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: 0u64 },
+                                    true -> {
+                                        let w1: FormatIndexResult = append_span(pool, r.requirement, out, pos);
+                                        match w1.status != PUB_OK || w1.len >= out.length {
+                                            true -> fail_status(w1.status),
                                             _ -> {
-                                                let w1: FormatIndexResult = append_span(pool, r.requirement, out, pos);
-                                                match w1.status != PUB_OK || w1.len >= out.length {
-                                                    true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
+                                                out[w1.len] = 9u8; // '\t'
+                                                let w2: FormatIndexResult = append_span(pool, r.image_filename, out, w1.len + 1u64);
+                                                match w2.status != PUB_OK || w2.len >= out.length {
+                                                    true -> fail_status(w2.status),
                                                     _ -> {
-                                                        out[w1.len] = 9u8; // '\t'
-                                                        let w2: FormatIndexResult = append_span(pool, r.image_filename, out, w1.len + 1u64);
-                                                        match w2.status != PUB_OK || w2.len >= out.length {
-                                                            true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
+                                                        out[w2.len] = 9u8; // '\t'
+                                                        let w3: FormatIndexResult = append_span(pool, r.export_symbol, out, w2.len + 1u64);
+                                                        match w3.status != PUB_OK || w3.len >= out.length {
+                                                            true -> fail_status(w3.status),
                                                             _ -> {
-                                                                out[w2.len] = 9u8; // '\t'
-                                                                let w3: FormatIndexResult = append_span(pool, r.export_symbol, out, w2.len + 1u64);
-                                                                match w3.status != PUB_OK || w3.len >= out.length {
-                                                                    true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
-                                                                    _ -> {
-                                                                        out[w3.len] = 10u8; // '\n'
-                                                                        loop_rows(exp_t, rows, pool, out, i + 1u64, w3.len + 1u64)
-                                                                    }
-                                                                }
+                                                                out[w3.len] = 10u8; // '\n'
+                                                                loop_rows(exp_t, rows, pool, out, i + 1u64, w3.len + 1u64)
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
                                         }
+                                    }
                                 }
                         }
                     }

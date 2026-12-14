@@ -114,6 +114,27 @@ public machine test_wit_naming_owner_records_and_companions()
     let rows_bad_tsv: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 101u64, description_hash: 201u64, requirement: |pub_mod|::TextSpan { start: 20u64, len: 7u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 } }];
     require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_tsv[..], @pool[..], @mutable buf[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
 
+    // TSV injection (\t, \n, \r) and out-of-bounds spans in image_filename and export_symbol are rejected.
+    let bad_pool: [u8; 36] = "Foo::barcomp.sosym_1bad\timgbad\nsym\rx";
+    let rows_bad_img_tab: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 102u64, description_hash: 202u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 20u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 } }];
+    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_img_tab[..], @bad_pool[..], @mutable buf[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+
+    let rows_bad_sym_nl: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 103u64, description_hash: 203u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 27u64, len: 7u64 } }];
+    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_sym_nl[..], @bad_pool[..], @mutable buf[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+
+    let rows_bad_sym_cr: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 104u64, description_hash: 204u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 34u64, len: 2u64 } }];
+    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_sym_cr[..], @bad_pool[..], @mutable buf[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+
+    let rows_oob_img: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 105u64, description_hash: 205u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 30u64, len: 20u64 }, export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 } }];
+    require_true(|pub_mod|::format_component_export_index(1u8, @rows_oob_img[..], @bad_pool[..], @mutable buf[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+
+    let rows_oob_sym: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 106u64, description_hash: 206u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 40u64, len: 4u64 } }];
+    require_true(|pub_mod|::format_component_export_index(1u8, @rows_oob_sym[..], @bad_pool[..], @mutable buf[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+
+    // Undersized output buffer still fails with PUB_ERR_BUFFER_SMALL on valid rows.
+    mutable tiny_buf: [u8; 32];
+    require_true(|pub_mod|::format_component_export_index(1u8, @rows_ok[..], @pool[..], @mutable tiny_buf[..]).status == |pub_mod|::PUB_ERR_BUFFER_SMALL);
+
     // 4. Companion duplicate agreement vs disagreement vs output filename collision.
     let cpool: [u8; 25] = "omega_host.dllprogram.exe";
     let out_exe: [u8; 11] = "program.exe";
