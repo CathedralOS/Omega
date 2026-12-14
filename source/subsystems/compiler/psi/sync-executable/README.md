@@ -56,6 +56,13 @@ atomic and activation operations with existing progress checks, and
 carrier growth. Indirect calls, IRQ manipulation, callbacks and general
 hardware operations fail even if the classifier recognizes them.
 
+The x86-64 target also checks whole inline assembly audit sequences.
+The source lowerer implements register updates and flag images in ordinary
+Psi. The audit records their exact clobbers and carries the x86 fences.
+Both admission and direct emission require an intact returning sequence
+of local records. Erased records, hardware controls, unreviewed instructions
+and mismatched clobbers fail. The checked verdict is still required.
+
 Saved opcode 126 is a register observation. The interpreter's evaluator
 returns true immediately, so this exact opcode passes. A port write
 has the same report tag and fails. The exception applies only to saved

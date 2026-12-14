@@ -402,3 +402,54 @@ machine compatibility_rows()
     require_true(|sync_report|::saved_tag(93, 1280) == 74 && |sync_report|::saved_tag(93, 1536) == 74);
     require_true(|sync_report|::saved_tag(93, 0) == 255 && |sync_report|::saved_tag(255, 0) == 255 && |sync_report|::source_tag(255) == 255);
 }
+
+machine local_assembly_audit()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_ASM_BEGIN, 5);
+    body.insts[1].imm = 2;
+    emit(@mutable body, |psi|::OP_ASM_INST, |psi|::ASM_OP_MOV_REG);
+    body.insts[2].arg1 = 1;
+    emit(@mutable body, |psi|::OP_ASM_INST, |psi|::ASM_OP_ADD_REG);
+    body.insts[3].arg1 = 4;
+    emit(@mutable body, |psi|::OP_ASM_INST, |psi|::ASM_OP_LFENCE);
+    emit(@mutable body, |psi|::OP_ASM_END, 0);
+    body.insts[5].imm = 1;
+    end_worker(@mutable body);
+    require_true(!|evidence|::target_rows(@prog, @body));
+    require_true(|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[4].arg0 = |psi|::ASM_OP_SFENCE;
+    require_true(|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[4].arg0 = |psi|::ASM_OP_MFENCE;
+    require_true(|evidence|::target_body_rows(@prog, @body, true));
+    body.inst_flags[4] = |psi|::INST_ERASED;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.inst_flags[4] = 0;
+    body.insts[4].arg0 = |psi|::ASM_OP_STI;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[4].arg0 = |psi|::ASM_OP_HLT;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[4].arg0 = |psi|::ASM_OP_DMB_SY;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[4].arg0 = |psi|::ASM_OP_LOAD_MEM;
+    body.insts[4].imm = 16;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[4].arg0 = |psi|::ASM_OP_NOP;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[4].imm = 0;
+    require_true(|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[1].arg0 = 4;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[1].arg0 = 5;
+    body.insts[1].op = |psi|::OP_RETURN;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[1].op = |psi|::OP_ASM_BEGIN;
+    body.insts[5].imm = 0;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+    body.insts[5].op = |psi|::OP_RETURN;
+    require_true(!|evidence|::target_body_rows(@prog, @body, true));
+}

@@ -829,21 +829,55 @@ public machine target_rows(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine
 ) -> bool {
-    ordinary(prog, ir, ir.inst_count)
+    target_body_rows(prog, ir, false)
+}
+
+// The source lowerer emits contiguous audit rows before the ordinary
+// Psi that implements register values, flag images and local control flow.
+// Only x86-64 has the corresponding fence encodings on this path. Walk
+// backwards from each returning end, matching the checked clobber mask.
+public machine target_body_rows(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    x64: bool
+) -> bool {
+    ordinary(prog, ir, x64, ir.inst_count, false, 0)
 
     machine ordinary(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
-        i: u64
+        x64: bool,
+        i: u64,
+        audit: bool,
+        clobbers: u64
     ) -> bool
         terminates by i
     {
         transition {
-            i == 0 -> true,
+            i == 0 -> !audit,
             i >= |psi|::MAX_INSTS -> false,
-            executable(prog, ir, ir.insts[i]) -> ordinary(prog, ir, i - 1),
+            audit || (x64 && ir.insts[i].op == |psi|::OP_ASM_END) -> {
+                let row: |psi|::Inst = ir.insts[i];
+                transition {
+                    (ir.inst_flags[i] & |psi|::INST_ERASED) != 0 || row.type_id != |psi|::TY_UNIT || row.dst != 0 -> false,
+                    !audit && row.imm == 1 && row.arg0 == 0 && row.arg1 == 0 -> ordinary(prog, ir, x64, i - 1, true, 0),
+                    audit && row.op == |psi|::OP_ASM_INST && local_instruction(row) ->
+                        ordinary(prog, ir, x64, i - 1, true, clobbers | row.arg1),
+                    audit && row.op == |psi|::OP_ASM_BEGIN && row.imm == 2 && row.arg1 == 0 && row.arg0 == clobbers ->
+                        ordinary(prog, ir, x64, i - 1, false, 0),
+                    _ -> false
+                }
+            },
+            executable(prog, ir, ir.insts[i]) -> ordinary(prog, ir, x64, i - 1, false, 0),
             _ -> false
         }
+    }
+    machine local_instruction(
+        row: |psi|::Inst
+    ) -> bool {
+        let op: u64 = row.arg0;
+        row.imm == 0 && (op == |psi|::ASM_OP_MOV_REG || op == |psi|::ASM_OP_ADD_REG || (row.arg1 == 0 &&
+            (op == |psi|::ASM_OP_NOP || op == |psi|::ASM_OP_LFENCE || op == |psi|::ASM_OP_SFENCE || op == |psi|::ASM_OP_MFENCE)))
     }
     machine executable(
         prog: @|pops|::ProgramArena,
@@ -894,4 +928,12 @@ public machine target_publishable(
     cs: @|chk|::CheckState
 ) -> bool {
     target_rows(prog, ir) && publishable(prog, ir, cs)
+}
+
+public machine x64_publishable(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState
+) -> bool {
+    target_body_rows(prog, ir, true) && publishable(prog, ir, cs)
 }
