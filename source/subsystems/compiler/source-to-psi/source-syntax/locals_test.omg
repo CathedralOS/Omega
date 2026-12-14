@@ -106,6 +106,8 @@ public machine test_local_diagnostics_and_reuse()
     refusal(@mutable file, "machine f() { let (;) = f(); }", 18, 19, fallback);
     refusal(@mutable file, "machine f() { let (v; proof) = f(); }", 18, 19, fallback);
     refusal(@mutable file, "machine f() { let (v; proof: p) = f().x; }", 18, 19, fallback);
+    refusal(@mutable file, "machine f() { let (x; a:y) = f()..x; x }", 18, 19, fallback);
+    refusal(@mutable file, "machine f() { let (v; proof: p) = f()..=n; }", 18, 19, fallback);
     refusal(@mutable file, "machine f() { let (v; proof: p) = f(,); }", 18, 19, fallback);
     refusal(@mutable file, "machine f() { let (v; proof: p) = f() }", 18, 19, fallback);
     refusal(@mutable file, "machine f() { let mutable n: u8 = 1; }", 18, 25, "declare a writable local with `mutable name: T`");
@@ -113,6 +115,9 @@ public machine test_local_diagnostics_and_reuse()
     refusal(@mutable file, "machine f() { let x[erased, erased]: T; }", 34, 35, "duplicate binding property `erased`");
     refusal(@mutable file, "machine f() { mutable x[other]: T; }", 29, 30, "unknown local binding property `other`; declared binding properties are `erased`");
     refusal(@mutable file, "machine f() { let x: u8 = ; }", 26, 27, "expected expression");
+    refusal(@mutable file, "machine f() { f()..x; }", 17, 19, "expected `;`, found punctuation `..`");
+    refusal(@mutable file, "machine f() { let n: u8 = a + b..=3; }", 31, 34, "expected `;`, found punctuation `..=`");
+    refusal(@mutable file, "machine f() { (i + 1..=n) }", 20, 23, "expected `)`, found punctuation `..=`");
     check(|syntax|::parse_text("machine f() { let x: T; }", @mutable file) in |syntax|::ParseResult::Complete);
 
     machine refusal(

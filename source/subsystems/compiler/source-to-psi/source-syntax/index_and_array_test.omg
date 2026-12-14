@@ -78,6 +78,7 @@ public machine test_index_and_range_operands()
         }
     };
     check(|syntax|::parse_text("machine f() { a[i + 1].x = [4, 5][0]; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f() { a[f()..=n] }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("data A = [T; [1, 2][0]];", @mutable file) in |syntax|::ParseResult::Complete);
 }
 
@@ -89,6 +90,15 @@ public machine test_failed_range_and_array_rewind()
     match |syntax|::parse_text("machine f() { [1, 2][1..=] }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == 22 && error.end == 25);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
+    match |syntax|::parse_text("machine f() { a[(i..n)] }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 18 && error.end == 20);
         },
         _ -> {
             crash Trap;
