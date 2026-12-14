@@ -378,7 +378,7 @@ body { position: relative; }
   padding: 1.2rem 1.35rem;
 }
 
-.table-card table { overflow-wrap: anywhere; border-collapse: collapse; width: 100%; font-size: 0.96rem; }
+.table-card table { border-collapse: collapse; width: 100%; font-size: 0.96rem; }
 .table-card th {
   font-family: "Hanken Grotesk", sans-serif;
   font-size: 0.75rem;
@@ -394,9 +394,13 @@ body { position: relative; }
   border-bottom: 1px solid var(--rule);
   vertical-align: top;
   line-height: 1.55;
+  text-wrap: pretty;
 }
 .table-card tr:last-child td { border-bottom: 0; }
 .table-card td:first-child { font-weight: 600; }
+.table-card code { white-space: nowrap; }
+.table-card :where(th:first-child:nth-last-child(2)) { width: 25%; }
+.table-card :is(td, th):last-child { padding-right: 0; }
 
 .prose-card {
   background: var(--card);
@@ -727,10 +731,25 @@ body { position: relative; }
 
 @media (max-width: 520px) {
   .table-card { padding: 1rem 0.75rem; }
-  .table-card :is(td, th):last-child { padding-right: 0; }
+  .table-card :is(th, td):not(:last-child) { padding-right: 0.5rem; }
   .code-card { padding: 0.9rem 0.75rem; }
 }
 
+/* On phones, read each term and its explanation together, top to bottom. */
+@media screen and (max-width: 480px) {
+  .table-card table:has(th:nth-child(2):last-child) {
+    display: block;
+
+    thead, tbody { display: block; }
+    tr { display: flex; }
+    thead tr { align-items: center; gap: 0.75rem; padding-bottom: 0.7rem; }
+    th { width: auto; text-wrap: balance; }
+    th, td { padding: 0; border: 0; }
+    th + th { border-left: 1px solid var(--rule); padding-left: 0.75rem; }
+    tbody tr { flex-direction: column; gap: 0.3rem; border-top: 1px solid var(--rule); padding: 0.75rem 0; }
+    tbody tr:last-child { padding-bottom: 0; }
+  }
+}
 
 /* Keep the interactive example with the chapter opening. */
 #ch-2:has(> #counter-demo) > .ch-head .standfirst { margin-bottom: 1.35rem; }
