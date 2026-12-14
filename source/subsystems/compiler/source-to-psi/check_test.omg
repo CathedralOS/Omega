@@ -2372,10 +2372,16 @@ machine test_check_m13_layout_plans_and_queries(
 ) -> u64
     terminates?
 {
-    let t1_p: [u8; 229] = "data Pair{a#1:u8;b#2:u32;retired#3;}machine q()->u64{let s1:u64=size_of::<CLayout<Pair>>();let a1:u64=align_of::<CLayout<Pair>>();let s2:u64=size_of::<PackedLayout<Pair>>();let a2:u64=align_of::<PackedLayout<Pair>>();s1+a1+s2+a2}";
-    let ok1p: bool = |index|::scan_file(@t1_p[..], ts, prog) && lower_plain(@t1_p[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && prog.layout_plans.plan_count >= 2 && prog.layout_plans.plan_size_fixed[1] == 8 && prog.layout_plans.plan_align[1] == 4 && prog.layout_plans.plan_size_fixed[2] == 5
-        && prog.layout_plans.plan_align[2] == 1;
+    // C layout requires declaration order. A numbered schema has stable
+    // identity order instead and is refused by the library C ABI policy.
+    let numbered: @[u8] = "data Pair{#1 a:u8;#2 b:u32;retired #3;}machine q(x:CLayout<Pair>){}";
+    let refused: bool = !|index|::scan_file(numbered, ts, prog) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID && prog.layout_plans.entry_count == 0;
+    let packed: @[u8] = "data Pair{#1 a:u8;#2 b:u32;retired #3;}machine q()->u64{size_of::<PackedLayout<Pair>>()}";
+    let packed_ok: bool = |index|::scan_file(packed, ts, prog) && lower_plain(packed, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && prog.layout_plans.plan_count == 1 && prog.layout_plans.plan_size_fixed[1] == 5 && prog.layout_plans.plan_align[1] == 1;
+    let t1_p: @[u8] = "data Pair{a:u8;b:u32;}machine q()->u64{let s1:u64=size_of::<CLayout<Pair>>();let a1:u64=align_of::<CLayout<Pair>>();let s2:u64=size_of::<PackedLayout<Pair>>();let a2:u64=align_of::<PackedLayout<Pair>>();s1+a1+s2+a2}";
+    let ok1p: bool = |index|::scan_file(t1_p, ts, prog) && lower_plain(t1_p, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && prog.layout_plans.plan_count >= 2
+        && prog.layout_plans.plan_size_fixed[1] == 8 && prog.layout_plans.plan_align[1] == 4 && prog.layout_plans.plan_size_fixed[2] == 5 && prog.layout_plans.plan_align[2] == 1;
 
     // Negative (a): overlapping LayoutPlan entries -> CHK_LAYOUT_PLAN_INVALID
     let fe_ov: u16 = match prog.layout_plans.entry_count < 255 {
@@ -2397,7 +2403,7 @@ machine test_check_m13_layout_plans_and_queries(
     let ok1nb: bool = e3 > 0 && p_miss > 0 && !|index|::validate_layout_plan(prog, p_miss as u64, 0) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
 
     // Negative (c): mixed numbered and unnumbered fields -> CHK_LAYOUT_PLAN_INVALID
-    let t1_nc: [u8; 25] = "data BadId{a#1:u8;b:u32;}";
+    let t1_nc: [u8; 26] = "data BadId{#1 a:u8;b:u32;}";
     let ok1nc: bool = !|index|::scan_file(@t1_nc[..], ts, prog) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
 
     transition {
@@ -2405,6 +2411,8 @@ machine test_check_m13_layout_plans_and_queries(
         !ok1na -> 202,
         !ok1nb -> 203,
         !ok1nc -> 204,
+        !refused -> 205,
+        !packed_ok -> 206,
         _ -> 0
     }
 }
