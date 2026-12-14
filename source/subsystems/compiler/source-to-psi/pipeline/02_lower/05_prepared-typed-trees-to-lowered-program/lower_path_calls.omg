@@ -628,19 +628,21 @@ public machine lower_path_call(
             },
             _ -> |psi|::TY_NONE
         }
-        // Imported stream summaries preserve each variant name in name_start
-        // as the same hash used for case lookup. Only consult that form after
-        // resolving the console file and its named result declaration.
-        machine matches_result_case(
+        // A result reached only through the operation signature can have
+        // no spelling in the caller window. The index retains both data
+        // and variant names as hashes when no source span is available.
+        machine result_name(
             src: @[u8],
-            variant: |ptab|::Variant,
+            start: u64,
+            length: u64,
             expected: @[u8]
         ) -> bool {
-            transition variant.name_len == 0 {
-                true -> (variant.name_start == |arena|::fnv1a_span(expected, 0, expected.length)),
-                _ -> |lcor|::span_eq(src, variant.name_start, variant.name_len, expected)
+            transition length == 0 {
+                true -> (start == |arena|::fnv1a_span(expected, 0, expected.length)),
+                _ -> |lcor|::span_eq(src, start, length, expected)
             }
         }
+
         machine line_cases(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -652,11 +654,11 @@ public machine lower_path_call(
         {
             let variant: |ptab|::Variant = prog.variants[first + which];
             let name: bool = match which {
-                0 -> matches_result_case(src, variant, "Invalid"),
-                1 -> matches_result_case(src, variant, "LineComplete"),
-                2 -> matches_result_case(src, variant, "EndOfInput"),
-                3 -> matches_result_case(src, variant, "Full"),
-                _ -> matches_result_case(src, variant, "Error")
+                0 -> result_name(src, variant.name_start, variant.name_len, "Invalid"),
+                1 -> result_name(src, variant.name_start, variant.name_len, "LineComplete"),
+                2 -> result_name(src, variant.name_start, variant.name_len, "EndOfInput"),
+                3 -> result_name(src, variant.name_start, variant.name_len, "Full"),
+                _ -> result_name(src, variant.name_start, variant.name_len, "Error")
             };
             let payload: bool = match which == 0 {
                 true -> variant.field_count == 0,
@@ -684,8 +686,8 @@ public machine lower_path_call(
                     let decl: |ptab|::Decl = prog.decls[did];
                     let v: u64 = decl.first_member;
                     let named: bool = match line {
-                        true -> |lcor|::span_eq(src, decl.name_start, decl.name_len, "LineReadResult"),
-                        _ -> |lcor|::span_eq(src, decl.name_start, decl.name_len, "ByteRead")
+                        true -> result_name(src, decl.name_start, decl.name_len, "LineReadResult"),
+                        _ -> result_name(src, decl.name_start, decl.name_len, "ByteRead")
                     };
                     transition {
                         decl.file_id != target || !named -> find_result(src, prog, target, line, did + 1),
@@ -699,13 +701,14 @@ public machine lower_path_call(
                             let eof: |ptab|::Variant = prog.variants[v];
                             let byte: |ptab|::Variant = prog.variants[v + 1];
                             let err: |ptab|::Variant = prog.variants[v + 2];
-                            match eof.tag == 0 && eof.field_count == 0 && matches_result_case(src, eof, "Eof") && byte.tag == 1 && byte.field_count == 1
-                                    && byte.payload_size == 4 && byte.payload_align == 4 && matches_result_case(src, byte, "Byte") && byte.first_field < |arena|::MAX_MEMBERS
-                                    && prog.members[byte.first_field].type_id == |psi|::TY_I32 && err.tag == 2 && err.field_count == 0 && matches_result_case(
+                            match eof.tag == 0 && eof.field_count == 0 && result_name(src, eof.name_start, eof.name_len, "Eof") && byte.tag == 1
+                                    && byte.field_count == 1 && byte.payload_size == 4 && byte.payload_align == 4 && result_name(
                                     src,
-                                    err,
-                                    "Error"
-                                ) {
+                                    byte.name_start,
+                                    byte.name_len,
+                                    "Byte"
+                                ) && byte.first_field < |arena|::MAX_MEMBERS && prog.members[byte.first_field].type_id == |psi|::TY_I32 && err.tag == 2
+                                    && err.field_count == 0 && result_name(src, err.name_start, err.name_len, "Error") {
                                 true -> |psi|::TY_DATA_BASE + (did as u16),
                                 _ -> |psi|::TY_NONE
                             }

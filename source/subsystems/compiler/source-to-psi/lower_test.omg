@@ -3757,11 +3757,11 @@ machine lower_streamed_console_result(
     crashes? Trap
     terminates?
 {
-    let source: @[u8] = "systemconsole.omgmain.omgpublic data ByteRead { case Eof; case Byte(value: i32); case Error; }use {system}/console.omg; machine read() blocks? { let byte: |console|::ByteRead = blocks? |console|::Console::read_byte(); }";
+    let source: @[u8] = "systemconsole.omgmain.omgpublic data ByteRead { case Eof; case Byte(value: i32); case Error; }use {system}/console.omg; machine read() blocks? { let byte: |console|::ByteRead = blocks? |console|::Console::read_byte(); } machine discard() blocks? { _ = blocks? |console|::Console::read_byte(); }";
     |arena|::reset_program(prog);
     require_true(|arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 6, 0));
     require_true(|index|::scan_file_in_pkg(source, 1, 0, 6, 11, 25, 69, ts, prog));
-    require_true(|index|::scan_file_append(source, 17, 8, 94, 125, ts, prog));
+    require_true(|index|::scan_file_append(source, 17, 8, 94, 200, ts, prog));
     require_true(|index|::resolve_layouts(source, prog));
     require_true(lower_plain(source, prog, mono, 2, ts, ir) && ir.ok);
     // The stream loader records variant names as hashes with no source span.
@@ -3775,6 +3775,15 @@ machine lower_streamed_console_result(
     prog.variants[2].name_start = |arena|::fnv1a_span("Fake", 0, 4);
     require_true(!lower_plain(source, prog, mono, 2, ts, ir));
     prog.variants[2].name_start = |arena|::fnv1a_span("Byte", 0, 4);
+    // A discarded operation result need not have a local type annotation.
+    let original: u64 = prog.decls[1].name_start;
+    prog.decls[1].name_start = |arena|::fnv1a_span("ByteRead", 0, 8);
+    prog.decls[1].name_len = 0;
+    require_true(lower_plain(source, prog, mono, 3, ts, ir) && ir.ok && ir.insts[1].op == |psi|::OP_IO_CALL && ir.insts[1].type_id == |psi|::TY_DATA_BASE + 1);
+    prog.decls[1].name_start = |arena|::fnv1a_span("Lookalike", 0, 9);
+    require_true(!lower_plain(source, prog, mono, 3, ts, ir));
+    prog.decls[1].name_start = original;
+    prog.decls[1].name_len = 8;
     prog.variants[2].payload_size = 8;
     require_true(!lower_plain(source, prog, mono, 2, ts, ir));
 }
