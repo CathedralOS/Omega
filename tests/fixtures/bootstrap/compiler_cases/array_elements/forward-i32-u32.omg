@@ -1,0 +1,9 @@
+data Cell { values: [i32; 2]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.values[1] = fetch();
+    42
+}
+
+machine fetch() -> u32 { 42 }

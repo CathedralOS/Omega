@@ -1,0 +1,7 @@
+data Cell { values: [u64; 2]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.values[1] = 4294967296;
+    42
+}

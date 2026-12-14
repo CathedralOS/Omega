@@ -5,6 +5,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use alpha_compiler_core.omg as acor;
 
 const EXPR_FUEL: u64 = 1048576;
+// OPK_INDEX saves both the base kind and a two-digit array tag.
+const INDEX_RADIX: u64 = 100;
 
 // Only a typed local binding can retain a record reference after the
 // expression ends. All other expression consumers require a scalar here.
@@ -452,7 +454,7 @@ machine emit_borrow_field_slice_ok(
 {
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
-    transition fkind == 1 {
+    transition fkind == |acor|::ARRAY_U8 {
         true -> emit_borrow_field_slice_push(st, base, off, kind, foff, fuel),
         _ -> expr_borrow_type_err(st, base, fuel)
     }
@@ -470,8 +472,7 @@ machine emit_borrow_field_slice_push(
     terminates by 24 * fuel + 11
 {
     |acor|::expect(st, |acor|::TK_LBRACK);
-    let packed: u64 = (((kind as + |numeric_policy|::Wrapping) * 10) + 1) as - |numeric_policy|::Wrapping;
-    |acor|::op_push(st, |acor|::OPK_SLICE_START, off, foff, packed);
+    |acor|::op_push(st, |acor|::OPK_SLICE_START, off, foff, kind);
     transition {
         _ -> expr_want_val(st, base, fuel - 1)
     }
@@ -503,7 +504,7 @@ machine emit_borrow_subslice_push(
     terminates by 24 * fuel + 11
 {
     |acor|::expect(st, |acor|::TK_LBRACK);
-    |acor|::op_push(st, |acor|::OPK_SLICE_START, off, 0, 39);
+    |acor|::op_push(st, |acor|::OPK_SLICE_START, off, 0, 3);
     transition {
         _ -> expr_want_val(st, base, fuel - 1)
     }
@@ -962,7 +963,7 @@ machine expr_slice_length(
             |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
             |acor|::emit_imm(st, 1, 4294967296);
             |acor|::emit_rr(st, |acor|::OP_DIV, 0, 1);
-            st.last_expr_kind = 0;
+            st.last_expr_kind = |acor|::SCALAR_U64;
         },
         _ -> {
             |acor|::set_err(st, |acor|::ERR_RESOLUTION);
@@ -998,7 +999,7 @@ machine expr_slice_index(
     terminates by 24 * fuel + 7
 {
     |acor|::next_tok(st);
-    |acor|::op_push(st, |acor|::OPK_INDEX, off, 0, 39);
+    |acor|::op_push(st, |acor|::OPK_INDEX, off, 0, 3 * INDEX_RADIX + |acor|::ARRAY_U8);
     transition {
         _ -> expr_want_val(st, base, fuel - 1)
     }
@@ -1069,7 +1070,7 @@ machine expr_field_ok(
 {
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
-    transition fkind == 1 || fkind == 2 {
+    transition indexed_scalar(fkind) != 0 {
         true -> expr_field_index(st, base, var_off, var_kind, foff, fkind, fuel),
         _ -> expr_field_scalar(st, base, var_off, var_kind, foff, fkind, fuel)
     }
@@ -1109,7 +1110,7 @@ machine expr_field_index(
     terminates by 24 * fuel + 6
 {
     |acor|::expect(st, |acor|::TK_LBRACK);
-    let packed: u64 = (((var_kind as + |numeric_policy|::Wrapping) * 10) + fkind) as - |numeric_policy|::Wrapping;
+    let packed: u64 = (((var_kind as + |numeric_policy|::Wrapping) * INDEX_RADIX) + fkind) as - |numeric_policy|::Wrapping;
     |acor|::op_push(st, |acor|::OPK_INDEX, var_off, foff, packed);
     transition {
         _ -> expr_want_val(st, base, fuel - 1)
@@ -1284,8 +1285,8 @@ machine expr_end_index(
 {
     st.op_sp = idx;
     |acor|::expect(st, |acor|::TK_RBRACK);
-    let var_kind: u64 = packed / 10;
-    let fkind: u64 = packed % 10;
+    let var_kind: u64 = packed / INDEX_RADIX;
+    let fkind: u64 = packed % INDEX_RADIX;
     match var_kind == 3 {
         true -> {
             |acor|::emit_slot_addr(st, 1, var_off);
@@ -1296,7 +1297,7 @@ machine expr_end_index(
             |acor|::emit_rr(st, |acor|::OP_LOADB, 0, 1);
         },
         _ -> {
-            match fkind == 2 {
+            match fkind != |acor|::ARRAY_U8 {
                 true -> {
                     |acor|::emit_rr(st, |acor|::OP_MUL, 0, |acor|::REG_WORD);
                 },
@@ -1305,7 +1306,7 @@ machine expr_end_index(
             |acor|::emit_struct_base(st, 1, var_off, var_kind);
             |acor|::emit_offset(st, |acor|::OP_ADD, 1, foff);
             |acor|::emit_rr(st, |acor|::OP_ADD, 1, 0);
-            match fkind == 1 {
+            match fkind == |acor|::ARRAY_U8 {
                 true -> {
                     |acor|::emit_rr(st, |acor|::OP_LOADB, 0, 1);
                 },
@@ -1315,7 +1316,7 @@ machine expr_end_index(
             };
         }
     };
-    st.last_expr_kind = 0;
+    st.last_expr_kind = indexed_scalar(fkind);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1382,7 +1383,7 @@ machine expr_slice_end(
     idx: u64,
     var_off: u64,
     foff: u64,
-    packed: u64,
+    var_kind: u64,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
@@ -1390,7 +1391,6 @@ machine expr_slice_end(
 {
     st.op_sp = idx;
     |acor|::expect(st, |acor|::TK_RBRACK);
-    let var_kind: u64 = packed / 10;
     |acor|::emit_pop(st, 1);
     |acor|::emit_rr(st, |acor|::OP_SUB, 0, 1);
     |acor|::emit_imm(st, 2, 4294967296);
@@ -2396,7 +2396,7 @@ machine compile_field_assign_ok(
 {
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
-    match fkind != 1 && fkind != 2 {
+    match indexed_scalar(fkind) == 0 {
         true -> {
             match st.tok_kind == |acor|::TK_EQ {
                 true -> {
@@ -2425,7 +2425,7 @@ machine compile_field_assign_ok(
             |acor|::expect(st, |acor|::TK_LBRACK);
             compile_expr(st);
             |acor|::expect(st, |acor|::TK_RBRACK);
-            match fkind == 2 {
+            match fkind != |acor|::ARRAY_U8 {
                 true -> {
                     |acor|::emit_rr(st, |acor|::OP_MUL, 0, |acor|::REG_WORD);
                 },
@@ -2440,10 +2440,11 @@ machine compile_field_assign_ok(
                     |acor|::emit_push(st, 1);
                     |acor|::next_tok(st);
                     compile_expr(st);
+                    |acor|::check_scalar_value(st, indexed_scalar(fkind));
                     |acor|::expect(st, |acor|::TK_SEMI);
                     st.last_expr_kind = |acor|::EXPR_UNIT;
                     |acor|::emit_pop(st, 1);
-                    match fkind == 1 {
+                    match fkind == |acor|::ARRAY_U8 {
                         true -> {
                             |acor|::emit_rr(st, |acor|::OP_STOREB, 1, 0);
                         },
@@ -2453,7 +2454,7 @@ machine compile_field_assign_ok(
                     };
                 },
                 _ -> {
-                    match fkind == 1 {
+                    match fkind == |acor|::ARRAY_U8 {
                         true -> {
                             |acor|::emit_rr(st, |acor|::OP_LOADB, 0, 1);
                         },
@@ -2461,7 +2462,7 @@ machine compile_field_assign_ok(
                             |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
                         }
                     };
-                    st.last_expr_kind = 0;
+                    st.last_expr_kind = indexed_scalar(fkind);
                     let base: u64 = st.op_sp;
                     expr_have_val(st, base, EXPR_FUEL);
                     finish_expression_statement(st, false);
@@ -2886,13 +2887,11 @@ machine parse_data_fields(
     }
 }
 
-machine field_kind(
+machine indexed_scalar(
     kind: u64
 ) -> u64 {
-    transition {
-        kind == 3 -> 1,
-        kind == 4 -> 2,
-        scalar_read_kind(kind) != 0 -> kind,
+    transition kind >= |acor|::ARRAY_U8 && kind <= |acor|::ARRAY_BOOL {
+        true -> |acor|::SCALAR_U8 + (kind - |acor|::ARRAY_U8),
         _ -> 0
     }
 }
@@ -2912,7 +2911,7 @@ machine parse_data_field_one(
     let tkind: u64 = encoded / 1000000;
     let size: u64 = encoded % 1000000;
     |acor|::expect(st, |acor|::TK_SEMI);
-    |acor|::add_field(st, s, l, field_kind(tkind), size);
+    |acor|::add_field(st, s, l, tkind, size);
     transition {
         _ -> parse_data_fields(st, fuel - 1)
     }

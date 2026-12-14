@@ -1,0 +1,8 @@
+data Cell { values: [u32; 2]; target: [u64; 2]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.values[1] = 42;
+    c.target[0] = c.values[1];
+    42
+}

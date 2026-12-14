@@ -274,7 +274,7 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals",
                   "byte_arguments", "scalar_constants", "cast_operands", "boolean_values", "boolean_arguments",
                   "boolean_operands", "scalar_dispatch", "scalar_fields", "integer_signs", "integer_negation", "integer_casts",
-                  "call_statements", "match_results"):
+                  "call_statements", "match_results", "array_elements"):
         cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
@@ -299,6 +299,28 @@ machine fetch() -> u8 { 42 }
     for compiler in (binary, gen2):
         result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
         assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), compiler
+
+    # A packed record size must never spill into the type tag, even
+    # after alignment or when Alpha treats the count as a negative word.
+    for fields, code in (
+        ("a: [u8; 999992];", 0),
+        ("a: [u64; 124999];", 0),
+        ("a: [u8; 999993];", 252),
+        ("a: [u64; 125000];", 252),
+        ("a: [u8; 999991]; b: u8;", 252),
+        ("a: [u8; 18446744073709551615];", 252),
+        ("a: [Cell; 2];", 246),
+        ("a: @[u32];", 246),
+    ):
+        source = f"data Cell {{ {fields} }} machine main() -> u8 {{ 42 }}".encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert result.returncode == code and not result.stderr, (compiler, fields, result.returncode)
+            if code:
+                assert not result.stdout, (compiler, fields)
+            else:
+                assert run_alpha_native(result.stdout) == (42, b""), (compiler, fields)
 
     # Alpha uses signed division. Exercise literal encoding on both sides
     # of bit 63, including the two words that used to alias 254 and 255.

@@ -1,0 +1,9 @@
+data Cell { values: [bool; 2]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.values[1] = fetch();
+    transition c.values[1] { true -> 42, _ -> 0 }
+}
+
+machine fetch() -> bool { true }

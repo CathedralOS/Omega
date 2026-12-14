@@ -76,6 +76,11 @@ public const SCALAR_I32: u64 = 21;
 public const SCALAR_U32: u64 = 22;
 public const SCALAR_U64: u64 = 23;
 public const SCALAR_BOOL: u64 = 24;
+// Array tags follow the scalar order. The low six decimal digits
+// of a parsed type hold the storage size before field alignment.
+public const ARRAY_U8: u64 = 34;
+public const ARRAY_BOOL: u64 = 38;
+const MAX_RECORD_BYTES: u64 = 999992;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -212,8 +217,8 @@ public data CompilerState {
     f_start: [u64; 128];
     f_len: [u64; 128];
     f_off: [u64; 128];
-    // 1 and 2 describe indexed byte and word storage. Scalar fields
-    // use the same slot tags as locals. Zero is unclassified.
+    // Keep the array element type even when several types share a
+    // word-sized load or store. Zero is unclassified.
     f_kind: [u64; 128];
     f_owner: [u64; 128];
     f_count: u64;
@@ -1670,7 +1675,13 @@ machine add_field_ok(
     st.f_owner[idx] = st.cur_data;
     let words: u64 = (((bytes as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) / 8;
     let rounded: u64 = ((words as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping;
-    st.data_size = ((st.data_size as + |numeric_policy|::Wrapping) + rounded) as - |numeric_policy|::Wrapping;
+    let used: u64 = st.data_size;
+    match used <= MAX_RECORD_BYTES && rounded <= MAX_RECORD_BYTES - used {
+        true -> {
+            st.data_size = used + rounded;
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    };
     st.f_count = idx + 1;
 }
 
@@ -2309,7 +2320,10 @@ public machine parse_type_and_size(
             match st.tok_kind == TK_LBRACK {
                 true -> {
                     next_tok(st);
-                    next_tok(st);
+                    match tok_is2(st, 117, 56) {
+                        true -> next_tok(st),
+                        _ -> set_err(st, ERR_UNSUPPORTED)
+                    };
                     expect(st, TK_RBRACK);
                     res = 3000008;
                 },
@@ -2337,20 +2351,29 @@ machine parse_array_type(
     st: @mutable CompilerState
 ) -> u64 {
     expect(st, TK_LBRACK);
-    let is_u8: bool = tok_is2(st, 117, 56);
+    let element: u64 = scalar_type(st);
     next_tok(st);
     expect(st, TK_SEMI);
     let cnt: u64 = st.tok_val;
     expect(st, TK_INT);
     expect(st, TK_RBRACK);
-    mutable res: u64 = (((cnt as + |numeric_policy|::Wrapping) * 8) + 4000000) as - |numeric_policy|::Wrapping;
-    match is_u8 {
-        true -> {
-            res = ((cnt as + |numeric_policy|::Wrapping) + 3000000) as - |numeric_policy|::Wrapping;
-        },
-        _ -> {}
-    };
-    res
+    // Alpha compares signed words. Exclude high-bit counts before
+    // checking the size so an oversized array cannot change the tag.
+    transition {
+        element < SCALAR_U8 || element > SCALAR_BOOL -> array_error(st, ERR_UNSUPPORTED),
+        cnt != normalized_limb(cnt) -> array_error(st, ERR_CAPACITY),
+        element == SCALAR_U8 && cnt <= MAX_RECORD_BYTES -> ARRAY_U8 * 1000000 + cnt,
+        element > SCALAR_U8 && element <= SCALAR_BOOL && cnt <= MAX_RECORD_BYTES / 8 -> (ARRAY_U8 + (element - SCALAR_U8)) * 1000000 + cnt * 8,
+        _ -> array_error(st, ERR_CAPACITY)
+    }
+}
+
+machine array_error(
+    st: @mutable CompilerState,
+    code: u64
+) -> u64 {
+    set_err(st, code);
+    0
 }
 
 machine scalar_type(
