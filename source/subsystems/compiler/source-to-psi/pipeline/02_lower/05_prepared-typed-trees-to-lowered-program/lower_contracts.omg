@@ -192,8 +192,6 @@ machine lower_contract_atom(
     {
         let k: u16 = |lcor|::ctok_kind(ts, i);
         let pos: u64 = |lcor|::ctok_abs_start(ts, i, base);
-        let len: u64 = |lcor|::ctok_len(ts, i);
-        let kw_emb: [u8; 5] = "embed";
         let has_as: bool = i < 4093 && has_postfix_cast(ts, i + 1);
         let leaf_exp: u16 = match has_as {
             true -> |psi|::TY_NONE,
@@ -202,8 +200,6 @@ machine lower_contract_atom(
         transition {
             k == |lex|::TOK_DOLLAR && i < 4088 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LPAREN && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_AT ->
                 do_paren_deref_recast(src, prog, ts, i, pos, base, expected_ty, subst_did, subst_ca, ir),
-            k == |lex|::TOK_IDENT && i < 4092 && |lcor|::span_eq(src, pos, len, @kw_emb[..]) && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LPAREN ->
-                do_embed(src, prog, ts, i + 2, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lidx|::lower_contract_leaf_sub(src, prog, ts, i, base, leaf_exp, subst_did, subst_ca, res_vid, rval_sub, ir)
         }
     }
@@ -220,48 +216,6 @@ machine lower_contract_atom(
             kind == |lex|::TOK_AS -> true,
             cur < 4093 && kind == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_IDENT -> has_postfix_cast(ts, cur + 2),
             _ -> false
-        }
-    }
-    machine do_embed(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::SmallTokenStream,
-        inner_i: u64,
-        pos: u64,
-        base: u64,
-        subst_did: u64,
-        subst_ca: u64,
-        res_vid: u64,
-        rval_sub: @|mcor|::TypeSubst,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        let inner: |lcor|::ExprResult = |lidx|::lower_contract_leaf_sub(
-            src,
-            prog,
-            ts,
-            inner_i,
-            base,
-            |psi|::TY_NONE,
-            subst_did,
-            subst_ca,
-            res_vid,
-            rval_sub,
-            ir
-        );
-        let ok_rp: bool = inner.val_id > 0 && inner.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, inner.next_tok) == |lex|::TOK_RPAREN;
-        let vid: u64 = match ok_rp {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, inner.val_id, 0, 0, pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult {
-                    val_id: vid,
-                    type_id: |psi|::TY_INT,
-                    next_tok: inner.next_tok + 1
-                },
-            _ -> |lcor|::err_expr_d(ir, 113, pos)
         }
     }
     machine do_paren_deref_recast(
@@ -657,6 +611,7 @@ data ArithmeticGroup [copy] {
     literals: u64;
     operand: u64;
     expected: u16;
+    embedding: bool;
 }
 
 machine arithmetic_group(
@@ -669,7 +624,8 @@ machine arithmetic_group(
         pending: pending,
         literals: 0,
         operand: 0,
-        expected: expected
+        expected: expected,
+        embedding: false
     }
 }
 
@@ -847,8 +803,17 @@ public machine lower_arithmetic(
         };
         groups[depth].literals = i;
         groups[depth].operand = cur;
+        let embedding: bool = cur < 127 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_LPAREN
+            && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, cur, base), |lcor|::ctok_len(ts, cur), "embed");
         transition {
             cur >= 128 || cur > ts.count -> |lcor|::err_expr_d(ir, 113, |lcor|::ctok_abs_start(ts, i, base)),
+            // The argument has its own carrier. Only the completed value
+            // crosses into mathematical arithmetic when the group closes.
+            embedding && depth < 127 && cur < 127 -> {
+                groups[depth + 1] = arithmetic_group(expected);
+                groups[depth + 1].embedding = true;
+                read(src, prog, ts, atoms, cur + 2, base, |psi|::TY_NONE, false, owner, actuals, result, sub, groups, depth + 1, ir)
+            },
             |lcor|::ctok_kind(ts, cur) == |lex|::TOK_LPAREN && depth < 127 -> {
                 groups[depth + 1] = arithmetic_group(expected);
                 let inner: u16 = group_input(ts, cur + 1, 1, expected);
@@ -918,19 +883,35 @@ public machine lower_arithmetic(
                     ir
                 ),
             depth == 0 -> value,
-            next < 128 && kind == |lex|::TOK_RPAREN -> {
-                let closed: |lcor|::ExprResult = |lcor|::ExprResult {
-                    val_id: value.val_id,
-                    type_id: value.type_id,
-                    next_tok: next + 1
+            depth > 0 && next < 128 && kind == |lex|::TOK_RPAREN -> {
+                let embedding: bool = groups[depth].embedding;
+                let closed: |lcor|::ExprResult = match embedding {
+                    true -> {
+                        let pos: u64 = |lcor|::ctok_abs_start(ts, groups[depth - 1].operand, base);
+                        let ty: u16 = |psi|::strip_domains(prog, value.type_id);
+                        transition ty == |psi|::TY_ADDRESS || (|lcor|::is_int_type(ty) && !|psi|::is_math_num_type(ty)) {
+                            true ->
+                                |lcor|::ExprResult {
+                                    val_id: |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, value.val_id, 0, 0, pos, ir),
+                                    type_id: |psi|::TY_INT,
+                                    next_tok: next + 1
+                                },
+                            _ -> |lcor|::err_expr_d(ir, 113, pos)
+                        }
+                    },
+                    _ -> |lcor|::ExprResult {
+                            val_id: value.val_id,
+                            type_id: value.type_id,
+                            next_tok: next + 1
+                        }
                 };
-                let cast: |lcor|::ExprResult = match closed.next_tok < 4093 && |lcor|::ctok_kind(ts, closed.next_tok) == |lex|::TOK_AS {
+                let cast: |lcor|::ExprResult = match closed.val_id > 0 && closed.next_tok < 4093 && |lcor|::ctok_kind(ts, closed.next_tok) == |lex|::TOK_AS {
                     true -> lower_operand_cast(src, prog, ts, closed, groups[depth].expected, owner, base, ir),
                     _ -> closed
                 };
                 let outer: ArithmeticOperand = ArithmeticOperand {
                     value: cast,
-                    anonymous: reduced.anonymous && cast.next_tok == closed.next_tok
+                    anonymous: !embedding && reduced.anonymous && cast.next_tok == closed.next_tok
                 };
                 accept(src, prog, ts, atoms, outer, base, owner, actuals, result, sub, groups, depth - 1, ir)
             },

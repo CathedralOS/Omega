@@ -1441,6 +1441,39 @@ machine soundness_copied_field_bounds(
     );
 }
 
+machine soundness_embedded_arithmetic(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let difference_ok: bool = |drv|::check_source("machine f(a:u64,b:u64) requires b<=a ensures embed(a-b)+embed(b)==embed(a) {}", ts, prog, ir, cs);
+    let group_ok: bool = |drv|::check_source("machine f(a:u64,b:u64) requires b<=a ensures embed((a-b))+embed(b)==embed(a) {}", ts, prog, ir, cs);
+    let nested_ok: bool = |drv|::check_source("machine f(a:u64,b:u64) requires b<=a ensures (embed(a-b)+embed(b))==embed(a) {}", ts, prog, ir, cs);
+    let underflow_ok: bool = !|drv|::check_source("machine f(a:u64,b:u64) ensures embed(a-b)+embed(b)==embed(a) {}", ts, prog, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW;
+    let overflow_ok: bool = !|drv|::check_source("machine f(a:u64,b:u64) ensures embed(a+b)==embed(a)+embed(b) {}", ts, prog, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
+    let bad_ok: bool = !|drv|::check_source("machine f(a:u64,b:u64) requires b<=a ensures embed(a-b)+embed(a)==embed(a) {}", ts, prog, ir, cs);
+    let double_ok: bool = !|drv|::check_source("machine f(a:u64) ensures embed(embed(a))==embed(a) {}", ts, prog, ir, cs);
+    let extra_ok: bool = !|drv|::check_source("machine f(a:u64) ensures embed(a,a)==embed(a) {}", ts, prog, ir, cs);
+    require_zero(
+        match {
+            !difference_ok -> 1u64,
+            !group_ok -> 2u64,
+            !nested_ok -> 3u64,
+            !underflow_ok -> 4u64,
+            !overflow_ok -> 5u64,
+            !bad_ok -> 6u64,
+            !double_ok -> 7u64,
+            !extra_ok -> 8u64,
+            _ -> 0u64
+        }
+    );
+}
+
 machine soundness_returned_field_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
