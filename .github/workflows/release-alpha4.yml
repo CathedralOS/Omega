@@ -100,7 +100,15 @@ jobs:
             chmod +x "$shim_dir/unzip"
             export PATH="$shim_dir:$PATH"
           fi
-          bash tools/xtask/bootstrap-mbx.sh
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The bootstrap uses MSYS paths; the Actions runner and native
+            # Python need a Windows path for the following bundle step.
+            install_dir="$(cygpath -u "$RUNNER_TEMP")/omega-release-mbx"
+            GITHUB_PATH= bash tools/xtask/bootstrap-mbx.sh --install-dir "$install_dir"
+            cygpath -w "$install_dir" >> "$GITHUB_PATH"
+          else
+            bash tools/xtask/bootstrap-mbx.sh
+          fi
       - name: Build and test the relocated host bundle
         run: python tools/release/package.py --version "$RELEASE_VERSION" --output build/releases
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
