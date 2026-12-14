@@ -3,6 +3,8 @@ use {wire}/digest_encoder.omg as digest;
 use {pm_dependency_declarations_edit}/identity.omg as decl_identity;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
 use {package_manager_review_compare}/replacements.omg as cmp_rep;
+use {package_manager_review_inspect}/package_change.omg as pkg_change;
+use {pm_reviewed_host_packages}/reviewed_host_packages.omg as rhp;
 /*
 Mechanism (Notes Last Updated: 2026-12-03)
 
@@ -114,46 +116,12 @@ public machine digest_eq(
     |cmp_rep|::digest32_cmp(@a.bytes, @b.bytes) == 0i8
 }
 
-machine hex_nibble(
-    c: u8
-) -> u8 {
-    transition {
-        c >= 48 && c <= 57 -> (c - 48),
-        c >= 97 && c <= 102 -> (c - 87),
-        c >= 65 && c <= 70 -> (c - 55),
-        _ -> 255
-    }
-}
-
 public machine digest_matches_hex(
     d: Digest32,
     hex64: @[u8]
 ) -> bool {
-    transition hex64.length == 64 {
-        true -> walk(d, hex64, 0),
-        _ -> false
-    }
-    machine walk(
-        d: Digest32,
-        hex64: @[u8],
-        i: u64
-    ) -> bool
-        requires hex64.length == 64, i <= 32
-        terminates by 32 - i
-    {
-        transition i < 32 {
-            true -> {
-                let hi: u8 = hex_nibble(hex64[i * 2]);
-                let lo: u8 = hex_nibble(hex64[i * 2 + 1]);
-                let byte_ok: bool = hi < 16 && lo < 16 && (((hi << 4) | lo) == d.bytes[i]);
-                transition byte_ok {
-                    true -> walk(d, hex64, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    mutable decoded: [u8; 32];
+    |rhp|::decode_hex_digest_ignore_case(hex64, @mutable decoded) && |pkg_change|::digest32_eq(@d.bytes[..], @decoded[..])
 }
 
 // --- `PackageKeyIdentity` Computation for all 6 Lineage Families ---
