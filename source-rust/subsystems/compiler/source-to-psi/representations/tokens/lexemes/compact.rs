@@ -25,6 +25,8 @@ impl CompactTokenKind {
     pub const INT_BASE: u8 = 96;
     /// Float literals occupy `112..120` (`2` has_exponent * `2` empty_exponent * `2` has_suffix = `8`).
     pub const FLOAT_BASE: u8 = 112;
+    const FLOAT_COUNT: u8 = 8;
+    const COUNT: u8 = Self::FLOAT_BASE + Self::FLOAT_COUNT;
 
     pub const KEYWORD_SELF_VALUE: u8 = Self::encode_keyword(KeywordKind::SelfValue);
 
@@ -106,7 +108,7 @@ impl CompactTokenKind {
     /// Decodes float literal metadata directly without going through [`TokenKind`].
     #[inline(always)]
     pub const fn decode_float_literal_kind(self) -> Option<FloatLiteralKind> {
-        if self.0 >= Self::FLOAT_BASE && self.0 < Self::FLOAT_BASE + 8 {
+        if self.0 >= Self::FLOAT_BASE && self.0 < Self::COUNT {
             let literal_flags = self.0 - Self::FLOAT_BASE;
             Some(FloatLiteralKind {
                 has_exponent: (literal_flags & 4) != 0,
@@ -139,7 +141,7 @@ impl CompactTokenKind {
     /// Returns `true` for integer or floating-point literal tokens in O(1) without decoding.
     #[inline(always)]
     pub const fn is_numeric(self) -> bool {
-        self.0 >= Self::INT_BASE && self.0 < Self::FLOAT_BASE + 8
+        self.0 >= Self::INT_BASE && self.0 < Self::COUNT
     }
 
     /// Returns `true` for integer literal tokens in O(1) without decoding.
@@ -151,7 +153,7 @@ impl CompactTokenKind {
     /// Returns `true` for floating-point literal tokens in O(1) without decoding.
     #[inline(always)]
     pub const fn is_float(self) -> bool {
-        self.0 >= Self::FLOAT_BASE && self.0 < Self::FLOAT_BASE + 8
+        self.0 >= Self::FLOAT_BASE && self.0 < Self::COUNT
     }
 
     /// Returns `true` for identifiers and keywords in O(1) without decoding.
@@ -414,7 +416,7 @@ const DECODE_TOKEN_KIND: [TokenKind; 256] = {
     }
 
     let mut float_flags = 0u8;
-    while float_flags < 8 {
+    while float_flags < CompactTokenKind::FLOAT_COUNT {
         token_kinds_by_tag[CompactTokenKind::FLOAT_BASE as usize + float_flags as usize] =
             TokenKind::NumericLiteral(NumericLiteralKind::Float(FloatLiteralKind {
                 has_exponent: (float_flags & 4) != 0,
@@ -433,55 +435,11 @@ mod tests {
 
     #[test]
     fn compact_token_kind_round_trips_and_matches_predicates_for_all_variants() {
-        let mut all_kinds = vec![
-            TokenKind::Identifier,
-            TokenKind::StringLiteral,
-            TokenKind::Whitespace,
-            TokenKind::Comment(CommentKind::Line),
-            TokenKind::Comment(CommentKind::Block),
-        ];
-        for keyword in KEYWORDS {
-            all_kinds.push(TokenKind::Keyword(keyword));
-        }
-        for punctuation in PUNCTS {
-            all_kinds.push(TokenKind::Punctuation(punctuation));
-        }
-        for base in BASES {
-            for empty_digits in [false, true] {
-                for has_suffix in [false, true] {
-                    all_kinds.push(TokenKind::NumericLiteral(NumericLiteralKind::Integer(
-                        IntegerLiteralKind {
-                            base,
-                            empty_digits,
-                            has_suffix,
-                        },
-                    )));
-                }
-            }
-        }
-        for has_exponent in [false, true] {
-            for empty_exponent in [false, true] {
-                for has_suffix in [false, true] {
-                    all_kinds.push(TokenKind::NumericLiteral(NumericLiteralKind::Float(
-                        FloatLiteralKind {
-                            has_exponent,
-                            empty_exponent,
-                            has_suffix,
-                        },
-                    )));
-                }
-            }
-        }
-
-        let mut seen = [false; 256];
-        for kind in all_kinds {
+        let mut next_code = 0u8;
+        let mut check_kind = |kind| {
             let encoded = CompactTokenKind::from_token_kind(kind);
-            assert!(
-                !seen[encoded.0 as usize],
-                "duplicate compact code {} for {kind:?}",
-                encoded.0
-            );
-            seen[encoded.0 as usize] = true;
+            assert_eq!(encoded.0, next_code, "unexpected compact code for {kind:?}");
+            next_code += 1;
             assert_eq!(encoded.to_token_kind(), kind);
             assert_eq!(encoded.is_trivia(), kind.is_trivia());
             assert_eq!(encoded.is_keyword(), kind.keyword().is_some());
@@ -519,6 +477,52 @@ mod tests {
             if let TokenKind::Punctuation(punctuation) = kind {
                 assert_eq!(CompactTokenKind::encode_punctuation(punctuation), encoded.0);
             }
+        };
+
+        check_kind(TokenKind::Identifier);
+        check_kind(TokenKind::StringLiteral);
+        check_kind(TokenKind::Whitespace);
+        check_kind(TokenKind::Comment(CommentKind::Line));
+        check_kind(TokenKind::Comment(CommentKind::Block));
+        for keyword in KEYWORDS {
+            check_kind(TokenKind::Keyword(keyword));
+        }
+        for punctuation in PUNCTS {
+            check_kind(TokenKind::Punctuation(punctuation));
+        }
+        for base in BASES {
+            for empty_digits in [false, true] {
+                for has_suffix in [false, true] {
+                    check_kind(TokenKind::NumericLiteral(NumericLiteralKind::Integer(
+                        IntegerLiteralKind {
+                            base,
+                            empty_digits,
+                            has_suffix,
+                        },
+                    )));
+                }
+            }
+        }
+        for has_exponent in [false, true] {
+            for empty_exponent in [false, true] {
+                for has_suffix in [false, true] {
+                    check_kind(TokenKind::NumericLiteral(NumericLiteralKind::Float(
+                        FloatLiteralKind {
+                            has_exponent,
+                            empty_exponent,
+                            has_suffix,
+                        },
+                    )));
+                }
+            }
+        }
+        assert_eq!(next_code, CompactTokenKind::COUNT);
+        assert_eq!(next_code, 120);
+        for code in next_code..=u8::MAX {
+            let unused = CompactTokenKind(code);
+            assert!(!unused.is_numeric());
+            assert!(!unused.is_float());
+            assert_eq!(unused.decode_float_literal_kind(), None);
         }
     }
 }

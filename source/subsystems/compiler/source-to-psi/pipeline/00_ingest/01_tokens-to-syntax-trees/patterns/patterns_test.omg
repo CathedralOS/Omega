@@ -1,6 +1,6 @@
 // Unit & parity tests for `positional.omg` and `properties.omg`.
 
-use {source_lexer_compact}/compact.omg as cm;
+use {psi_tokens}/compact.omg as cm;
 use {source_parser_token_input}/token_input.omg as ti;
 use positional.omg as pos;
 use properties.omg as prop;

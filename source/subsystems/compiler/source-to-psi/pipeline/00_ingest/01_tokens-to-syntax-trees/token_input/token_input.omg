@@ -2,7 +2,7 @@
 // parse refusal construction, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/{token_input/delimiters.rs,token_input/cursor.rs,errors/expected.rs}`.
 
-use {source_lexer_compact}/compact.omg as cm;
+use {psi_tokens}/compact.omg as cm;
 
 public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
 

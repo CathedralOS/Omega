@@ -1,6 +1,6 @@
 // Type property brackets for copy and linear types.
 
-use {source_lexer_compact}/compact.omg as cm;
+use {psi_tokens}/compact.omg as cm;
 use {source_parser_token_input}/token_input.omg as ti;
 
 public const PROP_MAX_SOURCE_BYTES: u64 = 512u64;

@@ -1,7 +1,7 @@
 // Positional data pattern lookahead and parser over CompactTokenStream, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/patterns/positional.rs`.
 
-use {source_lexer_compact}/compact.omg as cm;
+use {psi_tokens}/compact.omg as cm;
 use {source_parser_token_input}/token_input.omg as ti;
 
 public const POS_MAX_COMPONENTS: u64 = 16u64;
