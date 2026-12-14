@@ -516,17 +516,33 @@ machine scan_streaming_syntax_loop(
     }
 }
 
-// Streaming syntax and nesting-depth check matching `source.rs::parse_file`
-// (handles arbitrarily large inputs including 1,000+ nested delimiters on a
-// fixed 1 KiB delimiter stack without deep call recursion).
+// Rust parse_file validates the entire input before lexing. A decoded
+// byte slice alone carries no claim about grammar or delimiter balance.
+public data SourceEncoding [copy] {
+    case Valid;
+    case Invalid(diagnostic: ParseSourceOutcome);
+}
+
+public machine validate_source_encoding(
+    bytes: @[u8]
+) -> SourceEncoding {
+    let utf8: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
+    match utf8.ok {
+        true -> SourceEncoding::Valid,
+        false -> SourceEncoding::Invalid {
+                diagnostic: fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8.valid_up_to, utf8.span_end, 0, 0)
+            }
+    }
+}
+
+// Delimiter and nesting check on the same validated source bytes.
 public machine parse_source_bytes_streaming(
     bytes: @[u8],
     delimiter_stack: @mutable [u8]
 ) -> ParseSourceOutcome {
-    let utf8_outcome: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
-    match !utf8_outcome.ok {
-        true -> fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8_outcome.valid_up_to, utf8_outcome.span_end, 0u64, 0u64),
-        false -> scan_streaming_syntax_loop(bytes, 0u64, delimiter_stack, 0u64, 0u64, 0u64)
+    match validate_source_encoding(bytes) {
+        SourceEncoding::Invalid { diagnostic } -> diagnostic,
+        SourceEncoding::Valid -> scan_streaming_syntax_loop(bytes, 0u64, delimiter_stack, 0u64, 0u64, 0u64)
     }
 }
 
@@ -537,44 +553,38 @@ public machine parse_source_bytes(
     bytes: @[u8],
     workspace: @mutable SourceWorkspace
 ) -> ParseSourceOutcome {
-    let utf8_outcome: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
-    match !utf8_outcome.ok {
-        true -> fail_parse(bytes, PARSE_ERR_INVALID_UTF8, utf8_outcome.valid_up_to, utf8_outcome.span_end, 0u64, 0u64),
-        false -> {
-            let streaming_outcome: ParseSourceOutcome = scan_streaming_syntax_loop(bytes, 0u64, @mutable workspace.delimiter_stack[..], 0u64, 0u64, 0u64);
-            match !streaming_outcome.ok {
-                true -> streaming_outcome,
-                false ->
-                    match streaming_outcome.token_count < |lex|::TOK_LAST {
+    let streaming_outcome: ParseSourceOutcome = parse_source_bytes_streaming(bytes, @mutable workspace.delimiter_stack[..]);
+    match !streaming_outcome.ok {
+        true -> streaming_outcome,
+        false ->
+            match streaming_outcome.token_count < |lex|::TOK_LAST {
+                true -> {
+                    |lex|::reset_tokens(@mutable workspace.token_stream);
+                    let lexed_ok: bool = |lex|::lex_slice(bytes, @mutable workspace.token_stream);
+                    match !lexed_ok {
                         true -> {
-                            |lex|::reset_tokens(@mutable workspace.token_stream);
-                            let lexed_ok: bool = |lex|::lex_slice(bytes, @mutable workspace.token_stream);
-                            match !lexed_ok {
-                                true -> {
-                                    let error_start: u64 = workspace.token_stream.err_pos;
-                                    let error_end: u64 = match error_start < bytes.length {
-                                        true -> error_start + 1u64,
-                                        false -> bytes.length
-                                    };
-                                    fail_parse(bytes, PARSE_ERR_LEX, error_start, error_end, streaming_outcome.max_depth, workspace.token_stream.count)
-                                },
-                                false ->
-                                    ParseSourceOutcome {
-                                        ok: true,
-                                        status: PARSE_OK,
-                                        span_start: 0u64,
-                                        span_end: 0u64,
-                                        line: 1u64,
-                                        column: 1u64,
-                                        max_depth: streaming_outcome.max_depth,
-                                        token_count: workspace.token_stream.count
-                                    }
-                            }
+                            let error_start: u64 = workspace.token_stream.err_pos;
+                            let error_end: u64 = match error_start < bytes.length {
+                                true -> error_start + 1u64,
+                                false -> bytes.length
+                            };
+                            fail_parse(bytes, PARSE_ERR_LEX, error_start, error_end, streaming_outcome.max_depth, workspace.token_stream.count)
                         },
-                        false -> streaming_outcome
+                        false ->
+                            ParseSourceOutcome {
+                                ok: true,
+                                status: PARSE_OK,
+                                span_start: 0u64,
+                                span_end: 0u64,
+                                line: 1u64,
+                                column: 1u64,
+                                max_depth: streaming_outcome.max_depth,
+                                token_count: workspace.token_stream.count
+                            }
                     }
+                },
+                false -> streaming_outcome
             }
-        }
     }
 }
 

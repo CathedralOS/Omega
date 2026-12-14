@@ -1,0 +1,82 @@
+use commands/read_file.omg as input;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/run.omg;
+use {omega_source}/source.omg as src;
+use {system}/filesystem.omg as fs;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vm;
+
+machine read_error(
+    path: @[u8],
+    kind: |fs|::ErrorKind
+)
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write(path);
+    match kind {
+        |fs|::ErrorKind::NotFound -> {
+            |err|::ErrorConsole::write_line(": No such file or directory");
+        },
+        |fs|::ErrorKind::PermissionDenied -> {
+            |err|::ErrorConsole::write_line(": Permission denied");
+        },
+        |fs|::ErrorKind::IsADirectory -> {
+            |err|::ErrorConsole::write_line(": Is a directory");
+        },
+        _ -> {
+            |err|::ErrorConsole::write_line(": could not read source file");
+        }
+    };
+}
+
+machine parse_bytes(
+    path: @[u8],
+    bytes: @[u8]
+)
+    reaches |process|::StandardError
+{
+    match |src|::validate_source_encoding(bytes) {
+        |src|::SourceEncoding::Invalid { diagnostic } -> {
+            mutable message: [u8; 256];
+            let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
+            |err|::ErrorConsole::write(path);
+            |err|::ErrorConsole::write_line(@message[0..length]);
+        },
+        |src|::SourceEncoding::Valid -> {
+            |err|::ErrorConsole::write_line("omega: full source parsing is not yet available in the hosted compiler");
+        }
+    };
+}
+
+public machine parse_file(
+    path: @[u8]
+)
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: |input|::Result = blocks? |input|::read(path);
+    match result {
+        |input|::Result::Failed { kind } -> {
+            read_error(path, kind);
+        },
+        |input|::Result::OutOfMemory -> {
+            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+        },
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            match length <= storage.length {
+                true -> {
+                    parse_bytes(path, @storage[0..length]);
+                },
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: invalid source length");
+                }
+            };
+            |input|::release(move buffer);
+        }
+    };
+}
