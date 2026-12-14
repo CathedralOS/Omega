@@ -544,6 +544,51 @@ machine sort_order_heapsort(
     }
 }
 
+machine key_span_valid(
+    blob: @[u8],
+    span: KeyByteSpan
+) -> bool {
+    span.start <= span.end && span.end <= blob.length
+}
+
+machine all_key_spans_valid(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= spans.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match key_span_valid(blob, spans[idx]) {
+                false -> false,
+                true -> all_key_spans_valid(blob, spans, count, idx + 1u64)
+            }
+    }
+}
+
+machine all_entry_key_spans_valid(
+    blob: @[u8],
+    entries: @[KeyedEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= entries.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match key_span_valid(blob, entries[idx].key_span) {
+                false -> false,
+                true -> all_entry_key_spans_valid(blob, entries, count, idx + 1u64)
+            }
+    }
+}
+
 machine spans_already_sorted_loop(
     blob: @[u8],
     spans: @[KeyByteSpan],
@@ -574,13 +619,11 @@ public machine canonical_key_order_is_sorted(
     spans: @[KeyByteSpan],
     count: u64
 ) -> bool {
-    match count <= 1u64 {
-        true -> true,
-        false ->
-            match count <= spans.length {
-                false -> false,
-                true -> spans_already_sorted_loop(blob, spans, count, 1u64)
-            }
+    transition {
+        count > spans.length -> false,
+        !all_key_spans_valid(blob, spans, count, 0u64) -> false,
+        count <= 1u64 -> true,
+        _ -> spans_already_sorted_loop(blob, spans, count, 1u64)
     }
 }
 
@@ -592,22 +635,19 @@ public machine canonical_key_order(
     count: u64,
     order_out: @mutable [u64]
 ) -> bool {
-    match count <= spans.length {
-        false -> false,
-        true ->
-            match count <= order_out.length {
-                false -> false,
-                true -> {
-                    init_order_loop(order_out, count, 0u64);
-                    match count <= 1u64 || spans_already_sorted_loop(blob, spans, count, 1u64) {
-                        true -> true,
-                        false -> {
-                            sort_order_heapsort(blob, spans, order_out, count);
-                            true
-                        }
-                    }
+    transition {
+        count > spans.length || count > order_out.length -> false,
+        !all_key_spans_valid(blob, spans, count, 0u64) -> false,
+        _ -> {
+            init_order_loop(order_out, count, 0u64);
+            match count <= 1u64 || spans_already_sorted_loop(blob, spans, count, 1u64) {
+                true -> true,
+                false -> {
+                    sort_order_heapsort(blob, spans, order_out, count);
+                    true
                 }
             }
+        }
     }
 }
 
@@ -649,16 +689,14 @@ public machine sort_keyed_entries_in_place(
     entries: @mutable [KeyedEntry],
     count: u64
 ) -> bool {
-    match count <= entries.length {
-        false -> false,
-        true ->
-            match count <= 1u64 || entries_already_sorted(blob, entries, count, 1u64) {
-                true -> true,
-                false -> {
-                    sort_entries_heapsort(blob, entries, count);
-                    true
-                }
-            }
+    transition {
+        count > entries.length -> false,
+        !all_entry_key_spans_valid(blob, @entries[..], count, 0u64) -> false,
+        count <= 1u64 || entries_already_sorted(blob, @entries[..], count, 1u64) -> true,
+        _ -> {
+            sort_entries_heapsort(blob, entries, count);
+            true
+        }
     }
 
     machine entries_already_sorted(
@@ -800,17 +838,12 @@ public machine sorted_keys_are_distinct(
     order: @[u64],
     count: u64
 ) -> bool {
-    match count <= 1u64 {
-        true -> true,
-        false ->
-            match count <= spans.length {
-                false -> false,
-                true ->
-                    match count <= order.length {
-                        false -> false,
-                        true -> check_distinct_loop(blob, spans, order, count - 1u64, 0u64)
-                    }
-            }
+    transition {
+        count > spans.length || count > order.length -> false,
+        !all_key_spans_valid(blob, spans, count, 0u64) -> false,
+        count == 0u64 -> true,
+        count == 1u64 -> order[0u64] < spans.length,
+        _ -> check_distinct_loop(blob, spans, order, count - 1u64, 0u64)
     }
 }
 

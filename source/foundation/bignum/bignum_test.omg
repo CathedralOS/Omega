@@ -144,6 +144,16 @@ machine test_bigint_ring_shifts_bitwise_and_narrowing(
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-3), |bn|::bi_from_i64(5), |bn|::BITWISE_OR), |bn|::bi_from_i64(-3)));
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-3), |bn|::bi_from_i64(5), |bn|::BITWISE_XOR), |bn|::bi_from_i64(-8)));
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-5), |bn|::bi_from_i64(-3), |bn|::BITWISE_XOR), |bn|::bi_from_i64(6)));
+
+    // 16-limb positive value with bit 1023 set (2^1023) must stay positive under AND/OR,
+    // (-2^1023) ^ (2^1023) = -2^1024 overflows 16 limbs, and unknown op >= 3 fails closed.
+    let bit1023: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(1u64), 1023u64);
+    require_true(bit1023.overflow == 0 && bit1023.neg == 0 && bit1023.len == 16);
+    require_true(|bn|::bi_eq(|bo|::bi_bitwise(bit1023, bit1023, |bn|::BITWISE_AND), bit1023));
+    require_true(|bn|::bi_eq(|bo|::bi_bitwise(bit1023, bit1023, |bn|::BITWISE_OR), bit1023));
+    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-1), bit1023, |bn|::BITWISE_AND), bit1023));
+    require_true(|bo|::bi_bitwise(|bn|::bi_negate(bit1023), bit1023, |bn|::BITWISE_XOR).overflow != 0);
+    require_true(|bo|::bi_bitwise(|bn|::bi_from_u64(1u64), |bn|::bi_from_u64(2u64), 3u8).overflow != 0);
 }
 
 machine test_bigint_decimal_and_radix_round_trips(
@@ -190,6 +200,7 @@ machine test_bigint_decimal_and_radix_round_trips(
     mutable rem1e9: u64 = 0u64;
     let q1e9: |bn|::BigInt = |bo|::bi_div_rem_1e9(|bn|::bi_from_u64(18446744073709551615u64), @mutable rem1e9);
     require_true(|bn|::bi_eq(q1e9, |bn|::bi_from_u64(18446744073u64)) && rem1e9 == 709551615u64);
+    require_true(|bo|::bi_div_rem_1e9(|bn|::bi_overflow(), @mutable rem1e9).overflow != 0 && rem1e9 == 0u64);
     require_true(|bn|::bi_eq(|bo|::bi_shr_bits(|bn|::bi_from_u64(1024u64), 3u64), |bn|::bi_from_u64(128u64)));
     require_true(|bn|::bi_eq(
         |bo|::bi_shr_bits(|bn|::bi_negate(|bn|::bi_from_u64(18446744073709551615u64)), 1u64),

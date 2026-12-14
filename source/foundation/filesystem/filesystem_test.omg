@@ -82,6 +82,9 @@ public machine test_remount_attenuation_and_shadowing()
     // Attempting to escalate read-only child to read-write is refused.
     mutable escalated: |dm|::DirectoryMappings = |dm|::mappings_empty();
     require_true(|dm|::mappings_remount(@child, "/", "/rw", |dm|::ACCESS_READ_WRITE, 1u64, false, @mutable escalated) == |dm|::MAP_ERR_PERMISSION_DENIED);
+    // Unknown access tags must be rejected by both insert and remount.
+    require_true(|dm|::mappings_insert(@mutable escalated, "/bad", 1u64, 2u8, false) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|dm|::mappings_remount(@child, "/", "/bad", 2u8, 1u64, false, @mutable escalated) == |dm|::MAP_ERR_INVALID_INPUT);
 
     // Remount `/` at `/again` read-only -> preserves all 3 mounts under `/again`.
     mutable same_root: |dm|::DirectoryMappings = |dm|::mappings_empty();

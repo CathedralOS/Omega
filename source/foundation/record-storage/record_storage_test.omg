@@ -424,6 +424,21 @@ machine test_values_codecs_and_canonical_order(
     mutable dup_order: [u64; 2];
     require_true(|val|::canonical_key_order(@blob[..], @dup_spans[..], 2u64, @mutable dup_order[..]));
     require_true(!|val|::sorted_keys_are_distinct(@blob[..], @dup_spans[..], @dup_order[..], 2u64));
+
+    // Out-of-bounds and inverted KeyByteSpans must fail closed even for count == 1.
+    let bad_spans: [|val|::KeyByteSpan; 1] = [|val|::KeyByteSpan { start: 0u64, end: 10u64 }];
+    let inv_spans: [|val|::KeyByteSpan; 2] = [
+        |val|::KeyByteSpan { start: 0u64, end: 3u64 },
+        |val|::KeyByteSpan { start: 5u64, end: 2u64 }
+    ];
+    mutable bad_order: [u64; 2] = [0u64, 1u64];
+    require_true(!|val|::canonical_key_order_is_sorted(@blob[..], @bad_spans[..], 1u64));
+    require_true(!|val|::canonical_key_order(@blob[..], @bad_spans[..], 1u64, @mutable bad_order[..]));
+    require_true(!|val|::sorted_keys_are_distinct(@blob[..], @bad_spans[..], @bad_order[..], 1u64));
+    require_true(!|val|::canonical_key_order_is_sorted(@blob[..], @inv_spans[..], 2u64));
+    require_true(!|val|::canonical_key_order(@blob[..], @inv_spans[..], 2u64, @mutable bad_order[..]));
+    mutable bad_entries: [|val|::KeyedEntry; 1] = [|val|::KeyedEntry { payload_id: 1u64, key_span: |val|::KeyByteSpan { start: 0u64, end: 10u64 } }];
+    require_true(!|val|::sort_keyed_entries_in_place(@blob[..], @mutable bad_entries[..], 1u64));
 }
 
 machine test_varint_wire_limits(

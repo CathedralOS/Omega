@@ -305,7 +305,7 @@ public machine mappings_insert(
 ) -> u8
     reaches none
 {
-    match !is_canonical_guest_path(guest, reject_colon) {
+    match !is_canonical_guest_path(guest, reject_colon) || (access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE) {
         true -> MAP_ERR_INVALID_INPUT,
         false ->
             match m.count >= MAX_MOUNTS || m.pool_used > PATH_POOL_CAP || guest.length > PATH_POOL_CAP - m.pool_used {
@@ -583,30 +583,35 @@ public machine mappings_remount(
 ) -> u8
     reaches none
 {
-    let root: ResolveResult = mappings_resolve_entry(src, from, reject_colon);
-    match root.status != MAP_OK {
-        true -> root.status,
-        false ->
-            match access == ACCESS_READ_WRITE && root.access == ACCESS_READ_ONLY {
-                true -> MAP_ERR_PERMISSION_DENIED,
-                false -> {
-                    dst.count = 0u64;
-                    dst.pool_used = 0u64;
-                    let ins: u8 = mappings_insert(dst, to, new_root_backing_id, access, reject_colon);
-                    match ins != MAP_OK {
-                        true -> ins,
+    match access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE {
+        true -> MAP_ERR_INVALID_INPUT,
+        false -> {
+            let root: ResolveResult = mappings_resolve_entry(src, from, reject_colon);
+            match root.status != MAP_OK {
+                true -> root.status,
+                false ->
+                    match access == ACCESS_READ_WRITE && root.access == ACCESS_READ_ONLY {
+                        true -> MAP_ERR_PERMISSION_DENIED,
                         false -> {
-                            let from_pref_len: u64 = trim_trailing_slashes(from);
-                            let to_pref_len: u64 = trim_trailing_slashes(to);
-                            let n: u64 = match src.count <= MAX_MOUNTS {
-                                true -> src.count,
-                                false -> MAX_MOUNTS
-                            };
-                            copy_descendants(src, @from[0..from_pref_len], @to[0..to_pref_len], access, reject_colon, dst, 0u64, n)
+                            dst.count = 0u64;
+                            dst.pool_used = 0u64;
+                            let ins: u8 = mappings_insert(dst, to, new_root_backing_id, access, reject_colon);
+                            match ins != MAP_OK {
+                                true -> ins,
+                                false -> {
+                                    let from_pref_len: u64 = trim_trailing_slashes(from);
+                                    let to_pref_len: u64 = trim_trailing_slashes(to);
+                                    let n: u64 = match src.count <= MAX_MOUNTS {
+                                        true -> src.count,
+                                        false -> MAX_MOUNTS
+                                    };
+                                    copy_descendants(src, @from[0..from_pref_len], @to[0..to_pref_len], access, reject_colon, dst, 0u64, n)
+                                }
+                            }
                         }
                     }
-                }
             }
+        }
     }
 
     machine copy_slice(

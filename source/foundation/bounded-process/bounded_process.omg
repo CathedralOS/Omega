@@ -214,7 +214,7 @@ public machine exit_status_from_unix_wait(
     let sig: u32 = raw_status & 127u32;
     let exited_normally: bool = sig == 0u32;
     let exit_code_u32: u32 = (raw_status >> 8u32) & 255u32;
-    let has_signal: bool = !exited_normally;
+    let has_signal: bool = sig != 0u32 && sig != 127u32;
     let abnormal: bool = has_signal || observed_abnormal;
     let success: bool = !abnormal && exited_normally && exit_code_u32 == 0u32;
     let code_i32: i32 = match exited_normally {
