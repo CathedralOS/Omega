@@ -2369,6 +2369,52 @@ mod tests {
     }
 
     #[test]
+    fn result_slot_matching_agrees_with_linear_search_for_sparse_rosters() {
+        use DescriptorPathSegment::FixedIndex;
+
+        // All subsets of the paths through depth two, including the root.
+        // Deeper queries exercise gaps between siblings and missing parents.
+        let paths = [
+            vec![],
+            vec![FixedIndex(0)],
+            vec![FixedIndex(0), FixedIndex(0)],
+            vec![FixedIndex(0), FixedIndex(u64::MAX)],
+            vec![FixedIndex(u64::MAX)],
+            vec![FixedIndex(u64::MAX), FixedIndex(0)],
+            vec![FixedIndex(u64::MAX), FixedIndex(u64::MAX)],
+        ];
+        for mask in 0..(1 << paths.len()) {
+            let slots: Vec<_> = paths
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| mask & (1 << index) != 0)
+                .map(|(_, path)| DescriptorResultSlot {
+                    path: path.clone(),
+                    origins: Vec::new(),
+                })
+                .collect();
+            for first in [0, 1, u64::MAX] {
+                for second in [0, 1, u64::MAX] {
+                    let query = [FixedIndex(first), FixedIndex(second), FixedIndex(7)];
+                    for length in 0..=query.len() {
+                        let path = &query[..length];
+                        let expected = slots
+                            .iter()
+                            .filter(|slot| path.starts_with(&slot.path))
+                            .max_by_key(|slot| slot.path.len());
+                        let actual = DescriptorResultSlot::matching(&slots, path);
+                        assert_eq!(
+                            actual.map(std::ptr::from_ref),
+                            expected.map(std::ptr::from_ref),
+                            "mask {mask}, first {first}, second {second}, length {length}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn indexed_rosters_select_the_longest_recorded_prefix() {
         let index = DescriptorPathSegment::FixedIndex(0);
         let referent = DescriptorPathSegment::Referent;

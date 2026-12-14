@@ -2,7 +2,7 @@
 // - `descriptor_value_access_declaration` & `is_shared_descriptor`
 // - `FlatIdMap` binary search & in-place last-wins deduplication
 // - `insert_invocation` / `validate_invocation_owners` owner-roster rules
-// - `DescriptorResultSlot::matching` longest-prefix lookup (empty, single-slot, narrowed-upper binary search)
+// - `DescriptorResultSlot::matching` longest-prefix lookup over ordered slot spans
 // - `DescriptorDefinition::has_independent_storage` & `DescriptorInvocation` callee selectors
 
 use {psi_machine_calls}/call_contexts.omg as calls;
@@ -351,140 +351,110 @@ public data SlotPathSpan [copy] {
     len: u64;
 }
 
-// Lexicographic comparison of two u64 path spans (-1, 0, +1).
-public machine compare_paths(
-    pool: @[u64],
-    a_start: u64,
-    a_len: u64,
-    b_start: u64,
-    b_len: u64
-) -> i8 {
-    let min_len: u64 = match a_len < b_len {
-        true -> a_len,
-        false -> b_len
-    };
-    let cmp: i8 = compare_paths_loop(pool, a_start, b_start, min_len, 0u64);
-    match cmp != 0i8 {
-        true -> cmp,
-        false ->
-            match a_len < b_len {
-                true -> -1i8,
-                false ->
-                    match a_len > b_len {
-                        true -> 1i8,
-                        false -> 0i8
-                    }
-            }
-    }
+public data PathComparison [copy] {
+    shared: u64;
+    order: i8;
 }
 
-machine compare_paths_loop(
+// Compare bounded views once and retain the length before the first mismatch.
+public machine compare_paths(
     pool: @[u64],
-    a_start: u64,
-    b_start: u64,
-    min_len: u64,
-    idx: u64
-) -> i8
-    requires idx <= min_len
-    terminates by min_len - idx
+    start: u64,
+    length: u64,
+    right: @[u64]
+) -> PathComparison
+    requires start <= pool.length, length <= pool.length - start
 {
-    match idx >= min_len {
-        true -> 0i8,
-        false -> {
-            let ap: u64 = a_start +% idx;
-            let bp: u64 = b_start +% idx;
-            match ap < pool.length && bp < pool.length {
-                false -> 0i8,
-                true ->
-                    match pool[ap] < pool[bp] {
-                        true -> -1i8,
-                        false ->
-                            match pool[ap] > pool[bp] {
-                                true -> 1i8,
-                                false -> compare_paths_loop(pool, a_start, b_start, min_len, idx + 1u64)
-                            }
-                    }
-            }
+    compare(@pool[start..start + length], right, 0)
+
+    machine compare(
+        left: @[u64],
+        right: @[u64],
+        index: u64
+    ) -> PathComparison
+        requires index <= left.length, index <= right.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length && index == right.length -> PathComparison { shared: index, order: 0i8 },
+            index == left.length -> PathComparison { shared: index, order: -1i8 },
+            index == right.length -> PathComparison { shared: index, order: 1i8 },
+            left[index] < right[index] -> PathComparison { shared: index, order: -1i8 },
+            left[index] > right[index] -> PathComparison { shared: index, order: 1i8 },
+            _ -> compare(left, right, index + 1)
         }
     }
 }
 
-// Mirrors `DescriptorResultSlot::matching` (empty fast path, single-slot prefix check,
-// and longest-prefix binary search over sorted slot paths).
+data SlotCandidate [copy] {
+    // Exclusive upper bound. Zero means no candidate.
+    upper: u64;
+    shared: u64;
+}
+
+// The owner supplies distinct slots in path order. Keep the closest slot
+// at or below the query. A longer matching prefix would sort after it.
 public machine match_result_slot_prefix(
     slots: @[SlotPathSpan],
     pool: @[u64],
     query_start: u64,
     query_len: u64
 ) -> LookupResult {
-    match slots.length == 0u64 {
-        true -> LookupResult { found: false, index: 0u64 },
-        false ->
-            match slots.length == 1u64 {
-                true -> {
-                    let s: SlotPathSpan = slots[0u64];
-                    match s.len <= query_len && compare_paths(pool, s.start, s.len, query_start, s.len) == 0i8 {
-                        true -> LookupResult { found: true, index: 0u64 },
-                        false -> LookupResult { found: false, index: 0u64 }
-                    }
-                },
-                false -> match_longest_prefix_loop(slots, pool, query_start, query_len)
-            }
+    transition {
+        slots.length == 0 -> LookupResult { .. },
+        query_start > pool.length || query_len > pool.length - query_start -> LookupResult { .. },
+        _ -> matching(slots, pool, @pool[query_start..query_start + query_len])
     }
-}
 
-machine binary_search_slot(
-    slots: @[SlotPathSpan],
-    pool: @[u64],
-    q_start: u64,
-    q_len: u64,
-    lo: u64,
-    span: u64
-) -> LookupResult
-    requires lo <= slots.length && span <= slots.length - lo
-    terminates by span
-{
-    match span == 0u64 {
-        true -> LookupResult { found: false, index: lo },
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < slots.length - lo {
-                false -> LookupResult { found: false, index: lo },
-                true -> {
-                    let mid: u64 = lo + half;
-                    let s: SlotPathSpan = slots[mid];
-                    let cmp: i8 = compare_paths(pool, s.start, s.len, q_start, q_len);
-                    match cmp == 0i8 {
-                        true -> LookupResult { found: true, index: mid },
-                        false ->
-                            match cmp < 0i8 {
-                                true -> binary_search_slot(slots, pool, q_start, q_len, mid + 1u64, span_m1 - half),
-                                false -> binary_search_slot(slots, pool, q_start, q_len, lo, half)
-                            }
+    machine matching(
+        slots: @[SlotPathSpan],
+        pool: @[u64],
+        query: @[u64]
+    ) -> LookupResult
+        terminates by slots.length
+    {
+        let candidate: SlotCandidate = predecessor(slots, pool, query, 0, slots.length, 0);
+        transition {
+            candidate.upper == 0 || candidate.upper > slots.length -> LookupResult { .. },
+            candidate.shared == slots[candidate.upper - 1].len -> LookupResult { found: true, index: candidate.upper - 1 },
+            candidate.upper == 1 || candidate.shared >= query.length -> LookupResult { .. },
+            _ -> matching(@slots[0..candidate.upper - 1], pool, @query[0..candidate.shared])
+        }
+    }
+
+    machine predecessor(
+        slots: @[SlotPathSpan],
+        pool: @[u64],
+        query: @[u64],
+        start: u64,
+        count: u64,
+        shared: u64
+    ) -> SlotCandidate
+        requires start <= slots.length, count <= slots.length - start
+        terminates by count
+    {
+        let half: u64 = count / 2;
+        transition {
+            count == 0 -> SlotCandidate { upper: start, shared: shared },
+            half >= count || half >= slots.length - start -> SlotCandidate { .. },
+            _ -> {
+                let middle: u64 = start + half;
+                let slot_start: u64 = slots[middle].start;
+                let slot_length: u64 = slots[middle].len;
+                transition {
+                    slot_start > pool.length || slot_length > pool.length - slot_start -> SlotCandidate { .. },
+                    _ -> {
+                        let comparison: PathComparison = compare_paths(pool, slot_start, slot_length, query);
+                        transition {
+                            comparison.order > 0i8 -> predecessor(slots, pool, query, start, half, shared),
+                            comparison.order == 0i8 && middle < slots.length -> SlotCandidate { upper: middle + 1, shared: comparison.shared },
+                            middle < slots.length && half <= count - 1 -> predecessor(slots, pool, query, middle + 1, count - 1 - half, comparison.shared),
+                            _ -> SlotCandidate { .. }
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-machine match_longest_prefix_loop(
-    slots: @[SlotPathSpan],
-    pool: @[u64],
-    q_start: u64,
-    prefix_len: u64
-) -> LookupResult
-    terminates by prefix_len
-{
-    let hit: LookupResult = binary_search_slot(slots, pool, q_start, prefix_len, 0u64, slots.length);
-    match hit.found {
-        true -> hit,
-        false ->
-            match prefix_len == 0u64 {
-                true -> LookupResult { found: false, index: 0u64 },
-                false -> match_longest_prefix_loop(slots, pool, q_start, prefix_len - 1u64)
-            }
     }
 }
 

@@ -136,22 +136,76 @@ public machine test_result_slot_longest_prefix_and_independent_storage()
         |drc|::SlotPathSpan { start: 3u64, len: 2u64 }
     ];
     // [1, 2, 9] matches longest prefix [1, 2] (slot 1).
-    let r1: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 5u64, 3u64);
-    assert_true(r1.found && r1.index == 1u64);
+    let longest: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 5u64, 3u64);
+    assert_true(longest.found && longest.index == 1u64);
     // [1, 4] falls back to shorter prefix [1] (slot 0).
-    let r2: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 8u64, 2u64);
-    assert_true(r2.found && r2.index == 0u64);
+    let parent: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 8u64, 2u64);
+    assert_true(parent.found && parent.index == 0u64);
 
     // Single-slot fast path.
     let one_slot: [|drc|::SlotPathSpan; 1] = [|drc|::SlotPathSpan { start: 1u64, len: 2u64 }];
-    let r_one_hit: |drc|::LookupResult = |drc|::match_result_slot_prefix(@one_slot[..], @pool[..], 5u64, 3u64);
-    assert_true(r_one_hit.found && r_one_hit.index == 0u64);
-    let r_one_miss: |drc|::LookupResult = |drc|::match_result_slot_prefix(@one_slot[..], @pool[..], 8u64, 2u64);
-    assert_true(!r_one_miss.found);
+    let single_hit: |drc|::LookupResult = |drc|::match_result_slot_prefix(@one_slot[..], @pool[..], 5u64, 3u64);
+    assert_true(single_hit.found && single_hit.index == 0u64);
+    let single_miss: |drc|::LookupResult = |drc|::match_result_slot_prefix(@one_slot[..], @pool[..], 8u64, 2u64);
+    assert_true(!single_miss.found);
 
     assert_true(|drc|::definition_has_independent_storage(|drc|::DEF_LOCAL, |drc|::ACCESS_SHARED));
     assert_true(|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_OWNED));
     assert_true(!|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_MUTABLE));
+}
+
+public machine test_sparse_result_slot_prefixes()
+    satisfies DescriptorResultsCoreTests::run
+    crashes? Trap
+{
+    // Two intervening siblings share four and then two components with
+    // the query. Only the first component is itself a stored prefix.
+    let high: u64 = 18446744073709551615u64;
+    let pool: [u64; 15] = [1, 2, 2, 1, 2, 3, 4, 7, 1, 2, 3, 4, high, high, 0];
+    let slots: [|drc|::SlotPathSpan; 5] = [
+        |drc|::SlotPathSpan { start: 15, len: 0 },
+        |drc|::SlotPathSpan { start: 0, len: 1 },
+        |drc|::SlotPathSpan { start: 0, len: 3 },
+        |drc|::SlotPathSpan { start: 3, len: 5 },
+        |drc|::SlotPathSpan { start: 13, len: 1 }
+    ];
+    let ancestor: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 8, 5);
+    assert_true(ancestor.found && ancestor.index == 1);
+    let exact: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 3, 5);
+    assert_true(exact.found && exact.index == 3);
+    let descendant: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 13, 2);
+    assert_true(descendant.found && descendant.index == 4);
+    let root: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 14, 1);
+    assert_true(root.found && root.index == 0);
+    assert_true(|drc|::match_result_slot_prefix(@slots[..], @pool[..], 15, 0).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[1..5], @pool[..], 14, 1).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[2..5], @pool[..], 8, 5).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[0..0], @pool[..], 0, 1).found);
+}
+
+public machine test_result_slot_rejects_invalid_spans()
+    satisfies DescriptorResultsCoreTests::run
+    crashes? Trap
+{
+    let maximum: u64 = 18446744073709551615u64;
+    let pool: [u64; 3] = [1, 2, 1];
+    let slots: [|drc|::SlotPathSpan; 4] = [
+        |drc|::SlotPathSpan { start: 0, len: 1 },
+        |drc|::SlotPathSpan { start: 2, len: 2 },
+        |drc|::SlotPathSpan { start: maximum, len: 2 },
+        |drc|::SlotPathSpan { start: 1, len: maximum }
+    ];
+    // A truncated slot shares its readable component with the query.
+    assert_true(!|drc|::match_result_slot_prefix(@slots[1..2], @pool[..], 0, 2).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[0..2], @pool[..], 0, 2).found);
+    // An invalid probe must also discard an earlier prefix candidate.
+    let fallback: [|drc|::SlotPathSpan; 3] = [|drc|::SlotPathSpan { .. }, slots[0], slots[1]];
+    assert_true(!|drc|::match_result_slot_prefix(@fallback[..], @pool[..], 0, 2).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[2..3], @pool[..], 0, 2).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[3..4], @pool[..], 0, 2).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[0..1], @pool[..], 2, 2).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[0..1], @pool[..], maximum, 1).found);
+    assert_true(!|drc|::match_result_slot_prefix(@slots[0..1], @pool[..], 1, maximum).found);
 }
 
 public machine test_dense_flat_map_and_linear_sorted_set_ops()

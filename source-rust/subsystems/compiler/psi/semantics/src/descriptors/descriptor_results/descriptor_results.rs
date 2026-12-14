@@ -1540,29 +1540,32 @@ impl DescriptorResultSlot {
     }
 
     pub(crate) fn matching<'slots>(
-        slots: &'slots [Self],
-        path: &[DescriptorPathSegment],
+        mut slots: &'slots [Self],
+        mut path: &[DescriptorPathSegment],
     ) -> Option<&'slots Self> {
-        // Machine result accounts are ordered once by their owner. Query
-        // the longest recorded prefix instead of rescanning every sibling.
-        match slots {
-            [] => None,
-            [slot] => path.starts_with(slot.path.as_slice()).then_some(slot),
-            _ => {
-                let upper = slots.partition_point(|slot| slot.path.as_slice() <= path);
-                let search = &slots[..upper];
-                if search.is_empty() {
-                    return None;
-                }
-                for length in (0..=path.len()).rev() {
-                    if let Ok(index) =
-                        search.binary_search_by(|slot| slot.path.as_slice().cmp(&path[..length]))
-                    {
-                        return search.get(index);
-                    }
-                }
-                None
+        // The owner canonicalizes slots in path order. On a miss the nearest
+        // predecessor bounds every possible prefix: a longer match would
+        // sort between that predecessor and the query.
+        loop {
+            if let [slot] = slots {
+                return path.starts_with(&slot.path).then_some(slot);
             }
+            let upper = match slots.binary_search_by(|slot| slot.path.as_slice().cmp(path)) {
+                Ok(index) => return slots.get(index),
+                Err(upper) => upper,
+            };
+            let (predecessor, earlier) = slots[..upper].split_last()?;
+            let shared = predecessor
+                .path
+                .iter()
+                .zip(path)
+                .take_while(|(left, right)| left == right)
+                .count();
+            if shared == predecessor.path.len() {
+                return Some(predecessor);
+            }
+            slots = earlier;
+            path = &path[..shared];
         }
     }
 
