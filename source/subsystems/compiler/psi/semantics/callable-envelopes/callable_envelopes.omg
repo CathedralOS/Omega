@@ -3,6 +3,7 @@
 // - `projected_callable` (exported named invocation path -> contract + descriptor path)
 // - `named_invocation_path` (descriptor path -> exported named invocation path)
 // - `qualification_path_carrier` (structural termination premise paths)
+// - `contract_progress_premises` (contract memberships -> published formal positions and path spans)
 // - `validate_envelope` (formal namespace, authority order, services, scalar/projected callables, premises)
 // - `callable_envelope_refines` (service reach, invocations, suspends, blocks, termination + premises)
 
@@ -100,7 +101,25 @@ public data TerminalCallableInvocation [copy] {
     case ProjectedParameter(parameter: u32, path_start: u64, path_len: u64);
 }
 
-public data TerminationPremise [copy] {
+// The contract conversion only reads the structural subject, path and
+// domain. The place version does not participate in published identity.
+public data RuntimeDomainMembership [copy] {
+    case Scalar;
+    case Structural(root: u64, domain: u64, path_start: u64, path_len: u64);
+}
+
+public data ContractProgressPremises [copy] {
+    case InvalidPath;
+    case ScalarSubject;
+    case MissingFormal;
+    case MissingPosition;
+    case ProjectedField;
+    case InvalidDomain;
+    case OutputFull;
+    case Written(count: u64);
+}
+
+public data TerminalCallableTerminationPremise [copy] {
     parameter: u32;
     domain: u64;
     path_start: u64;
@@ -1127,8 +1146,8 @@ machine find_domain_carrier(
 }
 
 machine premise_eq(
-    a: TerminationPremise,
-    b: TerminationPremise,
+    a: TerminalCallableTerminationPremise,
+    b: TerminalCallableTerminationPremise,
     pool_a: @[PathStep],
     pool_b: @[PathStep]
 ) -> bool {
@@ -1136,9 +1155,9 @@ machine premise_eq(
 }
 
 machine premise_seen_before(
-    premises: @[TerminationPremise],
+    premises: @[TerminalCallableTerminationPremise],
     ordinal: u64,
-    target: TerminationPremise,
+    target: TerminalCallableTerminationPremise,
     pool: @[PathStep]
 ) -> bool
     requires ordinal <= premises.length
@@ -1146,9 +1165,9 @@ machine premise_seen_before(
     scan(premises, ordinal, target, pool, 0u64)
 
     machine scan(
-        premises: @[TerminationPremise],
+        premises: @[TerminalCallableTerminationPremise],
         ordinal: u64,
-        target: TerminationPremise,
+        target: TerminalCallableTerminationPremise,
         pool: @[PathStep],
         idx: u64
     ) -> bool
@@ -1166,6 +1185,117 @@ machine premise_seen_before(
     }
 }
 
+// Keep the original spans in paths. Only the Written prefix of output is
+// published. A duplicate needs no output slot, even when output is full.
+public machine contract_progress_premises(
+    parameter_order: @[u32],
+    structural_places: @[u64],
+    termination_premises: @[RuntimeDomainMembership],
+    paths: @[PathStep],
+    output: @mutable [TerminalCallableTerminationPremise]
+) -> ContractProgressPremises {
+    convert(parameter_order, structural_places, termination_premises, paths, output, 0u64, 0u64)
+
+    machine convert(
+        order: @[u32],
+        places: @[u64],
+        memberships: @[RuntimeDomainMembership],
+        paths: @[PathStep],
+        output: @mutable [TerminalCallableTerminationPremise],
+        index: u64,
+        count: u64
+    ) -> ContractProgressPremises
+        requires index <= memberships.length && count <= output.length
+        terminates by memberships.length - index
+    {
+        transition index == memberships.length {
+            true -> ContractProgressPremises::Written { count: count },
+            false -> {
+                let membership: RuntimeDomainMembership = memberships[index];
+                transition membership {
+                    RuntimeDomainMembership::Scalar -> ContractProgressPremises::ScalarSubject,
+                    RuntimeDomainMembership::Structural { root, domain, path_start, path_len } -> {
+                        let formal: u64 = structural_formal_handle(places, root, 0u64);
+                        let position: u64 = parameter_handle(order, formal, 0u64);
+                        transition {
+                            formal == 0u64 -> ContractProgressPremises::MissingFormal,
+                            position == 0u64 || position > 4294967296u64 -> ContractProgressPremises::MissingPosition,
+                            domain == 0u64 -> ContractProgressPremises::InvalidDomain,
+                            path_start > paths.length -> ContractProgressPremises::InvalidPath,
+                            path_len > paths.length - path_start -> ContractProgressPremises::InvalidPath,
+                            !progress_path(@paths[path_start..path_start + path_len], 0u64) -> ContractProgressPremises::ProjectedField,
+                            _ -> {
+                                let premise: TerminalCallableTerminationPremise = TerminalCallableTerminationPremise {
+                                    parameter: (position - 1u64) as u32,
+                                    domain: domain,
+                                    path_start: path_start,
+                                    path_len: path_len
+                                };
+                                transition {
+                                    premise_seen_before(@output[..count], count, premise, paths) ->
+                                        convert(order, places, memberships, paths, output, index + 1u64, count),
+                                    count == output.length -> ContractProgressPremises::OutputFull,
+                                    _ -> {
+                                        output[count] = premise;
+                                        convert(order, places, memberships, paths, output, index + 1u64, count + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Handles are one-based so a missing root cannot select parameter zero.
+    machine structural_formal_handle(
+        places: @[u64],
+        root: u64,
+        index: u64
+    ) -> u64
+        requires index <= places.length
+        terminates by places.length - index
+    {
+        transition {
+            root == 0u64 || index == places.length -> 0u64,
+            places[index] == root -> index + 1u64,
+            _ -> structural_formal_handle(places, root, index + 1u64)
+        }
+    }
+
+    machine parameter_handle(
+        order: @[u32],
+        remaining: u64,
+        index: u64
+    ) -> u64
+        requires index <= order.length
+        terminates by order.length - index
+    {
+        transition {
+            remaining == 0u64 || index == order.length -> 0u64,
+            order[index] == PARAM_SCALAR -> parameter_handle(order, remaining, index + 1u64),
+            order[index] != PARAM_STRUCTURAL -> 0u64,
+            remaining == 1u64 -> index + 1u64,
+            _ -> parameter_handle(order, remaining - 1u64, index + 1u64)
+        }
+    }
+
+    machine progress_path(
+        path: @[PathStep],
+        index: u64
+    ) -> bool
+        requires index <= path.length
+        terminates by path.length - index
+    {
+        transition {
+            index == path.length -> true,
+            path[index].kind != STEP_REFERENT && path[index].kind != STEP_FIXED_INDEX -> false,
+            _ -> progress_path(path, index + 1u64)
+        }
+    }
+}
+
 /// Validate the published bounds without collecting descriptor paths.
 public machine validate_envelope(
     types: @[StructuralTypeDecl],
@@ -1179,7 +1309,7 @@ public machine validate_envelope(
     service_reach: @[u64],
     invocations: @[TerminalCallableInvocation],
     flags: EnvelopeFlags,
-    premises: @[TerminationPremise],
+    premises: @[TerminalCallableTerminationPremise],
     inv_pool: @[PathStep],
     prem_pool: @[PathStep]
 ) -> u32 {
@@ -1304,7 +1434,7 @@ public machine validate_envelope(
         domains: @[StructuralDomainDecl],
         order: @[u32],
         structures: @[u64],
-        premises: @[TerminationPremise],
+        premises: @[TerminalCallableTerminationPremise],
         paths: @[PathStep],
         index: u64,
         previous: FormalCursor
@@ -1315,7 +1445,7 @@ public machine validate_envelope(
         transition index == premises.length {
             true -> ENV_OK,
             false -> {
-                let premise: TerminationPremise = premises[index];
+                let premise: TerminalCallableTerminationPremise = premises[index];
                 let position: u64 = premise.parameter as u64;
                 transition {
                     premise_seen_before(premises, index, premise, paths) -> ENV_ERR_DUPLICATE_PREMISE,
@@ -1349,9 +1479,9 @@ public machine callable_envelope_refines(
     sel_inv_pool: @[PathStep],
     req_flags: EnvelopeFlags,
     sel_flags: EnvelopeFlags,
-    req_premises: @[TerminationPremise],
+    req_premises: @[TerminalCallableTerminationPremise],
     req_prem_pool: @[PathStep],
-    sel_premises: @[TerminationPremise],
+    sel_premises: @[TerminalCallableTerminationPremise],
     sel_prem_pool: @[PathStep]
 ) -> u32 {
     match services_subset(req_services, sel_services) {
@@ -1641,9 +1771,9 @@ public machine callable_envelope_refines(
     }
 
     machine premises_contains(
-        req: @[TerminationPremise],
+        req: @[TerminalCallableTerminationPremise],
         req_pool: @[PathStep],
-        target: TerminationPremise,
+        target: TerminalCallableTerminationPremise,
         sel_pool: @[PathStep],
         idx: u64
     ) -> bool
@@ -1661,9 +1791,9 @@ public machine callable_envelope_refines(
     }
 
     machine premises_subset(
-        req: @[TerminationPremise],
+        req: @[TerminalCallableTerminationPremise],
         req_pool: @[PathStep],
-        sel: @[TerminationPremise],
+        sel: @[TerminalCallableTerminationPremise],
         sel_pool: @[PathStep],
         idx: u64
     ) -> bool

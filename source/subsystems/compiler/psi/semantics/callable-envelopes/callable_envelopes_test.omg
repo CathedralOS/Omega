@@ -228,7 +228,7 @@ machine validate_array_invocations(
     let order: [u32; 1] = [|ce|::PARAM_STRUCTURAL];
     let scalars: [u32; 0] = [];
     let structures: [u64; 1] = [1u64];
-    let premises: [|ce|::TerminationPremise; 0] = [];
+    let premises: [|ce|::TerminalCallableTerminationPremise; 0] = [];
     let premise_paths: [|ce|::PathStep; 0] = [];
     |ce|::validate_envelope(
         types,
@@ -308,7 +308,7 @@ public machine test_validation_and_descriptor_projection_agree_on_long_paths()
 machine validate_mixed_formals(
     order: @[u32],
     invocations: @[|ce|::TerminalCallableInvocation],
-    premises: @[|ce|::TerminationPremise]
+    premises: @[|ce|::TerminalCallableTerminationPremise]
 ) -> u32 {
     let types: [|ce|::StructuralTypeDecl; 3] = [
         |ce|::StructuralTypeDecl {
@@ -387,20 +387,20 @@ public machine test_mixed_formal_positions()
         |ce|::TerminalCallableInvocation::ProjectedParameter { parameter: 3u32, path_start: 0u64, path_len: 2u64 }
     ];
     // Premises may refer to positions in any order, including repeated roots.
-    mutable premises: [|ce|::TerminationPremise; 3] = [
-        |ce|::TerminationPremise {
+    mutable premises: [|ce|::TerminalCallableTerminationPremise; 3] = [
+        |ce|::TerminalCallableTerminationPremise {
             parameter: 3u32,
             domain: 1u64,
             path_start: 0u64,
             path_len: 1u64
         },
-        |ce|::TerminationPremise {
+        |ce|::TerminalCallableTerminationPremise {
             parameter: 1u32,
             domain: 2u64,
             path_start: 1u64,
             path_len: 1u64
         },
-        |ce|::TerminationPremise {
+        |ce|::TerminalCallableTerminationPremise {
             parameter: 1u32,
             domain: 1u64,
             path_start: 0u64,
@@ -422,6 +422,160 @@ public machine test_mixed_formal_positions()
     require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |ce|::ENV_ERR_PREMISE_NOT_STRUCTURAL);
 }
 
+machine wrote_premises(
+    result: |ce|::ContractProgressPremises,
+    expected: u64
+) -> bool {
+    match result {
+        |ce|::ContractProgressPremises::Written { count } -> count == expected,
+        _ -> false
+    }
+}
+
+public machine test_contract_progress_premises()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let high: u64 = 4294967303u64;
+    let order: [u32; 4] = [
+        |ce|::PARAM_SCALAR,
+        |ce|::PARAM_STRUCTURAL,
+        |ce|::PARAM_SCALAR,
+        |ce|::PARAM_STRUCTURAL
+    ];
+    let places: [u64; 2] = [7u64, high];
+    let referent: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_REFERENT, .. };
+    let indexed: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: high, .. };
+    let paths: [|ce|::PathStep; 6] = [
+        referent,
+        indexed,
+        referent,
+        indexed,
+        referent,
+        |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: 7u64, .. }
+    ];
+    let duplicate: |ce|::RuntimeDomainMembership = |ce|::RuntimeDomainMembership::Structural { root: high, domain: high, path_start: 2u64, path_len: 2u64 };
+    let memberships: [|ce|::RuntimeDomainMembership; 7] = [
+        |ce|::RuntimeDomainMembership::Structural { root: high, domain: high, path_start: 0u64, path_len: 2u64 },
+        |ce|::RuntimeDomainMembership::Structural { root: 7u64, domain: 7u64, path_start: 6u64, path_len: 0u64 },
+        duplicate,
+        |ce|::RuntimeDomainMembership::Structural { root: 7u64, domain: high, path_start: 0u64, path_len: 2u64 },
+        |ce|::RuntimeDomainMembership::Structural { root: high, domain: 7u64, path_start: 0u64, path_len: 2u64 },
+        |ce|::RuntimeDomainMembership::Structural { root: high, domain: high, path_start: 4u64, path_len: 2u64 },
+        duplicate
+    ];
+    mutable output: [|ce|::TerminalCallableTerminationPremise; 5] = zero_value::<[|ce|::TerminalCallableTerminationPremise; 5]>();
+    let written: |ce|::ContractProgressPremises = |ce|::contract_progress_premises(@order[..], @places[..], @memberships[..], @paths[..], @mutable output[..]);
+    require_true(wrote_premises(written, 5u64));
+    require_true(output[0].parameter == 3u32 && output[0].domain == high && output[0].path_start == 0u64 && output[0].path_len == 2u64);
+    require_true(output[1].parameter == 1u32 && output[1].domain == 7u64 && output[1].path_len == 0u64);
+    require_true(output[2].parameter == 1u32 && output[2].domain == high && output[2].path_start == 0u64);
+    require_true(output[3].parameter == 3u32 && output[3].domain == 7u64 && output[3].path_start == 0u64);
+    require_true(output[4].parameter == 3u32 && output[4].domain == high && output[4].path_start == 4u64);
+
+    let empty: |ce|::ContractProgressPremises = |ce|::contract_progress_premises(
+        @order[..],
+        @places[..],
+        @memberships[..0u64],
+        @paths[..],
+        @mutable output[..0u64]
+    );
+    require_true(wrote_premises(empty, 0u64));
+    let full: |ce|::ContractProgressPremises = |ce|::contract_progress_premises(@order[..], @places[..], @memberships[..], @paths[..], @mutable output[..4u64]);
+    require_true(
+        match full {
+            |ce|::ContractProgressPremises::OutputFull -> true,
+            _ -> false
+        }
+    );
+    let lost: |ce|::ContractProgressPremises = |ce|::contract_progress_premises(@order[..2u64], @places[..], @memberships[..], @paths[..], @mutable output[..]);
+    require_true(
+        match lost {
+            |ce|::ContractProgressPremises::MissingPosition -> true,
+            _ -> false
+        }
+    );
+}
+
+machine convert_one(
+    membership: |ce|::RuntimeDomainMembership,
+    path: @[|ce|::PathStep]
+) -> |ce|::ContractProgressPremises {
+    let order: [u32; 1] = [|ce|::PARAM_STRUCTURAL];
+    let places: [u64; 2] = [7u64, 0u64];
+    let rows: [|ce|::RuntimeDomainMembership; 1] = [membership];
+    mutable output: [|ce|::TerminalCallableTerminationPremise; 1] = zero_value::<[|ce|::TerminalCallableTerminationPremise; 1]>();
+    |ce|::contract_progress_premises(@order[..], @places[..], @rows[..], path, @mutable output[..])
+}
+
+public machine test_invalid_contract_progress_subjects()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let steps: [|ce|::PathStep; 2] = [
+        |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 7u64, .. },
+        |ce|::PathStep { kind: |ce|::STEP_CASE, id_or_name: 7u64, .. }
+    ];
+    let row: |ce|::RuntimeDomainMembership = |ce|::RuntimeDomainMembership::Structural { root: 7u64, domain: 1u64, path_start: 0u64, path_len: 1u64 };
+    let missing: |ce|::RuntimeDomainMembership = |ce|::RuntimeDomainMembership::Structural { root: 8u64, domain: 1u64, path_start: 0u64, path_len: 0u64 };
+    let invalid_root: |ce|::RuntimeDomainMembership = |ce|::RuntimeDomainMembership::Structural { root: 0u64, domain: 1u64, path_start: 0u64, path_len: 0u64 };
+    let overflow: |ce|::RuntimeDomainMembership = |ce|::RuntimeDomainMembership::Structural {
+        root: 7u64,
+        domain: 1u64,
+        path_start: 18446744073709551615u64,
+        path_len: 1u64
+    };
+    let invalid_domain: |ce|::RuntimeDomainMembership = |ce|::RuntimeDomainMembership::Structural { root: 7u64, domain: 0u64, path_start: 0u64, path_len: 0u64 };
+    require_true(
+        match convert_one(|ce|::RuntimeDomainMembership::Scalar, @steps[..]) {
+            |ce|::ContractProgressPremises::ScalarSubject -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match convert_one(missing, @steps[..]) {
+            |ce|::ContractProgressPremises::MissingFormal -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match convert_one(invalid_root, @steps[..]) {
+            |ce|::ContractProgressPremises::MissingFormal -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match convert_one(overflow, @steps[..]) {
+            |ce|::ContractProgressPremises::InvalidPath -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match convert_one(invalid_domain, @steps[..]) {
+            |ce|::ContractProgressPremises::InvalidDomain -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match convert_one(row, @steps[..0u64]) {
+            |ce|::ContractProgressPremises::InvalidPath -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match convert_one(row, @steps[..1u64]) {
+            |ce|::ContractProgressPremises::ProjectedField -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match convert_one(row, @steps[1u64..]) {
+            |ce|::ContractProgressPremises::ProjectedField -> true,
+            _ -> false
+        }
+    );
+}
+
 machine validate_premise(
     types: @[|ce|::StructuralTypeDecl],
     fields: @[|ce|::StructuralFieldDecl],
@@ -436,7 +590,7 @@ machine validate_premise(
     let empty: [u32; 0] = [];
     let services: [u64; 0] = [];
     let invocations: [|ce|::TerminalCallableInvocation; 0] = [];
-    let premises: [|ce|::TerminationPremise; 1] = [|ce|::TerminationPremise { parameter: 0u32, domain: 1u64, path_start: start, path_len: length }];
+    let premises: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 1u64, path_start: start, path_len: length }];
     let names: [|ce|::PathStep; 0] = [];
     |ce|::validate_envelope(
         types,
@@ -537,7 +691,7 @@ machine validate_services(
     let domains: [|ce|::StructuralDomainDecl; 0] = [];
     let formals: [u32; 0] = [];
     let structures: [u64; 0] = [];
-    let premises: [|ce|::TerminationPremise; 0] = [];
+    let premises: [|ce|::TerminalCallableTerminationPremise; 0] = [];
     let paths: [|ce|::PathStep; 0] = [];
     let invocations: [|ce|::TerminalCallableInvocation; 1] = [|ce|::TerminalCallableInvocation::Service { service: target }];
     |ce|::validate_envelope(
@@ -587,7 +741,7 @@ machine refine_services(
     let required_invocations: [|ce|::TerminalCallableInvocation; 1] = [|ce|::TerminalCallableInvocation::Service { service: required_service }];
     let selected_invocations: [|ce|::TerminalCallableInvocation; 1] = [|ce|::TerminalCallableInvocation::Service { service: selected_service }];
     let paths: [|ce|::PathStep; 0] = [];
-    let premises: [|ce|::TerminationPremise; 0] = [];
+    let premises: [|ce|::TerminalCallableTerminationPremise; 0] = [];
     let flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { .. };
     |ce|::callable_envelope_refines(
         required,
@@ -702,7 +856,7 @@ public machine test_validate_envelope_and_refinement()
         |ce|::TerminalCallableInvocation::Service { service: 10u64 },
         |ce|::TerminalCallableInvocation::ProjectedParameter { parameter: 2u32, path_start: 0u64, path_len: 2u64 }
     ];
-    let prems: [|ce|::TerminationPremise; 1] = [|ce|::TerminationPremise { parameter: 2u32, domain: 4u64, path_start: 0u64, path_len: 1u64 }];
+    let prems: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 2u32, domain: 4u64, path_start: 0u64, path_len: 1u64 }];
     let req_flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: true, blocks: false, terminates: true };
 
     require_true(|ce|::validate_envelope(
@@ -825,7 +979,7 @@ public machine test_sorted_and_unsorted_subset_refinement()
     let sel_services_unsorted: [u64; 2] = [50u64, 20u64];
 
     let empty_pool: [|ce|::PathStep; 0] = [];
-    let empty_prems: [|ce|::TerminationPremise; 0] = [];
+    let empty_prems: [|ce|::TerminalCallableTerminationPremise; 0] = [];
     let req_invs: [|ce|::TerminalCallableInvocation; 4] = [
         |ce|::TerminalCallableInvocation::Parameter { position: 1u32 },
         |ce|::TerminalCallableInvocation::Parameter { position: 4u32 },
