@@ -5,6 +5,35 @@ use relocation.omg as rel;
 
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 
+public data BinaryOperator [copy] {
+    case Add;
+    case And;
+    case BitwiseAnd;
+    case BitwiseOr;
+    case BitwiseXor;
+    case Divide;
+    case Equal;
+    case Greater;
+    case GreaterOrEqual;
+    case Less;
+    case LessOrEqual;
+    case Modulo;
+    case Multiply;
+    case NotEqual;
+    case Or;
+    case ShiftLeft;
+    case ShiftRight;
+    case Subtract;
+}
+
+public data TableBinaryExpression [copy] {
+    left: |rel|::PageHandle;
+    operator: BinaryOperator;
+    right: |rel|::PageHandle;
+    policy: u8;
+    negation: bool;
+}
+
 // The digit span excludes the radix prefix and suffix. Large values
 // retain their magnitude in the source without a second text allocation.
 public data ExpressionNode [copy] {
@@ -17,6 +46,7 @@ public data ExpressionNode [copy] {
     case Member(value: TableMemberExpression);
     case Boolean(value: bool);
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
+    case Binary(expression: TableBinaryExpression);
 }
 
 public data ExpressionTable {

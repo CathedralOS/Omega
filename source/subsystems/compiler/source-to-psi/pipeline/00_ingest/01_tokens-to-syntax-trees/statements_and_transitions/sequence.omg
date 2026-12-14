@@ -310,13 +310,3 @@ machine append_transition(
         }
     }
 }
-
-public machine expression_message(
-    issue: Issue
-) -> @[u8] {
-    match issue {
-        Issue::Expression { error } -> |expressions|::error_message(error),
-        Issue::DiscardNonCall -> "`_ =` discards a call result; only a call can follow `_ =`",
-        _ -> ""
-    }
-}
