@@ -1634,6 +1634,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "interpreter_memory_extents",
             "interpreter_storage_access",
             "interpreter_host_numerics",
+            "interpreter_numeric_imports",
+            "interpreter_atomics_and_call_args",
         ],
         "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_native",
     ),
@@ -1881,6 +1883,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/interpreter/numeric-imports",
         "interpreter_numeric_imports",
+    ),
+    (
+        "source/subsystems/interpreter/atomics-and-call-args",
+        "interpreter_atomics_and_call_args",
     ),
     ("source/subsystems/package-manager", "omega_package_manager"),
     (

@@ -20,7 +20,7 @@ use {wire}/codec_bytes.omg as wire_bytes;
 use {interpreter_byte_sequences}/equality.omg as byte_equality;
 use {interpreter_host_numerics}/c_integer_word.omg as host_cword;
 use {interpreter_host_numerics}/integer_division.omg as host_division;
-use scalar-operations/float_result_policy.omg as floats;
+use {interpreter_numeric_imports}/numeric_imports.omg;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_progress.omg as progress;
@@ -803,18 +803,16 @@ machine classify_ieee_bits(
     binary32: bool,
     bits: u64
 ) -> u8 {
-    let coarse: u8 = |floats|::float_class(binary32, bits);
-    let abs_bits: u64 = |floats|::magnitude(binary32, bits);
-    let min_normal: u64 = match binary32 {
-        true -> 8388608u64,
-        _ -> 4503599627370496u64
+    let class_ordinal: u8 = match binary32 {
+        true -> |numeric_imports|::classify_f32_bits((bits & 4294967295u64) as u32).class_ordinal,
+        _ -> |numeric_imports|::classify_f64_bits(bits).class_ordinal
     };
-    match {
-        coarse == |floats|::FLOAT_INF -> FP_CLASS_INFINITE,
-        coarse == |floats|::FLOAT_NAN -> FP_CLASS_NAN,
-        abs_bits == 0 -> FP_CLASS_ZERO,
-        abs_bits < min_normal -> FP_CLASS_SUBNORMAL,
-        _ -> FP_CLASS_NORMAL
+    match class_ordinal {
+        |numeric_imports|::FLOAT_CLASS_ZERO -> FP_CLASS_ZERO,
+        |numeric_imports|::FLOAT_CLASS_SUBNORMAL -> FP_CLASS_SUBNORMAL,
+        |numeric_imports|::FLOAT_CLASS_NORMAL -> FP_CLASS_NORMAL,
+        |numeric_imports|::FLOAT_CLASS_INFINITY -> FP_CLASS_INFINITE,
+        _ -> FP_CLASS_NAN
     }
 }
 
@@ -2542,43 +2540,13 @@ machine htsv_append(
     len: @mutable u64,
     s: @[u8]
 ) {
-    let base: u64 = $len;
-    transition base <= 2048 && s.length <= 2048 - base {
-        true -> walk(dst, base, s, 0, len),
+    let copied: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable dst[..], $len, s);
+    match copied.ok {
+        true -> {
+            $len = copied.next_pos;
+        },
         _ -> {}
-    }
-    machine walk(
-        dst: @mutable [u8; 2048],
-        base: u64,
-        s: @[u8],
-        i: u64,
-        len: @mutable u64
-    )
-        requires base <= 2048, s.length <= 2048, s.length <= 2048 - base, i <= s.length
-        terminates by 2 * (s.length - i) + 1
-    {
-        transition i < s.length {
-            true -> step(dst, base, s, i, len),
-            _ -> {
-                $len = base + s.length;
-            }
-        }
-    }
-    machine step(
-        dst: @mutable [u8; 2048],
-        base: u64,
-        s: @[u8],
-        i: u64,
-        len: @mutable u64
-    )
-        requires base <= 2048, s.length <= 2048, s.length <= 2048 - base, i < s.length
-        terminates by 2 * (s.length - i)
-    {
-        dst[base + i] = s[i];
-        transition {
-            _ -> walk(dst, base, s, i + 1, len)
-        }
-    }
+    };
 }
 
 machine htsv_append_u64(
