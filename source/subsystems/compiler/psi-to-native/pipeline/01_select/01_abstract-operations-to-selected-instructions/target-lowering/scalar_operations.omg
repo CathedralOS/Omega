@@ -2,6 +2,8 @@
 // arithmetic preservation, wrapping shift folding, bit-operation folding,
 // and byte-view referent sizing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/scalar/{shift.rs, integer_binary.rs, integer_operation.rs, byte_views.rs}` 1:1.
+use {omega}/language/core/numeric/integer.omg;
+
 // Error codes (0 = Ok).
 public const SC_OK: u8 = 0u8;
 public const SC_ERR_UNKNOWN_VALUE: u8 = 1u8;
@@ -297,9 +299,10 @@ public machine empty_slot(
 }
 
 public machine int_type_is_computational(
-    ty: IntType
+    scalar_type: IntType
 ) -> bool {
-    ty.bits == 8u16 || ty.bits == 16u16 || ty.bits == 32u16 || ty.bits == 64u16
+    // IntType represents closed fixed integers, including non-word widths.
+    scalar_type.bits >= 1u16 && scalar_type.bits <= 4096u16 && (scalar_type.sign == SIGN_UNSIGNED || scalar_type.sign == SIGN_SIGNED)
 }
 
 public machine int_type_admits(
@@ -507,107 +510,39 @@ public machine fold_bitwise_binary(
     }
 }
 
-machine ctz_u64(
-    v: u64,
-    width: u64
-) -> u64
-    requires width <= 64u64
-{
-    scan(v, width, 0u64)
-
-    machine scan(
-        x: u64,
-        w: u64,
-        i: u64
-    ) -> u64
-        requires w <= 64u64 && i <= w
-        terminates by w - i
-    {
-        transition i < w {
-            true -> {
-                transition (x & BIT64[i]) != 0u64 {
-                    true -> i,
-                    _ -> scan(x, w, i + 1u64)
-                }
-            },
-            _ -> w
-        }
-    }
-}
-
-machine clz_u64(
-    v: u64,
-    width: u64
-) -> u64
-    requires width <= 64u64
-{
-    scan(v, width, 0u64)
-
-    machine scan(
-        x: u64,
-        w: u64,
-        i: u64
-    ) -> u64
-        requires w <= 64u64 && i <= w
-        terminates by w - i
-    {
-        transition i < w {
-            true -> {
-                let bit_idx: u64 = (w - 1u64) - i;
-                transition (x & BIT64[bit_idx]) != 0u64 {
-                    true -> i,
-                    _ -> scan(x, w, i + 1u64)
-                }
-            },
-            _ -> w
-        }
-    }
-}
-
-machine bswap_u32(
-    v: u64
-) -> u64 {
-    let b0: u64 = (v & 0xffu64) << 24u64;
-    let b1: u64 = ((v >> 8u64) & 0xffu64) << 16u64;
-    let b2: u64 = ((v >> 16u64) & 0xffu64) << 8u64;
-    let b3: u64 = (v >> 24u64) & 0xffu64;
-    b0 | b1 | b2 | b3
-}
-
-machine bswap_u64(
-    v: u64
-) -> u64 {
-    let lo: u64 = bswap_u32(v & 0xffff_ffffu64) & 0xffff_ffffu64;
-    let hi: u64 = bswap_u32((v >> 32u64) & 0xffff_ffffu64) & 0xffff_ffffu64;
-    (lo << 32u64) | hi
-}
-
-// Mirrors `AbstractOperation::IntegerBitOp` folding in `integer_operation.rs`.
+// Mirrors integer_operation.rs::fold_bit_op. Only unsigned words have these operations.
 public machine fold_bit_op(
-    bit_op: u8,
-    ty: IntType,
-    v: IntVal
+    operation: u8,
+    scalar_type: IntType,
+    value: IntVal
 ) -> OptIntVal {
-    transition int_type_is_computational(ty) && ty.sign == SIGN_UNSIGNED && !v.is_signed && int_type_admits(ty, v) {
-        true -> {
-            let x: u64 = v.unsigned_val;
+    let bits: u64 = value.unsigned_val;
+    transition {
+        scalar_type.sign != SIGN_UNSIGNED || value.is_signed -> OptIntVal { some: false, val: int_val_u(0u64) },
+        scalar_type.bits == 32u16 && bits <= 0xffff_ffffu64 -> {
+            let word: u32 = bits as u32;
             transition {
-                ty.bits == 64u16 && bit_op == BIT_OP_TRAILING_ZEROS -> OptIntVal { some: true, val: int_val_u(ctz_u64(x, 64u64)) },
-                ty.bits == 32u16 && bit_op == BIT_OP_TRAILING_ZEROS -> OptIntVal {
-                        some: true,
-                        val: int_val_u(ctz_u64(x & 0xffff_ffffu64, 32u64))
-                    },
-                ty.bits == 64u16 && bit_op == BIT_OP_LEADING_ZEROS -> OptIntVal { some: true, val: int_val_u(clz_u64(x, 64u64)) },
-                ty.bits == 32u16 && bit_op == BIT_OP_LEADING_ZEROS -> OptIntVal {
-                        some: true,
-                        val: int_val_u(clz_u64(x & 0xffff_ffffu64, 32u64))
-                    },
-                ty.bits == 64u16 && bit_op == BIT_OP_SWAP_BYTES -> OptIntVal { some: true, val: int_val_u(bswap_u64(x)) },
-                ty.bits == 32u16 && bit_op == BIT_OP_SWAP_BYTES -> OptIntVal { some: true, val: int_val_u(bswap_u32(x & 0xffff_ffffu64)) },
+                operation == BIT_OP_TRAILING_ZEROS -> folded(|integer|::trailing_zeros_u32(word) as u64),
+                operation == BIT_OP_LEADING_ZEROS -> folded(|integer|::leading_zeros_u32(word) as u64),
+                operation == BIT_OP_SWAP_BYTES -> folded(|integer|::swap_bytes_u32(word) as u64),
+                _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+            }
+        },
+        scalar_type.bits == 64u16 -> {
+            transition {
+                operation == BIT_OP_TRAILING_ZEROS -> folded(|integer|::trailing_zeros_u64(bits)),
+                operation == BIT_OP_LEADING_ZEROS -> folded(|integer|::leading_zeros_u64(bits)),
+                operation == BIT_OP_SWAP_BYTES -> folded(|integer|::swap_bytes_u64(bits)),
                 _ -> OptIntVal { some: false, val: int_val_u(0u64) }
             }
         },
         _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+    }
+
+    machine folded(
+        result_bits: u64
+    ) -> OptIntVal {
+        OptIntVal { some: true, val: int_val_u(result_bits) }
     }
 }
 
@@ -866,13 +801,13 @@ public machine lower_integer_operation(
                 transition spec.left_idx >= vs.length {
                     true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
                     _ -> {
-                        let s: ScalarSlot = vs[spec.left_idx];
+                        let operand: ScalarSlot = vs[spec.left_idx];
                         transition {
-                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.ty) ->
+                            operand.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            (operand.kind != VAL_INT_IMM && operand.kind != VAL_INT_RUNTIME) || !int_type_eq(operand.ty, spec.ty) ->
                                 LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
-                            s.kind == VAL_INT_IMM -> {
-                                let folded: OptIntVal = fold_bit_op(spec.sub_op, spec.ty, s.imm);
+                            operand.kind == VAL_INT_IMM -> {
+                                let folded: OptIntVal = fold_bit_op(spec.sub_op, spec.ty, operand.imm);
                                 transition folded.some {
                                     true ->
                                         ok_write(

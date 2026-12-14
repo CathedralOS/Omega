@@ -1,10 +1,46 @@
 use super::{IntegerBinaryKind, KnownInteger, KnownScalar, lower_integer_binary, lower_shift};
-use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::scalar::expressions::insert_value;
+use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};
 use abstract_operations::AbstractOperation;
-use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarBitOperation};
 use target_operations::TargetIntegerExpression;
+
+fn fold_bit_op(
+    operation: ScalarBitOperation,
+    scalar_type: IntegerType,
+    value: IntegerValue,
+) -> Option<IntegerValue> {
+    use ScalarBitOperation::{LeadingZeros, SwapBytes, TrailingZeros};
+
+    let IntegerValue::Unsigned(bits) = value else {
+        return None;
+    };
+    if !scalar_type.is_computational() || scalar_type.sign() != IntegerSign::Unsigned {
+        return None;
+    }
+    let folded = match scalar_type.bits()? {
+        32 => {
+            let word = u32::try_from(bits).ok()?;
+            u64::from(match operation {
+                TrailingZeros => word.trailing_zeros(),
+                LeadingZeros => word.leading_zeros(),
+                SwapBytes => word.swap_bytes(),
+            })
+        }
+        64 => {
+            let word = u64::try_from(bits).ok()?;
+            match operation {
+                TrailingZeros => u64::from(word.trailing_zeros()),
+                LeadingZeros => u64::from(word.leading_zeros()),
+                SwapBytes => word.swap_bytes(),
+            }
+        }
+        _ => return None,
+    };
+    Some(IntegerValue::Unsigned(u128::from(folded)))
+}
+
 pub(crate) fn try_lower_integer_operation(
     operation: &AbstractOperation,
     values: &mut ScalarValues<'_>,
@@ -96,68 +132,22 @@ pub(crate) fn try_lower_integer_operation(
             operation: bit_op,
             operand,
         } => {
+            let mismatch = || LoweringError::IntegerOperandTypeMismatch {
+                operation: IntegerOperandMismatchKind::Bitwise,
+                value: *result,
+            };
             let operand_value = match values.get(operand) {
                 Some(KnownScalar::Integer {
                     scalar_type: operand_type,
                     value,
                 }) if operand_type == *scalar_type => value,
-                Some(_) => {
-                    return Err(LoweringError::IntegerOperandTypeMismatch {
-                        operation: IntegerOperandMismatchKind::Bitwise,
-                        value: *result,
-                    });
-                }
+                Some(_) => return Err(mismatch()),
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
-                KnownInteger::Immediate(IntegerValue::Unsigned(bits)) => {
-                    let bits = u64::try_from(bits)
-                        .map_err(|_| LoweringError::IntegerOperandTypeMismatch {
-                        operation: IntegerOperandMismatchKind::Bitwise,
-                        value: *result,
-                    })?;
-                    if !scalar_type.is_computational()
-                        || scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
-                    {
-                        return Err(LoweringError::IntegerOperandTypeMismatch {
-                        operation: IntegerOperandMismatchKind::Bitwise,
-                        value: *result,
-                    });
-                    }
-                    let folded = match (scalar_type.bits(), *bit_op) {
-                        (Some(64), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
-                            u64::from(bits.trailing_zeros())
-                        }
-                        (Some(32), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
-                            u64::from((bits as u32).trailing_zeros())
-                        }
-                        (Some(64), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
-                            u64::from(bits.leading_zeros())
-                        }
-                        (Some(32), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
-                            u64::from((bits as u32).leading_zeros())
-                        }
-                        (Some(64), semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
-                            bits.swap_bytes()
-                        }
-                        (Some(32), semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
-                            u64::from((bits as u32).swap_bytes())
-                        }
-                        _ => {
-                            return Err(LoweringError::IntegerOperandTypeMismatch {
-                        operation: IntegerOperandMismatchKind::Bitwise,
-                        value: *result,
-                    });
-                        }
-                    };
-                    KnownInteger::Immediate(IntegerValue::Unsigned(u128::from(folded)))
-                }
-                KnownInteger::Immediate(_) => {
-                    return Err(LoweringError::IntegerOperandTypeMismatch {
-                        operation: IntegerOperandMismatchKind::Bitwise,
-                        value: *result,
-                    });
-                }
+                KnownInteger::Immediate(value) => KnownInteger::Immediate(
+                    fold_bit_op(*bit_op, *scalar_type, value).ok_or_else(mismatch)?,
+                ),
                 KnownInteger::Runtime(expression) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitOp {
                         psi_operation: *psi_operation,
@@ -301,4 +291,60 @@ pub(crate) fn try_lower_integer_operation(
     insert_value(values, result, KnownScalar::Integer { scalar_type, value })?;
     provenance.push(psi_operation);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ScalarBitOperation::{LeadingZeros, SwapBytes, TrailingZeros};
+
+    #[test]
+    fn scalar_bit_operations_use_the_declared_word_width() {
+        for (width, bits, trailing, leading, swapped) in [
+            (32, 0, 32, 32, 0),
+            (64, 0, 64, 64, 0),
+            (32, 0x8000_0000, 31, 0, 0x80),
+            (64, 0x8000_0000_0000_0000, 63, 0, 0x80),
+            (32, 0x1234_5678, 3, 3, 0x7856_3412),
+            (64, 0x0123_4567_89ab_cdef, 0, 7, 0xefcd_ab89_6745_2301),
+        ] {
+            let scalar_type = IntegerType::new(IntegerSign::Unsigned, width).unwrap();
+            for (operation, expected) in [
+                (TrailingZeros, trailing),
+                (LeadingZeros, leading),
+                (SwapBytes, swapped),
+            ] {
+                assert_eq!(
+                    fold_bit_op(operation, scalar_type, IntegerValue::Unsigned(bits)),
+                    Some(IntegerValue::Unsigned(expected)),
+                    "{operation:?} on {bits:#x} as u{width}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scalar_bit_operations_require_an_unsigned_word_that_fits() {
+        let narrow = IntegerType::new(IntegerSign::Unsigned, 13).unwrap();
+        let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let word = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let address = IntegerType::address(64).unwrap();
+        let one = IntegerValue::Unsigned(1);
+        assert!(narrow.is_computational());
+        assert!(
+            IntegerType::new(IntegerSign::Signed, 4096)
+                .unwrap()
+                .is_computational()
+        );
+        assert_eq!(fold_bit_op(LeadingZeros, narrow, one), None);
+        assert_eq!(
+            fold_bit_op(LeadingZeros, signed, IntegerValue::Signed(1)),
+            None
+        );
+        assert_eq!(fold_bit_op(LeadingZeros, address, one), None);
+        assert_eq!(
+            fold_bit_op(SwapBytes, word, IntegerValue::Unsigned(1 << 32)),
+            None
+        );
+    }
 }
