@@ -1,4 +1,5 @@
 use {syntax_trees_text}/relocation.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as cm;
 use pattern_bindings.omg as pb;
 
@@ -70,25 +71,21 @@ public machine test_single_pass_name_rewrite()
         |pb|::BoundFieldDescriptor {
             subject_expression: |relocation|::PageHandle { arena_index: 100u32, generation: 4u32 },
             binding: |cm|::TokenSpan { start: 0u32, end: 2u32 },
-            has_member: true,
-            is_fields_component: true,
             member_id: 7u32,
-            position: 0u32
+            selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_NAME, position: 0u32 }
         },
         |pb|::BoundFieldDescriptor {
             subject_expression: |relocation|::PageHandle { arena_index: 100u32, generation: 5u32 },
             binding: |cm|::TokenSpan { start: 3u32, end: 5u32 },
-            has_member: false,
-            is_fields_component: false,
             member_id: 0u32,
-            position: 0u32
+            selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_NAME, position: 0u32 }
         }
     ];
 
     let member_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, member, @fields[..]);
     assert_true(member_rewrite.kind == |pb|::REWRITE_MEMBER_PROJECTION);
     assert_handle(member_rewrite.subject_expression, fields[0u64].subject_expression);
-    assert_true(member_rewrite.member_id == 7u32);
+    assert_true(member_rewrite.member_id == 7u32 && member_rewrite.selector.tag == |semantics|::PATTERN_SELECTOR_NAME);
 
     let whole_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, whole, @fields[..]);
     assert_true(whole_rewrite.kind == |pb|::REWRITE_SAVED_SUBJECT);
@@ -104,6 +101,36 @@ public machine test_single_pass_name_rewrite()
 
     let applied_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, true, 1u64, member, @fields[..]);
     assert_true(applied_skip.kind == |pb|::REWRITE_IDENTITY);
+}
+
+public machine test_positional_rewrite_keeps_zero_based_positions()
+    satisfies Stage01PatternBindingsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "left right left right";
+    let subject: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 4u32 };
+    let fields: [|pb|::BoundFieldDescriptor; 2] = [
+        |pb|::BoundFieldDescriptor {
+            subject_expression: subject,
+            binding: |cm|::TokenSpan { start: 0u32, end: 4u32 },
+            member_id: 0u32,
+            selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_POSITION, position: 0u32 }
+        },
+        |pb|::BoundFieldDescriptor {
+            subject_expression: subject,
+            binding: |cm|::TokenSpan { start: 5u32, end: 10u32 },
+            member_id: 0u32,
+            selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_POSITION, position: 2u32 }
+        }
+    ];
+    let left: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, |cm|::TokenSpan { start: 11u32, end: 15u32 }, @fields[..]);
+    let right: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, |cm|::TokenSpan { start: 16u32, end: 21u32 }, @fields[..]);
+    assert_true(left.kind == |pb|::REWRITE_MEMBER_PROJECTION && left.member_id == 0u32);
+    assert_true(left.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && left.selector.position == 0u32);
+    assert_true(right.kind == |pb|::REWRITE_MEMBER_PROJECTION && right.member_id == 0u32);
+    assert_true(right.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && right.selector.position == 2u32);
+    assert_handle(left.subject_expression, subject);
+    assert_handle(right.subject_expression, subject);
 }
 
 public machine test_copy_on_write_shadow_filtering()
@@ -206,10 +233,8 @@ public machine test_copy_on_write_shadow_filtering()
         |pb|::BoundFieldDescriptor {
             subject_expression: |relocation|::PageHandle { arena_index: 10u32, generation: 3u32 },
             binding: |cm|::TokenSpan { start: start, end: start + 2u32 },
-            has_member: true,
-            is_fields_component: true,
             member_id: member,
-            position: 0u32
+            selector: |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_NAME, position: 0u32 }
         }
     }
 }

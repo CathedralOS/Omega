@@ -188,6 +188,18 @@ fn a_positional_row_names_no_field_and_the_rest_row_spans_two_bytes() {
 fn a_positional_binding_is_read_by_its_place() {
     for (source, expected) in [
         (
+            "machine f(x: Pair) -> u8 { match x { (left, _) -> left, } }",
+            (Some(0), ""),
+        ),
+        (
+            "machine f(x: Triple) -> u8 { match x { (left, _, right) -> right, } }",
+            (Some(2), ""),
+        ),
+        (
+            "machine f(x: Pair) -> u8 { match x { Pair { first as left, .. } -> left, } }",
+            (None, "first"),
+        ),
+        (
             "machine f(x: Pair) -> u8 { let (_, second) = x; second }",
             (Some(1), ""),
         ),

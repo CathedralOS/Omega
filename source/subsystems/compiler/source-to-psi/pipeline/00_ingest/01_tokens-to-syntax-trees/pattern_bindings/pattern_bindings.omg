@@ -2,6 +2,7 @@
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/bindings.rs`.
 
 use {syntax_trees_text}/relocation.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as cm;
 
 public const REWRITE_IDENTITY: u8 = 0u8;
@@ -11,10 +12,10 @@ public const REWRITE_SAVED_SUBJECT: u8 = 2u8;
 public data BoundFieldDescriptor [copy] {
     subject_expression: |relocation|::PageHandle;
     binding: |cm|::TokenSpan;
-    has_member: bool;
-    is_fields_component: bool;
+    // Only a named projection has a member ID. With a name selector,
+    // zero binds the whole subject. Position zero is a real projection.
     member_id: u32;
-    position: u32;
+    selector: |semantics|::PatternSelector;
 }
 
 public data CaptureCopyEntry [copy] {
@@ -26,7 +27,7 @@ public data FieldRewriteResult [copy] {
     kind: u8;
     subject_expression: |relocation|::PageHandle;
     member_id: u32;
-    position: u32;
+    selector: |semantics|::PatternSelector;
 }
 
 public data ShadowFilterResult [copy] {
@@ -85,21 +86,28 @@ machine find_destructured_field_loop(
             match |cm|::same_spelling(source, field.binding, member_name) {
                 false -> find_destructured_field_loop(source, fields, scan_index + 1u64, member_name),
                 true ->
-                    match field.has_member && field.is_fields_component {
-                        true ->
+                    match {
+                        field.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION ->
+                            FieldRewriteResult {
+                                kind: REWRITE_MEMBER_PROJECTION,
+                                subject_expression: field.subject_expression,
+                                selector: field.selector,
+                                ..
+                            },
+                        field.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && field.member_id != 0u32 ->
                             FieldRewriteResult {
                                 kind: REWRITE_MEMBER_PROJECTION,
                                 subject_expression: field.subject_expression,
                                 member_id: field.member_id,
-                                position: field.position
+                                selector: field.selector
                             },
-                        false ->
+                        field.selector.tag == |semantics|::PATTERN_SELECTOR_NAME ->
                             FieldRewriteResult {
                                 kind: REWRITE_SAVED_SUBJECT,
                                 subject_expression: field.subject_expression,
-                                member_id: 0u32,
-                                position: 0u32
-                            }
+                                ..
+                            },
+                        _ -> FieldRewriteResult { .. }
                     }
             }
         }
