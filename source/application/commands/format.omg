@@ -1,0 +1,738 @@
+// Hosted console adapter for `omega source format [--check] [--] <path>...`.
+// Mirrors `source-rust/application/src/main.rs` (`Invocation::FormatSource`)
+// and `source-rust/subsystems/source/format/format.rs` (`format_paths`):
+// formats one or more files or directories iteratively using `{omega_source}`'s
+// pure formatter with all working tables and the directory worklist allocated
+// off-stack in OS virtual memory (`VirtualMemoryHost`) so the command runs
+// cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
+
+use commands/read_file.omg as input;
+use {cli_subcommand_arguments}/cli_subcommand_arguments.omg as tokens;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega_source}/format/format.omg as fmt;
+use {omega_source}/format/printer.omg as pr;
+use {omega_source}/format/rules.omg as rl;
+use {omega_source}/format/scan.omg as sc;
+use {omega_source}/format/stream.omg as st;
+use {omega_source}/source.omg as src;
+use {system}/arguments.omg as argv;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vm;
+
+const OUT_BUF_BYTES: u64 = 4194304u64;
+const MAX_PENDING_DIRS: u64 = 2048u64;
+const MAX_PENDING_DIR_BYTES: u64 = 524288u64;
+
+public domain FormatScratch::FormatMemory;
+
+public data FormatScratch {
+    tokens: [|st|::CodeToken; 32768];
+    comments: [|st|::Comment; 8192];
+    delim_match: [u32; 32768];
+    generic_close: [u32; 32768];
+    delim_stack: [u32; 2048];
+    scratch: [|sc|::ListItem; 8192];
+    frames: [|pr|::PrintFrame; 16384];
+    verify_tokens: [|st|::CodeToken; 32768];
+    verify_comments: [|st|::Comment; 8192];
+    out: [u8; 4194304];
+    dir_starts: [u64; 2048];
+    dir_lens: [u64; 2048];
+    dir_bytes: [u8; 524288];
+    dir_count: u64;
+    dir_bytes_used: u64;
+}
+
+data PathFormatStatus [copy] {
+    case Ok(any_changed: bool);
+    case Error;
+}
+
+machine report_fs_error(
+    path: @[u8],
+    kind: |fs|::ErrorKind
+)
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write(path);
+    match kind {
+        |fs|::ErrorKind::NotFound -> {
+            |err|::ErrorConsole::write_line(": No such file or directory");
+        },
+        |fs|::ErrorKind::PermissionDenied -> {
+            |err|::ErrorConsole::write_line(": Permission denied");
+        },
+        |fs|::ErrorKind::IsADirectory -> {
+            |err|::ErrorConsole::write_line(": Is a directory");
+        },
+        _ -> {
+            |err|::ErrorConsole::write_line(": filesystem error");
+        }
+    };
+}
+
+machine has_omg_extension(
+    name: @[u8]
+) -> bool {
+    transition name.length < 5u64 {
+        true -> false,
+        false -> {
+            let dot: u64 = name.length - 4u64;
+            name[dot] == 46u8 && name[dot + 1u64] == 111u8 && name[dot + 2u64] == 109u8 && name[dot + 3u64] == 103u8
+        }
+    }
+}
+
+machine is_skipped_dir_name(
+    name: @[u8]
+) -> bool {
+    |tokens|::bytes_equal(name, ".") || |tokens|::bytes_equal(name, "..") || |tokens|::bytes_equal(name, ".git") || |tokens|::bytes_equal(name, "target")
+        || |tokens|::bytes_equal(name, "build") || |tokens|::bytes_equal(name, ".agents")
+}
+
+machine copy_bytes_at(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    pos: u64
+)
+    requires dst_off <= dst.length
+    requires src.length <= dst.length - dst_off
+    requires pos <= src.length
+    terminates by src.length - pos
+{
+    transition pos < src.length {
+        false -> {},
+        true -> {
+            dst[dst_off + pos] = src[pos];
+            copy_bytes_at(dst, dst_off, src, pos + 1u64)
+        }
+    }
+}
+
+machine join_child_path(
+    dir: @[u8],
+    name: @[u8],
+    out: @mutable [u8]
+) -> u64 {
+    let need_sep: bool = dir.length > 0u64 && dir[dir.length - 1u64] != 47u8;
+    transition dir.length <= 4096u64 && name.length <= 4096u64 {
+        false -> 0u64,
+        true -> {
+            transition need_sep {
+                true -> {
+                    transition dir.length < out.length {
+                        false -> 0u64,
+                        true -> {
+                            let base: u64 = dir.length + 1u64;
+                            transition base <= out.length && name.length <= out.length - base {
+                                false -> 0u64,
+                                true -> {
+                                    let total: u64 = base + name.length;
+                                    copy_bytes_at(out, 0u64, dir, 0u64);
+                                    out[dir.length] = 47u8;
+                                    copy_bytes_at(out, base, name, 0u64);
+                                    total
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition dir.length <= out.length && name.length <= out.length - dir.length {
+                        false -> 0u64,
+                        true -> {
+                            let total: u64 = dir.length + name.length;
+                            copy_bytes_at(out, 0u64, dir, 0u64);
+                            copy_bytes_at(out, dir.length, name, 0u64);
+                            total
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_dir(
+    path: @[u8],
+    scratch: @mutable FormatScratch
+) -> bool
+    reaches |process|::StandardError
+{
+    let count: u64 = scratch.dir_count;
+    let used: u64 = scratch.dir_bytes_used;
+    transition count < MAX_PENDING_DIRS && used <= MAX_PENDING_DIR_BYTES && path.length <= MAX_PENDING_DIR_BYTES - used {
+        false -> {
+            |err|::ErrorConsole::write(path);
+            |err|::ErrorConsole::write_line(": directory traversal exceeds hosted queue capacity");
+            false
+        },
+        true -> {
+            copy_bytes_at(@mutable scratch.dir_bytes[..], used, path, 0u64);
+            scratch.dir_starts[count] = used;
+            scratch.dir_lens[count] = path.length;
+            scratch.dir_count = count + 1u64;
+            scratch.dir_bytes_used = used + path.length;
+            true
+        }
+    }
+}
+
+machine write_formatted_file(
+    path: @[u8],
+    data: @[u8]
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, data) {
+        |fs|::UnitResult::Ok -> true,
+        |fs|::UnitResult::Error { kind } -> {
+            report_fs_error(path, kind);
+            false
+        }
+    }
+}
+
+machine format_source_bytes(
+    path: @[u8],
+    source: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    mutable message: [u8; 1152];
+    transition |src|::validate_source_encoding(source) {
+        |src|::SourceEncoding::Invalid { diagnostic } -> {
+            let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
+            |err|::ErrorConsole::write(path);
+            |err|::ErrorConsole::write_line(@message[0..length]);
+            PathFormatStatus::Error
+        },
+        |src|::SourceEncoding::Valid -> {
+            let res: |fmt|::FormatResult = |fmt|::format_text_slices(
+                source,
+                |rl|::default_rules(),
+                @mutable scratch.tokens[..],
+                @mutable scratch.comments[..],
+                @mutable scratch.delim_match[..],
+                @mutable scratch.generic_close[..],
+                @mutable scratch.delim_stack[..],
+                @mutable scratch.scratch[..],
+                @mutable scratch.frames[..],
+                @mutable scratch.verify_tokens[..],
+                @mutable scratch.verify_comments[..],
+                @mutable scratch.out[..]
+            );
+            transition res.ok {
+                false -> {
+                    match res.err_code {
+                        |fmt|::FMT_ERR_LEX -> {
+                            let err_end: u64 = match res.err_pos < source.length {
+                                true -> res.err_pos + 1u64,
+                                false -> source.length
+                            };
+                            let err_start: u64 = match res.err_pos <= source.length {
+                                true -> res.err_pos,
+                                false -> source.length
+                            };
+                            let length: u64 = |src|::format_source_diagnostic("", source, err_start, err_end, "lexical error", @mutable message[..]);
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(@message[0..length]);
+                        },
+                        |fmt|::FMT_ERR_TOKEN_CAP -> {
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(": source exceeds hosted formatter token capacity");
+                        },
+                        |fmt|::FMT_ERR_COMMENT_CAP -> {
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(": source exceeds hosted formatter comment capacity");
+                        },
+                        |fmt|::FMT_ERR_OUT_CAP -> {
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(": formatted output exceeds hosted buffer capacity");
+                        },
+                        |fmt|::FMT_ERR_VERIFY -> {
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(": formatter verification failed");
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(": could not format source");
+                        }
+                    };
+                    PathFormatStatus::Error
+                },
+                true -> {
+                    match res.changed {
+                        false -> PathFormatStatus::Ok { any_changed: any_changed },
+                        true ->
+                            match check {
+                                true -> {
+                                    |err|::ErrorConsole::write("needs formatting: ");
+                                    |err|::ErrorConsole::write_line(path);
+                                    PathFormatStatus::Ok { any_changed: true }
+                                },
+                                false -> {
+                                    transition res.out_len <= OUT_BUF_BYTES && |bytes|::no_nul(path) {
+                                        false -> {
+                                            |err|::ErrorConsole::write(path);
+                                            |err|::ErrorConsole::write_line(": invalid formatted output or path");
+                                            PathFormatStatus::Error
+                                        },
+                                        true ->
+                                            match blocks? write_formatted_file(path, @scratch.out[0u64..res.out_len]) {
+                                                true -> PathFormatStatus::Ok { any_changed: true },
+                                                false -> PathFormatStatus::Error
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine format_single_file(
+    path: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: |input|::Result = blocks? |input|::read(path);
+    transition result {
+        |input|::Result::Failed { kind } -> {
+            report_fs_error(path, kind);
+            PathFormatStatus::Error
+        },
+        |input|::Result::OutOfMemory -> {
+            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+            PathFormatStatus::Error
+        },
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let status: PathFormatStatus = match length <= storage.length {
+                true -> blocks? format_source_bytes(path, @storage[0u64..length], check, scratch, any_changed),
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: invalid source length");
+                    PathFormatStatus::Error
+                }
+            };
+            |input|::release(move buffer);
+            status
+        }
+    }
+}
+
+machine format_child_by_metadata_valid(
+    path: @[u8],
+    name: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+        |fs|::MetadataResult::Error { kind } -> {
+            report_fs_error(path, kind);
+            PathFormatStatus::Error
+        },
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_dir(@meta) {
+                true ->
+                    match enqueue_dir(path, scratch) {
+                        true -> PathFormatStatus::Ok { any_changed: any_changed },
+                        false -> PathFormatStatus::Error
+                    },
+                false ->
+                    match |fs|::metadata_is_file(@meta) && has_omg_extension(name) {
+                        true -> blocks? format_single_file(path, check, scratch, any_changed),
+                        false -> PathFormatStatus::Ok { any_changed: any_changed }
+                    }
+            }
+    }
+}
+
+machine format_child_by_metadata(
+    path: @[u8],
+    name: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |bytes|::no_nul(path) {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
+            PathFormatStatus::Error
+        },
+        true -> blocks? format_child_by_metadata_valid(path, name, check, scratch, any_changed)
+    }
+}
+
+machine format_directory_entries(
+    dir: @mutable |fs|::ReadDir,
+    dir_path: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    match blocks? |fs|::Filesystem::read_dir_next(dir) {
+        |fs|::DirEntryResult::End -> PathFormatStatus::Ok { any_changed: any_changed },
+        |fs|::DirEntryResult::Error { kind } -> {
+            report_fs_error(dir_path, kind);
+            PathFormatStatus::Error
+        },
+        |fs|::DirEntryResult::Ok { entry } -> {
+            transition entry.name_len <= entry.name.length {
+                false -> PathFormatStatus::Error,
+                true -> {
+                    let name: @[u8] = @entry.name[0u64..entry.name_len];
+                    transition is_skipped_dir_name(name) {
+                        true -> blocks? format_directory_entries(dir, dir_path, check, scratch, any_changed),
+                        false -> {
+                            mutable child_buf: [u8; 4096];
+                            let child_len: u64 = join_child_path(dir_path, name, @mutable child_buf[..]);
+                            transition child_len > 0u64 && child_len <= child_buf.length {
+                                false -> {
+                                    |err|::ErrorConsole::write(dir_path);
+                                    |err|::ErrorConsole::write_line(": path exceeds hosted path buffer");
+                                    PathFormatStatus::Error
+                                },
+                                true -> {
+                                    let child: @[u8] = @child_buf[0u64..child_len];
+                                    let step_status: PathFormatStatus = match entry.is_dir {
+                                        true ->
+                                            match enqueue_dir(child, scratch) {
+                                                true -> PathFormatStatus::Ok { any_changed: any_changed },
+                                                false -> PathFormatStatus::Error
+                                            },
+                                        false ->
+                                            match entry.is_file {
+                                                true ->
+                                                    match has_omg_extension(name) {
+                                                        true -> blocks? format_single_file(child, check, scratch, any_changed),
+                                                        false -> PathFormatStatus::Ok { any_changed: any_changed }
+                                                    },
+                                                false -> blocks? format_child_by_metadata(child, name, check, scratch, any_changed)
+                                            }
+                                    };
+                                    match step_status {
+                                        PathFormatStatus::Error -> PathFormatStatus::Error,
+                                        PathFormatStatus::Ok { any_changed as next_changed } ->
+                                            blocks? format_directory_entries(dir, dir_path, check, scratch, next_changed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine open_and_scan_directory(
+    path: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::open_dir(path as + |paths|::Path) {
+        |fs|::OpenDirResult::Error { kind } -> {
+            report_fs_error(path, kind);
+            PathFormatStatus::Error
+        },
+        |fs|::OpenDirResult::Ok { directory } -> {
+            mutable dir: |fs|::ReadDir = move directory;
+            let status: PathFormatStatus = blocks? format_directory_entries(@mutable dir, path, check, scratch, any_changed);
+            _ = blocks? |fs|::Filesystem::close_dir(move dir);
+            status
+        }
+    }
+}
+
+machine scan_directory_checked(
+    path: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |bytes|::no_nul(path) {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
+            PathFormatStatus::Error
+        },
+        true -> blocks? open_and_scan_directory(path, check, scratch, any_changed)
+    }
+}
+
+machine drain_pending_dirs(
+    head: u64,
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let count: u64 = scratch.dir_count;
+    transition head < count && head < MAX_PENDING_DIRS {
+        false -> PathFormatStatus::Ok { any_changed: any_changed },
+        true -> {
+            let start: u64 = scratch.dir_starts[head];
+            let len: u64 = scratch.dir_lens[head];
+            mutable dir_buf: [u8; 4096];
+            transition start <= MAX_PENDING_DIR_BYTES && len <= MAX_PENDING_DIR_BYTES - start && len <= dir_buf.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: queued directory path exceeds buffer");
+                    PathFormatStatus::Error
+                },
+                true -> {
+                    copy_bytes_at(@mutable dir_buf[..], 0u64, @scratch.dir_bytes[start..start + len], 0u64);
+                    match blocks? scan_directory_checked(@dir_buf[0u64..len], check, scratch, any_changed) {
+                        PathFormatStatus::Error -> PathFormatStatus::Error,
+                        PathFormatStatus::Ok { any_changed as next_changed } -> blocks? drain_pending_dirs(head + 1u64, check, scratch, next_changed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine format_requested_path_valid(
+    path: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+        |fs|::MetadataResult::Error { kind } -> {
+            report_fs_error(path, kind);
+            PathFormatStatus::Error
+        },
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_file(@meta) {
+                true -> blocks? format_single_file(path, check, scratch, any_changed),
+                false ->
+                    match |fs|::metadata_is_dir(@meta) {
+                        true -> {
+                            scratch.dir_count = 0u64;
+                            scratch.dir_bytes_used = 0u64;
+                            match enqueue_dir(path, scratch) {
+                                false -> PathFormatStatus::Error,
+                                true -> blocks? drain_pending_dirs(0u64, check, scratch, any_changed)
+                            }
+                        },
+                        false -> {
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(": not a regular file or directory");
+                            PathFormatStatus::Error
+                        }
+                    }
+            }
+    }
+}
+
+machine format_requested_path(
+    path: @[u8],
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |bytes|::no_nul(path) {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
+            PathFormatStatus::Error
+        },
+        true -> blocks? format_requested_path_valid(path, check, scratch, any_changed)
+    }
+}
+
+machine walk_format_args(
+    index: u64,
+    literal: bool,
+    check: bool,
+    scratch: @mutable FormatScratch,
+    any_changed: bool
+) -> PathFormatStatus
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable arg_buf: [u8; 4096];
+    let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]);
+    transition next {
+        |argv|::ArgumentRead::End -> PathFormatStatus::Ok { any_changed: any_changed },
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition index < 18446744073709551615u64 && length <= arg_buf.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    PathFormatStatus::Error
+                },
+                true -> {
+                    let token: @[u8] = @arg_buf[0u64..length];
+                    transition {
+                        !literal && |tokens|::bytes_equal(token, "--verbose") -> blocks? walk_format_args(index + 1u64, false, check, scratch, any_changed),
+                        !literal && |tokens|::bytes_equal(token, "--check") -> blocks? walk_format_args(index + 1u64, false, check, scratch, any_changed),
+                        !literal && |tokens|::bytes_equal(token, "--") -> blocks? walk_format_args(index + 1u64, true, check, scratch, any_changed),
+                        _ -> {
+                            match blocks? format_requested_path(token, check, scratch, any_changed) {
+                                PathFormatStatus::Error -> PathFormatStatus::Error,
+                                PathFormatStatus::Ok { any_changed as next_changed } ->
+                                    blocks? walk_format_args(index + 1u64, literal, check, scratch, next_changed)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+            PathFormatStatus::Error
+        }
+    }
+}
+
+machine format_in_scratch_slots(
+    start_index: u64,
+    check: bool,
+    slots: @mutable [FormatScratch]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: formatter workspace initialization failed");
+            false
+        },
+        true -> {
+            match blocks? walk_format_args(start_index, false, check, @mutable slots[0u64], false) {
+                PathFormatStatus::Error -> false,
+                PathFormatStatus::Ok { any_changed } ->
+                    match check && any_changed {
+                        true -> false,
+                        false -> true
+                    }
+            }
+        }
+    }
+}
+
+public machine run_format(
+    start_index: u64,
+    check: bool
+)
+    reaches |process|::ProcessArguments + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let raw_size: u64 = size_of::<FormatScratch>();
+    let alloc_bytes: u64 = |vm|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: failed to size formatter workspace");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<FormatScratch in FormatScratch::FormatMemory, FormatScratch> in |run|::Run::Live<FormatScratch in FormatScratch::FormatMemory, FormatScratch> = |run|::Run::initialize_zeroed::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(move extent);
+                    let ok: bool = blocks? format_in_scratch_slots(
+                        start_index,
+                        check,
+                        |run|::Run::as_mut_slice::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(@mutable storage)
+                    );
+                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move ext);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(1);
+                        }
+                    };
+                },
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(1);
+                }
+            }
+        }
+    }
+}
