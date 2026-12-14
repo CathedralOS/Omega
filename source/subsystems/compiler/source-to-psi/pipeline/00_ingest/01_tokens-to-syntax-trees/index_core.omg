@@ -1130,6 +1130,13 @@ machine expected_closer(
     }
 }
 
+machine in_assembly_block(
+    delimiters: @BodyDelimiters
+) -> bool {
+    let depth: u64 = delimiters.count;
+    depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role == BRACE_ASSEMBLY
+}
+
 public machine check_body_syntax(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -1175,6 +1182,9 @@ public machine check_body_syntax(
     };
     let depth: u64 = delimiters.count;
     let application: u64 = delimiters.application;
+    // A mnemonic at the start of an instruction introduces its operands.
+    // The assembly checker owns the operand types for that mnemonic.
+    let instruction: bool = previous == |lex|::TOK_IDENT && (delimiters.prior == |lex|::TOK_LBRACE || delimiters.prior == |lex|::TOK_SEMI) && in_assembly_block(delimiters);
     let requires_call: bool = delimiters.call_required && delimiters.angles == 0 && application != 0 && (previous == |lex|::TOK_GT || previous == |lex|::TOK_SHR);
     match delimiters.angles == 0 {
         true -> {
@@ -1222,7 +1232,7 @@ public machine check_body_syntax(
             fail_parse(program, |ptab|::PARSE_CONSTANT_POLICY, |lex|::Token { kind: kind, start: token.start, len: length })
         },
         previous == |lex|::TOK_DOT && !|lex|::is_word_token(kind) && kind != |lex|::TOK_PIPE -> fail_expected(program, |ptab|::PARSE_IDENTIFIER, token),
-        (kind == |lex|::TOK_INT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_BANG || kind == |lex|::TOK_TILDE) && binding == 0 && !delimiters.nested_header && (delimiters.angles == 0 || delimiters.grouped_name) && ends_operand(previous) -> {
+        (kind == |lex|::TOK_INT || kind == |lex|::TOK_FLOAT || kind == |lex|::TOK_BANG || kind == |lex|::TOK_TILDE) && binding == 0 && !delimiters.nested_header && !instruction && (delimiters.angles == 0 || delimiters.grouped_name) && ends_operand(previous) -> {
             let closer: u16 = match depth > 0 && depth <= MAX_SYNTAX_DEPTH {
                 true -> delimiters.expected[depth - 1].closer as u16,
                 _ -> 0
@@ -1371,8 +1381,9 @@ public machine accept_body_token(
                 _ -> {}
             };
             let role: u8 = match {
+                kind == |lex|::TOK_LBRACE && ((machine_body && delimiters.assembly_header) || (opens_machine && in_assembly_block(delimiters))) ->
+                    BRACE_ASSEMBLY,
                 kind == |lex|::TOK_LBRACE && opens_machine -> BRACE_MACHINE,
-                kind == |lex|::TOK_LBRACE && machine_body && delimiters.assembly_header -> BRACE_ASSEMBLY,
                 kind == |lex|::TOK_LBRACKET -> bracket,
                 kind == |lex|::TOK_LPAREN && (starts_array(previous) || previous == |lex|::TOK_BANG || previous == |lex|::TOK_TILDE) -> PAREN_GROUP,
                 _ -> 0

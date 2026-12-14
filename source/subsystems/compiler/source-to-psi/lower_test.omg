@@ -1138,7 +1138,10 @@ machine test_checked_asm_cfg_and_twins(
     let neg_pop: [u8; 52] = "machine bad2() { asm clobbers r10, r15 { popfq 0 } }";
     let ok_neg_pop: bool = |index|::scan_file(@neg_pop[..], ts, prog) && !lower_plain(@neg_pop[..], prog, mono, 1, ts, ir) && !ir.ok;
 
-    ok_cfg && ok_fence && rejected_chain && ok_neg_br && ok_neg_pop
+    // After the block the same identifier and literal must be separated.
+    let after: @[u8] = "machine bad(x:u64) -> u64 { asm { nop } x 0 }";
+    let rejected_adjacent: bool = !|index|::scan_file(after, ts, prog) && prog.err_parse == |ptab|::PARSE_SEMI && prog.err_pos == 42;
+    ok_cfg && ok_fence && rejected_chain && ok_neg_br && ok_neg_pop && rejected_adjacent
 }
 
 machine lower_mono_runtime_val_aliases_and_impl_regions(
