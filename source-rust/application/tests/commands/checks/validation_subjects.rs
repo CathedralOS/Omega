@@ -85,10 +85,17 @@ fn check(directory: &Path) -> Outcome {
 }
 
 fn check_entry(directory: &Path, entry: &str) -> Outcome {
-    let output = project::omega(
-        directory,
-        &["--check", "--offline", "--target", "linux_x86_64", entry],
-    );
+    check_entry_with_inputs(directory, entry, &[])
+}
+
+fn check_entry_with_inputs(directory: &Path, entry: &str, inputs: &[&str]) -> Outcome {
+    let mut args = vec!["--check", "--offline", "--target", "linux_x86_64"];
+    for input in inputs {
+        args.push("--build-input");
+        args.push(input);
+    }
+    args.push(entry);
+    let output = project::omega(directory, &args);
     Outcome {
         success: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -98,7 +105,12 @@ fn check_entry(directory: &Path, entry: &str) -> Outcome {
 
 #[track_caller]
 fn assert_accepted(directory: &Path) {
-    let outcome = check(directory);
+    assert_accepted_with_inputs(directory, &[]);
+}
+
+#[track_caller]
+fn assert_accepted_with_inputs(directory: &Path, inputs: &[&str]) {
+    let outcome = check_entry_with_inputs(directory, "build.omg", inputs);
     assert!(
         outcome.success,
         "{} must check: {}",
@@ -109,7 +121,12 @@ fn assert_accepted(directory: &Path) {
 
 #[track_caller]
 fn assert_refused_in(directory: &Path, machine: &str) {
-    let outcome = check(directory);
+    assert_refused_in_with_inputs(directory, &[], machine);
+}
+
+#[track_caller]
+fn assert_refused_in_with_inputs(directory: &Path, inputs: &[&str], machine: &str) {
+    let outcome = check_entry_with_inputs(directory, "build.omg", inputs);
     assert!(
         !outcome.success,
         "{} must be refused for `{machine}`",
@@ -151,7 +168,13 @@ fn an_entryless_subject_checks_its_unimported_module_in_any_filename() {
 
     let consumer = check_entry(&root, "build.omg");
     assert!(consumer.success, "{}", consumer.stderr);
-    let checked_supplier = check_entry(&supplier, "build.omg");
+    // Local default capture is import-scoped (`staged_inputs.md`, #11067);
+    // pass the entryless package's files explicitly via `--build-input`.
+    let checked_supplier = check_entry_with_inputs(
+        &supplier,
+        "build.omg",
+        &["build.omg", "api.omg", "units/conversion.omg"],
+    );
     assert!(!checked_supplier.success);
     assert!(
         checked_supplier.stderr.contains(UNPROVED)
@@ -161,12 +184,10 @@ fn an_entryless_subject_checks_its_unimported_module_in_any_filename() {
     );
 }
 
-/// A local root's subject is its captured inventory. Unregistered standalone
-/// nested packages (subdirectories with their own `build.omg` declaring a free
-/// `build` machine) are excluded from Product subject discovery automatically,
-/// while ordinary subdirectories belong to the package unless the caller names
-/// the root's own files with `--build-input` (scoped_execution.md, "Snapshot
-/// and staging protocol").
+/// A local root's subject is its captured inventory. Without `--build-input`,
+/// capture is strictly import-scoped (`staged_inputs.md`, #11067), so neither
+/// an unregistered standalone nested package nor an unimported sibling file
+/// enters the subject unless explicitly named via `--build-input`.
 #[test]
 fn an_explicit_inventory_leaves_a_nested_project_out_of_the_subject() {
     let root = Project::valid().write("inventory_nested_project");
@@ -196,29 +217,34 @@ fn an_explicit_inventory_leaves_a_nested_project_out_of_the_subject() {
              public machine bump(count: u64) -> u64 { count + 1u64 }\n",
         )],
     );
-    let inventory = project::omega(
-        &root,
-        &[
-            "--check",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--build-input",
-            "build.omg",
-            "--build-input",
-            "main.omg",
-            "build.omg",
-        ],
-    );
-    let (accepted, stderr) = project::status(&inventory);
-    assert!(accepted, "the root's own inventory checks: {stderr}");
-
-    let whole = check(&root);
-    assert!(!whole.success, "the whole directory includes the twin");
+    let import_scoped = check(&root);
     assert!(
-        whole.stderr.contains("invalid_place/") || whole.stderr.contains("invalid_place\\"),
+        import_scoped.success,
+        "unimported files stay outside the default import-scoped subject: {}",
+        import_scoped.stderr
+    );
+
+    let inventory = check_entry_with_inputs(&root, "build.omg", &["build.omg", "main.omg"]);
+    assert!(
+        inventory.success,
+        "the root's own inventory checks: {}",
+        inventory.stderr
+    );
+
+    let with_invalid = check_entry_with_inputs(
+        &root,
+        "build.omg",
+        &["build.omg", "main.omg", "invalid_place/main.omg"],
+    );
+    assert!(
+        !with_invalid.success,
+        "explicit inventory includes the invalid sibling"
+    );
+    assert!(
+        with_invalid.stderr.contains("invalid_place/")
+            || with_invalid.stderr.contains("invalid_place\\"),
         "{}",
-        whole.stderr
+        with_invalid.stderr
     );
 }
 
@@ -232,7 +258,7 @@ fn an_unreached_invalid_dependency_body_fails_only_when_the_dependency_is_the_su
     };
     let root = project.write("dependency_unused_invalid");
     assert_accepted(&root);
-    assert_refused_in(&root.join("../vendor"), "bump");
+    assert_refused_in_with_inputs(&root.join("../vendor"), &["build.omg", "api.omg"], "bump");
 }
 
 #[test]
@@ -264,13 +290,14 @@ fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer()
         )
     };
     let app_main = format!("{APP_MAIN}public machine coded() -> u64 {{ |vendor|::codes(7u32) }}\n");
+    let vendor_inputs = ["build.omg", "api.omg"];
     let private_explicit = Project {
         app_main: app_main.clone(),
         vendor_main: helper("", " ensures result <= 4294967295u64"),
         ..Project::valid()
     };
     let root = private_explicit.write("dependency_private_helper_contract");
-    assert_accepted(&root.join("../vendor"));
+    assert_accepted_with_inputs(&root.join("../vendor"), &vendor_inputs);
     assert_accepted(&root);
 
     let private_unwritten = Project {
@@ -279,7 +306,7 @@ fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer()
         ..Project::valid()
     };
     let root = private_unwritten.write("dependency_private_helper_summary");
-    assert_refused_in(&root.join("../vendor"), "codes");
+    assert_refused_in_with_inputs(&root.join("../vendor"), &vendor_inputs, "codes");
     assert_refused_in(&root, "codes");
 
     let public_unwritten = Project {
@@ -288,7 +315,7 @@ fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer()
         ..Project::valid()
     };
     let root = public_unwritten.write("dependency_public_helper_contract");
-    assert_refused_in(&root.join("../vendor"), "codes");
+    assert_refused_in_with_inputs(&root.join("../vendor"), &vendor_inputs, "codes");
     assert_refused_in(&root, "codes");
 }
 

@@ -52,8 +52,8 @@ data Buffers {{
 public machine main() reaches |process_authority|::StandardOutput {{
     mutable buffers: Buffers;
     buffers.count = 3u64;
-    buffers.input[{last}] = 7u8;
-    |console|::Console::write_line(\"ok\");
+    buffers.input[{last}] = 65u8;
+    |console|::Console::write_line(@buffers.input[{last}..{bytes}]);
 }}
 ",
         last = bytes - 1

@@ -120,7 +120,7 @@ machine copy<const N: u64>(source: @[u8], destination: @[u8]) blocks? {{
                 assert_returned(project.path(), command);
                 // The staged Product compiles `out/main.omg`, where `generated`
                 // is used by `launch()` and `unused` is still reported once.
-                let product_main = project.path().join("out/main.omg");
+                let product_main = project.path().join("out").join("main.omg");
                 let product_main = product_main.display().to_string();
                 let product_warnings: Vec<&str> = report
                     .split("warning: ")

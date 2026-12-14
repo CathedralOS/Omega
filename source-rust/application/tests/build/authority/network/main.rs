@@ -556,10 +556,11 @@ fn receiving_requires_delegation_and_a_reply_requires_a_prior_send() {
     let offline = fixture.update(true);
     let message = report(&offline);
     assert_eq!(offline.status.code(), Some(1), "{message}");
+    let normalized = message.replace('\\', "/");
     assert!(
-        message.contains("reader/build.omg")
-            && message.contains("requires Network before entry")
-            && message.contains("receive"),
+        normalized.contains("reader/build.omg")
+            && normalized.contains("requires Network before entry")
+            && normalized.contains("receive"),
         "{message}"
     );
     assert!(!fixture.root().join("omega.lock").exists());
