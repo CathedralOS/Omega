@@ -11,6 +11,8 @@ transaction state machine (`wiki/spec/packages/{review,acceptance}.md`):
     transaction is `REV_ACCEPTED` (`CHK_REVIEW_PRE_EXEC`).
 */
 
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
+
 public const CHK_REVIEW_PRE_EXEC: u8 = 158;
 
 // Core critical service catalog bits (`wiki/spec/packages/review.md#critical-service-audit-policy`):
@@ -142,31 +144,18 @@ machine rev_append(
     s: @[u8]
 ) {
     let base: u64 = $pos;
-    transition base <= 1024 && s.length <= 1024 - base {
-        true -> walk(dst, base, s, 0, pos),
-        _ -> {
-        }
-    }
-    machine walk(
-        dst: @mutable [u8; 1024],
-        base: u64,
-        s: @[u8],
-        i: u64,
-        pos: @mutable u64
-    )
-        requires base <= 1024, s.length <= 1024 - base, i <= s.length
-        terminates by s.length - i
-    {
-        transition i < s.length {
-            true -> {
-                dst[base + i] = s[i];
-                walk(dst, base, s, i + 1, pos)
-            },
-            _ -> {
-                $pos = base + s.length;
-            }
-        }
-    }
+    match base <= 1024 {
+        true -> {
+            let written: |decl_render|::WriteResult = |decl_render|::append_bytes(@mutable dst[..], base, s);
+            match written.ok {
+                true -> {
+                    $pos = written.len;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
 }
 
 machine rev_append_flag(
@@ -181,8 +170,7 @@ machine rev_append_flag(
             rev_append(dst, pos, " ");
             rev_append(dst, pos, label);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

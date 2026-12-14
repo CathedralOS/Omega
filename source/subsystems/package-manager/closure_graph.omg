@@ -2,6 +2,8 @@
 // dependency paths, and dependency-first post-order scheduling.
 // Mirrors `source-rust/subsystems/package-manager/{dependencies/graph/{graph.rs,reconcile/dependency_paths.rs,subject/validation/walk.rs},review/{build_session/order.rs,compare/paths.rs}}` 1:1.
 
+use occurrences_and_compare.omg as oc;
+
 public const MAX_CLOSURE_NODES: u64 = 64u64;
 public const MAX_CLOSURE_EDGES: u64 = 256u64;
 public const PARENT_NONE: u64 = 18446744073709551615u64;
@@ -108,48 +110,7 @@ public machine find_package_index(
 ) -> u64
     reaches none
 {
-    search(packages, key, 0u64, packages.length)
-
-    machine search(
-        arr: @[u64],
-        target: u64,
-        lo: u64,
-        span: u64
-    ) -> u64
-        terminates by span
-    {
-        transition span == 0u64 {
-            true -> arr.length,
-            false -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> arr.length,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
-                            false -> arr.length,
-                            true -> {
-                                let v: u64 = arr[mid];
-                                match v == target {
-                                    true -> mid,
-                                    false ->
-                                        match v < target {
-                                            true ->
-                                                match rem >= 1u64 {
-                                                    true -> search(arr, target, mid + 1u64, rem - 1u64),
-                                                    false -> arr.length
-                                                },
-                                            false -> search(arr, target, lo, half)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    |oc|::find_package_index(packages, key)
 }
 
 // `O(log E)` lower and upper bound of edges whose `requester_key == key` in

@@ -1,5 +1,7 @@
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/digest_encoder.omg as digest;
+use {pm_dependency_declarations_edit}/identity.omg as decl_identity;
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
 /*
 Mechanism (Notes Last Updated: 2026-12-03)
 
@@ -173,92 +175,15 @@ public machine digest_matches_hex(
 
 // --- `PackageKeyIdentity` Computation for all 6 Lineage Families ---
 
-machine init_pkg_key_ctx(
-    ctx: @mutable Blake3Ctx,
-    pkg_name: @[u8],
-    family_str: @[u8]
-) {
-    let prefix: [u8; 29] = "omega-package-key-identity-v1";
-    blake3_init(ctx);
-    blake3_update_field(ctx, @prefix[..]);
-    blake3_update_field(ctx, pkg_name);
-    blake3_update_field(ctx, family_str);
-}
-
-machine hash_port_decimal(
-    ctx: @mutable Blake3Ctx,
-    port: u16
-) {
-    mutable tmp: [u8; 5];
-    let len: u64 = format_u16(port, @mutable tmp);
-    blake3_update_u64_be(ctx, len);
-    emit_digits(ctx, @tmp, len, 0);
-
-    machine format_u16(
-        v: u16,
-        buf: @mutable [u8; 5]
-    ) -> u64 {
-        transition v == 0 {
-            true -> {
-                buf[0] = 48;
-                1
-            },
-            _ -> rev_loop(v, buf, 0)
-        }
-        machine rev_loop(
-            cur: u16,
-            buf: @mutable [u8; 5],
-            n: u64
-        ) -> u64
-            requires n <= 5
-            terminates by 5 - n
-        {
-            transition cur > 0 && n < 5 {
-                true -> {
-                    let dig: u8 = ((cur % 10) as u8) + 48;
-                    buf[n] = dig;
-                    rev_loop(cur / 10, buf, n + 1)
-                },
-                _ -> swap_loop(buf, 0, n)
-            }
-        }
-        machine swap_loop(
-            buf: @mutable [u8; 5],
-            lo: u64,
-            n: u64
-        ) -> u64
-            requires lo <= 5, n <= 5
-            terminates by 5 - lo
-        {
-            transition lo < 5 && n > 1 && lo < n - 1 && lo < (n - 1) - lo {
-                true -> {
-                    let hi: u64 = (n - 1) - lo;
-                    let t: u8 = buf[lo];
-                    buf[lo] = buf[hi];
-                    buf[hi] = t;
-                    swap_loop(buf, lo + 1, n)
-                },
-                _ -> n
-            }
-        }
-    }
-    machine emit_digits(
-        ctx: @mutable Blake3Ctx,
-        buf: @[u8; 5],
-        len: u64,
-        i: u64
-    )
-        requires i <= 5
-        terminates by 5 - i
-    {
-        transition i < len && i < 5 {
-            true -> {
-                blake3_update_byte(ctx, buf[i]);
-                emit_digits(ctx, buf, len, i + 1)
-            },
-            _ -> {
-            }
-        }
+machine invalid_package_key(
+    family: u8
+) -> PackageKeyIdentity {
+    mutable zero_digest: Digest32;
+    PackageKeyIdentity {
+        digest: zero_digest,
+        family: family,
+        err_code: CHK_PKG_KEY_INVALID,
+        ok: false
     }
 }
 
@@ -268,31 +193,18 @@ public machine compute_key_github(
     repo: @[u8]
 ) -> PackageKeyIdentity {
     transition pkg_name.length > 0 && owner.length > 0 && repo.length > 0 {
-        true -> ok_gh(pkg_name, owner, repo),
-        _ -> fail_key()
-    }
-    machine ok_gh(
-        pkg_name: @[u8],
-        owner: @[u8],
-        repo: @[u8]
-    ) -> PackageKeyIdentity {
-        let fam: [u8; 6] = "github";
-        mutable ctx: Blake3Ctx;
-        init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
-        blake3_update_field(@mutable ctx, owner);
-        blake3_update_field(@mutable ctx, repo);
-        let d: Digest32 = blake3_final(@mutable ctx);
-        PackageKeyIdentity { digest: d, family: LIN_GITHUB, err_code: 0, ok: true }
-    }
-    machine fail_key(
-    ) -> PackageKeyIdentity {
-        mutable z: Digest32;
-        PackageKeyIdentity {
-            digest: z,
-            family: LIN_GITHUB,
-            err_code: CHK_PKG_KEY_INVALID,
-            ok: false
-        }
+        true -> {
+            mutable hasher: |blake3|::Hasher;
+            PackageKeyIdentity {
+                digest: Digest32 {
+                    bytes: |decl_identity|::package_key_identity_github(@mutable hasher, pkg_name, owner, repo)
+                },
+                family: LIN_GITHUB,
+                err_code: 0,
+                ok: true
+            }
+        },
+        _ -> invalid_package_key(LIN_GITHUB)
     }
 }
 
@@ -301,29 +213,21 @@ public machine compute_key_gitlab(
     repo_path: @[u8]
 ) -> PackageKeyIdentity {
     transition pkg_name.length > 0 && repo_path.length > 0 {
-        true -> ok_gl(pkg_name, repo_path),
-        _ -> fail_key()
-    }
-    machine ok_gl(
-        pkg_name: @[u8],
-        repo_path: @[u8]
-    ) -> PackageKeyIdentity {
-        let fam: [u8; 6] = "gitlab";
-        mutable ctx: Blake3Ctx;
-        init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
-        blake3_update_field(@mutable ctx, repo_path);
-        let d: Digest32 = blake3_final(@mutable ctx);
-        PackageKeyIdentity { digest: d, family: LIN_GITLAB, err_code: 0, ok: true }
-    }
-    machine fail_key(
-    ) -> PackageKeyIdentity {
-        mutable z: Digest32;
-        PackageKeyIdentity {
-            digest: z,
-            family: LIN_GITLAB,
-            err_code: CHK_PKG_KEY_INVALID,
-            ok: false
-        }
+        true -> {
+            mutable hasher: |blake3|::Hasher;
+            |blake3|::reset(@mutable hasher);
+            |decl_identity|::hash_field_be(@mutable hasher, "omega-package-key-identity-v1");
+            |decl_identity|::hash_field_be(@mutable hasher, pkg_name);
+            |decl_identity|::hash_field_be(@mutable hasher, "gitlab");
+            |decl_identity|::hash_field_be(@mutable hasher, repo_path);
+            PackageKeyIdentity {
+                digest: Digest32 { bytes: |blake3|::finalize(@hasher) },
+                family: LIN_GITLAB,
+                err_code: 0,
+                ok: true
+            }
+        },
+        _ -> invalid_package_key(LIN_GITLAB)
     }
 }
 
@@ -337,64 +241,47 @@ public machine compute_key_git(
     port: u16,
     repo_path: @[u8]
 ) -> PackageKeyIdentity {
-    let valid_t: bool = transport <= 2;
-    transition valid_t && pkg_name.length > 0 && host.length > 0 && repo_path.length > 0 {
-        true -> ok_git(pkg_name, transport, has_user, user, host, has_port, port, repo_path),
-        _ -> fail_key()
-    }
-    machine ok_git(
-        pkg_name: @[u8],
-        transport: u8,
-        has_user: bool,
-        user: @[u8],
-        host: @[u8],
-        has_port: bool,
-        port: u16,
-        repo_path: @[u8]
-    ) -> PackageKeyIdentity {
-        let fam: [u8; 3] = "git";
-        let t_https: [u8; 5] = "https";
-        let t_ssh: [u8; 7] = "ssh-url";
-        let t_scp: [u8; 8] = "scp-like";
-        mutable ctx: Blake3Ctx;
-        init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
-        match transport {
-            0 -> blake3_update_field(@mutable ctx, @t_https[..]),
-            1 -> blake3_update_field(@mutable ctx, @t_ssh[..]),
-            _ -> blake3_update_field(@mutable ctx, @t_scp[..])
-        };
-        match has_user {
-            true -> {
-                blake3_update_byte(@mutable ctx, 1);
-                blake3_update_field(@mutable ctx, user);
-            },
-            _ -> {
-                blake3_update_byte(@mutable ctx, 0);
+    let valid_transport: bool = transport <= 2;
+    transition valid_transport && pkg_name.length > 0 && host.length > 0 && repo_path.length > 0 {
+        true -> {
+            mutable port_buffer: [u8; 10];
+            let port_write: |decl_render|::WriteResult = match has_port {
+                true -> |decl_render|::append_u32_decimal(@mutable port_buffer[..], 0, port as u32),
+                _ -> |decl_render|::WriteResult { ok: true, len: 0 }
+            };
+            let port_len: u64 = match port_write.ok && port_write.len <= 10 {
+                true -> port_write.len,
+                _ -> 0
+            };
+            let tag_https: [u8; 5] = "https";
+            let tag_ssh: [u8; 7] = "ssh-url";
+            let tag_scp: [u8; 8] = "scp-like";
+            let transport_tag: @[u8] = match transport {
+                0 -> @tag_https[..],
+                1 -> @tag_ssh[..],
+                _ -> @tag_scp[..]
+            };
+            mutable hasher: |blake3|::Hasher;
+            PackageKeyIdentity {
+                digest: Digest32 {
+                    bytes: |decl_identity|::package_key_identity_git(
+                        @mutable hasher,
+                        pkg_name,
+                        transport_tag,
+                        has_user,
+                        user,
+                        host,
+                        has_port,
+                        @port_buffer[0..port_len],
+                        repo_path
+                    )
+                },
+                family: LIN_GIT,
+                err_code: 0,
+                ok: true
             }
-        };
-        blake3_update_field(@mutable ctx, host);
-        match has_port {
-            true -> {
-                blake3_update_byte(@mutable ctx, 1);
-                hash_port_decimal(@mutable ctx, port);
-            },
-            _ -> {
-                blake3_update_byte(@mutable ctx, 0);
-            }
-        };
-        blake3_update_field(@mutable ctx, repo_path);
-        let d: Digest32 = blake3_final(@mutable ctx);
-        PackageKeyIdentity { digest: d, family: LIN_GIT, err_code: 0, ok: true }
-    }
-    machine fail_key(
-    ) -> PackageKeyIdentity {
-        mutable z: Digest32;
-        PackageKeyIdentity {
-            digest: z,
-            family: LIN_GIT,
-            err_code: CHK_PKG_KEY_INVALID,
-            ok: false
-        }
+        },
+        _ -> invalid_package_key(LIN_GIT)
     }
 }
 
@@ -419,41 +306,35 @@ public machine compute_key_digest_path(
     ctx_digest: @[u8],
     path: @[u8]
 ) -> PackageKeyIdentity {
-    let valid_fam: bool = family == LIN_WORKSPACE || family == LIN_EXTERNAL_LOCAL || family == LIN_BUNDLED;
-    transition valid_fam && pkg_name.length > 0 && ctx_digest.length == 32 && path.length > 0 {
-        true -> ok_dp(pkg_name, family, ctx_digest, path),
-        _ -> fail_key(family)
-    }
-    machine ok_dp(
-        pkg_name: @[u8],
-        family: u8,
-        ctx_digest: @[u8],
-        path: @[u8]
-    ) -> PackageKeyIdentity {
-        let f_ws: [u8; 9] = "workspace";
-        let f_ex: [u8; 14] = "external-local";
-        let f_bu: [u8; 7] = "bundled";
-        mutable ctx: Blake3Ctx;
-        match family {
-            3 -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_ws[..]),
-            4 -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_ex[..]),
-            _ -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_bu[..])
-        };
-        blake3_update_field(@mutable ctx, ctx_digest);
-        blake3_update_field(@mutable ctx, path);
-        let d: Digest32 = blake3_final(@mutable ctx);
-        PackageKeyIdentity { digest: d, family: family, err_code: 0, ok: true }
-    }
-    machine fail_key(
-        family: u8
-    ) -> PackageKeyIdentity {
-        mutable z: Digest32;
-        PackageKeyIdentity {
-            digest: z,
-            family: family,
-            err_code: CHK_PKG_KEY_INVALID,
-            ok: false
-        }
+    let valid_family: bool = family == LIN_WORKSPACE || family == LIN_EXTERNAL_LOCAL || family == LIN_BUNDLED;
+    transition valid_family && pkg_name.length > 0 && ctx_digest.length == 32 && path.length > 0 {
+        true -> {
+            mutable hasher: |blake3|::Hasher;
+            let digest_bytes: [u8; 32] = match family {
+                4 -> |decl_identity|::package_key_identity_external_local(@mutable hasher, pkg_name, ctx_digest, path),
+                5 -> {
+                    mutable library_digest: [u8; 32];
+                    let _copied: |decl_render|::WriteResult = |decl_render|::append_bytes(@mutable library_digest[..], 0, ctx_digest);
+                    |decl_identity|::package_key_identity_bundled(@mutable hasher, pkg_name, library_digest, path)
+                },
+                _ -> {
+                    |blake3|::reset(@mutable hasher);
+                    |decl_identity|::hash_field_be(@mutable hasher, "omega-package-key-identity-v1");
+                    |decl_identity|::hash_field_be(@mutable hasher, pkg_name);
+                    |decl_identity|::hash_field_be(@mutable hasher, "workspace");
+                    |decl_identity|::hash_field_be(@mutable hasher, ctx_digest);
+                    |decl_identity|::hash_field_be(@mutable hasher, path);
+                    |blake3|::finalize(@hasher)
+                }
+            };
+            PackageKeyIdentity {
+                digest: Digest32 { bytes: digest_bytes },
+                family: family,
+                err_code: 0,
+                ok: true
+            }
+        },
+        _ -> invalid_package_key(family)
     }
 }
 

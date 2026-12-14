@@ -21,6 +21,7 @@ Fail-closed live Git source acquisition pipeline (`wiki/spec/packages/resolver_s
 use security.omg as sec;
 use package_key.omg as pkey;
 use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lockfile_hex;
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as decl_render;
 
 public const GIT_ACQ_OK: u8 = 0;
 public const GIT_ACQ_ERR_OFFLINE: u8 = 161;
@@ -172,33 +173,21 @@ machine push_hardened_arg(
 ) -> bool {
     let idx: u64 = out.count;
     let base: u64 = out.used;
-    transition idx < 24 && base <= 512 && arg.length <= 512 - base {
-        true -> do_copy(out, arg, idx, base, 0),
-        _ -> false
-    }
-    machine do_copy(
-        out: @mutable HardenedGitArgs,
-        arg: @[u8],
-        idx: u64,
-        base: u64,
-        i: u64
-    ) -> bool
-        requires idx < 24, base <= 512, arg.length <= 512 - base, i <= arg.length
-        terminates by arg.length - i
-    {
-        transition i < arg.length {
-            true -> {
-                out.buf[base + i] = arg[i];
-                do_copy(out, arg, idx, base, i + 1)
-            },
-            _ -> {
-                out.offsets[idx] = base;
-                out.lens[idx] = arg.length;
-                out.count = idx + 1;
-                out.used = base + arg.length;
-                true
+    transition idx < 24 && base <= 512 {
+        true -> {
+            let written: |decl_render|::WriteResult = |decl_render|::append_bytes(@mutable out.buf[..], base, arg);
+            transition written.ok {
+                true -> {
+                    out.offsets[idx] = base;
+                    out.lens[idx] = arg.length;
+                    out.count = idx + 1;
+                    out.used = written.len;
+                    true
+                },
+                _ -> false
             }
-        }
+        },
+        _ -> false
     }
 }
 
@@ -423,37 +412,7 @@ machine path_in_member(
 public machine path_has_escape_hazard(
     path: @[u8]
 ) -> bool {
-    transition path.length == 0 {
-        true -> true,
-        _ -> {
-            transition path[0] == 47 || path[0] == 92 {
-                true -> true,
-                _ -> scan(path, 0)
-            }
-        }
-    }
-    machine scan(
-        p: @[u8],
-        i: u64
-    ) -> bool
-        requires i <= p.length
-        terminates by p.length - i
-    {
-        transition i < p.length {
-            true -> {
-                let c: u8 = p[i];
-                let is_nul: bool = c == 0;
-                let is_bs: bool = c == 92;
-                let is_drive: bool = i == 1 && c == 58;
-                let is_dotdot: bool = c == 46 && i + 1 < p.length && p[i + 1] == 46;
-                transition is_nul || is_bs || is_drive || is_dotdot {
-                    true -> true,
-                    _ -> scan(p, i + 1)
-                }
-            },
-            _ -> false
-        }
-    }
+    |sec|::path_has_escape_hazard(path)
 }
 
 machine fail_resolved(

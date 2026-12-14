@@ -2,6 +2,8 @@
 // flat snapshot shape verification, and workspace member path deduplication.
 // Mirrors `source-rust/subsystems/package-manager/source-acquisition/{selection.rs,git/objects/authentication.rs,git/snapshot.rs,git/resolution/workspace_member/declarations.rs}` 1:1.
 
+use {source_acquisition_selection}/selection.omg as acq_sel;
+
 public const ACQ_OK: u8 = 0u8;
 public const ACQ_ERR_UNDECLARED_DIR: u8 = 1u8;
 public const ACQ_ERR_UNDECLARED_FILE: u8 = 2u8;
@@ -29,122 +31,18 @@ public data CapturedSnapshotRow [copy] {
     executable: bool;
 }
 
-machine is_ascii_alpha(
-    b: u8
-) -> bool {
-    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
-}
-
-machine component_is_dot_or_dotdot(
-    bytes: @[u8],
-    start: u64,
-    end_pos: u64
-) -> bool
-    requires start <= end_pos && end_pos <= bytes.length
-{
-    let len: u64 = end_pos - start;
-    match len == 1u64 {
-        true ->
-            match start < bytes.length {
-                false -> false,
-                true -> bytes[start] == 46u8
-            },
-        false ->
-            match len == 2u64 {
-                true ->
-                    match start < bytes.length && start < 1000000u64 {
-                        false -> false,
-                        true ->
-                            match start + 1u64 < bytes.length {
-                                false -> false,
-                                true -> bytes[start] == 46u8 && bytes[start + 1u64] == 46u8
-                            }
-                    },
-                false -> false
-            }
-    }
-}
-
-machine component_has_drive_prefix(
-    bytes: @[u8],
-    start: u64,
-    end_pos: u64
-) -> bool
-    requires start <= end_pos && end_pos <= bytes.length
-{
-    match end_pos - start >= 2u64 && start < bytes.length && start < 1000000u64 {
-        false -> false,
-        true ->
-            match start + 1u64 < bytes.length {
-                false -> false,
-                true -> is_ascii_alpha(bytes[start]) && bytes[start + 1u64] == 58u8
-            }
-    }
-}
-
-machine scan_canonical_path_loop(
-    bytes: @[u8],
-    idx: u64,
-    comp_start: u64,
-    reject_drive: bool
-) -> bool
-    requires comp_start <= idx && idx <= bytes.length
-    terminates by bytes.length - idx
-{
-    match idx < bytes.length {
-        false ->
-            match comp_start == idx {
-                true -> false,
-                false ->
-                    match component_is_dot_or_dotdot(bytes, comp_start, idx) {
-                        true -> false,
-                        false -> !(reject_drive && component_has_drive_prefix(bytes, comp_start, idx))
-                    }
-            },
-        true -> {
-            let b: u8 = bytes[idx];
-            match b == 0u8 || b == 92u8 {
-                true -> false,
-                false ->
-                    match b == 47u8 {
-                        false -> scan_canonical_path_loop(bytes, idx + 1u64, comp_start, reject_drive),
-                        true ->
-                            match comp_start == idx {
-                                true -> false,
-                                false ->
-                                    match component_is_dot_or_dotdot(bytes, comp_start, idx) {
-                                        true -> false,
-                                        false ->
-                                            match reject_drive && component_has_drive_prefix(bytes, comp_start, idx) {
-                                                true -> false,
-                                                false -> scan_canonical_path_loop(bytes, idx + 1u64, idx + 1u64, reject_drive)
-                                            }
-                                    }
-                            }
-                    }
-            }
-        }
-    }
-}
-
 public machine canonical_filesystem_metadata_path_is_canonical(
     bytes: @[u8],
     allow_empty: bool
 ) -> bool {
-    match bytes.length == 0u64 {
-        true -> allow_empty,
-        false -> scan_canonical_path_loop(bytes, 0u64, 0u64, false)
-    }
+    |acq_sel|::canonical_filesystem_metadata_path_is_canonical(bytes, allow_empty)
 }
 
 public machine source_snapshot_path_is_canonical(
     bytes: @[u8],
     allow_root: bool
 ) -> bool {
-    match bytes.length == 0u64 {
-        true -> allow_root,
-        false -> scan_canonical_path_loop(bytes, 0u64, 0u64, true)
-    }
+    |acq_sel|::source_snapshot_path_is_canonical(bytes, allow_root)
 }
 
 machine git_order_loop(
