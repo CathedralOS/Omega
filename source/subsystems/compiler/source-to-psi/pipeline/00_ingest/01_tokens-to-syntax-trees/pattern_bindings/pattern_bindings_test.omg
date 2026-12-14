@@ -1,3 +1,4 @@
+use {syntax_trees_text}/relocation.omg;
 use {psi_tokens}/compact.omg as cm;
 use pattern_bindings.omg as pb;
 
@@ -21,23 +22,40 @@ machine assert_true(
     };
 }
 
+machine assert_handle(
+    actual: |relocation|::PageHandle,
+    expected: |relocation|::PageHandle
+)
+    crashes? Trap
+{
+    assert_true(actual.arena_index == expected.arena_index && actual.generation == expected.generation);
+}
+
 public machine test_capture_lookup_respects_active_and_pending_scopes()
     satisfies Stage01PatternBindingsTests::run
     crashes? Trap
 {
+    let target: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 };
+    let other_page: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 };
+    let outer: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 20u32, generation: 7u32 };
+    let other_copy: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 20u32, generation: 8u32 };
+    let inner: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 30u32, generation: 7u32 };
+    let invalid: |relocation|::PageHandle = |relocation|::PageHandle { .. };
     mutable captures: [|pb|::CaptureCopyEntry; 3] = [
-        |pb|::CaptureCopyEntry { source_capture: 3u32, copied_capture: 20u32 },
-        |pb|::CaptureCopyEntry { source_capture: 4u32, copied_capture: 25u32 },
-        |pb|::CaptureCopyEntry { source_capture: 0u32, copied_capture: 30u32 }
+        |pb|::CaptureCopyEntry { source_capture: target, copied_capture: outer },
+        |pb|::CaptureCopyEntry { source_capture: other_page, copied_capture: other_copy },
+        |pb|::CaptureCopyEntry { source_capture: invalid, copied_capture: inner }
     ];
-    assert_true(|pb|::lookup_copied_capture(@captures[..], 0u32) == 0u32);
-    assert_true(|pb|::lookup_copied_capture(@captures[..], 3u32) == 20u32);
-    captures[2u64].source_capture = 3u32;
-    assert_true(|pb|::lookup_copied_capture(@captures[..], 3u32) == 30u32);
-    assert_true(|pb|::lookup_copied_capture(@captures[..], 4u32) == 25u32);
-    assert_true(|pb|::lookup_copied_capture(@captures[..], 9u32) == 0u32);
-    assert_true(|pb|::lookup_copied_capture(@captures[..2u64], 3u32) == 20u32);
-    assert_true(|pb|::lookup_copied_capture(@captures[..0u64], 3u32) == 0u32);
+    assert_handle(|pb|::lookup_copied_capture(@captures[..], invalid), invalid);
+    assert_handle(|pb|::lookup_copied_capture(@captures[..], target), outer);
+    captures[2u64].source_capture = target;
+    assert_handle(|pb|::lookup_copied_capture(@captures[..], target), inner);
+    assert_handle(|pb|::lookup_copied_capture(@captures[..], other_page), other_copy);
+    assert_handle(|pb|::lookup_copied_capture(@captures[..2u64], target), outer);
+    assert_handle(|pb|::lookup_copied_capture(@captures[..1u64], other_page), invalid);
+    assert_handle(|pb|::lookup_copied_capture(@captures[..0u64], target), invalid);
+    let missing: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 9u32, generation: 1u32 };
+    assert_handle(|pb|::lookup_copied_capture(@captures[..], missing), invalid);
 }
 
 public machine test_single_pass_name_rewrite()
@@ -50,7 +68,7 @@ public machine test_single_pass_name_rewrite()
     let missing: |cm|::TokenSpan = |cm|::TokenSpan { start: 12u32, end: 14u32 };
     let fields: [|pb|::BoundFieldDescriptor; 2] = [
         |pb|::BoundFieldDescriptor {
-            subject_expression: 100u32,
+            subject_expression: |relocation|::PageHandle { arena_index: 100u32, generation: 4u32 },
             binding: |cm|::TokenSpan { start: 0u32, end: 2u32 },
             has_member: true,
             is_fields_component: true,
@@ -58,7 +76,7 @@ public machine test_single_pass_name_rewrite()
             position: 0u32
         },
         |pb|::BoundFieldDescriptor {
-            subject_expression: 200u32,
+            subject_expression: |relocation|::PageHandle { arena_index: 100u32, generation: 5u32 },
             binding: |cm|::TokenSpan { start: 3u32, end: 5u32 },
             has_member: false,
             is_fields_component: false,
@@ -69,14 +87,16 @@ public machine test_single_pass_name_rewrite()
 
     let member_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, member, @fields[..]);
     assert_true(member_rewrite.kind == |pb|::REWRITE_MEMBER_PROJECTION);
-    assert_true(member_rewrite.subject_expression == 100u32 && member_rewrite.member_id == 7u32);
+    assert_handle(member_rewrite.subject_expression, fields[0u64].subject_expression);
+    assert_true(member_rewrite.member_id == 7u32);
 
     let whole_rewrite: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, whole, @fields[..]);
     assert_true(whole_rewrite.kind == |pb|::REWRITE_SAVED_SUBJECT);
-    assert_true(whole_rewrite.subject_expression == 200u32);
+    assert_handle(whole_rewrite.subject_expression, fields[1u64].subject_expression);
 
     let absent: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 1u64, missing, @fields[..]);
     assert_true(absent.kind == |pb|::REWRITE_IDENTITY);
+    assert_handle(absent.subject_expression, |relocation|::PageHandle { .. });
 
     // Qualified paths (`a::b`) and applied names (`foo::<T>`) stay identity.
     let qualified_skip: |pb|::FieldRewriteResult = |pb|::resolve_name_rewrite(source, false, 2u64, member, @fields[..]);
@@ -184,7 +204,7 @@ public machine test_copy_on_write_shadow_filtering()
         requires start <= 12u32
     {
         |pb|::BoundFieldDescriptor {
-            subject_expression: 10u32,
+            subject_expression: |relocation|::PageHandle { arena_index: 10u32, generation: 3u32 },
             binding: |cm|::TokenSpan { start: start, end: start + 2u32 },
             has_member: true,
             is_fields_component: true,

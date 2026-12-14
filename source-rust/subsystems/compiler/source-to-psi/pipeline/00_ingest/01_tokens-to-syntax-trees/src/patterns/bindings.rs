@@ -38,13 +38,13 @@ type SubjectCopies = Vec<CaptureCopyEntry>;
 
 fn lookup_copied_capture(
     captures: &[CaptureCopyEntry],
-    target: Handle<MatchSubjectCapture>,
+    target_capture: Handle<MatchSubjectCapture>,
 ) -> Handle<MatchSubjectCapture> {
-    if !target.is_valid() {
+    if !target_capture.is_valid() {
         return Handle::invalid();
     }
     for entry in captures.iter().rev() {
-        if entry.source_capture == target {
+        if entry.source_capture == target_capture {
             return entry.copied_capture;
         }
     }
@@ -447,13 +447,13 @@ fn rewrite_expression(
             })
         }
         RewritePlan::Name((subject, bound)) => {
-            match (bound.member.clone(), bound.component) {
+            match (&bound.member, bound.component) {
                 (Some(member), language_core::PatternComponent::Fields) => {
                     ExpressionNode::Member(TableMemberExpression {
                         receiver: subject,
                         access_source_span: Default::default(),
                         qualifier: None,
-                        member,
+                        member: member.clone(),
                         position: bound.position,
                         case_variant: bound.case_variant.clone().map(Box::new),
                     })
@@ -855,26 +855,43 @@ mod tests {
 
     #[test]
     fn capture_lookup_respects_active_and_pending_scopes() {
-        let target = Handle::from_arena_index(3);
-        let outer = Handle::from_arena_index(20);
-        let inner = Handle::from_arena_index(30);
+        let target = Handle::from_parts(3, 1);
+        let other_page = Handle::from_parts(3, 2);
+        let outer = Handle::from_parts(20, 7);
+        let other_copy = Handle::from_parts(20, 8);
+        let inner = Handle::from_parts(30, 7);
         let mut captures = [
             CaptureCopyEntry {
                 source_capture: target,
                 copied_capture: outer,
             },
             CaptureCopyEntry {
+                source_capture: other_page,
+                copied_capture: other_copy,
+            },
+            CaptureCopyEntry {
                 source_capture: Handle::invalid(),
                 copied_capture: inner,
             },
         ];
-        assert!(!lookup_copied_capture(&captures, Handle::invalid()).is_valid());
+        assert_eq!(
+            lookup_copied_capture(&captures, Handle::invalid()),
+            Handle::invalid()
+        );
         assert_eq!(lookup_copied_capture(&captures, target), outer);
-        captures[1].source_capture = target;
+        captures[2].source_capture = target;
         assert_eq!(lookup_copied_capture(&captures, target), inner);
-        assert_eq!(lookup_copied_capture(&captures[..1], target), outer);
-        assert!(!lookup_copied_capture(&captures, Handle::from_parts(3, 2)).is_valid());
-        assert!(!lookup_copied_capture(&[], target).is_valid());
+        assert_eq!(lookup_copied_capture(&captures, other_page), other_copy);
+        assert_eq!(lookup_copied_capture(&captures[..2], target), outer);
+        assert_eq!(
+            lookup_copied_capture(&captures[..1], other_page),
+            Handle::invalid()
+        );
+        assert_eq!(lookup_copied_capture(&[], target), Handle::invalid());
+        assert_eq!(
+            lookup_copied_capture(&captures, Handle::from_parts(9, 1)),
+            Handle::invalid()
+        );
     }
 
     #[test]

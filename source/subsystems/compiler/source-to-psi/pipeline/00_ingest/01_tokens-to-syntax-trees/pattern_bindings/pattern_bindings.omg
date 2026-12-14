@@ -1,6 +1,7 @@
 // Stage 01 destructure binding lookup, innermost capture remapping, and shadowing filter.
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/bindings.rs`.
 
+use {syntax_trees_text}/relocation.omg;
 use {psi_tokens}/compact.omg as cm;
 
 public const REWRITE_IDENTITY: u8 = 0u8;
@@ -8,7 +9,7 @@ public const REWRITE_MEMBER_PROJECTION: u8 = 1u8;
 public const REWRITE_SAVED_SUBJECT: u8 = 2u8;
 
 public data BoundFieldDescriptor [copy] {
-    subject_expression: u32;
+    subject_expression: |relocation|::PageHandle;
     binding: |cm|::TokenSpan;
     has_member: bool;
     is_fields_component: bool;
@@ -17,13 +18,13 @@ public data BoundFieldDescriptor [copy] {
 }
 
 public data CaptureCopyEntry [copy] {
-    source_capture: u32;
-    copied_capture: u32;
+    source_capture: |relocation|::PageHandle;
+    copied_capture: |relocation|::PageHandle;
 }
 
 public data FieldRewriteResult [copy] {
     kind: u8;
-    subject_expression: u32;
+    subject_expression: |relocation|::PageHandle;
     member_id: u32;
     position: u32;
 }
@@ -35,31 +36,31 @@ public data ShadowFilterResult [copy] {
     end: u64;
 }
 
-// Search the active span from the innermost match out. A zero source is a
-// pending mapping while subjects are rewritten. Zero also denotes a miss.
+// Search from the innermost match out. Different pages can reuse an index.
+// A pending source has index zero and must never resolve.
 public machine lookup_copied_capture(
     captures: @[CaptureCopyEntry],
-    target_capture: u32
-) -> u32 {
-    match target_capture == 0u32 {
-        true -> 0u32,
+    target_capture: |relocation|::PageHandle
+) -> |relocation|::PageHandle {
+    match target_capture.arena_index == 0u32 {
+        true -> |relocation|::PageHandle { .. },
         false -> lookup(captures, captures.length, target_capture)
     }
 
     machine lookup(
         captures: @[CaptureCopyEntry],
         remaining: u64,
-        target_capture: u32
-    ) -> u32
+        target_capture: |relocation|::PageHandle
+    ) -> |relocation|::PageHandle
         requires remaining <= captures.length
         terminates by remaining
     {
         transition remaining > 0u64 {
-            false -> 0u32,
+            false -> |relocation|::PageHandle { .. },
             true -> {
                 let index: u64 = remaining - 1u64;
                 let entry: CaptureCopyEntry = captures[index];
-                match entry.source_capture == target_capture {
+                match entry.source_capture.arena_index == target_capture.arena_index && entry.source_capture.generation == target_capture.generation {
                     true -> entry.copied_capture,
                     false -> lookup(captures, index, target_capture)
                 }
@@ -78,12 +79,7 @@ machine find_destructured_field_loop(
     terminates by (fields.length - scan_index)
 {
     transition scan_index < fields.length {
-        false -> FieldRewriteResult {
-                kind: REWRITE_IDENTITY,
-                subject_expression: 0u32,
-                member_id: 0u32,
-                position: 0u32
-            },
+        false -> FieldRewriteResult { .. },
         true -> {
             let field: BoundFieldDescriptor = fields[scan_index];
             match |cm|::same_spelling(source, field.binding, member_name) {
@@ -119,12 +115,7 @@ public machine resolve_name_rewrite(
     fields: @[BoundFieldDescriptor]
 ) -> FieldRewriteResult {
     match has_application || fields.length == 0u64 || path_length != 1u64 {
-        true -> FieldRewriteResult {
-                kind: REWRITE_IDENTITY,
-                subject_expression: 0u32,
-                member_id: 0u32,
-                position: 0u32
-            },
+        true -> FieldRewriteResult { .. },
         false -> find_destructured_field_loop(source, fields, 0u64, member_name)
     }
 }
