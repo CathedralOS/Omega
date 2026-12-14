@@ -2930,6 +2930,16 @@ machine index_const_array_lengths(
     require_true(|index|::scan_file("machine f<const A: [u8; N]>() {} const N: u64 = 4;", ts, prog));
     require_true(|index|::scan_file("machine f<const A: [u8; N], const N: u64>() {}", ts, prog));
     require_true(|index|::scan_file("machine f<const N: u64, const A: [u8; N + 1]>() {}", ts, prog));
+    require_true(|index|::scan_file("machine f<const N: u32, const A: [u8; 2 * (N + 1)]>() {}", ts, prog));
+    require_true(|index|::scan_file("trait T<const N: u64> { machine f<const A: [[u8; 1 + N]; 2]>(); }", ts, prog));
+    require_true(|index|::scan_file("machine width() -> u64 { 2u64 } machine f<const A: [u8; width()]>() {}", ts, prog));
+    require_true(|index|::scan_file("machine f<const N: i32, const A: [u8; (N as u64) + 1]>() {}", ts, prog));
+    require_true(|index|::scan_file("const N: i32 = -1; machine f<const A: [u8; N + 2]>() {}", ts, prog));
+    require_true(!|index|::scan_file("machine f<const N: i32, const A: [u8; N + 1]>() {}", ts, prog));
+    require_true(!|index|::scan_file("machine f<const N: i32, const A: [u8; 2 * (N + 1)]>() {}", ts, prog));
+    require_true(!|index|::scan_file("trait T<const N: bool> { machine f<const A: [[u8; 1 + N]; 2]>(); }", ts, prog));
+    require_true(!|index|::scan_file("machine f<const A: [u8; 2 * Missing]>() {}", ts, prog) && prog.err_kind == |arena|::CHK_TYPE_EQ_FAILED && prog.err_pos == 28
+        && prog.err_len == 7);
     require_true(!|index|::scan_file("machine f<const A: [[u8; Missing]; 2]>() {}", ts, prog) && prog.err_kind == |arena|::CHK_TYPE_EQ_FAILED
         && prog.err_pos == 25 && prog.err_len == 7);
     require_true(!|index|::scan_file("const N: u64 = 1; machine f<const N: bool, const A: [u8; N]>() {}", ts, prog));
@@ -2957,6 +2967,16 @@ machine index_qualified_const_array_lengths(
     let selected: @[u8] = "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; const CAP: u64 = 3; machine f<const A: [u8; |sizes|::CAP]>() {}";
     let missing: @[u8] = "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; const Other: u64 = 3; machine f<const A: [u8; |sizes|::Other]>() {}";
     require_true(check_project(selected, ts, prog));
+    require_true(check_project(
+        "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; machine f<const A: [u8; 1 + |sizes|::CAP]>() {}",
+        ts,
+        prog
+    ));
+    require_true(!check_project(
+        "sizes.omgmain.omgpublic const CAP: u64 = 65536;use sizes.omg as sizes; machine f<const A: [u8; |sizes|::Other + 1]>() {}",
+        ts,
+        prog
+    ));
     require_true(!check_project(missing, ts, prog) && prog.err_kind == |arena|::CHK_TYPE_EQ_FAILED && prog.err_pos == 117 && prog.err_len == 14);
 
     machine check_project(
