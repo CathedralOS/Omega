@@ -67,11 +67,16 @@ fourth member with the literal decoder and the construction adapter. Profile 2
 skips the ordinary rope members in both sizing and emission. Profile 1 still
 uses the original three members.
 
-The length distinguishes empty values, single bytes and larger trees. Joining
-with an empty value returns the other operand, so an ordinary branch always
-has two nonempty children. Only the input adapter can create a longer node
-with an empty left child. Indexing and output both recognize this marker as
-the sealed input. A singleton needs one Gamma pair and a join needs two.
+The compact representation stores up to seven bytes in one Gamma pair.
+The first field holds the length, including any leading zero bytes. The
+second holds the big-endian value in at most 56 bits. Both indexing and
+publication use the length to recover every byte. A short concatenation
+shifts the left value by the width of the right operand and adds the right
+value. Both operations stay within the positive range of a Gamma word.
+
+Longer values keep two nonempty children. Joining with an empty operand
+returns the other operand unchanged. Only the input adapter can give a
+longer node an empty left child, which marks a read from sealed input.
 
 ## Run the application profile checks
 

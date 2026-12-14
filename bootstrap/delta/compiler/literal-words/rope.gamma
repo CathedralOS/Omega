@@ -1,18 +1,20 @@
-; Every rope stores its length first. A singleton stores its byte directly.
-; Longer ropes hold two children, both nonempty. The input adapter reserves
-; an empty left child to distinguish a sealed input from a concatenation.
-(def $dbe () Int
-  (pair 0 0))
+; A rope with at most seven bytes stores them in the low 56 bits, in
+; big-endian order. Its length preserves leading zeros. A longer rope
+; holds two nonempty children or the sealed input with an empty left child.
+(def $dbe () Int (pair 0 0))
 
 (def $dbs ((v Int)) Int
-  (if (lt v 0)
-    (/ 1 0)
-    (if (lt v 256)
-      (pair 1 v)
-      (/ 1 0))))
+  (if (lt v 0) (/ 1 0) (if (lt v 256) (pair 1 v) (/ 1 0))))
 
-(def $dbl ((v Int)) Int
-  (first v))
+(def $dbl ((v Int)) Int (first v))
+
+; The literal lowerer has already checked and packed these bytes.
+(def $dw ((word Int) (count Int)) Int (pair count word))
+
+; A short join shifts by at most six bytes. The result is nonnegative
+; and fits in 56 bits, so signed division recovers every byte exactly.
+(def $word_shift ((word Int) (count Int)) Int
+  (if count ($word_shift (* 256 word) (- count 1)) word))
 
 (def $dbc ((l Int) (r Int)) Int
   (let ((ll Int (first l))
@@ -21,20 +23,20 @@
     (if (lt n ll)
       (/ 1 0)
       (if (eq ll 0) r
-        (if (eq rl 0) l (pair n (pair l r)))))))
+        (if (eq rl 0) l
+          (pair n (if (lt n 8)
+            (+ ($word_shift (second l) rl) (second r))
+            (pair l r))))))))
 
-; A longer sealed input has an empty left child, which $dbc cannot
-; produce. A one-byte input is an ordinary singleton.
 (def $pbg ((v Int) (i Int)) Int
-  (if (lt i 0)
-    (/ 1 0)
-    (if (lt i (first v))
-      ($pbgi v i)
-      (/ 1 0))))
+  (if (lt i 0) (/ 1 0) (if (lt i (first v)) ($pbgi v i) (/ 1 0))))
+
+(def $word_read ((word Int) (skip Int)) Int
+  (if skip ($word_read (/ word 256) (- skip 1)) (% word 256)))
 
 (def $pbgi ((v Int) (i Int)) Int
-  (if (eq (first v) 1)
-    (second v)
+  (if (lt (first v) 8)
+    ($word_read (second v) (- (- (first v) 1) i))
     (let ((children Int (second v))
           (left Int (first children))
           (split Int (first left)))
@@ -44,18 +46,25 @@
           ($pbgi left i)
           ($pbgi (second children) (- i split)))))))
 
+; Only the short input case reads eagerly. Longer inputs stay sealed.
+(def $input_word ((n Int) (word Int)) Int
+  (if (eq n (input)) word ($input_word (+ n 1) (+ (* 256 word) (read n)))))
+
 (def $pbi () Int
   (let length Int (input)
-    (if (eq length 0) ($dbe)
-      (if (eq length 1) ($dbs (read 0))
-        (pair length (pair ($dbe) 0))))))
+    (pair length (if (lt length 8) ($input_word 0 0) (pair ($dbe) 0)))))
+
+; Recursion is bounded by the seven-byte leaf, including zero octets.
+(def $write_word ((word Int) (count Int)) Int
+  (let previous Int (if (eq count 1) 0 ($write_word (/ word 256) (- count 1)))
+    (write (% word 256))))
 
 (def $byte_walk ((value Int) (count Int) (pending Int)) Int
   (let length Int (first value)
     (if (eq length 0)
       ($byte_finish count pending)
-      (if (eq length 1)
-        (let emitted Int (write (second value)) ($byte_finish count pending))
+      (if (lt length 8)
+        (let emitted Int ($write_word (second value) length) ($byte_finish count pending))
         (let ((children Int (second value))
               (left Int (first children)))
           (if (eq (first left) 0)
