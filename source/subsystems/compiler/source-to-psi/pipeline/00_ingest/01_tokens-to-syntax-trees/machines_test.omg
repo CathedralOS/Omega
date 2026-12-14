@@ -4,6 +4,7 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/expressions/values.omg;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 
 public trait MachineTests {
@@ -302,4 +303,44 @@ public machine test_body_refusals_and_partial_transition_cleanup()
     check(|syntax|::parse_text("machine f() { crash Trap;", @mutable text) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { crash Trap; }", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.tables.statements.count == 1 && text.roots.tables.statements.target_count == 1);
+}
+
+public machine test_expression_statement_and_value_target()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f(x: u8) -> u8 { true; 42; x }", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.tables.expressions.count == 3);
+    check(text.roots.tables.statements.count == 3 && text.roots.tables.statements.target_count == 1);
+    check(text.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Boolean);
+    check(text.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Integer);
+    check(text.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Name);
+    match text.roots.tables.statements.statements[1] {
+        |flow|::StatementNode::Expression { expression } -> {
+            check(expression.arena_index == 2 && expression.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.tables.statements.statements[2] {
+        |flow|::StatementNode::Transition { value } -> {
+            check(value.exit in |flow|::TransitionExit::Ordinary);
+            check(value.target.arena_index == 1 && value.source_span.span.start == 35 && value.source_span.span.end == 36);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match text.roots.tables.statements.targets[0] {
+        |flow|::TransitionTargetNode::Value { expression } -> {
+            check(expression.arena_index == 3 && expression.generation == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { x; 123abc }", @mutable text) in |syntax|::ParseResult::Parse);
+    check(text.roots.tables.expressions.count == 0 && text.roots.tables.statements.count == 0 && text.roots.tables.statements.target_count == 0);
 }
