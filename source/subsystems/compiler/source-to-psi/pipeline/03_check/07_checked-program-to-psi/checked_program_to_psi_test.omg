@@ -1,0 +1,36 @@
+use checked_program_to_psi.omg as stage07;
+
+public trait CheckedProgramToPsiTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stage07_publication_envelope()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap
+{
+    let ok_res: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::validate_stage07_publication_envelope(42u64, 99u64, 42u64, 99u64, 1u32);
+    require_ok(ok_res.status == |stage07|::STAGE07_OK);
+    require_ok(ok_res.custody_matched);
+    require_ok(ok_res.target_matches);
+    require_ok(ok_res.retained_count == 0u64);
+    require_ok(|stage07|::stage07_checked_program_to_psi_ready());
+
+    // Negative twin: mismatched custody identity must be refused.
+    let bad_custody: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::validate_stage07_publication_envelope(42u64, 99u64, 43u64, 99u64, 1u32);
+    require_ok(bad_custody.status == |stage07|::STAGE07_ERR_CUSTODY);
+    require_ok(!bad_custody.custody_matched);
+}
