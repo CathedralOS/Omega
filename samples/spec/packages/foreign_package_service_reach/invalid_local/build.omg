@@ -3,11 +3,15 @@ use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "foreign_package_service_reach_local" };
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::start);
     Build::bind_native::<|app|::CharacterCase::upper>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "toupper" }
+    });
+    Build::bind_native::<|app|::CharacterCase::upper>(builder, windows_arm64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "toupper" }
     });
     Build::bind_native::<|app|::CharacterCase::upper>(builder, linux_x86_64, |native|::ForeignBinding::DllImport {
@@ -21,6 +25,11 @@ machine build(builder: @mutable BuildPlan) {
         }
     });
     Build::bind_native::<|app|::CharacterCase::upper>(builder, macos_arm64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_toupper"
+        }
+    });
+    Build::bind_native::<|app|::CharacterCase::upper>(builder, macos_x86_64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_toupper"
         }

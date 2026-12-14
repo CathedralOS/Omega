@@ -12,7 +12,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, macos_x86_64);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, windows_x86_64);
+    Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, windows_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind_native::<|app|::Writer::acquire>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: "libomega_mutretain_fixture.so", symbol: "mutretain_acquire", version: "RETAIN_1.0" } });
     Build::bind_native::<|app|::Writer::register>(builder, linux_x86_64,
@@ -31,18 +33,34 @@ machine build(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: "libomega_mutretain_fixture.so", symbol: "mutretain_release", version: "RETAIN_1.0" } });
     Build::bind_native::<|app|::Writer::acquire>(builder, macos_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_acquire" } });
+    Build::bind_native::<|app|::Writer::acquire>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_acquire" } });
     Build::bind_native::<|app|::Writer::register>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_register" } });
+    Build::bind_native::<|app|::Writer::register>(builder, macos_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_register" } });
     Build::bind_native::<|app|::Writer::complete>(builder, macos_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_complete" } });
+    Build::bind_native::<|app|::Writer::complete>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_complete" } });
     Build::bind_native::<|app|::Writer::release>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_release" } });
+    Build::bind_native::<|app|::Writer::release>(builder, macos_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "libomega_mutretain_fixture.dylib", symbol: "_mutretain_release" } });
     Build::bind_native::<|app|::Writer::acquire>(builder, windows_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_acquire" } });
+    Build::bind_native::<|app|::Writer::acquire>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_acquire" } });
     Build::bind_native::<|app|::Writer::register>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_register" } });
+    Build::bind_native::<|app|::Writer::register>(builder, windows_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_register" } });
     Build::bind_native::<|app|::Writer::complete>(builder, windows_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_complete" } });
+    Build::bind_native::<|app|::Writer::complete>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_complete" } });
     Build::bind_native::<|app|::Writer::release>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_release" } });
+    Build::bind_native::<|app|::Writer::release>(builder, windows_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "omega_mutretain_fixture.dll", export: "mutretain_release" } });
 }

@@ -28,25 +28,49 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind_native::<|app|::Reader::acquire>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
         install_name: "libomega_retention_fixture.dylib", symbol: "_retention_acquire",
     } });
+    Build::bind_native::<|app|::Reader::acquire>(builder, macos_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+        install_name: "libomega_retention_fixture.dylib", symbol: "_retention_acquire",
+    } });
     Build::bind_native::<|app|::Reader::register>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+        install_name: "libomega_retention_fixture.dylib", symbol: "_retention_register",
+    } });
+    Build::bind_native::<|app|::Reader::register>(builder, macos_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
         install_name: "libomega_retention_fixture.dylib", symbol: "_retention_register",
     } });
     Build::bind_native::<|app|::Reader::complete>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
         install_name: "libomega_retention_fixture.dylib", symbol: "_retention_complete",
     } });
+    Build::bind_native::<|app|::Reader::complete>(builder, macos_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+        install_name: "libomega_retention_fixture.dylib", symbol: "_retention_complete",
+    } });
     Build::bind_native::<|app|::Reader::release>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+        install_name: "libomega_retention_fixture.dylib", symbol: "_retention_release",
+    } });
+    Build::bind_native::<|app|::Reader::release>(builder, macos_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
         install_name: "libomega_retention_fixture.dylib", symbol: "_retention_release",
     } });
     Build::bind_native::<|app|::Reader::acquire>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
         library: "omega_retention_fixture.dll", export: "retention_acquire",
     } });
+    Build::bind_native::<|app|::Reader::acquire>(builder, windows_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+        library: "omega_retention_fixture.dll", export: "retention_acquire",
+    } });
     Build::bind_native::<|app|::Reader::register>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+        library: "omega_retention_fixture.dll", export: "retention_register",
+    } });
+    Build::bind_native::<|app|::Reader::register>(builder, windows_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
         library: "omega_retention_fixture.dll", export: "retention_register",
     } });
     Build::bind_native::<|app|::Reader::complete>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
         library: "omega_retention_fixture.dll", export: "retention_complete",
     } });
+    Build::bind_native::<|app|::Reader::complete>(builder, windows_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+        library: "omega_retention_fixture.dll", export: "retention_complete",
+    } });
     Build::bind_native::<|app|::Reader::release>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+        library: "omega_retention_fixture.dll", export: "retention_release",
+    } });
+    Build::bind_native::<|app|::Reader::release>(builder, windows_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
         library: "omega_retention_fixture.dll", export: "retention_release",
     } });
     builder.product = BuildProduct::Application { name: "foreign_retained_shared_borrow" };
@@ -60,5 +84,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, macos_x86_64);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, windows_x86_64);
+    Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, windows_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }

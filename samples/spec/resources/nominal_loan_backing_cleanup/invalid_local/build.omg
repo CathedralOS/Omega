@@ -7,15 +7,28 @@ machine build(builder: @mutable BuildPlan) {
  Build::select_provider::<|app|::Console, |app|::LinuxArm64ConsoleWrite>(builder, linux_arm64);
  Build::select_provider::<|app|::Console, |app|::LinuxX86ConsoleWrite>(builder, linux_x86_64);
  Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, macos_arm64);
+ Build::select_provider::<|app|::Console, |app|::PosixConsoleWrite>(builder, macos_x86_64);
 
  Build::select_provider::<|app|::Console, |app|::WindowsConsoleWrite>(builder, windows_x86_64);
+ Build::select_provider::<|app|::Console, |app|::WindowsConsoleWrite>(builder, windows_arm64);
 
  Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+ Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+ Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+ Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+ Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+ Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
 
  Build::bind_native::<|app|::PosixConsoleIo::write>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
         install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
     } });
+ Build::bind_native::<|app|::PosixConsoleIo::write>(builder, macos_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+        install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
+    } });
  Build::bind_native::<|app|::WindowsConsoleIo::write>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+        library: "msvcrt.dll", export: "_write"
+    } });
+ Build::bind_native::<|app|::WindowsConsoleIo::write>(builder, windows_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
         library: "msvcrt.dll", export: "_write"
     } });
 
