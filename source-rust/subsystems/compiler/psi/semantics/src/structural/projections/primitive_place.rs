@@ -1395,6 +1395,105 @@ mod declaration_lookup_tests {
     }
 
     #[test]
+    fn canonical_and_qualification_paths_keep_distinct_field_identities() {
+        use semantic_vocabulary::{CanonicalStructuralPathSegment as Canonical, StructuralCaseId};
+        use terminal_psi::{StructuralCaseDeclaration, StructuralPathSegment as Runtime};
+
+        let upper = 1_u64 << 32;
+        let root = id(upper + 1);
+        let leaf = id(upper + 2);
+        let case_id = StructuralCaseId::new(upper + 10).unwrap();
+        let field_id = StructuralFieldId::new(upper + 100).unwrap();
+        let mut payload = field(7, StructuralFieldType::Structural(id(2)), None);
+        payload.id = field_id;
+        let direct = field(100, StructuralFieldType::Structural(id(1)), None);
+        let variant = StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: case_id,
+            identity: TerminalIdentityIndex(10),
+            fields: vec![direct.clone(), payload],
+        };
+        let other = StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralCaseId::new(10).unwrap(),
+            identity: TerminalIdentityIndex(11),
+            fields: Vec::new(),
+        };
+        let mut owner = declaration(
+            3,
+            StructuralTypeShape::Mixed {
+                fields: vec![direct.clone()],
+                cases: vec![other, variant],
+            },
+        );
+        owner.id = root;
+        let mut selected = declaration(4, StructuralTypeShape::Opaque);
+        selected.id = leaf;
+        let mut types = [
+            declaration(1, StructuralTypeShape::Opaque),
+            declaration(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: leaf,
+                    length: terminal_psi::ArrayExtent::Literal(4),
+                },
+            ),
+            owner,
+            selected,
+        ];
+        let path = [
+            Canonical::Case(case_id),
+            Canonical::Field(field_id),
+            Canonical::FixedIndex(3),
+        ];
+        let tip = canonical_structural_path_tip(types.iter(), root, &path).unwrap();
+        assert!(std::ptr::eq(tip, &types[3]));
+        let mut dependencies = Vec::new();
+        crate::canonical_storage_dependencies(types.iter(), root, &path, &mut dependencies, true)
+            .unwrap();
+        assert_eq!(dependencies, [root, root, id(2), leaf]);
+        let mut stored =
+            crate::canonical_structural_storage_path(types.iter(), root, &path).unwrap();
+        assert_eq!(
+            stored,
+            [
+                Runtime::Case(case_id),
+                field_step(7),
+                Runtime::FixedIndex(3)
+            ]
+        );
+        stored[2] = Runtime::AllElements;
+        assert_eq!(
+            crate::qualification_path_carrier(types.iter(), root, &stored),
+            Some(leaf)
+        );
+        assert_eq!(
+            crate::qualification_path_carrier(
+                types.iter(),
+                root,
+                &[Runtime::Case(case_id), field_step(100)]
+            ),
+            Some(id(1))
+        );
+        assert_eq!(
+            canonical_structural_path_tip(types.iter(), root, &[Canonical::Field(direct.id)])
+                .unwrap()
+                .id,
+            id(1)
+        );
+        assert!(canonical_structural_path_tip(types.iter(), root, &path[..1]).is_none());
+        assert!(canonical_structural_path_tip(types.iter(), id(1), &path).is_none());
+
+        // A unique runtime identity must also resolve to a unique structural field.
+        let StructuralTypeShape::Mixed { cases, .. } = &mut types[2].shape else {
+            unreachable!()
+        };
+        cases[1].fields[0].id = field_id;
+        assert!(canonical_structural_path_tip(types.iter(), root, &path).is_none());
+        assert!(crate::qualification_path_carrier(types.iter(), root, &stored).is_none());
+    }
+
+    #[test]
     fn storage_selection_borrows_the_exact_suffix_including_empty_and_long_paths() {
         use StructuralPathSegment::FixedIndex;
         let types = declarations();

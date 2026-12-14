@@ -15,6 +15,8 @@ public const SP_SHAPE_FIXED_ARRAY: u8 = 2u8;
 public const SP_SHAPE_ELEMENT_VIEW: u8 = 3u8;
 public const SP_SHAPE_REFERENCE: u8 = 4u8;
 public const SP_SHAPE_LEAF: u8 = 5u8;
+public const SP_SHAPE_MIXED: u8 = 6u8;
+public const SP_SHAPE_TARGET_SUM: u8 = 7u8;
 
 public data PathSegment [copy] {
     kind: u8;
@@ -27,31 +29,31 @@ public data PathSpan [copy] {
     len: u64;
 }
 
-public data SpTypeRow [copy] {
-    type_id: u32;
-    shape: u8;
-    child_type: u32;
-    has_literal_len: bool;
+// Canonical paths name 64-bit structural fields. Qualification paths name
+// the 32-bit terminal identity stored on that same field declaration.
+public data StructuralTypeRow [copy] {
+    type_id: u64;
+    child_type: u64;
     literal_len: u64;
-    items_start: u64;
-    items_len: u64;
-}
-
-public data SpFieldRow [copy] {
-    field_id: u32;
-    erased: bool;
-    child_type: u32;
-}
-
-public data SpCaseRow [copy] {
-    case_id: u32;
     fields_start: u64;
     fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+    shape: u8;
+    has_literal_len: bool;
 }
 
-public data TipResult [copy] {
-    found: bool;
-    type_id: u32;
+public data StructuralFieldRow [copy] {
+    field_id: u64;
+    child_type: u64;
+    identity: u32;
+    erased: bool;
+}
+
+public data StructuralCaseRow [copy] {
+    case_id: u64;
+    fields_start: u64;
+    fields_len: u64;
 }
 
 machine same_location_seg(
@@ -308,8 +310,8 @@ public machine structural_memberships_disjoint_from_write(
 
 // Handles are one-based. A missing or ambiguous declaration has handle zero.
 machine unique_type_handle(
-    types: @[SpTypeRow],
-    type_id: u32,
+    types: @[StructuralTypeRow],
+    type_id: u64,
     index: u64,
     selected: u64
 ) -> u64
@@ -317,7 +319,7 @@ machine unique_type_handle(
     terminates by types.length - index
 {
     transition {
-        type_id == 0u32 -> 0u64,
+        type_id == 0u64 -> 0u64,
         index == types.length -> selected,
         types[index].type_id != type_id -> unique_type_handle(types, type_id, index + 1u64, selected),
         selected != 0u64 -> 0u64,
@@ -325,40 +327,64 @@ machine unique_type_handle(
     }
 }
 
-// Carry the child type directly. Both record and case fields use the same
-// checked span, uniqueness and erasure rules.
+machine unique_field_handle(
+    fields: @[StructuralFieldRow],
+    selector: u64,
+    by_identity: bool,
+    index: u64,
+    selected: u64
+) -> u64
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    transition {
+        selector == 0u64 -> 0u64,
+        index == fields.length -> selected,
+        _ -> {
+            let field: StructuralFieldRow = fields[index];
+            let key: u64 = match by_identity {
+                true -> field.identity as u64,
+                false -> field.field_id
+            };
+            transition {
+                key != selector -> unique_field_handle(fields, selector, by_identity, index + 1u64, selected),
+                selected != 0u64 || field.erased -> 0u64,
+                _ -> unique_field_handle(fields, selector, by_identity, index + 1u64, index + 1u64)
+            }
+        }
+    }
+}
+
 machine field_child(
-    fields: @[SpFieldRow],
+    fields: @[StructuralFieldRow],
     start: u64,
     length: u64,
-    field_id: u64
-) -> u32 {
+    selector: u64,
+    qualification: bool
+) -> u64 {
     transition {
-        field_id == 0u64 || start > fields.length -> 0u32,
-        length > fields.length - start -> 0u32,
-        _ -> select(@fields[start..start + length], field_id, 0u64, 0u32)
-    }
-
-    machine select(
-        fields: @[SpFieldRow],
-        field_id: u64,
-        index: u64,
-        child: u32
-    ) -> u32
-        requires index <= fields.length
-        terminates by fields.length - index
-    {
-        transition {
-            index == fields.length -> child,
-            (fields[index].field_id as u64) != field_id -> select(fields, field_id, index + 1u64, child),
-            child != 0u32 || fields[index].erased || fields[index].child_type == 0u32 -> 0u32,
-            _ -> select(fields, field_id, index + 1u64, fields[index].child_type)
+        start > fields.length -> 0u64,
+        length > fields.length - start -> 0u64,
+        _ -> {
+            let members: @[StructuralFieldRow] = @fields[start..start + length];
+            let handle: u64 = unique_field_handle(members, selector, qualification, 0u64, 0u64);
+            transition handle > 0u64 && handle <= members.length {
+                false -> 0u64,
+                true -> {
+                    let field: StructuralFieldRow = members[handle - 1u64];
+                    // Rust live_field also requires a unique structural ID.
+                    transition qualification && unique_field_handle(members, field.field_id, false, 0u64, 0u64) != handle {
+                        true -> 0u64,
+                        false -> field.child_type
+                    }
+                }
+            }
         }
     }
 }
 
 machine unique_case_handle(
-    cases: @[SpCaseRow],
+    cases: @[StructuralCaseRow],
     case_id: u64,
     index: u64,
     selected: u64
@@ -368,95 +394,127 @@ machine unique_case_handle(
 {
     transition {
         index == cases.length -> selected,
-        (cases[index].case_id as u64) != case_id -> unique_case_handle(cases, case_id, index + 1u64, selected),
+        cases[index].case_id != case_id -> unique_case_handle(cases, case_id, index + 1u64, selected),
         selected != 0u64 -> 0u64,
         _ -> unique_case_handle(cases, case_id, index + 1u64, index + 1u64)
     }
 }
 
-// A case selector must be followed immediately by its field. Consume them
-// together so the walk only needs the type ID at the current position.
-machine projection_type(
-    types: @[SpTypeRow],
-    fields: @[SpFieldRow],
-    cases: @[SpCaseRow],
-    root: u32,
+// A case selector must be followed immediately by its payload field.
+machine projection_declaration(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    root: u64,
     path: @[PathSegment],
-    index: u64
-) -> u32
+    index: u64,
+    qualification: bool
+) -> u64
     requires index <= path.length
     terminates by path.length - index
 {
     let handle: u64 = unique_type_handle(types, root, 0u64, 0u64);
     transition {
-        handle == 0u64 || handle > types.length -> 0u32,
-        index == path.length -> root,
+        handle == 0u64 || handle > types.length -> 0u64,
+        index == path.length -> handle,
         _ -> {
-            let owner: SpTypeRow = types[handle - 1u64];
+            let owner: StructuralTypeRow = types[handle - 1u64];
             let segment: PathSegment = path[index];
             transition {
-                segment.kind != SP_SEG_CASE -> projection_type(types, fields, cases, project_child(owner, segment, fields), path, index + 1u64),
-                owner.shape != SP_SHAPE_SUM || index + 1u64 >= path.length -> 0u32,
-                path[index + 1u64].kind != SP_SEG_FIELD -> 0u32,
+                segment.kind != SP_SEG_CASE -> {
+                    let child: u64 = project_child(owner, segment, fields, qualification);
+                    projection_declaration(types, fields, cases, child, path, index + 1u64, qualification)
+                },
+                !has_cases(owner.shape) || index + 1u64 >= path.length -> 0u64,
+                path[index + 1u64].kind != SP_SEG_FIELD -> 0u64,
                 _ -> {
-                    let child: u32 = case_field_child(owner, segment.a, path[index + 1u64].a, cases, fields);
-                    projection_type(types, fields, cases, child, path, index + 2u64)
+                    let child: u64 = case_field_child(owner, segment.a, path[index + 1u64].a, cases, fields, qualification);
+                    projection_declaration(types, fields, cases, child, path, index + 2u64, qualification)
                 }
             }
         }
     }
 }
 
+machine has_cases(
+    shape: u8
+) -> bool {
+    shape == SP_SHAPE_SUM || shape == SP_SHAPE_MIXED || shape == SP_SHAPE_TARGET_SUM
+}
+
+machine has_direct_fields(
+    shape: u8
+) -> bool {
+    shape == SP_SHAPE_RECORD || shape == SP_SHAPE_MIXED || shape == SP_SHAPE_TARGET_SUM
+}
+
 machine case_field_child(
-    owner: SpTypeRow,
+    owner: StructuralTypeRow,
     case_id: u64,
-    field_id: u64,
-    cases: @[SpCaseRow],
-    fields: @[SpFieldRow]
-) -> u32 {
+    selector: u64,
+    cases: @[StructuralCaseRow],
+    fields: @[StructuralFieldRow],
+    qualification: bool
+) -> u64 {
     transition {
-        case_id == 0u64 || owner.items_start > cases.length -> 0u32,
-        owner.items_len > cases.length - owner.items_start -> 0u32,
+        case_id == 0u64 || owner.cases_start > cases.length -> 0u64,
+        owner.cases_len > cases.length - owner.cases_start -> 0u64,
         _ -> {
-            let variants: @[SpCaseRow] = @cases[owner.items_start..owner.items_start + owner.items_len];
+            let variants: @[StructuralCaseRow] = @cases[owner.cases_start..owner.cases_start + owner.cases_len];
             let selected: u64 = unique_case_handle(variants, case_id, 0u64, 0u64);
             transition selected > 0u64 && selected <= variants.length {
                 true -> {
-                    let variant: SpCaseRow = variants[selected - 1u64];
-                    field_child(fields, variant.fields_start, variant.fields_len, field_id)
+                    let variant: StructuralCaseRow = variants[selected - 1u64];
+                    field_child(fields, variant.fields_start, variant.fields_len, selector, qualification)
                 },
-                _ -> 0u32
+                _ -> 0u64
             }
         }
     }
 }
 
 machine project_child(
-    owner: SpTypeRow,
+    owner: StructuralTypeRow,
     segment: PathSegment,
-    fields: @[SpFieldRow]
-) -> u32 {
+    fields: @[StructuralFieldRow],
+    qualification: bool
+) -> u64 {
     let array: bool = owner.shape == SP_SHAPE_FIXED_ARRAY;
     let view: bool = owner.shape == SP_SHAPE_ELEMENT_VIEW;
     transition {
-        segment.kind == SP_SEG_FIELD && owner.shape == SP_SHAPE_RECORD -> field_child(fields, owner.items_start, owner.items_len, segment.a),
+        segment.kind == SP_SEG_FIELD && has_direct_fields(owner.shape) -> field_child(fields, owner.fields_start, owner.fields_len, segment.a, qualification),
         segment.kind == SP_SEG_REFERENT && owner.shape == SP_SHAPE_REFERENCE -> owner.child_type,
         segment.kind == SP_SEG_FIXED_INDEX && (view || (array && owner.has_literal_len && segment.a < owner.literal_len)) -> owner.child_type,
-        segment.kind == SP_SEG_ALL_ELEMENTS && (array || view) -> owner.child_type,
-        _ -> 0u32
+        qualification && (array || view) && segment.kind == SP_SEG_ALL_ELEMENTS -> owner.child_type,
+        qualification && (array || view) && segment.kind == SP_SEG_RUNTIME_INDEX && segment.a != 0u64 && segment.b != 0u64 -> owner.child_type,
+        _ -> 0u64
     }
 }
 
-public machine canonical_projection_tip(
-    types: @[SpTypeRow],
-    fields: @[SpFieldRow],
-    cases: @[SpCaseRow],
-    root: u32,
-    path: @[PathSegment],
-    len: u64
-) -> TipResult
-    requires len <= path.length
-{
-    let tip: u32 = projection_type(types, fields, cases, root, @path[..len], 0u64);
-    TipResult { found: tip != 0u32, type_id: tip }
+// Like Rust's borrowed declaration, the one-based handle indexes types.
+// Zero means the root, a selector or the final declaration did not resolve.
+public machine canonical_structural_path_tip(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    root: u64,
+    path: @[PathSegment]
+) -> u64 {
+    projection_declaration(types, fields, cases, root, path, 0u64, false)
+}
+
+// Qualification paths use runtime field identities and can cross AllElements.
+// Return the carrier's structural ID, with zero reserved for failure.
+public machine qualification_path_carrier(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    root: u64,
+    path: @[PathSegment]
+) -> u64 {
+    let handle: u64 = projection_declaration(types, fields, cases, root, path, 0u64, true);
+    transition handle > 0u64 && handle <= types.length {
+        true -> types[handle - 1u64].type_id,
+        false -> 0u64
+    }
 }

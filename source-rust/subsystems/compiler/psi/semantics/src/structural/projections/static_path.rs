@@ -184,15 +184,7 @@ pub fn canonical_structural_path_tip<'a>(
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<&'a StructuralTypeDeclaration> {
-    let declaration = |identity| declarations.unique(identity);
-    canonical_projection_declaration_with_lookup(
-        declarations.clone(),
-        declaration,
-        root,
-        path,
-        None,
-        None,
-    )
+    canonical_projection_declaration(declarations, root, path, None, None)
 }
 
 pub fn canonical_case_leaf_type<'a>(
@@ -223,16 +215,8 @@ pub(crate) fn canonical_storage_dependencies<'a>(
     dependencies: &mut impl Extend<StructuralTypeId>,
     include_root: bool,
 ) -> Option<()> {
-    let declaration = |identity| types.unique(identity);
     let mut record = |id| dependencies.extend(std::iter::once(id));
-    canonical_projection_type_with_lookup(
-        types.clone(),
-        declaration,
-        root,
-        path,
-        None,
-        Some((include_root, &mut record)),
-    )?;
+    canonical_projection_declaration(types, root, path, None, Some((include_root, &mut record)))?;
     Some(())
 }
 
@@ -287,40 +271,11 @@ pub(crate) fn canonical_projection_type<'a>(
     path: &[CanonicalStructuralPathSegment],
     storage: Option<&mut Vec<StructuralPathSegment>>,
 ) -> Option<StructuralTypeId> {
-    let declaration = |identity| types.unique(identity);
-    canonical_projection_declaration_with_lookup(
-        types.clone(),
-        declaration,
-        root,
-        path,
-        storage,
-        None,
-    )
-    .map(|selected| selected.id)
+    canonical_projection_declaration(types, root, path, storage, None).map(|selected| selected.id)
 }
 
-fn canonical_projection_type_with_lookup<'a>(
+fn canonical_projection_declaration<'a>(
     types: impl crate::StructuralDeclarations<'a>,
-    declaration: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>,
-    root: StructuralTypeId,
-    path: &[CanonicalStructuralPathSegment],
-    storage: Option<&mut Vec<StructuralPathSegment>>,
-    dependencies: Option<(bool, &mut dyn FnMut(StructuralTypeId))>,
-) -> Option<StructuralTypeId> {
-    canonical_projection_declaration_with_lookup(
-        types,
-        declaration,
-        root,
-        path,
-        storage,
-        dependencies,
-    )
-    .map(|selected| selected.id)
-}
-
-fn canonical_projection_declaration_with_lookup<'a>(
-    types: impl crate::StructuralDeclarations<'a>,
-    declaration: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>,
     mut root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     mut storage: Option<&mut Vec<StructuralPathSegment>>,
@@ -338,7 +293,7 @@ fn canonical_projection_declaration_with_lookup<'a>(
                 if case_fields.is_some() {
                     return None;
                 }
-                let StructuralTypeShape::Reference { referent, .. } = &declaration(root)?.shape
+                let StructuralTypeShape::Reference { referent, .. } = &types.unique(root)?.shape
                 else {
                     return None;
                 };
@@ -351,10 +306,7 @@ fn canonical_projection_declaration_with_lookup<'a>(
                 if case_fields.is_some() {
                     return None;
                 }
-                let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &declaration(root)?.shape
-                else {
-                    return None;
-                };
+                let cases = types.unique(root)?.shape.sum_cases()?;
                 case_fields = Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);
                 if let Some(storage) = storage.as_mut() {
                     storage.push(StructuralPathSegment::Case(*identity));
@@ -363,10 +315,7 @@ fn canonical_projection_declaration_with_lookup<'a>(
             CanonicalStructuralPathSegment::Field(identity) => {
                 let fields = match case_fields.take() {
                     Some(fields) => fields,
-                    None => match &declaration(root)?.shape {
-                        terminal_psi::record_or_mixed_shape_pattern!(fields) => fields,
-                        _ => return None,
-                    },
+                    None => types.unique(root)?.shape.direct_fields()?,
                 };
                 let field = exactly_one(fields.iter(), |field| field.id == *identity)?;
                 if field.relevance.is_erased() {
@@ -389,7 +338,7 @@ fn canonical_projection_declaration_with_lookup<'a>(
                 if case_fields.is_some() {
                     return None;
                 }
-                root = match &declaration(root)?.shape {
+                root = match &types.unique(root)?.shape {
                     StructuralTypeShape::FixedArray { element, length }
                         if length
                             .literal()
@@ -406,10 +355,10 @@ fn canonical_projection_declaration_with_lookup<'a>(
             }
         }
     }
-    if !(case_fields.is_none() || dependencies.is_some()) {
+    if case_fields.is_some() && dependencies.is_none() {
         return None;
     }
-    let selected = declaration(root)?;
+    let selected = types.unique(root)?;
     if let Some((include_root, dependencies)) = dependencies
         && (include_root || !path.is_empty())
     {
