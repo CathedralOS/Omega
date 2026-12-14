@@ -1192,7 +1192,7 @@ machine expr_push_binop(
         },
         _ -> {
             |acor|::emit_push(st, 0);
-            let left: u64 = st.last_expr_kind;
+            let left: u64 = |acor|::binary_operand(st);
             |acor|::op_push(st, bop, left, 0, 0);
         }
     };
@@ -2575,6 +2575,7 @@ machine compile_decl_item(
                         _ -> {
                             match |acor|::tok_is7(st, 109, 97, 99, 104, 105, 110, 101) {
                                 true -> {
+                                    prescan_result(st, |acor|::TOP_SCOPE);
                                     skip_braced_decl(st, EXPR_FUEL);
                                 },
                                 _ -> {
@@ -2917,6 +2918,48 @@ machine parse_data_field_one(
     }
 }
 
+// The declaration scan already visits every signature. Save the result
+// before emitting comparisons that use a call ahead of its definition.
+// Parameter types in this subset do not contain parentheses. The code
+// pass still parses the full signature and checks the same result slot.
+machine prescan_result(
+    st: @mutable |acor|::CompilerState,
+    parent: u64
+) {
+    |acor|::next_tok(st);
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    |acor|::expect(st, |acor|::TK_IDENT);
+    let index: u64 = |acor|::intern_machine_in(st, parent, s, l);
+    skip_params(st, EXPR_FUEL);
+    |acor|::expect(st, |acor|::TK_RPAREN);
+    match st.tok_kind == |acor|::TK_ARROW {
+        true -> {
+            |acor|::next_tok(st);
+            let slot: u64 = |acor|::scalar_type(st);
+            let result: u8 = |acor|::slot_result(slot);
+            |acor|::constrain_result(st, index, result);
+        },
+        _ -> |acor|::constrain_result(st, index, |acor|::UNIT_RESULT)
+    };
+
+    machine skip_params(
+        st: @mutable |acor|::CompilerState,
+        fuel: u64
+    )
+        terminates by fuel
+    {
+        transition {
+            st.tok_kind == |acor|::TK_RPAREN || st.tok_kind == |acor|::TK_EOF || st.err != 0 -> {},
+            fuel == 0 -> |acor|::set_err(st, |acor|::ERR_CAPACITY),
+            _ -> {
+                |acor|::next_tok(st);
+                skip_params(st, fuel - 1)
+            }
+        }
+    }
+}
+
 machine parse_signature(
     st: @mutable |acor|::CompilerState,
     index: u64
@@ -3014,11 +3057,7 @@ machine prescan_nested_step(
     mutable next_d: u64 = depth;
     match depth == 1 && |acor|::tok_is7(st, 109, 97, 99, 104, 105, 110, 101) {
         true -> {
-            |acor|::next_tok(st);
-            let ns: u64 = st.tok_start;
-            let nl: u64 = st.tok_len;
-            _ = |acor|::intern_machine_in(st, parent_fn, ns, nl);
-            |acor|::next_tok(st);
+            prescan_result(st, parent_fn);
         },
         _ -> {
             match st.tok_kind == |acor|::TK_LBRACE {

@@ -171,6 +171,8 @@ public const REG_SP: u8 = 253;
 // Reserve 250 for zero and 251 for one. Register 252 holds the word size.
 // Each further word multiple through 128 has its own register of that
 // number. No code in the callee or its caller modifies these registers.
+// Register 249 holds the order bias for unsigned comparisons.
+const REG_BIAS: u8 = 249;
 const REG_ZERO: u8 = 250;
 const REG_ONE: u8 = 251;
 public const REG_WORD: u8 = 252;
@@ -279,6 +281,7 @@ public data CompilerState {
     last_record: u64;
     last_origin: u64;
     last_explicit: u8;
+    need_bias: u8;
     need_one: u8;
     need_offset: [u8; 17];
 }
@@ -507,6 +510,12 @@ public machine patch_entry(
     entry: u64
 ) {
     let start: u64 = st.out_len;
+    match st.need_bias == 1 {
+        true -> {
+            emit_literal(st, REG_BIAS, 9223372036854775808);
+        },
+        _ -> {}
+    };
     match st.need_one == 1 {
         true -> {
             emit_literal(st, REG_ONE, 1);
@@ -2376,7 +2385,7 @@ machine array_error(
     0
 }
 
-machine scalar_type(
+public machine scalar_type(
     st: @CompilerState
 ) -> u64 {
     transition {
@@ -2760,9 +2769,16 @@ machine arithmetic_kind(
     left: u64,
     right: u64
 ) -> u64 {
+    // Arithmetic with a typed integer retains its carrier. Keep this
+    // separate from bounds on the result, which may differ from either
+    // operand. In particular, adding zero must preserve unsigned order.
+    let lhs: u64 = scalar_shape(left);
+    let rhs: u64 = scalar_shape(right);
     let small_left: bool = small_literal(left);
     let small_right: bool = small_literal(right);
     transition {
+        lhs >= SCALAR_U8 && lhs <= SCALAR_U64 -> lhs,
+        rhs >= SCALAR_U8 && rhs <= SCALAR_U64 -> rhs,
         small_left && small_right -> BOUNDED_INTEGER,
         k == OPK_SUB && (small_left || left == WIDE_LITERAL) && (small_right || right == WIDE_LITERAL) -> BOUNDED_INTEGER,
         _ -> COMPUTED_INTEGER
@@ -2774,7 +2790,8 @@ machine apply_binop(
     k: u64,
     left: u64
 ) {
-    let result: u64 = arithmetic_kind(k, left, st.last_expr_kind);
+    let right: u64 = binary_operand(st);
+    let result: u64 = arithmetic_kind(k, left, right);
     emit_pop(st, 1);
     match k == OPK_ADD {
         true -> {
@@ -2816,78 +2833,104 @@ machine apply_binop(
         },
         _ -> {}
     };
-    match k == OPK_EQ {
+    match k >= OPK_EQ && k <= OPK_GE {
+        true -> emit_comparison(st, k, left, right),
+        _ -> {}
+    };
+}
+
+// Capture the result while last_callee still names this operand. A
+// subsequent call on the right of the comparison can overwrite it.
+public machine binary_operand(
+    st: @CompilerState
+) -> u64 {
+    let callee: u64 = st.last_callee;
+    transition st.last_expr_kind == EXPR_CALL && callee < MAX_MACHINES {
+        true -> call_operand(st.m_result[callee] as u64),
+        _ -> st.last_expr_kind
+    }
+}
+
+machine call_operand(
+    result: u64
+) -> u64 {
+    transition {
+        result == UNIT_RESULT as u64 -> EXPR_UNIT,
+        result >= SCALAR_U8 && result <= SCALAR_BOOL -> result,
+        _ -> 0
+    }
+}
+
+machine emit_comparison(
+    st: @mutable CompilerState,
+    k: u64,
+    left: u64,
+    right: u64
+) {
+    let equality: bool = k == OPK_EQ || k == OPK_NEQ;
+    let reverse: bool = k == OPK_GT || k == OPK_LE;
+    let invert: bool = k == OPK_NEQ || k == OPK_LE || k == OPK_GE;
+    match left == EXPR_UNIT || right == EXPR_UNIT || (left == SCALAR_BOOL || right == SCALAR_BOOL) && (!equality || left != right) {
+        true -> set_err(st, ERR_TYPING),
+        _ -> {}
+    };
+    let lhs: u64 = scalar_shape(left);
+    let rhs: u64 = scalar_shape(right);
+    let wide_left: bool = lhs == SCALAR_U64;
+    let wide_right: bool = rhs == SCALAR_U64;
+    let signed_peer: bool = (wide_left && rhs == SCALAR_I32) || (wide_right && lhs == SCALAR_I32);
+    // For unsigned order, move the cut in Alpha's signed order by
+    // half the range. Adding the high bit toggles it modulo 2^64.
+    match (wide_left || wide_right) && !signed_peer && !equality {
         true -> {
-            let p1: u64 = emit_jcmp(st, OP_JEQ, 1, 0, 0);
-            emit_imm(st, 0, 0);
-            let p2: u64 = emit_jmp(st, 0);
-            patch_here(st, p1);
-            emit_imm(st, 0, 1);
-            patch_here(st, p2);
-            st.last_expr_kind = SCALAR_BOOL;
+            st.need_bias = 1;
+            emit_rr(st, OP_ADD, 1, REG_BIAS);
+            emit_rr(st, OP_ADD, 0, REG_BIAS);
         },
         _ -> {}
     };
-    match k == OPK_NEQ {
+    // A high unsigned word exceeds every narrower integer, including
+    // a negative i32 with the same bit pattern. Otherwise signed order
+    // suffices. Route this exceptional case to the same Boolean labels.
+    mutable high: u64 = 0;
+    match signed_peer {
         true -> {
-            let p1: u64 = emit_jcmp(st, OP_JEQ, 1, 0, 0);
-            emit_imm(st, 0, 1);
-            let p2: u64 = emit_jmp(st, 0);
-            patch_here(st, p1);
-            emit_imm(st, 0, 0);
-            patch_here(st, p2);
-            st.last_expr_kind = SCALAR_BOOL;
+            let reg: u8 = match wide_left {
+                true -> 1,
+                _ -> 0
+            };
+            high = emit_jcmp(st, OP_JLT, reg, REG_ZERO, 0);
         },
         _ -> {}
     };
-    match k == OPK_LT {
-        true -> {
-            let p1: u64 = emit_jcmp(st, OP_JLT, 1, 0, 0);
-            emit_imm(st, 0, 0);
-            let p2: u64 = emit_jmp(st, 0);
-            patch_here(st, p1);
-            emit_imm(st, 0, 1);
-            patch_here(st, p2);
-            st.last_expr_kind = SCALAR_BOOL;
-        },
+    let take_high: bool = !equality && (wide_left == reverse);
+    let branch: u64 = comparison_branch(st, equality, reverse);
+    match high != 0 && !take_high {
+        true -> patch_here(st, high),
         _ -> {}
     };
-    match k == OPK_GT {
-        true -> {
-            let p1: u64 = emit_jcmp(st, OP_JLT, 0, 1, 0);
-            emit_imm(st, 0, 0);
-            let p2: u64 = emit_jmp(st, 0);
-            patch_here(st, p1);
-            emit_imm(st, 0, 1);
-            patch_here(st, p2);
-            st.last_expr_kind = SCALAR_BOOL;
-        },
+    emit_imm(st, 0, invert as u64);
+    let end: u64 = emit_jmp(st, 0);
+    patch_here(st, branch);
+    match high != 0 && take_high {
+        true -> patch_here(st, high),
         _ -> {}
     };
-    match k == OPK_LE {
-        true -> {
-            let p1: u64 = emit_jcmp(st, OP_JLT, 0, 1, 0);
-            emit_imm(st, 0, 1);
-            let p2: u64 = emit_jmp(st, 0);
-            patch_here(st, p1);
-            emit_imm(st, 0, 0);
-            patch_here(st, p2);
-            st.last_expr_kind = SCALAR_BOOL;
-        },
-        _ -> {}
-    };
-    match k == OPK_GE {
-        true -> {
-            let p1: u64 = emit_jcmp(st, OP_JLT, 1, 0, 0);
-            emit_imm(st, 0, 1);
-            let p2: u64 = emit_jmp(st, 0);
-            patch_here(st, p1);
-            emit_imm(st, 0, 0);
-            patch_here(st, p2);
-            st.last_expr_kind = SCALAR_BOOL;
-        },
-        _ -> {}
-    };
+    emit_imm(st, 0, (!invert) as u64);
+    patch_here(st, end);
+    st.last_expr_kind = SCALAR_BOOL;
+}
+
+machine comparison_branch(
+    st: @mutable CompilerState,
+    equality: bool,
+    reverse: bool
+) -> u64 {
+    transition {
+        equality -> emit_jcmp(st, OP_JEQ, 1, 0, 0),
+        reverse -> emit_jcmp(st, OP_JLT, 0, 1, 0),
+        _ -> emit_jcmp(st, OP_JLT, 1, 0, 0)
+    }
 }
 
 public machine reduce_ops(

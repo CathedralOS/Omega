@@ -164,6 +164,7 @@ CONSTRUCTION_REFUSALS = {
     "call_statements": 249,
     "match_results": 249,
     "array_elements": 249,
+    "scalar_comparisons": 249,
     "byte_literals": 249,
     "word_immediates": 249,
     "word_literal_overflow": 246,

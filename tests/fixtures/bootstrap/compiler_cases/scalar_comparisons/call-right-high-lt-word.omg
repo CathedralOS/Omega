@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    transition 1 < fetch() { true -> 42, _ -> 0 }
+}
+
+machine fetch() -> u64 { 9223372036854775808 }

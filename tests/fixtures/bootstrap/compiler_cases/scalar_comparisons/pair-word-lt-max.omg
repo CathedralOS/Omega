@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    transition first() < second() { true -> 42, _ -> 0 }
+}
+
+machine first() -> u64 { 1 }
+machine second() -> u64 { 18446744073709551615 }
