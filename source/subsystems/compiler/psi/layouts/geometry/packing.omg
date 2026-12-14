@@ -29,58 +29,28 @@ public machine align_up(
     value: u64,
     alignment: u64
 ) -> AlignResult {
-    transition alignment == 0u64 {
-        true -> AlignResult { error: |geom|::AGG_ERR_ZERO_ALIGNMENT, value: 0u64 },
-        _ -> align_nonzero(value, alignment)
-    }
-
-    machine align_nonzero(
-        value: u64,
-        alignment: u64
-    ) -> AlignResult
-        requires alignment > 0u64
-    {
-        transition |geom|::is_power_of_two_u64(alignment) {
-            true -> align_pow2(value, alignment),
-            _ -> align_general(value, alignment)
-        }
-    }
-
-    machine align_pow2(
-        value: u64,
-        alignment: u64
-    ) -> AlignResult
-        requires alignment > 0u64
-    {
-        let mask: u64 = alignment - 1u64;
-        let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(value, mask);
-        match sum.ok {
-            true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: sum.value & (~mask) },
-            _ -> AlignResult { error: |geom|::AGG_ERR_SIZE_OVERFLOW, value: 0u64 }
-        }
-    }
-
-    machine align_general(
-        value: u64,
-        alignment: u64
-    ) -> AlignResult
-        requires alignment > 0u64
-    {
-        let remainder: u64 = value % alignment;
-        match remainder == 0u64 {
-            true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: value },
-            _ -> add_pad(value, alignment - remainder)
-        }
-    }
-
-    machine add_pad(
-        value: u64,
-        padding: u64
-    ) -> AlignResult {
-        let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(value, padding);
-        match sum.ok {
-            true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: sum.value },
-            _ -> AlignResult { error: |geom|::AGG_ERR_SIZE_OVERFLOW, value: 0u64 }
+    transition {
+        alignment == 0u64 -> AlignResult { error: |geom|::AGG_ERR_ZERO_ALIGNMENT, value: 0u64 },
+        |geom|::is_power_of_two_u64(alignment) -> {
+            let mask: u64 = alignment - 1u64;
+            let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(value, mask);
+            match sum.ok {
+                true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: sum.value & (~mask) },
+                _ -> AlignResult { error: |geom|::AGG_ERR_SIZE_OVERFLOW, value: 0u64 }
+            }
+        },
+        _ -> {
+            let remainder: u64 = value % alignment;
+            match remainder == 0u64 {
+                true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: value },
+                _ -> {
+                    let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(value, alignment - remainder);
+                    match sum.ok {
+                        true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: sum.value },
+                        _ -> AlignResult { error: |geom|::AGG_ERR_SIZE_OVERFLOW, value: 0u64 }
+                    }
+                }
+            }
         }
     }
 }
@@ -251,54 +221,33 @@ public machine conventional_sum_geometry(
     out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
     out_case_offsets: @mutable [u64]
 ) -> ConventionalSumResult {
-    transition case_field_ranges.length == 0u64 {
-        true -> empty_sum_error(|geom|::AGG_ERR_EMPTY_CASE_SET),
+    transition {
+        case_field_ranges.length == 0u64 -> empty_sum_error(|geom|::AGG_ERR_EMPTY_CASE_SET),
+        tag.byte_alignment == 0u64 -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
+        case_field_ranges.length > out_case_offset_ranges.length -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
         _ -> {
-            transition tag.byte_alignment == 0u64 {
-                true -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
-                _ -> {
-                    transition case_field_ranges.length <= out_case_offset_ranges.length {
-                        false -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
-                        true -> {
-                            let common: PackResult = pack_fields_at(common_fields, tag.byte_size, out_common_offsets, 0u64);
-                            transition common.error != |geom|::AGG_ERR_NONE {
-                                true -> empty_sum_error(common.error),
-                                _ -> {
-                                    let payload_alignment_result: PayloadAlignmentResult = find_payload_alignment(
-                                        case_field_ranges,
-                                        all_case_fields,
-                                        0u64,
-                                        1u64
-                                    );
-                                    transition payload_alignment_result.error != |geom|::AGG_ERR_NONE {
-                                        true -> empty_sum_error(payload_alignment_result.error),
-                                        _ -> {
-                                            let aligned_payload: AlignResult = align_up(common.geometry.byte_size, payload_alignment_result.alignment);
-                                            transition aligned_payload.error != |geom|::AGG_ERR_NONE {
-                                                true -> empty_sum_error(aligned_payload.error),
-                                                _ ->
-                                                    pack_cases_at(
-                                                        tag,
-                                                        common.count,
-                                                        common.geometry,
-                                                        payload_alignment_result.alignment,
-                                                        aligned_payload.value,
-                                                        common.geometry.byte_size,
-                                                        case_field_ranges,
-                                                        all_case_fields,
-                                                        out_case_offset_ranges,
-                                                        out_case_offsets,
-                                                        0u64,
-                                                        0u64
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let common: PackResult = pack_fields_at(common_fields, tag.byte_size, out_common_offsets, 0u64);
+            let payload_alignment_result: PayloadAlignmentResult = find_payload_alignment(case_field_ranges, all_case_fields, 0u64, 1u64);
+            let aligned_payload: AlignResult = align_up(common.geometry.byte_size, payload_alignment_result.alignment);
+            transition {
+                common.error != |geom|::AGG_ERR_NONE -> empty_sum_error(common.error),
+                payload_alignment_result.error != |geom|::AGG_ERR_NONE -> empty_sum_error(payload_alignment_result.error),
+                aligned_payload.error != |geom|::AGG_ERR_NONE -> empty_sum_error(aligned_payload.error),
+                _ ->
+                    pack_cases_at(
+                        tag,
+                        common.count,
+                        common.geometry,
+                        payload_alignment_result.alignment,
+                        aligned_payload.value,
+                        common.geometry.byte_size,
+                        case_field_ranges,
+                        all_case_fields,
+                        out_case_offset_ranges,
+                        out_case_offsets,
+                        0u64,
+                        0u64
+                    )
             }
         }
     }
@@ -397,51 +346,29 @@ public machine zero_sentinel_sum_geometry(
     out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
     out_case_offsets: @mutable [u64]
 ) -> ConventionalSumResult {
-    transition payload.byte_alignment == 0u64 {
-        true -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
-        _ -> check_caps(payload, out_case_offset_ranges, out_case_offsets)
-    }
-
-    machine check_caps(
-        payload: |geom|::StorageGeometry,
-        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
-        out_case_offsets: @mutable [u64]
-    ) -> ConventionalSumResult {
-        transition out_case_offset_ranges.length >= 2u64 && out_case_offsets.length >= 1u64 {
-            true -> build_sentinel(payload, out_case_offset_ranges, out_case_offsets),
-            _ -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL)
-        }
-    }
-
-    machine build_sentinel(
-        payload: |geom|::StorageGeometry,
-        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
-        out_case_offsets: @mutable [u64]
-    ) -> ConventionalSumResult
-        requires out_case_offset_ranges.length >= 2u64, out_case_offsets.length >= 1u64
-    {
-        let aligned: AlignResult = align_up(payload.byte_size, payload.byte_alignment);
-        transition aligned.error == |geom|::AGG_ERR_NONE {
-            true -> {
-                out_case_offset_ranges[0u64] = |geom|::slice_range(0u64, 0u64);
-                out_case_offset_ranges[1u64] = |geom|::slice_range(0u64, 1u64);
-                out_case_offsets[0u64] = 0u64;
-                ConventionalSumResult {
-                    error: |geom|::AGG_ERR_NONE,
-                    header: |geom|::ConventionalSumHeader {
-                        tag_byte_offset: 0u64,
-                        tag: payload,
-                        storage: |geom|::storage_geometry(aligned.value, payload.byte_alignment),
-                        common_offset_count: 0u64,
-                        payload_byte_offset: 0u64,
-                        case_count: 2u64,
-                        discriminant: |geom|::SUM_DISC_ZERO_SENTINEL,
-                        has_case_tag_values: false
-                    },
-                    total_case_offsets: 1u64
-                }
-            },
-            _ -> empty_sum_error(aligned.error)
+    let aligned: AlignResult = align_up(payload.byte_size, payload.byte_alignment);
+    transition {
+        payload.byte_alignment == 0u64 -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
+        out_case_offset_ranges.length < 2u64 || out_case_offsets.length < 1u64 -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
+        aligned.error != |geom|::AGG_ERR_NONE -> empty_sum_error(aligned.error),
+        _ -> {
+            out_case_offset_ranges[0u64] = |geom|::slice_range(0u64, 0u64);
+            out_case_offset_ranges[1u64] = |geom|::slice_range(0u64, 1u64);
+            out_case_offsets[0u64] = 0u64;
+            ConventionalSumResult {
+                error: |geom|::AGG_ERR_NONE,
+                header: |geom|::ConventionalSumHeader {
+                    tag_byte_offset: 0u64,
+                    tag: payload,
+                    storage: |geom|::storage_geometry(aligned.value, payload.byte_alignment),
+                    common_offset_count: 0u64,
+                    payload_byte_offset: 0u64,
+                    case_count: 2u64,
+                    discriminant: |geom|::SUM_DISC_ZERO_SENTINEL,
+                    has_case_tag_values: false
+                },
+                total_case_offsets: 1u64
+            }
         }
     }
 }

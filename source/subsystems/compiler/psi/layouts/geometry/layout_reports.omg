@@ -171,43 +171,58 @@ public machine layout_placement_sort_key_cmp(
         _ -> 1u64
     };
     let tag_order: i32 = cmp_u64(left_tag, right_tag);
-    transition tag_order != 0i32 {
-        true -> tag_order,
-        _ -> {
-            let offset_order: i32 = cmp_u64(left.offset, right.offset);
-            transition offset_order != 0i32 {
-                true -> offset_order,
-                _ -> {
-                    transition left_tag == 0u64 {
-                        true -> 0i32,
-                        _ -> cmp_bits_tail(left, right)
-                    }
-                }
-            }
-        }
+    let offset_order: i32 = cmp_u64(left.offset, right.offset);
+    let container_order: i32 = cmp_u64(left.container_width, right.container_width);
+    let destination_order: i32 = cmp_u64(left.destination_lsb, right.destination_lsb);
+    let source_order: i32 = cmp_u64(left.source_lsb, right.source_lsb);
+    transition {
+        tag_order != 0i32 -> tag_order,
+        offset_order != 0i32 -> offset_order,
+        left_tag == 0u64 -> 0i32,
+        container_order != 0i32 -> container_order,
+        destination_order != 0i32 -> destination_order,
+        source_order != 0i32 -> source_order,
+        _ -> cmp_u64(left.width, right.width)
     }
+}
 
-    machine cmp_bits_tail(
-        left: |sf|::LayoutPlacementReport,
-        right: |sf|::LayoutPlacementReport
-    ) -> i32 {
-        let container_order: i32 = cmp_u64(left.container_width, right.container_width);
-        transition container_order != 0i32 {
-            true -> container_order,
-            _ -> {
-                let destination_order: i32 = cmp_u64(left.destination_lsb, right.destination_lsb);
-                transition destination_order != 0i32 {
-                    true -> destination_order,
-                    _ -> {
-                        let source_order: i32 = cmp_u64(left.source_lsb, right.source_lsb);
-                        transition source_order != 0i32 {
-                            true -> source_order,
-                            _ -> cmp_u64(left.width, right.width)
-                        }
-                    }
-                }
+machine member_identity_matches(
+    left_has_id: bool,
+    left_id: u64,
+    left_name: NameSpan,
+    left_names: @[u8],
+    right_has_id: bool,
+    right_id: u64,
+    right_name: NameSpan,
+    right_names: @[u8]
+) -> bool {
+    left_has_id == right_has_id && match left_has_id {
+        true -> left_id == right_id,
+        _ -> name_bytes_eq(left_name, left_names, right_name, right_names)
+    }
+}
+
+machine member_key_cmp(
+    left_has_id: bool,
+    left_id: u64,
+    left_name: NameSpan,
+    right_has_id: bool,
+    right_id: u64,
+    right_name: NameSpan,
+    name_pool: @[u8],
+    numbered_first: bool
+) -> i32 {
+    match left_has_id != right_has_id {
+        true ->
+            match left_has_id == numbered_first {
+                true -> -1i32,
+                false -> 1i32
+            },
+        false ->
+            match left_has_id {
+                true -> cmp_u64(left_id, right_id),
+                false -> name_bytes_cmp(left_name, name_pool, right_name, name_pool)
             }
-        }
     }
 }
 
@@ -216,66 +231,37 @@ machine entry_sort_cmp(
     right: LayoutFieldEntryReport,
     name_pool: @[u8]
 ) -> i32 {
-    let member_order: i32 = member_cmp(left, right, name_pool);
+    let member_order: i32 = member_key_cmp(
+        left.has_member_identity,
+        left.member_identity,
+        left.field,
+        right.has_member_identity,
+        right.member_identity,
+        right.field,
+        name_pool,
+        true
+    );
     transition member_order != 0i32 {
         true -> member_order,
         _ -> layout_placement_sort_key_cmp(left.placement, right.placement)
-    }
-
-    machine member_cmp(
-        left: LayoutFieldEntryReport,
-        right: LayoutFieldEntryReport,
-        name_pool: @[u8]
-    ) -> i32 {
-        transition left.has_member_identity {
-            true -> {
-                transition right.has_member_identity {
-                    true -> cmp_u64(left.member_identity, right.member_identity),
-                    _ -> -1i32
-                }
-            },
-            _ -> {
-                transition right.has_member_identity {
-                    true -> 1i32,
-                    _ -> name_bytes_cmp(left.field, name_pool, right.field, name_pool)
-                }
-            }
-        }
     }
 }
 
 machine entries_are_sorted(
     entries: @[LayoutFieldEntryReport],
-    name_pool: @[u8]
-) -> bool {
-    transition entries.length <= 1u64 {
-        true -> true,
-        _ -> check_pair(entries, name_pool, 0u64)
-    }
-
-    machine check_pair(
-        entries: @[LayoutFieldEntryReport],
-        name_pool: @[u8],
-        entry_index: u64
-    ) -> bool
-        requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
-        transition entry_index < entries.length {
-            false -> true,
-            true -> {
-                let next_index: u64 = entry_index + 1u64;
-                transition next_index < entries.length {
-                    false -> true,
-                    true -> {
-                        transition entry_sort_cmp(entries[entry_index], entries[next_index], name_pool) > 0i32 {
-                            true -> false,
-                            _ -> check_pair(entries, name_pool, next_index)
-                        }
-                    }
-                }
-            }
-        }
+    name_pool: @[u8],
+    entry_index: u64
+) -> bool
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index
+{
+    transition entry_index < entries.length && entry_index + 1u64 < entries.length {
+        true ->
+            match entry_sort_cmp(entries[entry_index], entries[entry_index + 1u64], name_pool) > 0i32 {
+                true -> false,
+                _ -> entries_are_sorted(entries, name_pool, entry_index + 1u64)
+            },
+        _ -> true
     }
 }
 
@@ -304,115 +290,62 @@ machine sort_entry_indices(
     requires entries.length <= order.length
 {
     init_order_indices(order, entries.length, 0u64);
-    transition entries.length <= 1u64 {
-        true -> {},
-        _ -> {
-            transition entries_are_sorted(entries, name_pool) {
-                true -> {},
-                _ -> {
-                    heapify(entries, name_pool, order, entries.length, entries.length / 2u64);
-                    extract(entries, name_pool, order, entries.length - 1u64);
-                }
-            }
-        }
+    transition entries.length > 1u64 && !entries_are_sorted(entries, name_pool, 0u64) {
+        true -> {
+            heapify(entries, name_pool, order, entries.length, entries.length / 2u64);
+            extract(entries, name_pool, order, entries.length - 1u64);
+        },
+        _ -> {}
     }
 
-    machine index_greater_than(
+    machine index_gt(
         entries: @[LayoutFieldEntryReport],
         name_pool: @[u8],
         left_index: u64,
         right_index: u64
     ) -> bool {
-        transition left_index < entries.length && right_index < entries.length {
-            true -> {
-                entry_sort_cmp(entries[left_index], entries[right_index], name_pool) > 0i32
-            },
-            _ -> false
-        }
+        left_index < entries.length && right_index < entries.length && entry_sort_cmp(entries[left_index], entries[right_index], name_pool) > 0i32
     }
 
     machine sift_down(
         entries: @[LayoutFieldEntryReport],
         name_pool: @[u8],
         order: @mutable [u64],
-        root_index: u64,
+        current_index: u64,
         end_index: u64
     )
-        requires end_index <= order.length, root_index < end_index
+        requires end_index <= order.length, current_index < end_index
+        terminates by end_index - current_index
     {
-        sift_step(entries, name_pool, order, root_index, end_index)
-
-        machine sift_step(
-            entries: @[LayoutFieldEntryReport],
-            name_pool: @[u8],
-            order: @mutable [u64],
-            current_index: u64,
-            end_index: u64
-        )
-            requires end_index <= order.length, current_index < end_index
-            terminates by end_index - current_index
-        {
-            transition current_index < 4611686018427387904u64 {
-                true -> {
-                    let left_child: u64 = current_index + current_index + 1u64;
-                    transition left_child < end_index {
-                        true -> {
-                            let right_child: u64 = left_child + 1u64;
-                            let largest_index: u64 = pick_larger(entries, name_pool, order, current_index, left_child, right_child, end_index);
-                            transition largest_index > current_index && end_index - largest_index < end_index - current_index {
-                                true -> {
-                                    let swapped_index: u64 = order[current_index];
-                                    order[current_index] = order[largest_index];
-                                    order[largest_index] = swapped_index;
-                                    sift_step(entries, name_pool, order, largest_index, end_index)
+        transition current_index < 4611686018427387904u64 {
+            true -> {
+                let left_child: u64 = current_index + current_index + 1u64;
+                transition left_child < end_index && left_child < order.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < end_index && right_child < order.length {
+                            true ->
+                                match index_gt(entries, name_pool, order[right_child], order[left_child]) {
+                                    true -> right_child,
+                                    _ -> left_child
                                 },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
-                    }
-                },
-                _ -> {}
-            }
-        }
-    }
-
-    machine pick_larger(
-        entries: @[LayoutFieldEntryReport],
-        name_pool: @[u8],
-        order: @[u64],
-        current_index: u64,
-        left_child: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= order.length, current_index < end_index, left_child < end_index
-        ensures result < end_index
-    {
-        let best_after_left: u64 = match index_greater_than(entries, name_pool, order[left_child], order[current_index]) {
-            true -> left_child,
-            _ -> current_index
-        };
-        match right_child < end_index {
-            true -> check_right(entries, name_pool, order, best_after_left, right_child, end_index),
-            _ -> best_after_left
-        }
-    }
-
-    machine check_right(
-        entries: @[LayoutFieldEntryReport],
-        name_pool: @[u8],
-        order: @[u64],
-        best_so_far: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= order.length, best_so_far < end_index, right_child < end_index
-        ensures result < end_index
-    {
-        match index_greater_than(entries, name_pool, order[right_child], order[best_so_far]) {
-            true -> right_child,
-            _ -> best_so_far
+                            _ -> left_child
+                        };
+                        transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index
+                                && index_gt(entries, name_pool, order[best_child], order[current_index]) {
+                            true -> {
+                                let swapped_index: u64 = order[current_index];
+                                order[current_index] = order[best_child];
+                                order[best_child] = swapped_index;
+                                sift_down(entries, name_pool, order, best_child, end_index)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
         }
     }
 
@@ -428,9 +361,8 @@ machine sort_entry_indices(
     {
         transition remaining_roots > 0u64 {
             true -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down(entries, name_pool, order, root_index, count);
-                heapify(entries, name_pool, order, count, root_index)
+                sift_down(entries, name_pool, order, remaining_roots - 1u64, count);
+                heapify(entries, name_pool, order, count, remaining_roots - 1u64)
             },
             _ -> {}
         }
@@ -846,22 +778,17 @@ public machine layout_plan_reports_match_for_replay(
     ) == ID_ERR_NONE && validate_materialization_field_identities(ret_entries, ret_names) == ID_ERR_NONE;
     transition headers_match {
         true -> {
-            let current_sorted: bool = entries_are_sorted(cur_entries, cur_names);
-            let retained_sorted: bool = entries_are_sorted(ret_entries, ret_names);
-            transition current_sorted && retained_sorted {
-                true -> compare_direct(cur_entries, cur_names, ret_entries, ret_names, 0u64),
-                _ -> {
-                    match !current_sorted {
-                        true -> sort_entry_indices(cur_entries, cur_names, cur_order),
-                        _ -> {}
-                    };
-                    match !retained_sorted {
-                        true -> sort_entry_indices(ret_entries, ret_names, ret_order),
-                        _ -> {}
-                    };
-                    compare_ordered(cur_entries, cur_names, current_sorted, @cur_order[..], ret_entries, ret_names, retained_sorted, @ret_order[..], 0u64)
-                }
-            }
+            let current_sorted: bool = entries_are_sorted(cur_entries, cur_names, 0u64);
+            let retained_sorted: bool = entries_are_sorted(ret_entries, ret_names, 0u64);
+            match !current_sorted {
+                true -> sort_entry_indices(cur_entries, cur_names, cur_order),
+                _ -> {}
+            };
+            match !retained_sorted {
+                true -> sort_entry_indices(ret_entries, ret_names, ret_order),
+                _ -> {}
+            };
+            compare_ordered(cur_entries, cur_names, current_sorted, @cur_order[..], ret_entries, ret_names, retained_sorted, @ret_order[..], 0u64)
         },
         _ -> false
     }
@@ -872,30 +799,16 @@ public machine layout_plan_reports_match_for_replay(
         retained_entry: LayoutFieldEntryReport,
         ret_names: @[u8]
     ) -> bool {
-        let identity_match: bool = current_entry.has_member_identity == retained_entry.has_member_identity && (!current_entry.has_member_identity
-            || current_entry.member_identity == retained_entry.member_identity);
-        let name_or_identity_ok: bool = current_entry.has_member_identity || name_bytes_eq(current_entry.field, cur_names, retained_entry.field, ret_names);
-        identity_match && name_or_identity_ok && |sf|::placement_eq(current_entry.placement, retained_entry.placement)
-    }
-
-    machine compare_direct(
-        cur_entries: @[LayoutFieldEntryReport],
-        cur_names: @[u8],
-        ret_entries: @[LayoutFieldEntryReport],
-        ret_names: @[u8],
-        entry_index: u64
-    ) -> bool
-        requires cur_entries.length == ret_entries.length, entry_index <= cur_entries.length
-        terminates by cur_entries.length - entry_index
-    {
-        transition entry_index < cur_entries.length {
-            true ->
-                match entries_match_single(cur_entries[entry_index], cur_names, ret_entries[entry_index], ret_names) {
-                    true -> compare_direct(cur_entries, cur_names, ret_entries, ret_names, entry_index + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        }
+        member_identity_matches(
+            current_entry.has_member_identity,
+            current_entry.member_identity,
+            current_entry.field,
+            cur_names,
+            retained_entry.has_member_identity,
+            retained_entry.member_identity,
+            retained_entry.field,
+            ret_names
+        ) && |sf|::placement_eq(current_entry.placement, retained_entry.placement)
     }
 
     machine compare_ordered(
@@ -947,54 +860,23 @@ public machine layout_plan_reports_match_for_replay(
     }
 }
 
-// Compares member identity keys matching Rust `(identity, identity.is_none().then_some(name))`:
-// unnamed/positional (`!has_id`) orders before numbered (`has_id`).
-machine member_key_cmp(
-    left_has_id: bool,
-    left_id: u64,
-    left_name: NameSpan,
-    right_has_id: bool,
-    right_id: u64,
-    right_name: NameSpan,
-    name_pool: @[u8]
-) -> i32 {
-    match left_has_id != right_has_id {
-        true ->
-            match left_has_id {
-                false -> -1i32,
-                true -> 1i32
-            },
-        false ->
-            match left_has_id {
-                true -> cmp_u64(left_id, right_id),
-                false -> name_bytes_cmp(left_name, name_pool, right_name, name_pool)
-            }
-    }
-}
-
 machine sum_fields_have_duplicate(
     fields: @[ConventionalSumPayloadFieldLayoutReport],
     start: u64,
     len: u64,
     name_pool: @[u8]
 ) -> bool {
-    transition start <= fields.length && len <= fields.length - start {
-        true ->
-            match len <= 1u64 {
-                true -> false,
-                false -> {
-                    let order_state: u8 = scan_strict_fields(@fields[start..start + len], name_pool, 0u64);
-                    match order_state == 0u8 {
-                        true -> false,
-                        false ->
-                            match order_state == 1u8 {
-                                true -> true,
-                                false -> check_field_at(fields, start, len, name_pool, 0u64)
-                            }
-                    }
-                }
-            },
-        _ -> true
+    transition {
+        !(start <= fields.length && len <= fields.length - start) -> true,
+        len <= 1u64 -> false,
+        _ -> {
+            let order_state: u8 = scan_strict_fields(@fields[start..start + len], name_pool, 0u64);
+            match order_state {
+                0u8 -> false,
+                1u8 -> true,
+                _ -> check_field_at(fields, start, len, name_pool, 0u64)
+            }
+        }
     }
 
     // Returns 0u8 if strictly ascending, 1u8 if an adjacent duplicate is found, 2u8 if unsorted.
@@ -1006,12 +888,11 @@ machine sum_fields_have_duplicate(
         requires field_index < fields.length
         terminates by fields.length - field_index
     {
-        let next_index: u64 = field_index + 1u64;
-        transition next_index < fields.length {
+        transition field_index + 1u64 < fields.length {
             false -> 0u8,
             true -> {
                 let prior_field: ConventionalSumPayloadFieldLayoutReport = fields[field_index];
-                let current_field: ConventionalSumPayloadFieldLayoutReport = fields[next_index];
+                let current_field: ConventionalSumPayloadFieldLayoutReport = fields[field_index + 1u64];
                 let cmp: i32 = member_key_cmp(
                     prior_field.has_member_identity,
                     prior_field.member_identity,
@@ -1019,15 +900,13 @@ machine sum_fields_have_duplicate(
                     current_field.has_member_identity,
                     current_field.member_identity,
                     current_field.field,
-                    name_pool
+                    name_pool,
+                    false
                 );
-                match cmp < 0i32 {
-                    true -> scan_strict_fields(fields, name_pool, next_index),
-                    false ->
-                        match cmp == 0i32 {
-                            true -> 1u8,
-                            false -> 2u8
-                        }
+                match {
+                    cmp < 0i32 -> scan_strict_fields(fields, name_pool, field_index + 1u64),
+                    cmp == 0i32 -> 1u8,
+                    _ -> 2u8
                 }
             }
         }
@@ -1045,12 +924,11 @@ machine sum_fields_have_duplicate(
     {
         transition field_index < len {
             false -> false,
-            true -> {
-                transition matches_prior_field(fields, start, len, name_pool, field_index, fields[start + field_index], 0u64) {
+            true ->
+                match matches_prior_field(fields, start, len, name_pool, field_index, fields[start + field_index], 0u64) {
                     true -> true,
                     _ -> check_field_at(fields, start, len, name_pool, field_index + 1u64)
                 }
-            }
         }
     }
 
@@ -1070,11 +948,16 @@ machine sum_fields_have_duplicate(
             false -> false,
             true -> {
                 let prior_field: ConventionalSumPayloadFieldLayoutReport = fields[start + prior_index];
-                let duplicate: bool = match current_field.has_member_identity {
-                    true -> prior_field.has_member_identity && prior_field.member_identity == current_field.member_identity,
-                    _ -> !prior_field.has_member_identity && name_bytes_eq(prior_field.field, name_pool, current_field.field, name_pool)
-                };
-                transition duplicate {
+                match member_identity_matches(
+                        prior_field.has_member_identity,
+                        prior_field.member_identity,
+                        prior_field.field,
+                        name_pool,
+                        current_field.has_member_identity,
+                        current_field.member_identity,
+                        current_field.field,
+                        name_pool
+                    ) {
                     true -> true,
                     _ -> matches_prior_field(fields, start, len, name_pool, field_index, current_field, prior_index + 1u64)
                 }
@@ -1091,18 +974,14 @@ machine sum_cases_have_duplicate(
         true -> false,
         false -> {
             let order_state: u8 = scan_strict_cases(cases, name_pool, 1u64);
-            match order_state == 0u8 {
-                true -> false,
-                false ->
-                    match order_state == 1u8 {
-                        true -> true,
-                        false -> check_case_at(cases, name_pool, 0u64)
-                    }
+            match order_state {
+                0u8 -> false,
+                1u8 -> true,
+                _ -> check_case_at(cases, name_pool, 0u64)
             }
         }
     }
 
-    // Returns 0u8 if strictly ascending, 1u8 if an adjacent duplicate is found, 2u8 if unsorted.
     machine scan_strict_cases(
         cases: @[ConventionalSumCaseLayoutReport],
         name_pool: @[u8],
@@ -1123,15 +1002,13 @@ machine sum_cases_have_duplicate(
                     current_case.has_member_identity,
                     current_case.member_identity,
                     current_case.case_name,
-                    name_pool
+                    name_pool,
+                    false
                 );
-                match cmp < 0i32 {
-                    true -> scan_strict_cases(cases, name_pool, case_index + 1u64),
-                    false ->
-                        match cmp == 0i32 {
-                            true -> 1u8,
-                            false -> 2u8
-                        }
+                match {
+                    cmp < 0i32 -> scan_strict_cases(cases, name_pool, case_index + 1u64),
+                    cmp == 0i32 -> 1u8,
+                    _ -> 2u8
                 }
             }
         }
@@ -1147,12 +1024,11 @@ machine sum_cases_have_duplicate(
     {
         transition case_index < cases.length {
             false -> false,
-            true -> {
-                transition matches_prior_case(cases, name_pool, case_index, cases[case_index], 0u64) {
+            true ->
+                match matches_prior_case(cases, name_pool, case_index, cases[case_index], 0u64) {
                     true -> true,
                     _ -> check_case_at(cases, name_pool, case_index + 1u64)
                 }
-            }
         }
     }
 
@@ -1170,11 +1046,16 @@ machine sum_cases_have_duplicate(
             false -> false,
             true -> {
                 let prior_case: ConventionalSumCaseLayoutReport = cases[prior_index];
-                let duplicate: bool = match current_case.has_member_identity {
-                    true -> prior_case.has_member_identity && prior_case.member_identity == current_case.member_identity,
-                    _ -> !prior_case.has_member_identity && name_bytes_eq(prior_case.case_name, name_pool, current_case.case_name, name_pool)
-                };
-                transition duplicate {
+                match member_identity_matches(
+                        prior_case.has_member_identity,
+                        prior_case.member_identity,
+                        prior_case.case_name,
+                        name_pool,
+                        current_case.has_member_identity,
+                        current_case.member_identity,
+                        current_case.case_name,
+                        name_pool
+                    ) {
                     true -> true,
                     _ -> matches_prior_case(cases, name_pool, case_index, current_case, prior_index + 1u64)
                 }
@@ -1250,11 +1131,17 @@ machine sum_field_slices_match(
             true -> {
                 let current_field: ConventionalSumPayloadFieldLayoutReport = cur_fields[cur_start + field_index];
                 let retained_field: ConventionalSumPayloadFieldLayoutReport = ret_fields[ret_start + field_index];
-                let identity_match: bool = current_field.has_member_identity == retained_field.has_member_identity && (!current_field.has_member_identity
-                    || current_field.member_identity == retained_field.member_identity);
-                let name_ok: bool = current_field.has_member_identity || name_bytes_eq(current_field.field, cur_names, retained_field.field, ret_names);
-                transition identity_match && name_ok && current_field.offset == retained_field.offset && current_field.size == retained_field.size
-                        && current_field.align == retained_field.align {
+                let same_member: bool = member_identity_matches(
+                    current_field.has_member_identity,
+                    current_field.member_identity,
+                    current_field.field,
+                    cur_names,
+                    retained_field.has_member_identity,
+                    retained_field.member_identity,
+                    retained_field.field,
+                    ret_names
+                );
+                transition same_member && current_field.offset == retained_field.offset && current_field.size == retained_field.size && current_field.align == retained_field.align {
                     true -> compare_field_at(cur_fields, cur_start, cur_names, ret_fields, ret_start, ret_names, len, field_index + 1u64),
                     _ -> false
                 }
@@ -1310,9 +1197,16 @@ public machine conventional_sum_layout_reports_match_for_replay(
             true -> {
                 let current_case: ConventionalSumCaseLayoutReport = cur_cases[case_index];
                 let retained_case: ConventionalSumCaseLayoutReport = ret_cases[case_index];
-                let identity_match: bool = current_case.has_member_identity == retained_case.has_member_identity && (!current_case.has_member_identity
-                    || current_case.member_identity == retained_case.member_identity);
-                let name_ok: bool = current_case.has_member_identity || name_bytes_eq(current_case.case_name, cur_names, retained_case.case_name, ret_names);
+                let same_member: bool = member_identity_matches(
+                    current_case.has_member_identity,
+                    current_case.member_identity,
+                    current_case.case_name,
+                    cur_names,
+                    retained_case.has_member_identity,
+                    retained_case.member_identity,
+                    retained_case.case_name,
+                    ret_names
+                );
                 let fields_match: bool = sum_field_slices_match(
                     cur_payloads,
                     current_case.payload_start,
@@ -1323,7 +1217,7 @@ public machine conventional_sum_layout_reports_match_for_replay(
                     retained_case.payload_len,
                     ret_names
                 );
-                transition identity_match && name_ok && current_case.ordinal == retained_case.ordinal && fields_match {
+                transition same_member && current_case.ordinal == retained_case.ordinal && fields_match {
                     true -> compare_case_at(cur_cases, cur_payloads, cur_names, ret_cases, ret_payloads, ret_names, case_index + 1u64),
                     _ -> false
                 }
@@ -1347,36 +1241,19 @@ machine demand_sort_cmp(
 
 machine demands_are_sorted(
     demands: @[PrivateCallbackLayoutDemandReport],
-    name_pool: @[u8]
-) -> bool {
-    transition demands.length <= 1u64 {
-        true -> true,
-        _ -> check_pair(demands, name_pool, 0u64)
-    }
-
-    machine check_pair(
-        demands: @[PrivateCallbackLayoutDemandReport],
-        name_pool: @[u8],
-        demand_index: u64
-    ) -> bool
-        requires demand_index <= demands.length
-        terminates by demands.length - demand_index
-    {
-        transition demand_index < demands.length {
-            false -> true,
-            true -> {
-                let next_index: u64 = demand_index + 1u64;
-                transition next_index < demands.length {
-                    false -> true,
-                    true -> {
-                        transition demand_sort_cmp(demands[demand_index], demands[next_index], name_pool) > 0i32 {
-                            true -> false,
-                            _ -> check_pair(demands, name_pool, next_index)
-                        }
-                    }
-                }
-            }
-        }
+    name_pool: @[u8],
+    demand_index: u64
+) -> bool
+    requires demand_index <= demands.length
+    terminates by demands.length - demand_index
+{
+    transition demand_index < demands.length && demand_index + 1u64 < demands.length {
+        true ->
+            match demand_sort_cmp(demands[demand_index], demands[demand_index + 1u64], name_pool) > 0i32 {
+                true -> false,
+                _ -> demands_are_sorted(demands, name_pool, demand_index + 1u64)
+            },
+        _ -> true
     }
 }
 
@@ -1388,115 +1265,62 @@ machine sort_demand_indices(
     requires demands.length <= order.length
 {
     init_order_indices(order, demands.length, 0u64);
-    transition demands.length <= 1u64 {
-        true -> {},
-        _ -> {
-            transition demands_are_sorted(demands, name_pool) {
-                true -> {},
-                _ -> {
-                    heapify(demands, name_pool, order, demands.length, demands.length / 2u64);
-                    extract(demands, name_pool, order, demands.length - 1u64);
-                }
-            }
-        }
+    transition demands.length > 1u64 && !demands_are_sorted(demands, name_pool, 0u64) {
+        true -> {
+            heapify(demands, name_pool, order, demands.length, demands.length / 2u64);
+            extract(demands, name_pool, order, demands.length - 1u64);
+        },
+        _ -> {}
     }
 
-    machine index_greater_than(
+    machine index_gt(
         demands: @[PrivateCallbackLayoutDemandReport],
         name_pool: @[u8],
         left_index: u64,
         right_index: u64
     ) -> bool {
-        transition left_index < demands.length && right_index < demands.length {
-            true -> {
-                demand_sort_cmp(demands[left_index], demands[right_index], name_pool) > 0i32
-            },
-            _ -> false
-        }
+        left_index < demands.length && right_index < demands.length && demand_sort_cmp(demands[left_index], demands[right_index], name_pool) > 0i32
     }
 
     machine sift_down(
         demands: @[PrivateCallbackLayoutDemandReport],
         name_pool: @[u8],
         order: @mutable [u64],
-        root_index: u64,
+        current_index: u64,
         end_index: u64
     )
-        requires end_index <= order.length, root_index < end_index
+        requires end_index <= order.length, current_index < end_index
+        terminates by end_index - current_index
     {
-        sift_step(demands, name_pool, order, root_index, end_index)
-
-        machine sift_step(
-            demands: @[PrivateCallbackLayoutDemandReport],
-            name_pool: @[u8],
-            order: @mutable [u64],
-            current_index: u64,
-            end_index: u64
-        )
-            requires end_index <= order.length, current_index < end_index
-            terminates by end_index - current_index
-        {
-            transition current_index < 4611686018427387904u64 {
-                true -> {
-                    let left_child: u64 = current_index + current_index + 1u64;
-                    transition left_child < end_index {
-                        true -> {
-                            let right_child: u64 = left_child + 1u64;
-                            let largest_index: u64 = pick_larger(demands, name_pool, order, current_index, left_child, right_child, end_index);
-                            transition largest_index > current_index && end_index - largest_index < end_index - current_index {
-                                true -> {
-                                    let swapped_index: u64 = order[current_index];
-                                    order[current_index] = order[largest_index];
-                                    order[largest_index] = swapped_index;
-                                    sift_step(demands, name_pool, order, largest_index, end_index)
+        transition current_index < 4611686018427387904u64 {
+            true -> {
+                let left_child: u64 = current_index + current_index + 1u64;
+                transition left_child < end_index && left_child < order.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < end_index && right_child < order.length {
+                            true ->
+                                match index_gt(demands, name_pool, order[right_child], order[left_child]) {
+                                    true -> right_child,
+                                    _ -> left_child
                                 },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
-                    }
-                },
-                _ -> {}
-            }
-        }
-    }
-
-    machine pick_larger(
-        demands: @[PrivateCallbackLayoutDemandReport],
-        name_pool: @[u8],
-        order: @[u64],
-        current_index: u64,
-        left_child: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= order.length, current_index < end_index, left_child < end_index
-        ensures result < end_index
-    {
-        let best_after_left: u64 = match index_greater_than(demands, name_pool, order[left_child], order[current_index]) {
-            true -> left_child,
-            _ -> current_index
-        };
-        match right_child < end_index {
-            true -> check_right(demands, name_pool, order, best_after_left, right_child, end_index),
-            _ -> best_after_left
-        }
-    }
-
-    machine check_right(
-        demands: @[PrivateCallbackLayoutDemandReport],
-        name_pool: @[u8],
-        order: @[u64],
-        best_so_far: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= order.length, best_so_far < end_index, right_child < end_index
-        ensures result < end_index
-    {
-        match index_greater_than(demands, name_pool, order[right_child], order[best_so_far]) {
-            true -> right_child,
-            _ -> best_so_far
+                            _ -> left_child
+                        };
+                        transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index
+                                && index_gt(demands, name_pool, order[best_child], order[current_index]) {
+                            true -> {
+                                let swapped_index: u64 = order[current_index];
+                                order[current_index] = order[best_child];
+                                order[best_child] = swapped_index;
+                                sift_down(demands, name_pool, order, best_child, end_index)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
         }
     }
 
@@ -1512,9 +1336,8 @@ machine sort_demand_indices(
     {
         transition remaining_roots > 0u64 {
             true -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down(demands, name_pool, order, root_index, count);
-                heapify(demands, name_pool, order, count, root_index)
+                sift_down(demands, name_pool, order, remaining_roots - 1u64, count);
+                heapify(demands, name_pool, order, count, remaining_roots - 1u64)
             },
             _ -> {}
         }
@@ -1544,38 +1367,19 @@ machine sort_demand_indices(
 
 machine placements_prefix_is_sorted(
     placements: @[|sf|::LayoutPlacementReport],
-    count: u64
+    count: u64,
+    placement_index: u64
 ) -> bool
-    requires count <= placements.length
+    requires count <= placements.length, placement_index <= count
+    terminates by count - placement_index
 {
-    transition count <= 1u64 {
-        true -> true,
-        _ -> check_pair(placements, count, 0u64)
-    }
-
-    machine check_pair(
-        placements: @[|sf|::LayoutPlacementReport],
-        count: u64,
-        placement_index: u64
-    ) -> bool
-        requires count <= placements.length, placement_index <= count
-        terminates by count - placement_index
-    {
-        transition placement_index < count {
-            false -> true,
-            true -> {
-                let next_index: u64 = placement_index + 1u64;
-                transition next_index < count {
-                    false -> true,
-                    true -> {
-                        transition layout_placement_sort_key_cmp(placements[placement_index], placements[next_index]) > 0i32 {
-                            true -> false,
-                            _ -> check_pair(placements, count, next_index)
-                        }
-                    }
-                }
-            }
-        }
+    transition placement_index < count && placement_index + 1u64 < count {
+        true ->
+            match layout_placement_sort_key_cmp(placements[placement_index], placements[placement_index + 1u64]) > 0i32 {
+                true -> false,
+                _ -> placements_prefix_is_sorted(placements, count, placement_index + 1u64)
+            },
+        _ -> true
     }
 }
 
@@ -1585,93 +1389,51 @@ machine sort_placements(
 )
     requires count <= placements.length
 {
-    transition count <= 1u64 {
-        true -> {},
-        _ -> {
-            transition placements_prefix_is_sorted(placements, count) {
-                true -> {},
-                _ -> {
-                    heapify(placements, count, count / 2u64);
-                    extract(placements, count - 1u64);
-                }
-            }
-        }
+    transition count > 1u64 && !placements_prefix_is_sorted(placements, count, 0u64) {
+        true -> {
+            heapify(placements, count, count / 2u64);
+            extract(placements, count - 1u64);
+        },
+        _ -> {}
     }
 
     machine sift_down(
         placements: @mutable [|sf|::LayoutPlacementReport],
-        root_index: u64,
+        current_index: u64,
         end_index: u64
     )
-        requires end_index <= placements.length, root_index < end_index
+        requires end_index <= placements.length, current_index < end_index
+        terminates by end_index - current_index
     {
-        sift_step(placements, root_index, end_index)
-
-        machine sift_step(
-            placements: @mutable [|sf|::LayoutPlacementReport],
-            current_index: u64,
-            end_index: u64
-        )
-            requires end_index <= placements.length, current_index < end_index
-            terminates by end_index - current_index
-        {
-            transition current_index < 4611686018427387904u64 {
-                true -> {
-                    let left_child: u64 = current_index + current_index + 1u64;
-                    transition left_child < end_index {
-                        true -> {
-                            let right_child: u64 = left_child + 1u64;
-                            let largest_index: u64 = pick_larger(placements, current_index, left_child, right_child, end_index);
-                            transition largest_index > current_index && end_index - largest_index < end_index - current_index {
-                                true -> {
-                                    let swapped_placement: |sf|::LayoutPlacementReport = placements[current_index];
-                                    placements[current_index] = placements[largest_index];
-                                    placements[largest_index] = swapped_placement;
-                                    sift_step(placements, largest_index, end_index)
+        transition current_index < 4611686018427387904u64 {
+            true -> {
+                let left_child: u64 = current_index + current_index + 1u64;
+                transition left_child < end_index && left_child < placements.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < end_index && right_child < placements.length {
+                            true ->
+                                match layout_placement_sort_key_cmp(placements[right_child], placements[left_child]) > 0i32 {
+                                    true -> right_child,
+                                    _ -> left_child
                                 },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
-                    }
-                },
-                _ -> {}
-            }
-        }
-    }
-
-    machine pick_larger(
-        placements: @[|sf|::LayoutPlacementReport],
-        current_index: u64,
-        left_child: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= placements.length, current_index < end_index, left_child < end_index
-        ensures result < end_index
-    {
-        let best_after_left: u64 = match layout_placement_sort_key_cmp(placements[left_child], placements[current_index]) > 0i32 {
-            true -> left_child,
-            _ -> current_index
-        };
-        match right_child < end_index {
-            true -> check_right(placements, best_after_left, right_child, end_index),
-            _ -> best_after_left
-        }
-    }
-
-    machine check_right(
-        placements: @[|sf|::LayoutPlacementReport],
-        best_so_far: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= placements.length, best_so_far < end_index, right_child < end_index
-        ensures result < end_index
-    {
-        match layout_placement_sort_key_cmp(placements[right_child], placements[best_so_far]) > 0i32 {
-            true -> right_child,
-            _ -> best_so_far
+                            _ -> left_child
+                        };
+                        transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index
+                                && layout_placement_sort_key_cmp(placements[best_child], placements[current_index]) > 0i32 {
+                            true -> {
+                                let swapped_placement: |sf|::LayoutPlacementReport = placements[current_index];
+                                placements[current_index] = placements[best_child];
+                                placements[best_child] = swapped_placement;
+                                sift_down(placements, best_child, end_index)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
         }
     }
 
@@ -1685,9 +1447,8 @@ machine sort_placements(
     {
         transition remaining_roots > 0u64 {
             true -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down(placements, root_index, count);
-                heapify(placements, count, root_index)
+                sift_down(placements, remaining_roots - 1u64, count);
+                heapify(placements, count, remaining_roots - 1u64)
             },
             _ -> {}
         }

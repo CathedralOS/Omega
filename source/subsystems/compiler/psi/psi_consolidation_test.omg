@@ -1,21 +1,28 @@
 // Positive/negative twin tests proving Stage 1 `compiler_psi` consolidation onto
-// canonical `{psi_default_integer_layouts}`, `{omega_source_text}`,
-// `{compiler_foundation}/semantic-records/bit_ranges.omg`,
+// canonical `{psi_default_integer_layouts}`, `{psi_semantics_module_analyses}`,
+// `{omega_source_text}`, `{wire}/codec_bytes.omg`,
+// `{compiler_foundation}/semantic-records/{bit_ranges,packed_operations}.omg`,
 // `{omega}/language/core/numeric/integer.omg`, and `layouts/geometry/*`, plus
 // internal Stage 1 deduplication parity.
 
 use {compiler_foundation}/program.omg as program_arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/semantic-records/bit_ranges.omg;
+use {compiler_foundation}/semantic-records/packed_operations.omg as packed_ops;
 use {omega_source_text}/source_text.omg;
 use {psi_default_integer_layouts}/default_integer_layouts.omg as canonical_int_layouts;
+use {psi_semantics_module_analyses}/module_analyses.omg as mod_analyses;
 use layouts/geometry/geometry.omg as layout_geom;
 use layouts/geometry/layout_reports.omg;
 use layouts/geometry/materialization_records.omg as materialization;
 use layouts/geometry/packing.omg as layout_packing;
 use layouts/geometry/scalar_fragments.omg as scalar_frags;
+use layouts/geometry/tagged.omg as layout_tagged;
+use progress_evidence.omg as evidence;
 use psi.omg;
 use semantics/default_integer_layouts.omg as default_int_adapter;
+use sync-executable/producer.omg as sync_prod;
+use sync-executable/structured.omg as sync_struct;
 use types/domains.omg as psi_domains;
 
 public trait PsiConsolidationTests {
@@ -513,4 +520,200 @@ public machine test_cleanup_domains_const_args_and_branch_patching()
     require_true(!|psi|::patch_branch_true(@mutable body, 99, 6));
     require_true(!|psi|::patch_branch_false(@mutable body, 2, 0));
     require_true(!|psi|::patch_branch_false(@mutable body, 2, 512));
+}
+
+public machine test_tagged_dedup_via_module_analyses_and_tag_bit_width()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Positive & negative twins for canonical sort_dedup_u64 wired into tagged_sum_layout_validate (>16 unsorted cases).
+    mutable unique_tags: [u64; 18] = [
+        17u64,
+        3u64,
+        15u64,
+        1u64,
+        12u64,
+        8u64,
+        0u64,
+        14u64,
+        5u64,
+        11u64,
+        2u64,
+        16u64,
+        9u64,
+        4u64,
+        13u64,
+        6u64,
+        10u64,
+        7u64
+    ];
+    require_true(|mod_analyses|::sort_dedup_u64(@mutable unique_tags[..], 18u64) == 18u64);
+
+    mutable dup_tags: [u64; 18] = [
+        17u64,
+        3u64,
+        15u64,
+        1u64,
+        12u64,
+        8u64,
+        0u64,
+        14u64,
+        5u64,
+        11u64,
+        2u64,
+        16u64,
+        9u64,
+        4u64,
+        13u64,
+        3u64,
+        10u64,
+        7u64
+    ];
+    require_true(|mod_analyses|::sort_dedup_u64(@mutable dup_tags[..], 18u64) == 17u64);
+
+    let storage: |layout_geom|::StorageGeometry = |layout_geom|::storage_geometry(16u64, 8u64);
+    let tag_region: |layout_tagged|::FieldRegion = |layout_tagged|::field_region(0u64, 2u64, 2u64);
+    let empty_fields: [|layout_tagged|::FieldRegion; 0] = [];
+    mutable cases: [|layout_tagged|::CaseLayoutSlice; 18];
+    cases[0] = |layout_tagged|::case_layout_slice(17u64, 0u64, 0u64);
+    cases[1] = |layout_tagged|::case_layout_slice(3u64, 0u64, 0u64);
+    cases[2] = |layout_tagged|::case_layout_slice(15u64, 0u64, 0u64);
+    cases[3] = |layout_tagged|::case_layout_slice(1u64, 0u64, 0u64);
+    cases[4] = |layout_tagged|::case_layout_slice(12u64, 0u64, 0u64);
+    cases[5] = |layout_tagged|::case_layout_slice(8u64, 0u64, 0u64);
+    cases[6] = |layout_tagged|::case_layout_slice(0u64, 0u64, 0u64);
+    cases[7] = |layout_tagged|::case_layout_slice(14u64, 0u64, 0u64);
+    cases[8] = |layout_tagged|::case_layout_slice(5u64, 0u64, 0u64);
+    cases[9] = |layout_tagged|::case_layout_slice(11u64, 0u64, 0u64);
+    cases[10] = |layout_tagged|::case_layout_slice(2u64, 0u64, 0u64);
+    cases[11] = |layout_tagged|::case_layout_slice(16u64, 0u64, 0u64);
+    cases[12] = |layout_tagged|::case_layout_slice(9u64, 0u64, 0u64);
+    cases[13] = |layout_tagged|::case_layout_slice(4u64, 0u64, 0u64);
+    cases[14] = |layout_tagged|::case_layout_slice(13u64, 0u64, 0u64);
+    cases[15] = |layout_tagged|::case_layout_slice(6u64, 0u64, 0u64);
+    cases[16] = |layout_tagged|::case_layout_slice(10u64, 0u64, 0u64);
+    cases[17] = |layout_tagged|::case_layout_slice(7u64, 0u64, 0u64);
+    mutable live_scratch: [|layout_tagged|::ByteRange; 8];
+    mutable tag_scratch: [u64; 18];
+    mutable small_scratch: [u64; 4];
+
+    require_true(|layout_tagged|::tagged_sum_layout_validate(
+        storage,
+        tag_region,
+        @empty_fields[..],
+        @cases[..],
+        @empty_fields[..],
+        @mutable live_scratch[..],
+        @mutable tag_scratch[..]
+    ) == |layout_tagged|::TAGGED_ERR_NONE);
+    require_true(|layout_tagged|::tagged_sum_layout_validate(
+        storage,
+        tag_region,
+        @empty_fields[..],
+        @cases[..],
+        @empty_fields[..],
+        @mutable live_scratch[..],
+        @mutable small_scratch[..]
+    ) == |layout_tagged|::TAGGED_ERR_SCRATCH_TOO_SMALL);
+    cases[15] = |layout_tagged|::case_layout_slice(3u64, 0u64, 0u64);
+    require_true(|layout_tagged|::tagged_sum_layout_validate(
+        storage,
+        tag_region,
+        @empty_fields[..],
+        @cases[..],
+        @empty_fields[..],
+        @mutable live_scratch[..],
+        @mutable tag_scratch[..]
+    ) == |layout_tagged|::TAGGED_ERR_DUPLICATE_TAG);
+
+    // Positive & negative twins for geometry::tag_fits_width (via bit_ranges::bit_width_mask_u64) and LE/BE tag codecs.
+    require_true(|layout_geom|::tag_fits_width(255u64, 1u64) && !|layout_geom|::tag_fits_width(256u64, 1u64));
+    require_true(|layout_geom|::tag_fits_width(65535u64, 2u64) && !|layout_geom|::tag_fits_width(65536u64, 2u64));
+    require_true(|layout_geom|::tag_fits_width(18446744073709551615u64, 8u64));
+    let header: |layout_geom|::ConventionalSumHeader = |layout_geom|::ConventionalSumHeader {
+        tag_byte_offset: 2u64,
+        tag: |layout_geom|::storage_geometry(2u64, 2u64),
+        storage: |layout_geom|::storage_geometry(8u64, 2u64),
+        common_offset_count: 0u64,
+        payload_byte_offset: 4u64,
+        case_count: 2u64,
+        discriminant: |layout_geom|::SUM_DISC_TAGGED,
+        has_case_tag_values: true
+    };
+    let case_tags: [u64; 2] = [0x1234u64, 0x5678u64];
+    mutable image_le: [u8; 8];
+    mutable image_be: [u8; 8];
+    require_true(|layout_geom|::write_tag(header, @case_tags[..], @mutable image_le[..], |layout_geom|::BYTE_ORDER_LE, 1u64) == |layout_geom|::TAG_ERR_NONE);
+    require_true(image_le[2] == 0x78u8 && image_le[3] == 0x56u8);
+    let read_le: |layout_geom|::TagReadResult = |layout_geom|::read_tag(header, @case_tags[..], @image_le[..], |layout_geom|::BYTE_ORDER_LE);
+    require_true(read_le.error == |layout_geom|::TAG_ERR_NONE && read_le.ordinal == 1u64);
+
+    require_true(|layout_geom|::write_tag(header, @case_tags[..], @mutable image_be[..], |layout_geom|::BYTE_ORDER_BE, 0u64) == |layout_geom|::TAG_ERR_NONE);
+    require_true(image_be[2] == 0x12u8 && image_be[3] == 0x34u8);
+    let read_be: |layout_geom|::TagReadResult = |layout_geom|::read_tag(header, @case_tags[..], @image_be[..], |layout_geom|::BYTE_ORDER_BE);
+    require_true(read_be.error == |layout_geom|::TAG_ERR_NONE && read_be.ordinal == 0u64);
+
+    require_true(|layout_geom|::write_tag(header, @case_tags[..], @mutable image_le[..], |layout_geom|::BYTE_ORDER_LE, 2u64) == |layout_geom|::TAG_ERR_UNKNOWN_CASE);
+    require_true(|layout_geom|::read_tag(header, @case_tags[..], @image_le[0u64..3u64], |layout_geom|::BYTE_ORDER_LE).error == |layout_geom|::TAG_ERR_INVALID_PLACEMENT);
+}
+
+public machine test_tagged_type_ranges_packed_bit_ops_and_sync_evidence()
+    satisfies PsiConsolidationTests::run
+    crashes? Trap
+{
+    // Positive & negative twins for tagged TypeId ranges unified onto in_tagged_range / tagged_offset.
+    require_true(|psi|::is_data_type(|psi|::TY_DATA_BASE + 1) && |psi|::data_decl_id(|psi|::TY_DATA_BASE + 7) == 7);
+    require_true(!|psi|::is_data_type(|psi|::TY_DATA_BASE) && |psi|::data_decl_id(|psi|::TY_DATA_BASE + |psi|::TY_DATA_SPAN) == 0);
+    require_true(|psi|::is_callable_type(|psi|::TY_CALLABLE_BASE + 5) && |psi|::callable_decl_id(|psi|::TY_CALLABLE_BASE + 5) == 5);
+    require_true(!|psi|::is_callable_type(|psi|::TY_CALLABLE_BASE) && |psi|::callable_decl_id(|psi|::TY_CALLABLE_BASE) == 0);
+    require_true(|psi|::is_witness_type(|psi|::TY_WITNESS_BASE + 3) && |psi|::witness_open_id(|psi|::TY_WITNESS_BASE + 3) == 3);
+    require_true(|psi|::is_atomic_type(|psi|::TY_ATOMIC_BASE + 2) && |psi|::atomic_type_tid(|psi|::TY_ATOMIC_BASE + 2) == 2);
+    require_true(|psi|::is_layout_storage_type(|psi|::TY_LAYOUT_BASE + 4) && |psi|::layout_storage_tid(|psi|::TY_LAYOUT_BASE + 4) == 4);
+    require_true(|psi|::is_accessor_type(|psi|::TY_ACCESSOR_BASE + 6) && |psi|::accessor_tid(|psi|::TY_ACCESSOR_BASE + 6) == 6);
+    require_true(|psi|::is_simd_type(|psi|::TY_SIMD_BASE + 9) && |psi|::simd_tid(|psi|::TY_SIMD_BASE + 9) == 9);
+    require_true(|psi|::is_ptr_type(|psi|::TY_PTR_BASE + 1) && !|psi|::is_ptr_type(|psi|::TY_PTR_BASE));
+    require_true(|psi|::is_opaque_type(|psi|::TY_OPAQUE_BASE + 1) && !|psi|::is_opaque_type(|psi|::TY_OPAQUE_BASE + |psi|::TY_OPAQUE_SPAN));
+
+    // Positive & negative twins for is_valid_int_bit_op routed through packed_operations::scalar_bit_op_tag_is_valid.
+    require_true(|packed_ops|::scalar_bit_op_tag_is_valid(0u8) && !|packed_ops|::scalar_bit_op_tag_is_valid(3u8));
+    require_true(|psi|::is_valid_int_bit_op(|psi|::TY_U64, |psi|::BITOP_CTZ));
+    require_true(|psi|::is_valid_int_bit_op(|psi|::TY_U32, |psi|::BITOP_CLZ));
+    require_true(|psi|::is_valid_int_bit_op(|psi|::TY_U64, |psi|::BITOP_BSWAP));
+    require_true(|psi|::is_valid_int_bit_op(|psi|::TY_U32, (31u64 << 8) | |psi|::BITOP_ROR_IMM));
+    require_true(|psi|::is_valid_int_bit_op(|psi|::TY_U64, (63u64 << 8) | |psi|::BITOP_ROR_IMM));
+    require_true(!|psi|::is_valid_int_bit_op(|psi|::TY_U32, (32u64 << 8) | |psi|::BITOP_ROR_IMM));
+    require_true(!|psi|::is_valid_int_bit_op(|psi|::TY_U64, (0u64 << 8) | |psi|::BITOP_ROR_IMM));
+    require_true(!|psi|::is_valid_int_bit_op(|psi|::TY_U64, 4u64));
+    require_true(!|psi|::is_valid_int_bit_op(|psi|::TY_U16, |psi|::BITOP_CTZ));
+
+    // Positive & negative twins for sync-executable header encoding (via wire::codec_bytes::write_bytes) & shared invalidate.
+    mutable sync_img: |sync_prod|::Image;
+    require_true(|sync_prod|::begin_image(@mutable sync_img, 1u64));
+    require_true(sync_img.bytes[0] == 80u8 && sync_img.bytes[6] == 67u8 && sync_img.bytes[7] == 1u8 && sync_img.length == 9u64);
+    require_true(|sync_struct|::begin_image(@mutable sync_img, 1u64));
+    require_true(sync_img.bytes[7] == 2u8 && sync_img.length == 9u64);
+    let bad_nodes: [|sync_struct|::Node; 1] = [|sync_struct|::Node { op: |psi|::OP_RETURN, resource: 1u8, flags: 0u8 }];
+    require_true(!|sync_struct|::append_worker(@mutable sync_img, @bad_nodes[..]));
+    require_true(sync_img.length == 0u64 && sync_img.expected == 0u64 && sync_img.bytes[8] == 0u8);
+
+    // Positive & negative twins for progress_evidence capture/matches_body (place_types, arg_row, same_block, same_arg).
+    mutable prog: |pops|::ProgramArena;
+    prog.decls[1].param_count = 1u64;
+    mutable body: |psi|::TerminalMachine;
+    |psi|::reset_terminal_machine(@mutable body);
+    body.decl_id = 1u64;
+    body.ret_type = |psi|::TY_UNIT;
+    let p1: u64 = |psi|::push_place(@mutable body, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: |psi|::TY_U64, field_count: 1,.. }, 1u64);
+    let b1: u64 = |psi|::open_block(@mutable body, 2u64);
+    let a1: u64 = |psi|::push_call_arg_with_off(@mutable body, p1, 8u64, 3u64);
+    let i1: u64 = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, arg0: p1,.. }, 4u64);
+    require_true(p1 == 1u64 && b1 == 1u64 && a1 == 1u64 && i1 == 1u64 && |psi|::close_block(@mutable body, i1, 5u64));
+    require_true(|evidence|::capture(@mutable prog.private_image, @body, 1u64, 0u64, 0u64));
+    prog.private_image.root = 1u64;
+    require_true(|evidence|::matches_body(@prog, @body));
+    body.call_arg_offs[1] = 16u64;
+    require_true(!|evidence|::matches_body(@prog, @body));
+    body.call_arg_offs[1] = 8u64;
+    body.block_flags[1] = 1u8;
+    require_true(!|evidence|::matches_body(@prog, @body));
 }

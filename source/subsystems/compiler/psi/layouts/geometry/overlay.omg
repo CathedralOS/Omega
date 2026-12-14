@@ -92,115 +92,61 @@ machine span_greater_than(
 }
 
 machine spans_are_sorted(
-    bits: @[FieldBits]
-) -> bool {
-    transition bits.length <= 1u64 {
-        true -> true,
-        _ -> check_pair(bits, 0u64)
-    }
-
-    machine check_pair(
-        bits: @[FieldBits],
-        span_index: u64
-    ) -> bool
-        requires span_index <= bits.length
-        terminates by bits.length - span_index
-    {
-        transition span_index < bits.length {
-            false -> true,
-            true -> {
-                let next_index: u64 = span_index + 1u64;
-                transition next_index < bits.length {
-                    false -> true,
-                    true -> {
-                        transition span_greater_than(bits[span_index], bits[next_index]) {
-                            true -> false,
-                            _ -> check_pair(bits, next_index)
-                        }
-                    }
-                }
-            }
-        }
+    bits: @[FieldBits],
+    span_index: u64
+) -> bool
+    requires span_index <= bits.length
+    terminates by bits.length - span_index
+{
+    transition span_index < bits.length && span_index + 1u64 < bits.length {
+        true ->
+            match span_greater_than(bits[span_index], bits[span_index + 1u64]) {
+                true -> false,
+                _ -> spans_are_sorted(bits, span_index + 1u64)
+            },
+        _ -> true
     }
 }
 
 machine sift_down_bits(
     bits: @mutable [FieldBits],
-    root_index: u64,
+    current_index: u64,
     end_index: u64
 )
-    requires end_index <= bits.length, root_index < end_index
+    requires end_index <= bits.length, current_index < end_index
+    terminates by end_index - current_index
 {
-    sift_step(bits, root_index, end_index)
-
-    machine sift_step(
-        bits: @mutable [FieldBits],
-        current_index: u64,
-        end_index: u64
-    )
-        requires end_index <= bits.length, current_index < end_index
-        terminates by end_index - current_index
-    {
-        transition current_index < 4611686018427387904u64 {
-            true -> {
-                let left_child: u64 = current_index + current_index + 1u64;
-                transition left_child < end_index {
-                    true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_index: u64 = pick_larger(bits, current_index, left_child, right_child, end_index);
-                        transition largest_index > current_index && end_index - largest_index < end_index - current_index {
-                            true -> {
-                                let swapped_span: FieldBits = bits[current_index];
-                                bits[current_index] = bits[largest_index];
-                                bits[largest_index] = swapped_span;
-                                sift_step(bits, largest_index, end_index)
+    transition current_index < 4611686018427387904u64 {
+        true -> {
+            let left_child: u64 = current_index + current_index + 1u64;
+            transition left_child < end_index && left_child < bits.length {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < end_index && right_child < bits.length {
+                        true ->
+                            match span_greater_than(bits[right_child], bits[left_child]) {
+                                true -> right_child,
+                                _ -> left_child
                             },
-                            _ -> {
-                            }
-                        }
-                    },
-                    _ -> {
+                        _ -> left_child
+                    };
+                    transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index && span_greater_than(
+                            bits[best_child],
+                            bits[current_index]
+                        ) {
+                        true -> {
+                            let swapped_span: FieldBits = bits[current_index];
+                            bits[current_index] = bits[best_child];
+                            bits[best_child] = swapped_span;
+                            sift_down_bits(bits, best_child, end_index)
+                        },
+                        _ -> {}
                     }
-                }
-            },
-            _ -> {
+                },
+                _ -> {}
             }
-        }
-    }
-
-    machine pick_larger(
-        bits: @[FieldBits],
-        current_index: u64,
-        left_child: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= bits.length, current_index < end_index, left_child < end_index
-        ensures result < end_index
-    {
-        let best_after_left: u64 = match span_greater_than(bits[left_child], bits[current_index]) {
-            true -> left_child,
-            _ -> current_index
-        };
-        match right_child < end_index {
-            true -> check_right(bits, best_after_left, right_child, end_index),
-            _ -> best_after_left
-        }
-    }
-
-    machine check_right(
-        bits: @[FieldBits],
-        best_so_far: u64,
-        right_child: u64,
-        end_index: u64
-    ) -> u64
-        requires end_index <= bits.length, best_so_far < end_index, right_child < end_index
-        ensures result < end_index
-    {
-        match span_greater_than(bits[right_child], bits[best_so_far]) {
-            true -> right_child,
-            _ -> best_so_far
-        }
+        },
+        _ -> {}
     }
 }
 
@@ -208,19 +154,12 @@ machine sort_field_bits(
     bits: @mutable [FieldBits]
 ) {
     let span_count: u64 = bits.length;
-    transition span_count <= 1u64 {
+    transition span_count > 1u64 && !spans_are_sorted(bits, 0u64) {
         true -> {
+            heapify(bits, span_count, span_count / 2u64);
+            extract(bits, span_count - 1u64);
         },
-        _ -> {
-            transition spans_are_sorted(bits) {
-                true -> {
-                },
-                _ -> {
-                    heapify(bits, span_count, span_count / 2u64);
-                    extract(bits, span_count - 1u64);
-                }
-            }
-        }
+        _ -> {}
     }
 
     machine heapify(
@@ -233,12 +172,10 @@ machine sort_field_bits(
     {
         transition remaining_roots > 0u64 {
             true -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down_bits(bits, root_index, span_count);
-                heapify(bits, span_count, root_index)
+                sift_down_bits(bits, remaining_roots - 1u64, span_count);
+                heapify(bits, span_count, remaining_roots - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -257,8 +194,7 @@ machine sort_field_bits(
                 sift_down_bits(bits, 0u64, last_index);
                 extract(bits, last_index - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

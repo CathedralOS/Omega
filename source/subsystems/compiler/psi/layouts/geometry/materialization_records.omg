@@ -134,47 +134,23 @@ machine supplied_by_key_lower_bound(
     requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
     ensures result >= lower_bound, result <= upper_bound
     reaches none
+    terminates by upper_bound - lower_bound
 {
     match lower_bound == upper_bound {
         true -> lower_bound,
-        false ->
-            match field_key_less_than(table.by_key[upper_bound - 1u64].key, key) {
-                true -> upper_bound,
-                false -> search_range(table, lower_bound, upper_bound, lower_bound, upper_bound, key)
-            }
-    }
-
-    machine search_range(
-        table: @SuppliedFieldsTable,
-        min_bound: u64,
-        max_bound: u64,
-        start_index: u64,
-        end_index: u64,
-        key: FieldIdentityKey
-    ) -> u64
-        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
-        ensures result >= min_bound, result <= max_bound
-        reaches none
-        terminates by end_index - start_index
-    {
-        match start_index == end_index {
-            true -> start_index,
-            false -> {
-                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                match field_key_less_than(table.by_key[middle_index].key, key) {
-                    true -> {
-                        let next_start: u64 = middle_index + 1u64;
-                        match end_index - next_start < end_index - start_index {
-                            true -> search_range(table, min_bound, max_bound, next_start, end_index, key),
-                            false -> start_index
-                        }
+        false -> {
+            let mid: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match field_key_less_than(table.by_key[mid].key, key) {
+                true ->
+                    match upper_bound - (mid + 1u64) < upper_bound - lower_bound {
+                        true -> supplied_by_key_lower_bound(table, mid + 1u64, upper_bound, key),
+                        false -> lower_bound
                     },
-                    false ->
-                        match middle_index - start_index < end_index - start_index {
-                            true -> search_range(table, min_bound, max_bound, start_index, middle_index, key),
-                            false -> start_index
-                        }
-                }
+                false ->
+                    match mid - lower_bound < upper_bound - lower_bound {
+                        true -> supplied_by_key_lower_bound(table, lower_bound, mid, key),
+                        false -> lower_bound
+                    }
             }
         }
     }
@@ -189,47 +165,23 @@ machine u32_lower_bound(
     requires lower_bound <= upper_bound && upper_bound <= values.length
     ensures result >= lower_bound, result <= upper_bound
     reaches none
+    terminates by upper_bound - lower_bound
 {
     match lower_bound == upper_bound {
         true -> lower_bound,
-        false ->
-            match values[upper_bound - 1u64] < name_id {
-                true -> upper_bound,
-                false -> search_range(values, lower_bound, upper_bound, lower_bound, upper_bound, name_id)
-            }
-    }
-
-    machine search_range(
-        values: @[u32],
-        min_bound: u64,
-        max_bound: u64,
-        start_index: u64,
-        end_index: u64,
-        name_id: u32
-    ) -> u64
-        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= values.length
-        ensures result >= min_bound, result <= max_bound
-        reaches none
-        terminates by end_index - start_index
-    {
-        match start_index == end_index {
-            true -> start_index,
-            false -> {
-                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                match values[middle_index] < name_id {
-                    true -> {
-                        let next_start: u64 = middle_index + 1u64;
-                        match end_index - next_start < end_index - start_index {
-                            true -> search_range(values, min_bound, max_bound, next_start, end_index, name_id),
-                            false -> start_index
-                        }
+        false -> {
+            let mid: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match values[mid] < name_id {
+                true ->
+                    match upper_bound - (mid + 1u64) < upper_bound - lower_bound {
+                        true -> u32_lower_bound(values, mid + 1u64, upper_bound, name_id),
+                        false -> lower_bound
                     },
-                    false ->
-                        match middle_index - start_index < end_index - start_index {
-                            true -> search_range(values, min_bound, max_bound, start_index, middle_index, name_id),
-                            false -> start_index
-                        }
-                }
+                false ->
+                    match mid - lower_bound < upper_bound - lower_bound {
+                        true -> u32_lower_bound(values, lower_bound, mid, name_id),
+                        false -> lower_bound
+                    }
             }
         }
     }
@@ -439,47 +391,23 @@ machine member_identity_key_lower_bound(
     requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
     ensures result >= lower_bound, result <= upper_bound
     reaches none
+    terminates by upper_bound - lower_bound
 {
     match lower_bound == upper_bound {
         true -> lower_bound,
-        false ->
-            match field_key_less_than(scratch.keys[upper_bound - 1u64], key) {
-                true -> upper_bound,
-                false -> search_range(scratch, lower_bound, upper_bound, lower_bound, upper_bound, key)
-            }
-    }
-
-    machine search_range(
-        scratch: @MemberIdentityScratch,
-        min_bound: u64,
-        max_bound: u64,
-        start_index: u64,
-        end_index: u64,
-        key: FieldIdentityKey
-    ) -> u64
-        requires min_bound <= start_index && start_index <= end_index && end_index <= max_bound && max_bound <= MR_MAX_FIELDS
-        ensures result >= min_bound, result <= max_bound
-        reaches none
-        terminates by end_index - start_index
-    {
-        match start_index == end_index {
-            true -> start_index,
-            false -> {
-                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
-                match field_key_less_than(scratch.keys[middle_index], key) {
-                    true -> {
-                        let next_start: u64 = middle_index + 1u64;
-                        match end_index - next_start < end_index - start_index {
-                            true -> search_range(scratch, min_bound, max_bound, next_start, end_index, key),
-                            false -> start_index
-                        }
+        false -> {
+            let mid: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match field_key_less_than(scratch.keys[mid], key) {
+                true ->
+                    match upper_bound - (mid + 1u64) < upper_bound - lower_bound {
+                        true -> member_identity_key_lower_bound(scratch, mid + 1u64, upper_bound, key),
+                        false -> lower_bound
                     },
-                    false ->
-                        match middle_index - start_index < end_index - start_index {
-                            true -> search_range(scratch, min_bound, max_bound, start_index, middle_index, key),
-                            false -> start_index
-                        }
-                }
+                false ->
+                    match mid - lower_bound < upper_bound - lower_bound {
+                        true -> member_identity_key_lower_bound(scratch, lower_bound, mid, key),
+                        false -> lower_bound
+                    }
             }
         }
     }
@@ -764,24 +692,15 @@ machine planned_sift_left(
     requires cursor < MR_MAX_FIELDS
     terminates by cursor
 {
-    match cursor > 0u64 {
+    match cursor > 0u64 && field_key_less_than(table.rows[cursor].key, table.rows[cursor - 1u64].key) {
         true -> {
             let prev: u64 = cursor - 1u64;
-            // Strict `<` keeps insertion sort stable so fragments retain layout order.
-            match field_key_less_than(table.rows[cursor].key, table.rows[prev].key) {
-                true -> {
-                    let tmp: PlannedEntryRow = table.rows[prev];
-                    table.rows[prev] = table.rows[cursor];
-                    table.rows[cursor] = tmp;
-                    planned_sift_left(table, prev)
-                },
-                false -> done()
-            }
+            let tmp: PlannedEntryRow = table.rows[prev];
+            table.rows[prev] = table.rows[cursor];
+            table.rows[cursor] = tmp;
+            planned_sift_left(table, prev)
         },
-        false -> done()
-    }
-
-    machine done() {
+        false -> {}
     }
 }
 
@@ -800,10 +719,7 @@ machine planned_sort_from(
             planned_sift_left(table, idx);
             planned_sort_from(table, len, idx + 1u64)
         },
-        false -> done()
-    }
-
-    machine done() {
+        false -> {}
     }
 }
 
@@ -826,10 +742,7 @@ machine planned_fill_rows(
             };
             planned_fill_rows(layout, table, idx + 1u64)
         },
-        false -> done()
-    }
-
-    machine done() {
+        false -> {}
     }
 }
 

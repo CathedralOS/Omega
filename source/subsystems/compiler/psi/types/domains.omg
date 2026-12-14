@@ -20,12 +20,6 @@ const TY_BORROW_WRITE: u16 = 18;
 const TY_DATA_BASE: u16 = 10000;
 const TY_DATA_SPAN: u16 = |program_arena|::MAX_DECLS as u16;
 
-machine is_data_type_id(
-    type_id: u16
-) -> bool {
-    type_id > TY_DATA_BASE && type_id < TY_DATA_BASE + TY_DATA_SPAN
-}
-
 machine data_decl_id_of(
     type_id: u16
 ) -> u64 {
@@ -242,46 +236,18 @@ public machine domain_carrier_matches(
     domain_carrier: u16,
     base_type: u16
 ) -> bool {
+    let domain_decl_id: u64 = data_decl_id_of(domain_carrier);
+    let base_decl_id: u64 = data_decl_id_of(base_type);
     transition {
         domain_carrier == 0 || domain_carrier == base_type -> true,
-        is_data_type_id(domain_carrier) && is_data_type_id(base_type) ->
-            check_monomorphized_carrier(program, data_decl_id_of(domain_carrier), data_decl_id_of(base_type)),
-        domain_carrier > 26 && (domain_carrier as u64) < |program_arena|::MAX_TYPES -> check_interned_carrier(program, domain_carrier as u64, base_type),
+        domain_decl_id > 0 && domain_decl_id < |program_arena|::MAX_DECLS && base_decl_id > 0 && base_decl_id < |program_arena|::MAX_DECLS ->
+            program.decls[base_decl_id].mono_origin_decl == domain_decl_id,
+        domain_carrier > 26 && (domain_carrier as u64) < |program_arena|::MAX_TYPES -> {
+            let type_kind: u8 = program.types[domain_carrier as u64].kind;
+            (type_kind == |program_arena|::TYK_SLICE && base_type == TY_SLICE) || (type_kind == |program_arena|::TYK_ARRAY && (base_type == TY_ARRAY
+                || base_type == TY_BORROW || base_type == TY_BORROW_MUT || base_type == TY_BORROW_WRITE))
+        },
         _ -> false
-    }
-    machine check_monomorphized_carrier(
-        program: @|program_ops|::ProgramArena,
-        domain_decl_id: u64,
-        base_decl_id: u64
-    ) -> bool {
-        transition domain_decl_id > 0 && domain_decl_id < |program_arena|::MAX_DECLS && base_decl_id > 0 && base_decl_id < |program_arena|::MAX_DECLS {
-            true -> matches_mono_origin(program, domain_decl_id, base_decl_id),
-            _ -> false
-        }
-    }
-    machine matches_mono_origin(
-        program: @|program_ops|::ProgramArena,
-        domain_decl_id: u64,
-        base_decl_id: u64
-    ) -> bool
-        requires domain_decl_id < |program_arena|::MAX_DECLS, base_decl_id < |program_arena|::MAX_DECLS
-    {
-        program.decls[base_decl_id].mono_origin_decl == domain_decl_id
-    }
-    machine check_interned_carrier(
-        program: @|program_ops|::ProgramArena,
-        type_slot: u64,
-        base_type: u16
-    ) -> bool
-        requires type_slot < |program_arena|::MAX_TYPES
-    {
-        let type_kind: u8 = program.types[type_slot].kind;
-        transition {
-            type_kind == |program_arena|::TYK_SLICE && base_type == TY_SLICE -> true,
-            type_kind == |program_arena|::TYK_ARRAY && (base_type == TY_ARRAY || base_type == TY_BORROW || base_type == TY_BORROW_MUT || base_type == TY_BORROW_WRITE) ->
-                true,
-            _ -> false
-        }
     }
 }
 
@@ -366,8 +332,8 @@ machine domain_entry_matches(
         transition byte_index + 2 < span_end {
             true -> {
                 let byte_value: u8 = source_bytes[byte_index];
-                transition {
-                    byte_value == 58 && angle_depth == 0 && source_bytes[byte_index + 1] == 58 -> {
+                transition byte_value == 58 && angle_depth == 0 && source_bytes[byte_index + 1] == 58 {
+                    true -> {
                         let carrier_base_len: u64 = strip_angle_argument_length(source_bytes, carrier_start, carrier_length);
                         let prefix_base_len: u64 = strip_angle_argument_length(source_bytes, span_start, byte_index - span_start);
                         let suffix_base_len: u64 = strip_angle_argument_length(source_bytes, byte_index + 2, span_end - (byte_index + 2));
@@ -379,7 +345,12 @@ machine domain_entry_matches(
                             suffix_base_len
                         )
                     },
-                    byte_value == 60 && angle_depth < 16 ->
+                    _ -> {
+                        let next_depth: u64 = match {
+                            byte_value == 60 && angle_depth < 16 -> angle_depth + 1,
+                            byte_value == 62 && angle_depth > 0 -> angle_depth - 1,
+                            _ -> angle_depth
+                        };
                         find_separator(
                             source_bytes,
                             carrier_start,
@@ -389,32 +360,9 @@ machine domain_entry_matches(
                             span_start,
                             byte_index + 1,
                             span_end,
-                            angle_depth + 1
-                        ),
-                    byte_value == 62 && angle_depth > 0 ->
-                        find_separator(
-                            source_bytes,
-                            carrier_start,
-                            carrier_length,
-                            decl_name_start,
-                            decl_name_length,
-                            span_start,
-                            byte_index + 1,
-                            span_end,
-                            angle_depth - 1
-                        ),
-                    _ ->
-                        find_separator(
-                            source_bytes,
-                            carrier_start,
-                            carrier_length,
-                            decl_name_start,
-                            decl_name_length,
-                            span_start,
-                            byte_index + 1,
-                            span_end,
-                            angle_depth
+                            next_depth
                         )
+                    }
                 }
             },
             _ -> false
