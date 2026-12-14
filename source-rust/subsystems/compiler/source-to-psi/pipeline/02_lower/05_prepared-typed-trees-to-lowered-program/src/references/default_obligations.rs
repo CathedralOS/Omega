@@ -12,18 +12,27 @@ use terminal_check_tables::{CheckTables, Checked, Construct, ProgramPoint};
 use terminal_psi::TerminalModule;
 use terminal_semantics::ModuleAnalyses;
 use terminal_semantics::descriptor_results::DescriptorSlotKind;
-use terminal_semantics::structural_qualifications::DefaultRequirements;
+use terminal_semantics::structural_qualifications::{DefaultRequirements, PreparedTypeDefaults};
 
 fn build_defaults<'a>(
     module: &'a TerminalModule,
     machine: &'a terminal_psi::TerminalMachine,
+    prepared: Option<&'a PreparedTypeDefaults>,
 ) -> Checked<DefaultRequirements<'a>> {
-    DefaultRequirements::new(
-        &module.types.structural_types,
-        &module.types.structural_domains,
-        machine,
-    )
-    .map_err(|error| {
+    let built = match prepared {
+        Some(prepared) => DefaultRequirements::with_prepared_defaults(
+            &module.types.structural_types,
+            &module.types.structural_domains,
+            machine,
+            prepared,
+        ),
+        None => DefaultRequirements::new(
+            &module.types.structural_types,
+            &module.types.structural_domains,
+            machine,
+        ),
+    };
+    built.map_err(|error| {
         refuse(
             machine.id,
             Construct::Machine,
@@ -41,19 +50,20 @@ pub(crate) fn install(
     dirty: &[usize],
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+    let prepared_defaults = PreparedTypeDefaults::new(&module.types.structural_types).ok();
     let defaults = if parallel && module.machines.len() >= 2 {
         use worker_budget::prelude::*;
         module
             .machines
             .par_iter()
             .with_max_len(1)
-            .map(|machine| build_defaults(module, machine))
+            .map(|machine| build_defaults(module, machine, prepared_defaults.as_ref()))
             .collect::<Checked<Vec<_>>>()?
     } else {
         module
             .machines
             .iter()
-            .map(|machine| build_defaults(module, machine))
+            .map(|machine| build_defaults(module, machine, prepared_defaults.as_ref()))
             .collect::<Checked<Vec<_>>>()?
     };
     let roots = module

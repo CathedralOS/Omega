@@ -556,19 +556,20 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
         boundaries: std::sync::Arc<StorageBoundaries>,
     ) -> Checked<Self> {
-        let defaults = terminal_semantics::structural_qualifications::DefaultRequirements::new(
-            &module.types.structural_types,
-            &module.types.structural_domains,
-            lowered,
-        )
-        .map_err(|error| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                machine,
-                Construct::Machine,
-                error.detail,
+        let defaults =
+            terminal_semantics::structural_qualifications::DefaultRequirements::with_type_index(
+                type_index,
+                &module.types.structural_domains,
+                lowered,
             )
-        })?;
+            .map_err(|error| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Machine,
+                    error.detail,
+                )
+            })?;
         let mut default_operations = IdTable::default();
         for _ in 0..graph.operation_count() {
             default_operations.push(Vec::new());

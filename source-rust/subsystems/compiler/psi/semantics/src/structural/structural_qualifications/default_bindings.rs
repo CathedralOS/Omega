@@ -164,6 +164,20 @@ pub(super) fn zero_defaults_supported(
     supported
 }
 
+pub(crate) fn compute_type_defaults(
+    types: &[StructuralTypeDeclaration],
+) -> Result<Box<[bool]>, &'static str> {
+    let mut computed = vec![None; types.len()];
+    let mut active = vec![false; types.len()];
+    for position in 0..types.len() {
+        type_has_defaults(types, position, &mut computed, &mut active)?;
+    }
+    Ok(computed
+        .into_iter()
+        .map(|value| value.expect("prepared type"))
+        .collect())
+}
+
 pub(super) fn type_has_defaults(
     types: &[StructuralTypeDeclaration],
     position: usize,

@@ -404,12 +404,9 @@ impl DeclaredReferenceResult<'_> {
         {
             return Err("callable body changes the declared result carrier");
         }
-        if terminal_psi::structural_type_contains_reference_by(
-            |id| self.type_index.find(id),
-            result.structural_type,
-        ) {
-            let mappings = super::reference_origins::reference_result_contents(
-                self.type_index.types(),
+        if self.type_index.contains_reference(result.structural_type) {
+            let mappings = super::reference_origins::reference_result_contents_indexed(
+                &self.type_index,
                 parameters,
                 result,
                 contents,

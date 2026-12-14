@@ -107,11 +107,13 @@ const CONTAINS_CONCRETE_REFERENCE_VALUE: u8 = 1 << 5;
 pub(crate) struct ReusableStructuralTypeIndex {
     len: usize,
     slots: TypeSlots,
-    leaf_indices: Vec<usize>,
-    slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
-    shared_mutations: Box<[std::sync::OnceLock<crate::SharedMutation>]>,
-    plain_owned_shapes: Box<[std::sync::OnceLock<bool>]>,
-    borrow_flags: Box<[std::sync::atomic::AtomicU8]>,
+    leaf_indices: std::sync::OnceLock<Vec<usize>>,
+    slot_inventories:
+        std::sync::OnceLock<Box<[std::sync::OnceLock<Option<Box<SlotInventoryTemplate>>>]>>,
+    shared_mutations: std::sync::OnceLock<Box<[std::sync::OnceLock<crate::SharedMutation>]>>,
+    plain_owned_shapes: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
+    borrow_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    type_defaults: std::sync::OnceLock<Result<Box<[bool]>, &'static str>>,
 }
 
 /// Descriptor dataflow looks up contiguous type IDs directly and sparse
@@ -120,16 +122,19 @@ pub struct StructuralTypeIndex<'a> {
     types: &'a [StructuralTypeDeclaration],
     slots: TypeSlots,
     /// Indices of declarations whose shape can match `StructuralFieldType::declares_leaf`.
-    leaf_indices: Vec<usize>,
+    leaf_indices: std::sync::OnceLock<Vec<usize>>,
     /// Lazily populated per-type slot inventory templates keyed by
     /// `position * SLOT_INVENTORY_KEYS_PER_TYPE + key`.
-    slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
+    slot_inventories:
+        std::sync::OnceLock<Box<[std::sync::OnceLock<Option<Box<SlotInventoryTemplate>>>]>>,
     /// Lazily populated per-type `SharedMutation` results keyed by declaration position.
-    shared_mutations: Box<[std::sync::OnceLock<crate::SharedMutation>]>,
+    shared_mutations: std::sync::OnceLock<Box<[std::sync::OnceLock<crate::SharedMutation>]>>,
     /// Lazily populated per-type `plain_owned_shape` results keyed by declaration position.
-    plain_owned_shapes: Box<[std::sync::OnceLock<bool>]>,
+    plain_owned_shapes: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
     /// Lazily populated per-type bitflags for borrowed-storage and reference reachability.
-    borrow_flags: Box<[std::sync::atomic::AtomicU8]>,
+    borrow_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    /// Lazily populated per-type default-requirement reachability flags.
+    type_defaults: std::sync::OnceLock<Result<Box<[bool]>, &'static str>>,
 }
 
 impl<'a> StructuralTypeIndex<'a> {
@@ -142,6 +147,7 @@ impl<'a> StructuralTypeIndex<'a> {
             shared_mutations: self.shared_mutations,
             plain_owned_shapes: self.plain_owned_shapes,
             borrow_flags: self.borrow_flags,
+            type_defaults: self.type_defaults,
         }
     }
 
@@ -160,36 +166,18 @@ impl<'a> StructuralTypeIndex<'a> {
             shared_mutations: carried.shared_mutations,
             plain_owned_shapes: carried.plain_owned_shapes,
             borrow_flags: carried.borrow_flags,
+            type_defaults: carried.type_defaults,
         }
     }
 
     pub fn new(types: &'a [StructuralTypeDeclaration]) -> Self {
         let mut min_id = u64::MAX;
         let mut max_id = 0u64;
-        let mut leaf_indices = Vec::new();
-        for (index, declaration) in types.iter().enumerate() {
+        for declaration in types {
             let raw_id = declaration.id.get();
             min_id = min_id.min(raw_id);
             max_id = max_id.max(raw_id);
-            if matches!(
-                declaration.shape,
-                StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_)
-            ) {
-                leaf_indices.push(index);
-            }
         }
-        let slot_inventories = (0..types.len().saturating_mul(SLOT_INVENTORY_KEYS_PER_TYPE))
-            .map(|_| std::sync::OnceLock::new())
-            .collect();
-        let shared_mutations = (0..types.len())
-            .map(|_| std::sync::OnceLock::new())
-            .collect();
-        let plain_owned_shapes = (0..types.len())
-            .map(|_| std::sync::OnceLock::new())
-            .collect();
-        let borrow_flags = (0..types.len())
-            .map(|_| std::sync::atomic::AtomicU8::new(0))
-            .collect();
         let dense_limit = types.len().saturating_mul(4).saturating_add(64) as u64;
         let slots = if !types.is_empty() && max_id - min_id <= dense_limit {
             let mut slots = vec![TypeSlot::default(); (max_id - min_id) as usize + 1];
@@ -223,11 +211,12 @@ impl<'a> StructuralTypeIndex<'a> {
         Self {
             types,
             slots,
-            leaf_indices,
-            slot_inventories,
-            shared_mutations,
-            plain_owned_shapes,
-            borrow_flags,
+            leaf_indices: std::sync::OnceLock::new(),
+            slot_inventories: std::sync::OnceLock::new(),
+            shared_mutations: std::sync::OnceLock::new(),
+            plain_owned_shapes: std::sync::OnceLock::new(),
+            borrow_flags: std::sync::OnceLock::new(),
+            type_defaults: std::sync::OnceLock::new(),
         }
     }
 
@@ -265,19 +254,69 @@ impl<'a> StructuralTypeIndex<'a> {
         &self,
         position: usize,
         key: usize,
-    ) -> &std::sync::OnceLock<Option<SlotInventoryTemplate>> {
-        &self.slot_inventories[position * SLOT_INVENTORY_KEYS_PER_TYPE + key]
+    ) -> &std::sync::OnceLock<Option<Box<SlotInventoryTemplate>>> {
+        let table = self.slot_inventories.get_or_init(|| {
+            (0..self
+                .types
+                .len()
+                .saturating_mul(SLOT_INVENTORY_KEYS_PER_TYPE))
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
+        &table[position * SLOT_INVENTORY_KEYS_PER_TYPE + key]
     }
 
     pub(crate) fn shared_mutation_cell(
         &self,
         position: usize,
     ) -> &std::sync::OnceLock<crate::SharedMutation> {
-        &self.shared_mutations[position]
+        let table = self.shared_mutations.get_or_init(|| {
+            (0..self.types.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
+        &table[position]
     }
 
     pub(crate) fn plain_owned_shape_cell(&self, position: usize) -> &std::sync::OnceLock<bool> {
-        &self.plain_owned_shapes[position]
+        let table = self.plain_owned_shapes.get_or_init(|| {
+            (0..self.types.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
+        &table[position]
+    }
+
+    pub(crate) fn type_defaults(&self) -> Result<&[bool], &'static str> {
+        self.type_defaults
+            .get_or_init(|| crate::structural_qualifications::compute_type_defaults(self.types))
+            .as_deref()
+            .map_err(|&detail| detail)
+    }
+
+    fn leaf_indices(&self) -> &[usize] {
+        self.leaf_indices.get_or_init(|| {
+            self.types
+                .iter()
+                .enumerate()
+                .filter_map(|(index, declaration)| {
+                    matches!(
+                        declaration.shape,
+                        StructuralTypeShape::PrimitiveScalar(_)
+                            | StructuralTypeShape::ByteSequence(_)
+                    )
+                    .then_some(index)
+                })
+                .collect()
+        })
+    }
+
+    fn borrow_flags_table(&self) -> &[std::sync::atomic::AtomicU8] {
+        self.borrow_flags.get_or_init(|| {
+            (0..self.types.len())
+                .map(|_| std::sync::atomic::AtomicU8::new(0))
+                .collect()
+        })
     }
 
     pub(crate) fn get(&self, position: usize) -> &'a StructuralTypeDeclaration {
@@ -325,7 +364,7 @@ impl<'a> StructuralTypeIndex<'a> {
         let Some(position) = self.position(id) else {
             return false;
         };
-        let cell = &self.borrow_flags[position];
+        let cell = &self.borrow_flags_table()[position];
         let bits = cell.load(std::sync::atomic::Ordering::Relaxed);
         if bits & known_bit != 0 {
             return bits & value_bit != 0;
@@ -519,7 +558,7 @@ impl<'a> crate::StructuralDeclarations<'a> for &StructuralTypeIndex<'a> {
         if let StructuralFieldType::Structural(id) = field_type {
             return StructuralTypeIndex::unique(self, *id);
         }
-        field_type.leaf_declaration(self.leaf_indices.iter().map(|&index| &self.types[index]))
+        field_type.leaf_declaration(self.leaf_indices().iter().map(|&index| &self.types[index]))
     }
 }
 

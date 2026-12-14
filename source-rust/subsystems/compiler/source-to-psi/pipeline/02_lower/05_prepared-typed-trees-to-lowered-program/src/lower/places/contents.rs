@@ -840,14 +840,24 @@ impl Lowering<'_> {
         &mut self,
         machine: &TerminalMachine,
         types: &[StructuralTypeDeclaration],
+        prepared_type_defaults: Option<
+            &terminal_semantics::structural_qualifications::PreparedTypeDefaults,
+        >,
     ) -> Checked<()> {
         use terminal_semantics::structural_qualifications::DefaultRequirements;
 
         let subject = terminal_check_tables::program::self_place()
             .ok_or_else(|| self.internal("default clause subject identity"))?;
-        let requirements =
-            DefaultRequirements::new(types, &self.qualifications.structural, machine)
-                .map_err(|error| self.internal(error.detail))?;
+        let requirements = match prepared_type_defaults {
+            Some(prepared) => DefaultRequirements::with_prepared_defaults(
+                types,
+                &self.qualifications.structural,
+                machine,
+                prepared,
+            ),
+            None => DefaultRequirements::new(types, &self.qualifications.structural, machine),
+        }
+        .map_err(|error| self.internal(error.detail))?;
         let seeds = requirements
             .declared_snapshot_seeds()
             .map_err(|error| self.internal(error.detail))?;
