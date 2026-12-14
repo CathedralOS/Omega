@@ -1,0 +1,35 @@
+use compile_time_invocations.omg as pkg;
+
+public trait CompileTimeInvocationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_compile_time_invocations_envelope()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let ok_res: |pkg|::EnvelopeResult = |pkg|::validate_envelope(1u8, 1u8);
+    require_ok(ok_res.status == |pkg|::ENVELOPE_OK);
+    require_ok(ok_res.gate_ok);
+    require_ok(ok_res.checked_subpackages == 21u64);
+    require_ok(|pkg|::compile_time_invocations_ready());
+
+    // Negative twin: invalid gate inputs must be refused.
+    let bad_res: |pkg|::EnvelopeResult = |pkg|::validate_envelope(1u8, 2u8);
+    require_ok(bad_res.status == |pkg|::ENVELOPE_ERR_GATE);
+    require_ok(!bad_res.gate_ok);
+}
