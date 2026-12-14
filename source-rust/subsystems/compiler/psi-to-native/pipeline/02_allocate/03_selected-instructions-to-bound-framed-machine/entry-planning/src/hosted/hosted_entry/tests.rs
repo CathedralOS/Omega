@@ -93,11 +93,38 @@ fn windows_arm64_receiver_uses_windows_imports_and_preserves_teb_and_callee_save
 }
 
 #[test]
-fn windows_arm64_unit_entries_emit_no_imports_and_preserve_x18() {
+fn windows_loader_entries_exit_the_process_after_the_body() {
+    for (target, exit) in [
+        (
+            NativeTarget::windows_x64(),
+            target_vocabulary::CompilerImport::WindowsProcessExit,
+        ),
+        (
+            NativeTarget::windows_arm64(),
+            target_vocabulary::CompilerImport::WindowsArm64ProcessExit,
+        ),
+    ] {
+        let loader = plan_hosted_entry(target, HostedEntryMode::LoaderStack, &[]).unwrap();
+        assert_eq!(loader.imports(), std::slice::from_ref(exit.locator()));
+        assert!(matches!(
+            loader.into_parts().1.as_slice(),
+            [
+                _,
+                Operation::Call(EntrySymbol::Body),
+                _,
+                Operation::Call(EntrySymbol::Import(0))
+            ]
+        ));
+        let owned = plan_hosted_entry(target, HostedEntryMode::OwnedStack, &[]).unwrap();
+        assert!(owned.imports().is_empty());
+    }
+}
+
+#[test]
+fn windows_arm64_unit_entries_preserve_x18() {
     for mode in [HostedEntryMode::LoaderStack, HostedEntryMode::OwnedStack] {
         let plan = plan_hosted_entry(NativeTarget::windows_arm64(), mode, &[])
             .expect("windows_arm64 unit entry plan");
-        assert!(plan.imports().is_empty(), "{mode:?}");
         let effects = plan.effects();
         assert!(
             !effects
