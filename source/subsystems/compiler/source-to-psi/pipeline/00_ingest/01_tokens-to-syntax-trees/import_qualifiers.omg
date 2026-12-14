@@ -26,10 +26,11 @@ public machine close_types(
     owner: |spans|::SyntaxSpan
 ) -> bool {
     let end: u64 = table.count;
+    let used: u64 = table.constraint_count;
     let start: u64 = pending.count;
     transition {
-        first > end || end > table.nodes.length || owner.start >= owner.end -> false,
-        !collect(pending, @table.nodes[first..end], 0) -> false,
+        first > end || end > table.nodes.length || used > table.constraints.length || owner.start >= owner.end -> false,
+        !collect(pending, @table.nodes[first..end], @table.constraints[0..used], 0) -> false,
         _ -> {
             let limit: u64 = pending.count;
             transition start <= limit && limit <= pending.rows.length {
@@ -45,6 +46,7 @@ public machine close_types(
     machine collect(
         pending: @mutable Pending,
         nodes: @[|types|::TypeReferenceNode],
+        domains: @[|types|::DomainConstraint],
         index: u64
     ) -> bool
         requires index <= nodes.length
@@ -55,20 +57,52 @@ public machine close_types(
             false -> {
                 let node: |types|::TypeReferenceNode = nodes[index];
                 let accepted: bool = match node {
-                    |types|::TypeReferenceNode::Named { name } -> {
-                        let alias: |spans|::SyntaxSpan = name.qualifier.source_span.span;
-                        match name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
-                            false -> true,
-                            true -> alias.start < alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, name.qualifier_offset, alias)
+                    |types|::TypeReferenceNode::Named { name } -> record_name(pending, name),
+                    |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                        let first: u64 = constraints.start.arena_index as u64;
+                        let count: u64 = constraints.count as u64;
+                        match first > 0 && count > 0 && first - 1 + count <= domains.length {
+                            true -> record_domains(pending, @domains[first - 1..first - 1 + count], 0),
+                            false -> false
                         }
                     },
                     _ -> true
                 };
                 transition accepted {
-                    true -> collect(pending, nodes, index + 1),
+                    true -> collect(pending, nodes, domains, index + 1),
                     false -> false
                 }
             }
+        }
+    }
+
+    machine record_domains(
+        pending: @mutable Pending,
+        domains: @[|types|::DomainConstraint],
+        index: u64
+    ) -> bool
+        requires index <= domains.length
+        terminates by domains.length - index
+    {
+        transition index == domains.length {
+            true -> true,
+            false -> {
+                transition record_name(pending, domains[index].name) {
+                    true -> record_domains(pending, domains, index + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine record_name(
+        pending: @mutable Pending,
+        name: |types|::StaticName
+    ) -> bool {
+        let alias: |spans|::SyntaxSpan = name.qualifier.source_span.span;
+        match name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+            false -> true,
+            true -> alias.start < alias.end && |uses|::record(@mutable pending.rows[..], @mutable pending.count, name.qualifier_offset, alias)
         }
     }
 }

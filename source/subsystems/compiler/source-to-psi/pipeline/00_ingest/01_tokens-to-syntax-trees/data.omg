@@ -121,7 +121,6 @@ machine parse_alias(
                         rest: |input|::cursor_advance(stream, rest)
                     }
                 },
-                code == |tokens|::KIND_IDENTIFIER -> DataResult::Incomplete,
                 multiplicity == |semantics|::MULTIPLICITY_LINEAR -> refused(stream, rest, |expected|::DataError::LinearQuotient),
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> DataResult::Incomplete,
                 _ -> DataResult::Refused {
