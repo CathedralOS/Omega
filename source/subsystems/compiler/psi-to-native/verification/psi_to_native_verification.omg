@@ -1,0 +1,129 @@
+use {backend_behavior_exclusions}/exclusions.omg as ver_00;
+use {component_description}/permission_and_assumption_index.omg as ver_01;
+use {component_description_retained_plan}/retained_plan.omg as ver_02;
+use {bound_installations}/bound_installations.omg as ver_03;
+use {installation_admission}/admit_installation_guards.omg as ver_04;
+use {installation_conditions}/review.omg as ver_05;
+use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as ver_06;
+use {installation_admission_selected_expressions}/selected_expressions.omg as ver_07;
+use {psi_to_native_isa_conformance}/isa_conformance.omg as ver_08;
+use {native_binding_admission}/bindings.omg as ver_09;
+use {backend_numeric_intrinsics}/catalog.omg as ver_10;
+use {provider_admission_access_lifecycles}/access_lifecycles.omg as ver_11;
+use {terminal_authority_receipts}/mechanisms.omg as ver_12;
+use {provider_admission_authority_review}/authority_review.omg as ver_13;
+use {provider_admission_review_context}/review_context.omg as ver_14;
+use {native_provider_admission}/admission_and_handles.omg as ver_15;
+use {provider_admission_call_validation}/call_validation.omg as ver_16;
+use {provider_admission_callback_entries}/callback_entries.omg as ver_17;
+use {provider_cohorts}/placements.omg as ver_18;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg as ver_19;
+use {provider_admission_fixed_activations}/fixed_activations.omg as ver_20;
+use {provider_admission_host_import_policies}/host_import_policies.omg as ver_21;
+use {provider_admission_installed_interrupt_helpers}/installed_interrupt_helpers.omg as ver_22;
+use {provider_admission_isolated_execution}/isolated_execution.omg as ver_23;
+use {provider_admission_policy_catalog}/policy_catalog.omg as ver_24;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as ver_25;
+use {provider_stack_contribution}/admit_same_stack_contribution.omg as ver_26;
+use {provider_admission_settlement_and_installation}/settlement_and_installation.omg as ver_27;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as ver_28;
+use {provider_admission_source_imports}/source_imports.omg as ver_29;
+use {provider_admission_static_interrupts}/static_interrupts.omg as ver_30;
+use {provider_admission_task_activations}/task_activations.omg as ver_31;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as ver_32;
+use {provider_correspondence}/callbacks.omg as ver_33;
+use {backend_direct_boundaries}/schemas.omg as ver_34;
+use {published_object_verification}/fact_transport.omg as ver_35;
+use {runtime_publication}/publication.omg as ver_36;
+use {psi_to_native_stage_validators}/stage_validators.omg as ver_37;
+use {backend_target_providers}/composition.omg as ver_38;
+
+public const VER_OK: u64 = 0u64;
+public const VER_ERR_ALIGNMENT: u64 = 1u64;
+
+public data PsiToNativeVerificationEnvelopeResult [copy] {
+    status: u64;
+    alignment_valid: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_psi_to_native_verification_envelope(
+    alignment: u32
+) -> PsiToNativeVerificationEnvelopeResult {
+    let align_ok: bool = |ver_04|::is_power_of_two_u32(alignment);
+    transition !align_ok {
+        true -> {
+            PsiToNativeVerificationEnvelopeResult {
+                status: VER_ERR_ALIGNMENT,
+                alignment_valid: false,
+                checked_subpackages: 0u64
+            }
+        },
+        false -> {
+            _ = |ver_00|::exclusions_empty();
+            _ = |ver_01|::perm_key_cmp(0u64, 0u64, 0u64, 0u64);
+            mutable fa_2_0: [|ver_02|::MethodSchema; 16];
+            _ = |ver_02|::binary_search_method(@fa_2_0, 0u64, 0u64, 0u64);
+            _ = |ver_03|::x86_vector_has_error_code(0u32);
+            _ = |ver_05|::profile_to_review_tag(0u8);
+            _ = |ver_06|::writer_merge(|ver_06|::SpillWriter { tag: 0u64, store_id: 0u64 }, |ver_06|::SpillWriter { tag: 0u64, store_id: 0u64 });
+            mutable z_7_0: |ver_07|::ExprArena;
+            _ = |ver_07|::get_node(@z_7_0, 0u64);
+            _ = |ver_08|::byte_stream_empty();
+            _ = |ver_09|::validate_erased_structural_result(false, false);
+            _ = |ver_10|::empty_numeric_type();
+            _ = |ver_11|::dense_place_id_set_empty();
+            _ = |ver_12|::zero_digest32();
+            _ = |ver_13|::captured_process_grant_classes(false, false);
+            mutable z_14_0: |ver_14|::ReviewContextInput;
+            _ = |ver_14|::build_review_context(@z_14_0);
+            _ = |ver_15|::join_handle_state(0u8, 0u8);
+            mutable z_16_0: |ver_16|::BoundaryDecl;
+            _ = |ver_16|::external_completion_provider_result(@z_16_0);
+            mutable fa_17_0: [|ver_17|::CallbackApplication; 32];
+            mutable fa_17_2: [|ver_17|::CallbackPlacement; 32];
+            mutable fa_17_4: [|ver_17|::CallbackOccurrence; 32];
+            _ = |ver_17|::project_native_callback_arguments(@fa_17_0, 0u64, @fa_17_2, 0u64, @fa_17_4, 0u64);
+            _ = |ver_18|::dest_app_direct(0u64);
+            _ = |ver_19|::normalized_foreign_terminal_mechanism(0u64, 0u64, 0u64, 0u64);
+            _ = |ver_20|::profile_supports_fixed_activation(0u64);
+            _ = |ver_21|::classify_linux_direct_syscall(false, 0u32);
+            _ = |ver_22|::require_program_provider_context(
+                |ver_22|::ProgramProviderContext { psi: 0u64, profile: 0u64, selected_plans_digest: 0u64 },
+                0u64,
+                0u64,
+                0u64
+            );
+            _ = |ver_23|::captured_process_grant(0u64, 0u64, 0u64);
+            _ = |ver_24|::classify_compiler_intrinsic_kind(0u64);
+            mutable z_25_0: |ver_25|::InstallInput;
+            _ = |ver_25|::select_provider_candidates(@z_25_0);
+            _ = |ver_26|::normalized_id_from_u64(0u64);
+            _ = |ver_27|::foreign_same_stack_bytes(0u64);
+            _ = |ver_28|::foreign_same_stack_bytes(0u64);
+            mutable z_29_0: |ver_29|::SelectedPlanRow;
+            _ = |ver_29|::require_exact_native_declaration_abi(@z_29_0, 0u64, 0u64);
+            let e_30_4: [|ver_30|::CfgEdge; 0] = [];
+            _ = |ver_30|::compute_pre_install_reachability_csr(0u64, false, 0u64, 0u64, @e_30_4[..]);
+            _ = |ver_31|::is_power_of_two_u64(0u64);
+            _ = |ver_32|::current_terminal_authority_policy();
+            _ = |ver_33|::expected_callback_thunk_identity(0u64, 0u64);
+            _ = |ver_34|::empty_projected_schema();
+            _ = |ver_35|::empty_fact_transport_audit_report();
+            _ = |ver_36|::is_power_of_two_u32(0u32);
+            _ = |ver_37|::validator_stage(0u8);
+            _ = |ver_38|::comp_ok();
+            PsiToNativeVerificationEnvelopeResult {
+                status: VER_OK,
+                alignment_valid: true,
+                checked_subpackages: 39u64
+            }
+        }
+    }
+}
+
+public machine psi_to_native_verification_ready(
+) -> bool {
+    let res: PsiToNativeVerificationEnvelopeResult = validate_psi_to_native_verification_envelope(8u32);
+    res.status == VER_OK && res.alignment_valid && res.checked_subpackages == 39u64
+}

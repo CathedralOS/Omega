@@ -57,6 +57,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-elf" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verification" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "wasm" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/calling-conventions" }));
