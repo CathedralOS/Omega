@@ -74,6 +74,23 @@ public machine test_nested_lengths_and_slice_handles()
     };
 }
 
+public machine test_applied_length_retains_the_expression()
+    satisfies ArrayTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data Row = [u8; Size::<T>];", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 3 && file.roots.tables.expressions.static_count == 1);
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::ConstExpression { expression } -> {
+            check(expression.arena_index == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_expression_lengths_and_table_reuse()
     satisfies ArrayTests::run
     crashes? Trap

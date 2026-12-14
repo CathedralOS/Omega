@@ -15,8 +15,24 @@ pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     if !input.at_path_head() {
         return None;
     }
-    let (_, after_name) = input.take_path_head().ok()?;
-    if !after_name.at_path_member() && !after_name.at_expression_arguments() {
+    // Plain paths and direct calls belong to the primary and postfix
+    // parsers. Avoid building and discarding a selection for either one.
+    let (_, mut after_name) = input.take_path_head().ok()?;
+    while after_name.at_path_member() {
+        (_, after_name) = after_name
+            .take_path_separator()
+            .ok()?
+            .take_identifier()
+            .ok()?;
+    }
+    if !after_name.at_expression_arguments() {
+        return None;
+    }
+    let after_arguments = after_name
+        .take_punctuation(PunctuationKind::ColonColon, "::")
+        .ok()?
+        .after_static_argument_list()?;
+    if after_arguments.at_punctuation(PunctuationKind::LeftParen) {
         return None;
     }
     let checkpoint = syntax.append_checkpoint();

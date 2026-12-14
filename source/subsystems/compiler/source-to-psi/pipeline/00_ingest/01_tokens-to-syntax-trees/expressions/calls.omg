@@ -79,6 +79,22 @@ machine evidence_terms(
     }
 }
 
+public machine is_applied_name(
+    table: @|values|::ExpressionTable,
+    handle: |rel|::PageHandle
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> false,
+        true -> {
+            match table.nodes[index - 1] {
+                |values|::ExpressionNode::Name { application,.. } -> |values|::has_application(application),
+                _ -> false
+            }
+        }
+    }
+}
+
 public machine build_call_expression_handle(
     source: @[u8],
     table: @mutable |values|::ExpressionTable,
@@ -103,7 +119,8 @@ public machine build_call_expression_handle(
             };
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             let valid: bool = match node {
-                |values|::ExpressionNode::Name { name, members } -> static_target(table, name, members, @mutable call),
+                |values|::ExpressionNode::Name { name, members, application } ->
+                    !|values|::has_application(application) && static_target(table, name, members, @mutable call),
                 |values|::ExpressionNode::Member { value } -> {
                     call.receiver = value.receiver;
                     call.target = value.member;
@@ -156,7 +173,7 @@ machine static_target(
                             transition receiver_name.kind == |ids|::IDENT_KIND_MISSING {
                                 true -> false,
                                 false -> {
-                                    let receiver: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: receiver_name, members: prefix };
+                                    let receiver: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: receiver_name, members: prefix, .. };
                                     call.receiver = |values|::insert(table, members.start.generation, |rel|::SyntaxSourceSpan { .. }, receiver);
                                     call.receiver.arena_index != 0u32
                                 }
@@ -203,9 +220,9 @@ machine spell_test_group_facet(
         true -> {
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             transition node {
-                |values|::ExpressionNode::Name { name, members } -> {
+                |values|::ExpressionNode::Name { name, members, application } -> {
                     let end: u64 = (members.start.arena_index as u64) + (members.count as u64);
-                    transition members.count > 1 && members.start.arena_index > 0 && end >= 2 && end - 2 < table.path_members.length {
+                    transition !|values|::has_application(application) && members.count > 1 && members.start.arena_index > 0 && end >= 2 && end - 2 < table.path_members.length {
                         false -> true,
                         true -> {
                             let facet: |ids|::Identifier = table.path_members[end - 2];

@@ -679,7 +679,7 @@ public machine test_expression_paths_keep_joined_text_and_members()
     check(|syntax|::parse_text("machine f() { | lib | :: T /*x*/ :: value.other }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.path_count == 2);
     match file.roots.tables.expressions.nodes[0] {
-        |values|::ExpressionNode::Name { name, members } -> {
+        |values|::ExpressionNode::Name { name, members,.. } -> {
             check(members.start.arena_index == 1 && members.start.generation == 1 && members.count == 2);
             check(name.source_span.span.start == 14 && name.source_span.span.end == 41);
             check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == 0 && name.owned_len == 15);
@@ -701,7 +701,7 @@ public machine test_expression_paths_keep_joined_text_and_members()
     check(|syntax|::parse_text("machine f() { x = A::B::C; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_count == 4 && file.roots.tables.expressions.path_text.owned_len == 0);
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Name { name, members } -> {
+        |values|::ExpressionNode::Name { name, members,.. } -> {
             check(members.start.arena_index == 2 && members.count == 3);
             check(name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_span.span.start == 18 && name.source_span.span.end == 25);
         },

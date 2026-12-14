@@ -135,6 +135,13 @@ public machine expression_error(
     issue: |expressions|::ExpressionError
 ) -> ParseError {
     transition issue {
+        |expressions|::ExpressionError::NonCallableDescription { span } ->
+            ParseError {
+                start: span.start,
+                end: span.end,
+                reason: Reason::Expression { issue: issue },
+                ..
+            },
         |expressions|::ExpressionError::RetiredRootBinding { span } ->
             ParseError {
                 start: span.start,

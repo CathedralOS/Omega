@@ -94,7 +94,8 @@ public machine test_call_path_receiver_callable_and_compound_value()
     check(|syntax|::parse_text("machine f() { A :: B :: f()() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_count == 3);
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Name { name, members } -> {
+        |values|::ExpressionNode::Name { name, members, application } -> {
+            check(!|values|::has_application(application));
             check(members.start.arena_index == 1 && members.count == 2);
             check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 4 && name.source_span.span.end == 20);
             check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..4], "A::B"));
@@ -236,6 +237,49 @@ public machine test_generic_group_projects_tests_facet_only_with_machine_argumen
     check(file.roots.tables.expressions.static_count == 1 && file.roots.tables.statements.count == 1);
 }
 
+public machine test_uninvoked_names_keep_arguments_and_source_spans()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { use_it(A::g::<'a, T, 2>, h::<'b>) }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 4 && file.roots.tables.expressions.path_count == 5);
+    check(file.roots.tables.expressions.static_count == 2 && file.roots.tables.expressions.lifetime_count == 2);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Name { name, members, application } -> {
+            check(name.source_span.span.start == 21 && name.source_span.span.end == 25);
+            check(members.start.arena_index == 2 && members.count == 2);
+            check(application.arguments.start.arena_index == 1 && application.arguments.count == 2);
+            check(application.lifetime_arguments.start.arena_index == 1 && application.lifetime_arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.spans[1].span.start == 21 && file.roots.tables.expressions.spans[1].span.end == 37);
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Name { application,.. } -> {
+            check(|values|::has_application(application));
+            check(application.arguments.start.arena_index == 0 && application.arguments.count == 0);
+            check(application.lifetime_arguments.start.arena_index == 2 && application.lifetime_arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.spans[2].span.start == 39 && file.roots.tables.expressions.spans[2].span.end == 46);
+    match |syntax|::parse_text("machine f() { (g::<T>)() }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 14 && error.end == 24);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
+}
+
 public machine test_static_call_requires_a_closed_list_before_the_call()
     satisfies CallTests::run
     crashes? Trap
@@ -247,8 +291,9 @@ public machine test_static_call_requires_a_closed_list_before_the_call()
     check(|syntax|::parse_text("machine f() { v.g::<Outer<T>> }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { g::<T, 'late> }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { g::<> }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { g::<T> }", @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.lifetime_count == 0);
+    check(|syntax|::parse_text("machine f() { g::<T> }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.static_count == 1);
     check(|syntax|::parse_text("machine f() { g::<'scope, Tool, 2,> /* gap */ () }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 2 && file.roots.tables.expressions.lifetime_count == 1);
 }

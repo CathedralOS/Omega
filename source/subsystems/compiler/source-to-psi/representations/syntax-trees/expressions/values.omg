@@ -61,6 +61,19 @@ public data TableRangeExpression [copy] {
     end_inclusive: bool;
 }
 
+// An uninvoked description shares the argument pages used by calls. A
+// default application has no arguments, including lifetime arguments.
+public data StaticSymbolApplication [copy] {
+    lifetime_arguments: |rel|::PageHandleSpan;
+    arguments: |rel|::PageHandleSpan;
+}
+
+public machine has_application(
+    application: StaticSymbolApplication
+) -> bool {
+    application.lifetime_arguments.count != 0 || application.arguments.count != 0
+}
+
 // The digit span excludes the radix prefix and suffix. Large values
 // retain their magnitude in the source without a second text allocation.
 // spelling_end includes the suffix even if the operator site replaces the node span.
@@ -71,7 +84,7 @@ public data ExpressionNode [copy] {
     // Half-open range in this parsed file's decoded bytes. The source span
     // separately includes the quotes and any escape sequences.
     case String(byte_start: u32, byte_end: u32);
-    case Name(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan);
+    case Name(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan, application: StaticSymbolApplication);
     case Call(value: TableCallExpression);
     case StructLiteral(value: TableStructLiteral);
     case Member(value: TableMemberExpression);

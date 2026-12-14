@@ -21,6 +21,7 @@ public data StaticCallArguments [copy] {
 
 public data Result [copy] {
     case Call(items: StaticCallArguments, opening: |input|::ParserCursor);
+    case Uninvoked(application: |values|::StaticSymbolApplication, closing: |input|::ParserCursor, rest: |input|::ParserCursor);
     case Invalid;
     case Incomplete;
 }
@@ -84,16 +85,26 @@ machine argument_list(
             };
             let code: u8 = |input|::cursor_code(stream, next);
             transition {
-                // The expression table cannot yet retain an uninvoked symbol application.
-                code == GREATER && |input|::cursor_code(stream, after_arguments) != |input|::PUNCT_LEFT_PAREN -> Result::Incomplete,
-                code == GREATER ->
-                    Result::Call {
-                        items: StaticCallArguments {
-                            arguments: span(base, table.static_count, generation),
-                            lifetimes: span(lifetime_base, table.lifetime_count, generation)
-                        },
-                        opening: after_arguments
-                    },
+                code == GREATER -> {
+                    let following: u8 = |input|::cursor_code(stream, after_arguments);
+                    let arguments: |rel|::PageHandleSpan = span(base, table.static_count, generation);
+                    let lifetimes: |rel|::PageHandleSpan = span(lifetime_base, table.lifetime_count, generation);
+                    transition {
+                        following == |input|::PUNCT_LEFT_PAREN ->
+                            Result::Call {
+                                items: StaticCallArguments { arguments: arguments, lifetimes: lifetimes },
+                                opening: after_arguments
+                            },
+                        // A selected member or applied constructor needs its own carrier.
+                        following == |input|::PUNCT_COLON_COLON || following == |input|::PUNCT_LEFT_BRACE -> Result::Incomplete,
+                        _ ->
+                            Result::Uninvoked {
+                                application: |values|::StaticSymbolApplication { arguments: arguments, lifetime_arguments: lifetimes },
+                                closing: next,
+                                rest: after_arguments
+                            }
+                    }
+                },
                 comma && remaining > 0 -> argument_list(source, stream, next, after_arguments, generation, table, base, lifetime_base, remaining - 1),
                 code == LESS || at_expression_arguments(stream, next) -> Result::Incomplete,
                 _ -> Result::Invalid
