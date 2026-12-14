@@ -1706,14 +1706,12 @@ machine lower_quoted_constant_array_index(
     crashes? Trap
     terminates?
 {
-    let source: [u8; 441] = "const LOOKUP: [u8; 256] = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xff\"; machine read(byte: u8) -> u8 { let value: u8 = LOOKUP[byte as u64]; value } machine unchecked(index: u64) -> u8 { let value: u8 = LOOKUP[index]; value }";
+    let source: @[u8] = "const LOOKUP: [u8; 256] = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xff\"; machine read(byte: u8) -> u8 { let value: u8 = LOOKUP[byte as u64]; value } machine unchecked(index: u64) -> u8 { let value: u8 = LOOKUP[index]; value } machine nested(src: @[u8], i: u64) -> u8 requires i < 1000000, i + 1 < src.length { LOOKUP[src[i + 1] as u64] } machine short(src: @[u8], i: u64) -> u8 requires i < src.length { LOOKUP[src[i + 1] as u64] }";
     mutable checker: |cst|::CheckState;
-    require_true(|index|::scan_file(@source[..], ts, prog) && lower_plain(@source[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
-        prog,
-        ir,
-        @mutable checker
-    ));
-    require_true(lower_plain(@source[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker) && checker.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(|index|::scan_file(source, ts, prog) && lower_plain(source, prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(lower_plain(source, prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker) && checker.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(lower_plain(source, prog, mono, 4, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(lower_plain(source, prog, mono, 5, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker));
 }
 
 machine lower_nested_sum_arms(

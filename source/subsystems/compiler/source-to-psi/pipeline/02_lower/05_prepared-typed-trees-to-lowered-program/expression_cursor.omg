@@ -57,20 +57,27 @@ public machine advance(
                 true -> prefix_kind(ts, kind, st.tok),
                 _ -> 0
             };
-            let place: u64 = match st.mode == 0 && kind == |lex|::TOK_IDENT && st.tok < 4093 && |lcor|::tok_kind(ts, st.tok + 1) == |lex|::TOK_LBRACKET {
-                true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, st.tok, base), |lcor|::tok_len(ts, st.tok)),
+            let indexed: bool = st.mode == 0 && kind == |lex|::TOK_IDENT && st.tok < 4093 && |lcor|::tok_kind(ts, st.tok + 1) == |lex|::TOK_LBRACKET
+                && !|lidx|::slice_bracket_has_dot2(ts, st.tok + 2, 1);
+            let place: u64 = match indexed {
+                true -> |lidx|::index_place(src, prog, |lcor|::tok_abs_start(ts, st.tok, base), |lcor|::tok_len(ts, st.tok), ir),
                 _ -> 0
             };
             let subscript: bool = match place > 0 && place < |psi|::MAX_PLACES && st.tok < 4093 {
                 true -> {
                     let p: |psi|::Place = ir.places[place];
                     (p.type_id == |psi|::TY_ARRAY || p.type_id == |psi|::TY_SLICE) && p.elem_type != |psi|::TY_ARRAY && p.elem_type != |psi|::TY_SLICE
-                        && !|lidx|::slice_bracket_has_dot2(ts, st.tok + 2, 1)
                 },
                 _ -> false
             };
-            transition st.mode == 0 && kind != |lex|::TOK_MATCH && prefix == 0 && !subscript && depth <= 8 {
-                true -> request_atom(src, prog, ts, st.tok, expected, base, @stack.operators[depth], ir),
+            transition {
+                indexed && place == 0 -> {
+                    let pos: u64 = |lcor|::tok_abs_start(ts, st.tok, base);
+                    _ = |lcor|::err_expr_d(ir, 162, pos);
+                    |lcor|::PrattState { mode: 3, .. }
+                },
+                st.mode == 0 && kind != |lex|::TOK_MATCH && prefix == 0 && !subscript && depth <= 8 ->
+                    request_atom(src, prog, ts, st.tok, expected, base, @stack.operators[depth], ir),
                 _ -> {
                     let next: |lcor|::PrattState = match {
                         st.mode == 2 && depth > 0 && depth <= 8 -> {
