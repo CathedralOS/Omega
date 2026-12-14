@@ -1,6 +1,10 @@
 // File-alias uses on the importing syntax page, in source order within each import.
 use relocation.omg as rel;
 
+// A file can use an alias at every path head. Keep the expression
+// checkpoint, declaration collector and grouped import page in step.
+public const FILE_QUALIFIER_CAPACITY: u64 = 512u64;
+
 public data FileQualifierRole [copy] {
     case Code;
     case Product;

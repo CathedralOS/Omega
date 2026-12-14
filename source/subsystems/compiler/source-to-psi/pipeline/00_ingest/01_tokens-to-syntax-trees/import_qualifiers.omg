@@ -11,12 +11,12 @@ use {syntax_trees_text}/expressions/values.omg;
 use {psi_tokens}/keywords.omg;
 
 public data Pending {
-    rows: [|uses|::Occurrence; 128];
+    rows: [|uses|::Occurrence; |page|::FILE_QUALIFIER_CAPACITY];
     count: u64;
 }
 
 public data QualifierPage {
-    rows: [|page|::FileQualifier; 128];
+    rows: [|page|::FileQualifier; |page|::FILE_QUALIFIER_CAPACITY];
     used: u64;
 }
 
@@ -195,7 +195,7 @@ machine group(
                 !append_matches(source, @source[alias.start..alias.end], rows, output, 0) -> false,
                 _ -> {
                     let end: u64 = output.used;
-                    match first < end && end <= 128 {
+                    match first < end && end <= output.rows.length {
                         true -> {
                             items[index].qualifiers = |spans|::PageHandleSpan {
                                 start: |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation },
