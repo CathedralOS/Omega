@@ -46,8 +46,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -137,6 +136,43 @@ public machine test_structural_references_resolve(
         @mutable bufs.defined[..]
     );
     require_true(bad_call == |sv|::REF_ERR_MISSING_CALL_OR_MEM);
+    bufs.call_mem_ids[1u64] = 2u32;
+
+    // ORIGIN_NONE (0u8) resolves -> REF_OK.
+    bufs.origins[0u64].kind = |sv|::ORIGIN_NONE;
+    bufs.defined[0u64] = false;
+    bufs.defined[1u64] = false;
+    bufs.defined[2u64] = false;
+    let none_ok: u8 = |sv|::references_resolve(
+        true,
+        2u64,
+        0u32,
+        @bufs.inst_refs[..],
+        @bufs.op_vregs[..],
+        @bufs.succ_blocks[..],
+        @bufs.origins[..],
+        @bufs.call_mem_ids[..],
+        @mutable bufs.defined[..]
+    );
+    require_true(none_ok == |sv|::REF_OK);
+
+    // Unknown origin kind (4u8) must fail closed -> REF_ERR_BAD_ORIGIN.
+    bufs.origins[0u64].kind = 4u8;
+    bufs.defined[0u64] = false;
+    bufs.defined[1u64] = false;
+    bufs.defined[2u64] = false;
+    let bad_origin: u8 = |sv|::references_resolve(
+        true,
+        2u64,
+        0u32,
+        @bufs.inst_refs[..],
+        @bufs.op_vregs[..],
+        @bufs.succ_blocks[..],
+        @bufs.origins[..],
+        @bufs.call_mem_ids[..],
+        @mutable bufs.defined[..]
+    );
+    require_true(bad_origin == |sv|::REF_ERR_BAD_ORIGIN);
 }
 
 public machine test_call_reachability_and_promotion_invariants(

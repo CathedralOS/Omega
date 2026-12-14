@@ -10,6 +10,8 @@
 public const MANIFEST_OK: u32 = 0u32;
 public const MANIFEST_ROOT_MISMATCH: u32 = 1u32;
 public const MANIFEST_UNRESOLVED_TRANSITIONS: u32 = 2u32;
+public const MANIFEST_OVERFLOW: u32 = 3u32;
+public const MANIFEST_INVALID_TRANSFORMATION: u32 = 4u32;
 
 public const SPILL_NOT_REQUIRED: u8 = 0u8;
 public const SPILL_REALIZED: u8 = 1u8;
@@ -48,9 +50,24 @@ public data UseReloadEntry [copy] {
     reload_vreg: u32;
 }
 
+public data RecordUseReloadResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 public data SlotLookupOutcome [copy] {
     found: bool;
     reload_vreg: u32;
+}
+
+data DistinctViewCount [copy] {
+    ok: bool;
+    count: u64;
+}
+
+data SpillScanResult [copy] {
+    ok: bool;
+    realized: bool;
 }
 
 machine popcount_u64_loop(
@@ -103,7 +120,7 @@ machine count_distinct_views_loop(
     hi_mask: u64,
     overflow_scratch: @mutable [u16],
     overflow_len: u64
-) -> u64
+) -> DistinctViewCount
     requires idx <= assigned_views.length && overflow_len <= overflow_scratch.length && overflow_len <= idx
     terminates by assigned_views.length - idx
 {
@@ -112,8 +129,8 @@ machine count_distinct_views_loop(
             let lo_cnt: u64 = popcount_u64_loop(lo_mask, 0u64, 0u64);
             let hi_cnt: u64 = popcount_u64_loop(hi_mask, 0u64, 0u64);
             match overflow_len <= 1000000000u64 {
-                true -> lo_cnt + hi_cnt + overflow_len,
-                false -> lo_cnt + hi_cnt
+                true -> DistinctViewCount { ok: true, count: lo_cnt + hi_cnt + overflow_len },
+                false -> DistinctViewCount { ok: false, count: 0u64 }
             }
         },
         true -> {
@@ -132,12 +149,16 @@ machine count_distinct_views_loop(
                         },
                         false -> {
                             let seen: bool = has_u16_loop(overflow_scratch, overflow_len, v, 0u64);
-                            match !seen && overflow_len < overflow_scratch.length {
-                                true -> {
-                                    overflow_scratch[overflow_len] = v;
-                                    count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, hi_mask, overflow_scratch, overflow_len + 1u64)
-                                },
-                                false -> count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, hi_mask, overflow_scratch, overflow_len)
+                            match seen {
+                                true -> count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, hi_mask, overflow_scratch, overflow_len),
+                                false ->
+                                    match overflow_len < overflow_scratch.length {
+                                        true -> {
+                                            overflow_scratch[overflow_len] = v;
+                                            count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, hi_mask, overflow_scratch, overflow_len + 1u64)
+                                        },
+                                        false -> DistinctViewCount { ok: false, count: 0u64 }
+                                    }
                             }
                         }
                     }
@@ -147,21 +168,36 @@ machine count_distinct_views_loop(
     }
 }
 
-machine any_runtime_spill_loop(
+machine scan_runtime_spill_loop(
     transformations: @[u8],
-    idx: u64
-) -> bool
+    idx: u64,
+    seen_spill: bool
+) -> SpillScanResult
     requires idx <= transformations.length
     terminates by transformations.length - idx
 {
     match idx < transformations.length {
-        false -> false,
+        false -> SpillScanResult { ok: true, realized: seen_spill },
         true -> {
-            match transformations[idx] == TRANS_RUNTIME_SPILL {
-                true -> true,
-                false -> any_runtime_spill_loop(transformations, idx + 1u64)
+            let tag: u8 = transformations[idx];
+            match tag > TRANS_RUNTIME_SPILL {
+                true -> SpillScanResult { ok: false, realized: false },
+                false -> scan_runtime_spill_loop(transformations, idx + 1u64, seen_spill || tag == TRANS_RUNTIME_SPILL)
             }
         }
+    }
+}
+
+machine reject_manifest(
+    verdict: u32
+) -> ManifestStatistics {
+    ManifestStatistics {
+        verdict: verdict,
+        functions: 0u64,
+        assignments: 0u64,
+        distinct_physical_views: 0u64,
+        virtual_interferences: 0u64,
+        spill_status: SPILL_NOT_REQUIRED
     }
 }
 
@@ -175,39 +211,34 @@ public machine reconstruct_manifest_statistics(
     let roots_ok: bool = roots.legality_selected_id == roots.ranges_selected_id && roots.homes_selected_id == roots.ranges_selected_id && roots.homes_env_id == roots.legality_env_id
         && roots.homes_avail_id == roots.legality_avail_id && roots.homes_func_count == roots.ranges_func_count && roots.homes_func_count == roots.legality_func_count;
     match roots_ok {
-        false ->
-            ManifestStatistics {
-                verdict: MANIFEST_ROOT_MISMATCH,
-                functions: 0u64,
-                assignments: 0u64,
-                distinct_physical_views: 0u64,
-                virtual_interferences: 0u64,
-                spill_status: SPILL_NOT_REQUIRED
-            },
+        false -> reject_manifest(MANIFEST_ROOT_MISMATCH),
         true -> {
             match roots.entry_transition_count != 0u64 {
-                true ->
-                    ManifestStatistics {
-                        verdict: MANIFEST_UNRESOLVED_TRANSITIONS,
-                        functions: 0u64,
-                        assignments: 0u64,
-                        distinct_physical_views: 0u64,
-                        virtual_interferences: 0u64,
-                        spill_status: SPILL_NOT_REQUIRED
-                    },
+                true -> reject_manifest(MANIFEST_UNRESOLVED_TRANSITIONS),
                 false -> {
-                    let distinct_views: u64 = count_distinct_views_loop(assigned_views, 0u64, 0u64, 0u64, overflow_scratch, 0u64);
-                    let spill_status: u8 = match any_runtime_spill_loop(transformations, 0u64) {
-                        true -> SPILL_REALIZED,
-                        false -> SPILL_NOT_REQUIRED
-                    };
-                    ManifestStatistics {
-                        verdict: MANIFEST_OK,
-                        functions: roots.homes_func_count,
-                        assignments: assigned_views.length,
-                        distinct_physical_views: distinct_views,
-                        virtual_interferences: roots.interference_count,
-                        spill_status: spill_status
+                    let spill_scan: SpillScanResult = scan_runtime_spill_loop(transformations, 0u64, false);
+                    match spill_scan.ok {
+                        false -> reject_manifest(MANIFEST_INVALID_TRANSFORMATION),
+                        true -> {
+                            let distinct_views: DistinctViewCount = count_distinct_views_loop(assigned_views, 0u64, 0u64, 0u64, overflow_scratch, 0u64);
+                            match distinct_views.ok {
+                                false -> reject_manifest(MANIFEST_OVERFLOW),
+                                true -> {
+                                    let spill_status: u8 = match spill_scan.realized {
+                                        true -> SPILL_REALIZED,
+                                        false -> SPILL_NOT_REQUIRED
+                                    };
+                                    ManifestStatistics {
+                                        verdict: MANIFEST_OK,
+                                        functions: roots.homes_func_count,
+                                        assignments: assigned_views.length,
+                                        distinct_physical_views: distinct_views.count,
+                                        virtual_interferences: roots.interference_count,
+                                        spill_status: spill_status
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -221,19 +252,20 @@ public machine record_first_use_reload(
     len: u64,
     inst_id: u32,
     reload_vreg: u32
-) -> u64
+) -> RecordUseReloadResult
     requires len <= entries.length
-    ensures result <= entries.length
+    ensures result.len <= entries.length
 {
-    match len > 0u64 && entries[len - 1u64].inst_id == inst_id {
-        true -> len,
+    let existing: SlotLookupOutcome = lookup_use_reload_loop(entries, len, inst_id, 0u64);
+    match existing.found {
+        true -> RecordUseReloadResult { ok: true, len: len },
         false -> {
             match len < entries.length {
                 true -> {
                     entries[len] = UseReloadEntry { inst_id: inst_id, reload_vreg: reload_vreg };
-                    len + 1u64
+                    RecordUseReloadResult { ok: true, len: len + 1u64 }
                 },
-                false -> len
+                false -> RecordUseReloadResult { ok: false, len: len }
             }
         }
     }

@@ -8,6 +8,7 @@ public const SWITCH_OK: u64 = 0u64;
 public const ERR_BAD_CALL_SHAPE: u64 = 1u64;
 public const ERR_ARGUMENT_OVERFLOW: u64 = 2u64;
 public const ERR_DISPLACEMENT_RANGE: u64 = 3u64;
+public const ERR_TRANSFER_CAPACITY: u64 = 4u64;
 
 public const ARCH_X86_64: u64 = 0u64;
 public const ARCH_AARCH64: u64 = 1u64;
@@ -51,9 +52,14 @@ public data StackSwitchResult [copy] {
 }
 
 data ExtentState [copy] {
-    ok: bool;
+    status: u64;
     frame_end: u64;
     readable_bytes: u64;
+}
+
+data EmitTransfersResult [copy] {
+    ok: bool;
+    count: u64;
 }
 
 public machine is_power_of_two(
@@ -98,42 +104,52 @@ machine scan_extents_step(
     requires loc_index <= locs.length
     terminates by locs.length - loc_index
 {
-    match extent_state.ok && loc_index < locs.length {
+    match extent_state.status == SWITCH_OK && loc_index < locs.length {
         false -> extent_state,
         true -> {
             let loc: ValueLocSpec = locs[loc_index];
-            match piece_active(loc) {
-                false -> scan_extents_step(locs, loc_index + 1u64, extent_state),
-                true -> {
-                    let size: u64 = piece_size(loc);
-                    match loc.stack_byte_offset <= U32_MAX && size <= U32_MAX - loc.stack_byte_offset {
-                        false -> ExtentState {
-                                ok: false,
-                                frame_end: extent_state.frame_end,
-                                readable_bytes: extent_state.readable_bytes
-                            },
+            match loc.kind > LOC_INDIRECT_REG {
+                true -> ExtentState {
+                        status: ERR_BAD_CALL_SHAPE,
+                        frame_end: extent_state.frame_end,
+                        readable_bytes: extent_state.readable_bytes
+                    },
+                false ->
+                    match piece_active(loc) {
+                        false -> scan_extents_step(locs, loc_index + 1u64, extent_state),
                         true -> {
-                            let arg_end: u64 = loc.stack_byte_offset + size;
-                            match arg_end <= U32_MAX - 8u64 {
-                                false -> ExtentState {
-                                        ok: false,
+                            let size: u64 = piece_size(loc);
+                            match loc.stack_byte_offset <= U32_MAX && size <= U32_MAX - loc.stack_byte_offset {
+                                false ->
+                                    ExtentState {
+                                        status: ERR_ARGUMENT_OVERFLOW,
                                         frame_end: extent_state.frame_end,
                                         readable_bytes: extent_state.readable_bytes
                                     },
-                                true ->
-                                    scan_extents_step(
-                                        locs,
-                                        loc_index + 1u64,
-                                        ExtentState {
-                                            ok: true,
-                                            frame_end: max_u64(extent_state.frame_end, arg_end),
-                                            readable_bytes: max_u64(extent_state.readable_bytes, arg_end + 8u64)
-                                        }
-                                    )
+                                true -> {
+                                    let arg_end: u64 = loc.stack_byte_offset + size;
+                                    match arg_end <= U32_MAX - 8u64 {
+                                        false ->
+                                            ExtentState {
+                                                status: ERR_ARGUMENT_OVERFLOW,
+                                                frame_end: extent_state.frame_end,
+                                                readable_bytes: extent_state.readable_bytes
+                                            },
+                                        true ->
+                                            scan_extents_step(
+                                                locs,
+                                                loc_index + 1u64,
+                                                ExtentState {
+                                                    status: SWITCH_OK,
+                                                    frame_end: max_u64(extent_state.frame_end, arg_end),
+                                                    readable_bytes: max_u64(extent_state.readable_bytes, arg_end + 8u64)
+                                                }
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -145,13 +161,13 @@ machine emit_piece_transfers_step(
     copied: u64,
     out_transfers: @mutable [StackTransfer],
     emitted: u64
-) -> u64
+) -> EmitTransfersResult
     requires base_offset <= U32_MAX && byte_count <= U32_MAX - base_offset && copied <= byte_count
     requires base_offset + byte_count <= U32_MAX - 8u64
     terminates by byte_count - copied
 {
     match copied < byte_count {
-        false -> emitted,
+        false -> EmitTransfersResult { ok: true, count: emitted },
         true -> {
             let remaining_bytes: u64 = byte_count - copied;
             let width: u64 = match remaining_bytes >= 8u64 {
@@ -167,14 +183,13 @@ machine emit_piece_transfers_step(
                     }
             };
             let dest: u64 = base_offset + copied;
-            let next_emitted: u64 = match emitted < out_transfers.length {
+            match emitted < out_transfers.length {
                 true -> {
                     out_transfers[emitted] = StackTransfer { source: dest + 8u64, destination: dest, width: width };
-                    emitted + 1u64
+                    emit_piece_transfers_step(base_offset, byte_count, copied + width, out_transfers, emitted + 1u64)
                 },
-                false -> emitted
-            };
-            emit_piece_transfers_step(base_offset, byte_count, copied + width, out_transfers, next_emitted)
+                false -> EmitTransfersResult { ok: false, count: 0u64 }
+            }
         }
     }
 }
@@ -184,25 +199,30 @@ machine emit_all_transfers_step(
     loc_index: u64,
     out_transfers: @mutable [StackTransfer],
     emitted: u64
-) -> u64
+) -> EmitTransfersResult
     requires loc_index <= locs.length
     terminates by locs.length - loc_index
 {
     match loc_index < locs.length {
-        false -> emitted,
+        false -> EmitTransfersResult { ok: true, count: emitted },
         true -> {
             let loc: ValueLocSpec = locs[loc_index];
-            let next_emitted: u64 = match piece_active(loc) {
-                false -> emitted,
+            match piece_active(loc) {
+                false -> emit_all_transfers_step(locs, loc_index + 1u64, out_transfers, emitted),
                 true -> {
                     let size: u64 = piece_size(loc);
                     match loc.stack_byte_offset <= U32_MAX && size <= U32_MAX - loc.stack_byte_offset && loc.stack_byte_offset + size <= U32_MAX - 8u64 {
-                        true -> emit_piece_transfers_step(loc.stack_byte_offset, size, 0u64, out_transfers, emitted),
-                        false -> emitted
+                        false -> EmitTransfersResult { ok: false, count: 0u64 },
+                        true -> {
+                            let piece_res: EmitTransfersResult = emit_piece_transfers_step(loc.stack_byte_offset, size, 0u64, out_transfers, emitted);
+                            match piece_res.ok {
+                                false -> piece_res,
+                                true -> emit_all_transfers_step(locs, loc_index + 1u64, out_transfers, piece_res.count)
+                            }
+                        }
                     }
                 }
-            };
-            emit_all_transfers_step(locs, loc_index + 1u64, out_transfers, next_emitted)
+            }
         }
     }
 }
@@ -235,10 +255,10 @@ public machine plan_stack_switch(
             || shadow_bytes > U32_MAX {
         true -> reject_switch(ERR_BAD_CALL_SHAPE),
         false -> {
-            let extents: ExtentState = scan_extents_step(locs, 0u64, ExtentState { ok: true, frame_end: shadow_bytes, readable_bytes: 8u64 });
-            match extents.ok {
-                false -> reject_switch(ERR_ARGUMENT_OVERFLOW),
-                true -> {
+            let extents: ExtentState = scan_extents_step(locs, 0u64, ExtentState { status: SWITCH_OK, frame_end: shadow_bytes, readable_bytes: 8u64 });
+            match extents.status != SWITCH_OK {
+                true -> reject_switch(extents.status),
+                false -> {
                     let align_mask: u64 = alignment - 1u64;
                     match extents.frame_end <= U32_MAX - align_mask {
                         false -> reject_switch(ERR_DISPLACEMENT_RANGE),
@@ -247,17 +267,21 @@ public machine plan_stack_switch(
                             match rounded > MAX_X64_OUTGOING_FRAME {
                                 true -> reject_switch(ERR_DISPLACEMENT_RANGE),
                                 false -> {
-                                    let count: u64 = emit_all_transfers_step(locs, 0u64, out_transfers, 0u64);
-                                    StackSwitchResult {
-                                        status: SWITCH_OK,
-                                        outgoing_frame_bytes: rounded,
-                                        transfer_count: count,
-                                        incoming: PhysicalIncomingStackRequirement {
-                                            bytes_below_entry_rsp: 0u64,
-                                            readable_bytes_from_entry_rsp: extents.readable_bytes,
-                                            caller_alignment: alignment,
-                                            caller_rsp_bias: 8u64
-                                        }
+                                    let emitted: EmitTransfersResult = emit_all_transfers_step(locs, 0u64, out_transfers, 0u64);
+                                    match emitted.ok {
+                                        false -> reject_switch(ERR_TRANSFER_CAPACITY),
+                                        true ->
+                                            StackSwitchResult {
+                                                status: SWITCH_OK,
+                                                outgoing_frame_bytes: rounded,
+                                                transfer_count: emitted.count,
+                                                incoming: PhysicalIncomingStackRequirement {
+                                                    bytes_below_entry_rsp: 0u64,
+                                                    readable_bytes_from_entry_rsp: extents.readable_bytes,
+                                                    caller_alignment: alignment,
+                                                    caller_rsp_bias: 8u64
+                                                }
+                                            }
                                     }
                                 }
                             }

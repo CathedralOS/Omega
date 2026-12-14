@@ -1022,7 +1022,26 @@ machine g7_frame_fp_sizing_and_ipra_legacy_fp_clobber()
     let expected_aligned: u64 = |psi|::align_up(expected_raw, 16);
     let fp_frame_ok: bool = fp_sum.ok && fp_plan.callee_saved_fp_count >= 2 && (fp_sum.frame_bytes as u64) == expected_aligned;
 
-    require_true(place_ok_clean && place_rej_clob && val_ok_clean && val_rej_clob && fp_frame_ok);
+    // 4. Unsupported target fails closed and must not record into ipra_tbl.
+    let hdr_bad_tgt: |tp|::TargetProgramHeader = |tp|::TargetProgramHeader {
+        ok: true,
+        err_code: |tp|::NATIVE_OK,
+        target_id: 99,
+        arch: 2,
+        regalloc_arch: |ra|::ARCH_A64,
+        decl_id: 42,
+        ..
+    };
+    let bad_tgt_sum: |tp|::MachineBodySummary = |frame|::allocate_machine_body_with_ipra(hdr_bad_tgt, prog, ir, @mutable ipra_a64, true, @mutable fp_plan);
+    let bad_tgt_ent: |ra|::IpraEntry = |ra|::ipra_lookup(@ipra_a64, 42);
+    let bad_tgt_ok: bool = !bad_tgt_sum.ok && bad_tgt_sum.err_code == |tp|::NATIVE_ERR_FRAME_LIMIT && !bad_tgt_sum.fixed_frame_ok && bad_tgt_ent.valid == 0;
+
+    // 5. Failed IPRA callee recording (decl_id == 0) fails closed when record_callee is true.
+    ir.decl_id = 0;
+    let bad_rec_sum: |tp|::MachineBodySummary = |frame|::allocate_machine_body_with_ipra(hdr_a64, prog, ir, @mutable ipra_a64, true, @mutable fp_plan);
+    let bad_rec_ok: bool = !bad_rec_sum.ok && bad_rec_sum.err_code == |tp|::NATIVE_ERR_FRAME_LIMIT;
+
+    require_true(place_ok_clean && place_rej_clob && val_ok_clean && val_rej_clob && fp_frame_ok && bad_tgt_ok && bad_rec_ok);
 }
 
 public machine run_all_allocate_ipra_tests()

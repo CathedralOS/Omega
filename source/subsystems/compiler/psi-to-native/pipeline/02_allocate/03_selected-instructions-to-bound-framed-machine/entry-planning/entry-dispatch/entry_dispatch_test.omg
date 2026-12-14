@@ -13,8 +13,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -220,6 +218,11 @@ public machine test_hosted_program_mode_selection_and_loader_headroom()
     assert_eq_u64(cli_res.status, |hp|::HOST_STATUS_OK);
     assert_eq_u64(cli_res.mode, |hp|::MODE_LINUX_ARGUMENTS);
     assert_true(cli_res.uses_loader_backing);
+
+    // Loader stack headroom boundary and overflow/underflow checks.
+    assert_true(|hp|::check_loader_stack_supply(0u64, 0u64, true, 65536u64, 65536u64));
+    assert_true(!|hp|::check_loader_stack_supply(0u64, 0u64, true, 65535u64, 65536u64));
+    assert_true(!|hp|::check_loader_stack_supply(18446744073709551615u64, 1u64, true, 18446744073709551615u64, 0u64));
 }
 
 public machine test_hosted_program_custody_and_override_guards()

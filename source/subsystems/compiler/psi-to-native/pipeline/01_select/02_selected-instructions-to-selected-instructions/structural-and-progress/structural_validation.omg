@@ -168,6 +168,7 @@ machine origin_resolves(
     defined: @[bool]
 ) -> bool {
     transition o.kind {
+        0u8 -> true,
         1u8 -> id_defined(defined, o.instruction_id),
         2u8 -> {
             id_defined(defined, o.instruction_id) && (o.spilled_vreg as u64) < reg_count
@@ -175,7 +176,7 @@ machine origin_resolves(
         3u8 -> {
             (o.block_id as u64) < block_count
         },
-        _ -> true
+        _ -> false
     }
 }
 
@@ -510,8 +511,7 @@ machine copy_u32_prefix(
     terminates by count - slot_index
 {
     transition slot_index < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             dest_values[slot_index] = source_values[slot_index];
             copy_u32_prefix(source_values, dest_values, count, slot_index + 1u64)
@@ -526,8 +526,7 @@ machine sort_u32_prefix(
     requires count <= values.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> outer_pass(values, count, 1u64)
     }
 
@@ -540,8 +539,7 @@ machine sort_u32_prefix(
         terminates by count - item_index
     {
         transition item_index < count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let key_value: u32 = values[item_index];
                 insert_sorted(values, item_index, key_value);
