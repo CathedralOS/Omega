@@ -1,6 +1,9 @@
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {stage01_pattern_rows}/pattern_rows.omg as rows;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_pattern_rows}/dispatch_subjects.omg as subjects;
+use {source_parser_expressions}/context.omg;
 use {syntax_trees_text}/relocation.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
@@ -172,6 +175,303 @@ public machine test_transition_arm_targets()
     assert_true(|transitions|::classify_transition_arm_target(@call[..], true, true, false) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
     assert_true(|transitions|::classify_transition_arm_target(@call[..], true, false, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
     assert_true(|transitions|::classify_transition_arm_target(@call[..], false, true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+}
+
+machine header(
+    stream: @mutable |tokens|::CompactTokenStream,
+    kinds: @[u8]
+) -> |subjects|::SubjectStep
+    requires kinds.length <= |tokens|::COMPACT_MAX_TOKENS
+    crashes? Trap
+{
+    |tokens|::stream_init(stream, kinds.length as u32);
+    push(stream, kinds, 0u64);
+    |tokens|::stream_finish(stream);
+    |transitions|::begin_transition_subjects(stream, |input|::cursor_new(stream, 1u32))
+
+    machine push(
+        stream: @mutable |tokens|::CompactTokenStream,
+        kinds: @[u8],
+        index: u64
+    )
+        requires index <= kinds.length && kinds.length <= |tokens|::COMPACT_MAX_TOKENS
+        terminates by kinds.length - index
+        crashes? Trap
+    {
+        transition index < kinds.length {
+            true -> {
+                assert_true(|tokens|::stream_push_raw(stream, kinds[index], index as u32));
+                push(stream, kinds, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine expression_frame(
+    step: |subjects|::SubjectStep,
+    pos: u64,
+    end: u64,
+    list: bool
+) -> |subjects|::SubjectFrame
+    crashes? Trap
+{
+    match step {
+        |subjects|::SubjectStep::Expression { frame, context } -> {
+            assert_true(context == |context|::CTX_NO_STRUCT_LITERAL);
+            assert_true(frame.cursor.pos == pos && frame.cursor.end == end && frame.list == list);
+            frame
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect_captures(
+    step: |subjects|::SubjectStep,
+    block: u64,
+    start: u32,
+    count: u32
+)
+    crashes? Trap
+{
+    assert_true(
+        match step {
+            |subjects|::SubjectStep::Ready { captures, block_pos } ->
+                block_pos == block && captures.start.arena_index == start && captures.count == count && (count == 0u32 || captures.start.generation == 8u32),
+            _ -> false
+        }
+    );
+}
+
+public machine test_grouped_call_is_one_transition_subject()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    // (f(a,b)) {
+    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let left: u8 = |input|::PUNCT_LEFT_PAREN;
+    let right: u8 = |input|::PUNCT_RIGHT_PAREN;
+    let kinds: [u8; 10] = [
+        left,
+        id,
+        left,
+        id,
+        |input|::PUNCT_COMMA,
+        id,
+        right,
+        right,
+        |tokens|::KIND_WHITESPACE,
+        |input|::PUNCT_LEFT_BRACE
+    ];
+    mutable stream: |tokens|::CompactTokenStream;
+    expect_captures(header(@mutable stream, @kinds[9u64..]), 0u64, 0u32, 0u32);
+    assert_true(header(@mutable stream, @kinds[..9u64]) in |subjects|::SubjectStep::ExpectedBlock);
+    let frame: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 0u64, 9u64, false);
+    mutable pending: [|relocation|::PageHandle; 1];
+    mutable page: [|values|::MatchSubjectCapture; 1];
+    let early: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        frame,
+        handle(1u32),
+        7u64,
+        @mutable pending[..0u64],
+        @mutable page[..],
+        0u32,
+        8u32
+    );
+    assert_true(early in |subjects|::SubjectStep::ExpectedSubject);
+    assert_true(page[0].subject.arena_index == 0u32);
+    expect_captures(
+        |subjects|::accept_dispatch_subject(@stream, frame, handle(6u32), 9u64, @mutable pending[..0u64], @mutable page[..], 0u32, 8u32),
+        9u64,
+        1u32,
+        1u32
+    );
+    assert_true(page[0].subject.arena_index == 6u32 && (page[0].purpose in |values|::SubjectCapturePurpose::Transition));
+}
+
+public machine test_transition_list_publishes_after_nested_subjects()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    // (a, f(b,c),) {
+    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let left: u8 = |input|::PUNCT_LEFT_PAREN;
+    let right: u8 = |input|::PUNCT_RIGHT_PAREN;
+    let comma: u8 = |input|::PUNCT_COMMA;
+    let space: u8 = |tokens|::KIND_WHITESPACE;
+    let kinds: [u8; 14] = [
+        left,
+        id,
+        comma,
+        space,
+        id,
+        left,
+        id,
+        comma,
+        id,
+        right,
+        comma,
+        right,
+        space,
+        |input|::PUNCT_LEFT_BRACE
+    ];
+    mutable stream: |tokens|::CompactTokenStream;
+    let first: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 1u64, 13u64, true);
+    mutable pending: [|relocation|::PageHandle; 2];
+    mutable page: [|values|::MatchSubjectCapture; 3];
+    let next: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        first,
+        handle(5u32),
+        2u64,
+        @mutable pending[..],
+        @mutable page[..],
+        0u32,
+        8u32
+    );
+    let second: |subjects|::SubjectFrame = expression_frame(next, 4u64, 13u64, true);
+    assert_true(second.count == 1u64 && page[0].subject.arena_index == 0u32);
+    page[0] = |values|::MatchSubjectCapture { subject: handle(8u32), .. };
+    let full: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        second,
+        handle(9u32),
+        10u64,
+        @mutable pending[..],
+        @mutable page[..2u64],
+        1u32,
+        8u32
+    );
+    assert_true((full in |subjects|::SubjectStep::Full) && page[1].subject.arena_index == 0u32);
+    let ready: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        second,
+        handle(9u32),
+        10u64,
+        @mutable pending[..],
+        @mutable page[..],
+        1u32,
+        8u32
+    );
+    expect_captures(ready, 13u64, 2u32, 2u32);
+    assert_true(page[0].subject.arena_index == 8u32 && page[1].subject.arena_index == 5u32 && page[2].subject.arena_index == 9u32);
+}
+
+public machine test_transition_header_supplies_the_arm_arity()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    // (a,b){
+    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let kinds: [u8; 6] = [
+        |input|::PUNCT_LEFT_PAREN,
+        id,
+        |input|::PUNCT_COMMA,
+        id,
+        |input|::PUNCT_RIGHT_PAREN,
+        |input|::PUNCT_LEFT_BRACE
+    ];
+    mutable stream: |tokens|::CompactTokenStream;
+    let first: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 1u64, 5u64, true);
+    mutable pending: [|relocation|::PageHandle; 2];
+    mutable page: [|values|::MatchSubjectCapture; 2];
+    let next: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        first,
+        handle(1u32),
+        2u64,
+        @mutable pending[..],
+        @mutable page[..],
+        0u32,
+        8u32
+    );
+    let second: |subjects|::SubjectFrame = expression_frame(next, 3u64, 5u64, true);
+    let ready: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        second,
+        handle(2u32),
+        4u64,
+        @mutable pending[..],
+        @mutable page[..],
+        0u32,
+        8u32
+    );
+    match ready {
+        |subjects|::SubjectStep::Ready { captures, block_pos } -> {
+            assert_true(block_pos == 5u64);
+            mutable patterns: [|control_flow|::DispatchPattern; 2] = [
+                |rows|::value_pattern(handle(3u32)),
+                |rows|::value_pattern(handle(0u32))
+            ];
+            expect_arm(finish_arm(captures.count as u64, @mutable patterns[..], handle(9u32)), 2u32, 9u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_bad_transition_subjects_publish_nothing()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    // (a,b)c{
+    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let kinds: [u8; 7] = [
+        |input|::PUNCT_LEFT_PAREN,
+        id,
+        |input|::PUNCT_COMMA,
+        id,
+        |input|::PUNCT_RIGHT_PAREN,
+        id,
+        |input|::PUNCT_LEFT_BRACE
+    ];
+    mutable stream: |tokens|::CompactTokenStream;
+    let first: |subjects|::SubjectFrame = expression_frame(header(@mutable stream, @kinds[..]), 1u64, 6u64, true);
+    mutable pending: [|relocation|::PageHandle; 2];
+    mutable page: [|values|::MatchSubjectCapture; 2];
+    let invalid: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        first,
+        handle(0u32),
+        2u64,
+        @mutable pending[..],
+        @mutable page[..],
+        0u32,
+        8u32
+    );
+    assert_true(invalid in |subjects|::SubjectStep::ExpectedSubject);
+    let next: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        first,
+        handle(1u32),
+        2u64,
+        @mutable pending[..],
+        @mutable page[..],
+        0u32,
+        8u32
+    );
+    let second: |subjects|::SubjectFrame = expression_frame(next, 3u64, 6u64, true);
+    let extra: |subjects|::SubjectStep = |subjects|::accept_dispatch_subject(
+        @stream,
+        second,
+        handle(2u32),
+        4u64,
+        @mutable pending[..],
+        @mutable page[..],
+        0u32,
+        8u32
+    );
+    assert_true(
+        match extra {
+            |subjects|::SubjectStep::ExpectedSubject { pos } -> pos == 5u64,
+            _ -> false
+        }
+    );
+    assert_true(page[0].subject.arena_index == 0u32 && page[1].subject.arena_index == 0u32);
 }
 
 machine handle(
