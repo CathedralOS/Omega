@@ -569,4 +569,73 @@ mod private_entry_target_tests {
         ));
         }
     }
+
+    #[test]
+    fn isolated_local_auxiliary_entry_tolerates_unrelated_package_callbacks() {
+        use crate::engine::calls::frames::tests::empty_program;
+        use semantic_vocabulary::{MachineId, OperationId};
+        use terminal_psi::{
+            CheckedMachineDeclaration, NominalDeclarationIdentity, TerminalCallbackApplication,
+            TerminalIdentityIndex,
+        };
+
+        let mut module = (**empty_program().catalogs).clone();
+        let entry = module.machines[0].id;
+        let unrelated_registrar = MachineId::new(entry.get() + 1).unwrap();
+        let mut unrelated_body = module.machines[0].clone();
+        unrelated_body.id = unrelated_registrar;
+        module.machines.push(unrelated_body);
+        // Auxiliary entry: distinct from the module's default entry.
+        module.entry = None;
+        let empty_identity = TerminalIdentityIndex(0);
+        let empty_nominal = NominalDeclarationIdentity::new(empty_identity);
+        module
+            .interfaces
+            .callback_applications
+            .push(TerminalCallbackApplication {
+                application_index: 0,
+                registrar_machine: unrelated_registrar,
+                registrar: OperationId::new(1).unwrap(),
+                static_machine_ordinal: 0,
+                requirement: "ThreadEntry::run".into(),
+                calling_owner_application: "ThreadHost".into(),
+                boundary: None,
+                published_contract: [0; 32],
+                entry_admitted: true,
+                body: CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: empty_nominal.clone(),
+                    state: empty_nominal,
+                    semantic_declaration: empty_identity,
+                    parameter_types: Vec::new(),
+                    callable: empty_identity,
+                    result_type: empty_identity,
+                    contract: [0; 32],
+                    published_may_suspend: false,
+                    published_may_block: false,
+                    specialization: None,
+                },
+            });
+        // Positive: pure-local auxiliary entry does not reach the callback registrar.
+        assert!(super::execution::isolated_local_entry(&module, entry));
+
+        // Negative: default module entry is never admitted as an auxiliary entry.
+        module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+        assert!(!super::execution::isolated_local_entry(&module, entry));
+        module.entry = None;
+
+        // Negative: another unreviewed global row still causes refusal.
+        module.execution.suspension_call_plan_count = 1;
+        assert!(!super::execution::isolated_local_entry(&module, entry));
+        module.execution.suspension_call_plan_count = 0;
+
+        // Negative: a callback naming an absent registrar machine fails closed.
+        module.interfaces.callback_applications[0].registrar_machine =
+            MachineId::new(entry.get() + 99).unwrap();
+        assert!(!super::execution::isolated_local_entry(&module, entry));
+
+        // Negative: if the auxiliary entry's own closure owns the callback registrar, refuse it.
+        module.interfaces.callback_applications[0].registrar_machine = entry;
+        assert!(!super::execution::isolated_local_entry(&module, entry));
+    }
 }

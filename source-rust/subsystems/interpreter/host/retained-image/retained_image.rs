@@ -297,6 +297,7 @@ pub fn execute_profiled(
         installation,
         std::num::NonZeroU64::MAX,
         crate::execution::ObservationMode::Branches,
+        false,
     )
 }
 

@@ -388,6 +388,51 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
         })
     }
 
+    pub(super) fn prepare_hosted(
+        instance: TerminalInstance<'host, 'artifact>,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+        cohort: Option<semantic_vocabulary::MachineId>,
+        adapters: &InstalledAdapters,
+        strict_serial: bool,
+    ) -> Result<Self, TerminalRuntimeError> {
+        let program = instance.program();
+        let closed = program
+            .closed_module()
+            .map_err(TerminalRuntimeError::Requirements)?;
+        if !std::ptr::eq(program.module(), closed.module())
+            || closed.semantic_bytes() != artifact.semantic_bytes()
+        {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "Psi synchronization admission requires the exact installed program",
+            ));
+        }
+        let closed_module = artifact.closed_module().module();
+        if strict_serial || module_requires_serial_admission(closed_module, cohort) {
+            return Self::prepare(instance, artifact, cohort, adapters);
+        }
+        let Some(projection) = Projection::capture(&instance, cohort, adapters) else {
+            return Ok(Self {
+                instance,
+                report: String::new(),
+            });
+        };
+        if projection.check().is_err() {
+            return Ok(Self {
+                instance,
+                report: String::new(),
+            });
+        }
+        if !projection.matches(closed_module) {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "Psi synchronization admission requires matching calls and provider bindings",
+            ));
+        }
+        Ok(Self {
+            instance,
+            report: projection.report(),
+        })
+    }
+
     pub(super) fn invoke(
         &mut self,
         work: &mut terminal_work::WorkMeter,
@@ -402,6 +447,30 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
     pub(super) fn finish(self) -> String {
         self.report
     }
+}
+
+/// Synchronization programs (atomic operations, fences, activation claims,
+/// suspensions, callbacks, interrupts, or global synchronization rows) always
+/// require strict closed serial admission. Ordinary hosted programs without
+/// synchronization rows only require strict admission when requested by the host.
+pub(super) fn module_requires_serial_admission(
+    module: &terminal_psi::TerminalModule,
+    cohort: Option<semantic_vocabulary::MachineId>,
+) -> bool {
+    use terminal_codec::SynchronizationRow as Row;
+    let root = cohort
+        .map(terminal_psi::TargetMachineCallable::Machine)
+        .or(module.entry);
+    let mut required = false;
+    terminal_codec::visit_synchronization_rows_at(module, root, |owner, row| {
+        if owner.is_none()
+            || matches!(row, Row::Atomic(_))
+            || matches!(row, Row::Other(tag) if tag != 0)
+        {
+            required = true;
+        }
+    });
+    required
 }
 
 #[cfg(test)]
@@ -573,5 +642,34 @@ mod tests {
         }
         graph.bodies[2].rows[0] = (0, 0);
         graph.check().unwrap();
+    }
+
+    #[test]
+    fn serial_admission_gate_triggers_for_synchronization_rows_only() {
+        let fixture_bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(fixture_bytes)
+            .expect("decode scalar fixture");
+        let base_module = artifact.semantic_module().clone();
+        assert!(!module_requires_serial_admission(&base_module, None));
+
+        // An atomic fence triggers mandatory strict serial admission.
+        let mut atomic_module = base_module.clone();
+        atomic_module.machines[0].blocks[0]
+            .operations
+            .push(terminal_psi::Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(9001).unwrap(),
+                terminal_psi::OperationResult::Unit,
+                terminal_psi::OperationKind::AtomicFence {
+                    ordering: language_core::atomic::FenceOrdering::ReceivePublish,
+                },
+            ));
+        assert!(module_requires_serial_admission(&atomic_module, None));
+
+        // A global suspension obligation also triggers mandatory strict serial admission.
+        let mut suspension_module = base_module;
+        suspension_module.execution.suspension_call_plan_count = 1;
+        assert!(module_requires_serial_admission(&suspension_module, None));
     }
 }

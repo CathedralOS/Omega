@@ -350,9 +350,17 @@ impl FilesystemContext {
             }
             TerminalFilesystemDelegation::HostNamespace => (true, false, Default::default()),
             TerminalFilesystemDelegation::HostDirectory(root) => {
-                match native_provider_runtime::LinuxFilesystem::rooted(&root) {
-                    Ok(linux) => (true, true, linux),
-                    Err(_) => (false, true, Default::default()),
+                #[cfg(target_os = "linux")]
+                {
+                    match native_provider_runtime::LinuxFilesystem::rooted(&root) {
+                        Ok(linux) => (true, true, linux),
+                        Err(_) => (false, true, Default::default()),
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let supplied = std::fs::metadata(&root).is_ok_and(|metadata| metadata.is_dir());
+                    (supplied, true, Default::default())
                 }
             }
         };
