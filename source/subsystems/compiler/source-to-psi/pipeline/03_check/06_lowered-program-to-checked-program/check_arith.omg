@@ -4888,14 +4888,19 @@ public machine check_cast_inst(
         };
         let eff_iss_m: u64 = dst_mask | view_dom_m;
         let br_to_addr: bool = src_mask == 0 && dst_mask == 0 && |psi|::is_borrow_type(src_base) && dst_base == |psi|::TY_ADDRESS && cs.val_known[a0] == 1;
-        let addr_to_u64: bool = src_mask == 0 && dst_mask == 0 && src_base == |psi|::TY_ADDRESS && dst_base == |psi|::TY_U64 && cs.val_known[a0] == 1;
         let off_to_addr: bool = src_mask == 0 && dst_mask == 0 && src_base == |psi|::TY_U64 && dst_base == |psi|::TY_ADDRESS && cs.val_known[a0] == 1
             && is_addr_offset_val(ir, a0);
         let lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
-        let hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        // A numeric address can be zero. Keep its proved interval, bounded
+        // by the selected address width, for the ordinary integer fit check.
+        let source_hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let hi: |cint|::SmInt = match src_base == |psi|::TY_ADDRESS && |psi|::machine_address_bytes(ir) == 4 {
+            true -> |cint|::sm_min(source_hi, |cint|::carrier_max_sm(|psi|::TY_U32)),
+            _ -> source_hi
+        };
         let target_minimum: |cint|::SmInt = |cint|::carrier_min_p(prog, ins.type_id);
         let target_maximum: |cint|::SmInt = |cint|::carrier_max_sm_p(prog, ins.type_id);
-        let direct_fit: bool = |cint|::sm_le(target_minimum, lo) && |cint|::sm_le(hi, target_maximum);
+        let direct_fit: bool = |cint|::sm_le(target_minimum, lo) && |cint|::sm_le(lo, hi) && |cint|::sm_le(hi, target_maximum);
         match br_to_br {
             true -> {
                 cs.val_loan_id[dst] = cs.val_loan_id[a0];
@@ -4906,8 +4911,7 @@ public machine check_cast_inst(
             src_mask != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             eff_iss_m != 0 && !|cown|::check_issuance_policy(prog, ir.decl_id, eff_iss_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, eff_iss_m) ->
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
-            br_to_addr || addr_to_u64 || off_to_addr ->
-                |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 1 }, |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }, cs),
+            br_to_addr || off_to_addr -> |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 1 }, |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }, cs),
             to_ph -> |cint|::set_val_bounds(dst, lo, hi, cs),
             cs.val_known[a0] == 1 && direct_fit -> commit_cast_bounds(dst, a0, src_base, dst_base, lo, hi, cs),
             cs.val_known[a0] == 1 && |crel|::has_int_carrier(src_base) && |crel|::has_int_carrier(dst_base) -> {
