@@ -1,5 +1,5 @@
-use bound_stack_and_trait_rewrite.omg as bstr;
-use declared_types.omg as dt;
+use bound_stack_and_trait_rewrite.omg as bound_names;
+use declared_types.omg;
 use static_operands_fast_paths.omg as static_operands;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
@@ -28,66 +28,78 @@ public machine test_alias_application_and_binders()
     satisfies DeclaredTypesTests::run
     crashes? Trap
 {
-    let roles: [|dt|::GenericParamRole; 3] = [
-        |dt|::GenericParamRole::TypeParam,
-        |dt|::GenericParamRole::PackageWitness,
-        |dt|::GenericParamRole::ConstParam
+    let roles: [|declared_types|::GenericParamRole; 3] = [
+        |declared_types|::GenericParamRole::TypeParam,
+        |declared_types|::GenericParamRole::PackageWitness,
+        |declared_types|::GenericParamRole::ConstParam
     ];
-    let ok_args: [|dt|::TypeArgKind; 2] = [|dt|::TypeArgKind::OrdinaryType, |dt|::TypeArgKind::ConstExpr];
+    let ok_args: [|declared_types|::TypeArgKind; 2] = [
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::ConstExpr
+    ];
     let active: [u64; 2] = [10u64, 20u64];
 
     assert_true(
-        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
-            |dt|::AliasCheckOutcome::Valid -> true,
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::Valid -> true,
             _ -> false
         }
     );
     assert_true(
-        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 20u64, @active[..]) {
-            |dt|::AliasCheckOutcome::RecursiveCycle -> true,
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 20u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::RecursiveCycle -> true,
             _ -> false
         }
     );
 
-    let bad_args: [|dt|::TypeArgKind; 3] = [
-        |dt|::TypeArgKind::OrdinaryType,
-        |dt|::TypeArgKind::OrdinaryType,
-        |dt|::TypeArgKind::ConstExpr
+    let bad_args: [|declared_types|::TypeArgKind; 3] = [
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::ConstExpr
     ];
     assert_true(
-        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @bad_args[..], 30u64, @active[..]) {
-            |dt|::AliasCheckOutcome::PackageArgCountMismatch -> true,
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @bad_args[..], 30u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::PackageArgCountMismatch -> true,
             _ -> false
         }
     );
 
-    let open_args: [|dt|::TypeArgKind; 3] = [
-        |dt|::TypeArgKind::OrdinaryType,
-        |dt|::TypeArgKind::SomeOpening,
-        |dt|::TypeArgKind::ConstExpr
+    let open_args: [|declared_types|::TypeArgKind; 3] = [
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::SomeOpening,
+        |declared_types|::TypeArgKind::ConstExpr
     ];
     assert_true(
-        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @open_args[..], 30u64, @active[..]) {
-            |dt|::AliasCheckOutcome::Valid -> true,
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @open_args[..], 30u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::Valid -> true,
             _ -> false
         }
     );
     assert_true(
-        match |dt|::validate_alias_application(2u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
-            |dt|::AliasCheckOutcome::IncompleteTelescope -> true,
+        match |declared_types|::validate_alias_application(2u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::IncompleteTelescope -> true,
             _ -> false
         }
     );
 
-    let binders_no_val: [|dt|::BinderKind; 2] = [|dt|::BinderKind::TypeBinder, |dt|::BinderKind::ConstBinder];
-    let contracts_none: [|dt|::ContractKind; 1] = [|dt|::ContractKind::Ensures];
-    assert_true(|dt|::admit_callable_binders(@binders_no_val[..], @contracts_none[..]));
+    let binders_no_val: [|declared_types|::BinderKind; 2] = [
+        |declared_types|::BinderKind::TypeBinder,
+        |declared_types|::BinderKind::ConstBinder
+    ];
+    let contracts_none: [|declared_types|::ContractKind; 1] = [|declared_types|::ContractKind::Ensures];
+    assert_true(|declared_types|::admit_callable_binders(@binders_no_val[..], @contracts_none[..]));
 
-    let binders_with_val: [|dt|::BinderKind; 2] = [|dt|::BinderKind::TypeBinder, |dt|::BinderKind::ValueBinder];
-    assert_true(!|dt|::admit_callable_binders(@binders_with_val[..], @contracts_none[..]));
+    let binders_with_val: [|declared_types|::BinderKind; 2] = [
+        |declared_types|::BinderKind::TypeBinder,
+        |declared_types|::BinderKind::ValueBinder
+    ];
+    assert_true(!|declared_types|::admit_callable_binders(@binders_with_val[..], @contracts_none[..]));
 
-    let contracts_req: [|dt|::ContractKind; 2] = [|dt|::ContractKind::Ensures, |dt|::ContractKind::Requires];
-    assert_true(|dt|::admit_callable_binders(@binders_with_val[..], @contracts_req[..]));
+    let contracts_req: [|declared_types|::ContractKind; 2] = [
+        |declared_types|::ContractKind::Ensures,
+        |declared_types|::ContractKind::Requires
+    ];
+    assert_true(|declared_types|::admit_callable_binders(@binders_with_val[..], @contracts_req[..]));
 }
 
 public machine test_header_reference_marking()
@@ -95,8 +107,8 @@ public machine test_header_reference_marking()
     crashes? Trap
 {
     // Cyclic graph with alias origin back-edge: 0 -> (1, 2), 1 -> (3, origin 4), 4 -> (0)
-    let nodes: [|dt|::TypeRefNode; 6] = [
-        |dt|::TypeRefNode {
+    let nodes: [|declared_types|::TypeRefNode; 6] = [
+        |declared_types|::TypeRefNode {
             has_primary: true,
             primary_child: 1u64,
             has_secondary: true,
@@ -104,7 +116,7 @@ public machine test_header_reference_marking()
             has_alias_origin: false,
             alias_origin: 0u64
         },
-        |dt|::TypeRefNode {
+        |declared_types|::TypeRefNode {
             has_primary: true,
             primary_child: 3u64,
             has_secondary: false,
@@ -112,7 +124,7 @@ public machine test_header_reference_marking()
             has_alias_origin: true,
             alias_origin: 4u64
         },
-        |dt|::TypeRefNode {
+        |declared_types|::TypeRefNode {
             has_primary: false,
             primary_child: 0u64,
             has_secondary: false,
@@ -120,7 +132,7 @@ public machine test_header_reference_marking()
             has_alias_origin: false,
             alias_origin: 0u64
         },
-        |dt|::TypeRefNode {
+        |declared_types|::TypeRefNode {
             has_primary: false,
             primary_child: 0u64,
             has_secondary: false,
@@ -128,7 +140,7 @@ public machine test_header_reference_marking()
             has_alias_origin: false,
             alias_origin: 0u64
         },
-        |dt|::TypeRefNode {
+        |declared_types|::TypeRefNode {
             has_primary: true,
             primary_child: 0u64,
             has_secondary: false,
@@ -136,7 +148,7 @@ public machine test_header_reference_marking()
             has_alias_origin: false,
             alias_origin: 0u64
         },
-        |dt|::TypeRefNode {
+        |declared_types|::TypeRefNode {
             has_primary: false,
             primary_child: 0u64,
             has_secondary: false,
@@ -183,7 +195,7 @@ public machine test_header_reference_marking()
     ];
     mutable marked: [bool; 6] = [false, false, false, false, false, false];
 
-    let visited: u64 = |dt|::mark_header_references(@nodes[..], 0u64, @mutable pending[..], @mutable seen[..], @mutable marked[..]);
+    let visited: u64 = |declared_types|::mark_header_references(@nodes[..], 0u64, @mutable pending[..], @mutable seen[..], @mutable marked[..]);
     assert_true(visited == 5u64);
     assert_true(marked[0u64]);
     assert_true(marked[1u64]);
@@ -201,58 +213,61 @@ public machine test_bindings_and_static_operands()
     satisfies DeclaredTypesTests::run
     crashes? Trap
 {
+    let bindings: [u32; 2] = [10u32, 20u32];
     assert_true(
-        match |dt|::classify_alias_expression_use(true, true, false, false, true, true, true) {
-            |dt|::BindingUseKind::IgnoredShadowed -> true,
+        match |declared_types|::classify_alias_expression_use(true, true, false, @bindings[0..0], 10u32, true, true, true) {
+            |declared_types|::BindingUseKind::IgnoredShadowed -> true,
             _ -> false
         }
     );
     assert_true(
-        match |dt|::classify_alias_expression_use(false, false, false, false, true, true, true) {
-            |dt|::BindingUseKind::ConstFormalUse -> true,
+        match |declared_types|::classify_alias_expression_use(false, false, false, @bindings[0..1], 20u32, true, true, true) {
+            |declared_types|::BindingUseKind::ConstFormalUse -> true,
             _ -> false
         }
     );
     assert_true(
-        match |dt|::classify_alias_expression_use(false, false, false, false, true, false, true) {
-            |dt|::BindingUseKind::UnresolvedOperand -> true,
+        match |declared_types|::classify_alias_expression_use(false, false, false, @bindings[0..1], 20u32, true, false, true) {
+            |declared_types|::BindingUseKind::UnresolvedOperand -> true,
             _ -> false
         }
     );
     assert_true(
-        match |dt|::classify_alias_expression_use(false, false, false, false, false, true, false) {
-            |dt|::BindingUseKind::DeclarationReference -> true,
+        match |declared_types|::classify_alias_expression_use(false, false, false, @bindings[0..1], 20u32, false, true, false) {
+            |declared_types|::BindingUseKind::DeclarationReference -> true,
+            _ -> false
+        }
+    );
+    assert_true(|declared_types|::classify_alias_expression_use(false, false, false, @bindings[..], 20u32, true, true, true) in |declared_types|::BindingUseKind::UnresolvedOperand);
+    assert_true(|declared_types|::classify_alias_expression_use(true, false, false, @bindings[..], 10u32, false, true, false) in |declared_types|::BindingUseKind::IgnoredShadowed);
+
+    assert_true(
+        match |declared_types|::classify_static_operand(true, true, false, true, false, false) {
+            |declared_types|::StaticOperandDecision::PreserveDeclarationOperand -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |declared_types|::classify_static_operand(false, true, false, false, true, true) {
+            |declared_types|::StaticOperandDecision::AliasMediatedCase -> true,
             _ -> false
         }
     );
 
-    assert_true(
-        match |dt|::classify_static_operand(true, true, false, true, false, false) {
-            |dt|::StaticOperandDecision::PreserveDeclarationOperand -> true,
-            _ -> false
-        }
-    );
-    assert_true(
-        match |dt|::classify_static_operand(false, true, false, false, true, true) {
-            |dt|::StaticOperandDecision::AliasMediatedCase -> true,
-            _ -> false
-        }
-    );
-
-    let good_path: [|dt|::SourcePathSpan; 2] = [
-        |dt|::SourcePathSpan { source_id: 7u32, start: 10u64, end: 15u64 },
-        |dt|::SourcePathSpan { source_id: 7u32, start: 17u64, end: 24u64 }
+    let good_path: [|declared_types|::SourcePathSpan; 2] = [
+        |declared_types|::SourcePathSpan { source_id: 7u32, start: 10u64, end: 15u64 },
+        |declared_types|::SourcePathSpan { source_id: 7u32, start: 17u64, end: 24u64 }
     ];
-    let joined: |dt|::JoinedSpanResult = |dt|::join_static_path_spans(@good_path[..]);
+    let joined: |declared_types|::JoinedSpanResult = |declared_types|::join_static_path_spans(@good_path[..]);
     assert_true(joined.valid);
     assert_true(joined.start == 10u64);
     assert_true(joined.end == 24u64);
 
-    let mixed_path: [|dt|::SourcePathSpan; 2] = [
-        |dt|::SourcePathSpan { source_id: 7u32, start: 10u64, end: 15u64 },
-        |dt|::SourcePathSpan { source_id: 8u32, start: 17u64, end: 24u64 }
+    let mixed_path: [|declared_types|::SourcePathSpan; 2] = [
+        |declared_types|::SourcePathSpan { source_id: 7u32, start: 10u64, end: 15u64 },
+        |declared_types|::SourcePathSpan { source_id: 8u32, start: 17u64, end: 24u64 }
     ];
-    let rejected: |dt|::JoinedSpanResult = |dt|::join_static_path_spans(@mixed_path[..]);
+    let rejected: |declared_types|::JoinedSpanResult = |declared_types|::join_static_path_spans(@mixed_path[..]);
     assert_true(!rejected.valid);
 }
 
@@ -260,35 +275,35 @@ public machine test_hoisted_bound_stack_and_constrained_domain_arg_precheck()
     satisfies DeclaredTypesTests::run
     crashes? Trap
 {
-    mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable stack: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let outer_names: [u32; 2] = [10u32, 20u32];
     let inner_names: [u32; 2] = [30u32, 40u32];
 
-    let outer_len: u64 = |bstr|::push_bound_scope(@mutable stack[..], 0u64, @outer_names[..]);
-    assert_true(outer_len == 2u64);
-    assert_true(|bstr|::bound_stack_contains(@stack[..], outer_len, 20u32));
-    assert_true(!|bstr|::bound_stack_contains(@stack[..], outer_len, 30u32));
+    let outer_count: u64 = |bound_names|::push_bound_scope(@mutable stack[..], 0u64, @outer_names[..]);
+    assert_true(outer_count == 2u64);
+    assert_true(|bound_names|::bound_stack_contains(@stack[..], outer_count, 20u32));
+    assert_true(!|bound_names|::bound_stack_contains(@stack[..], outer_count, 30u32));
 
-    let inner_len: u64 = |bstr|::push_bound_scope(@mutable stack[..], outer_len, @inner_names[..]);
-    assert_true(inner_len == 4u64);
-    assert_true(|bstr|::bound_stack_contains(@stack[..], inner_len, 30u32));
+    let inner_count: u64 = |bound_names|::push_bound_scope(@mutable stack[..], outer_count, @inner_names[..]);
+    assert_true(inner_count == 4u64);
+    assert_true(|bound_names|::bound_stack_contains(@stack[..], inner_count, 30u32));
 
-    // Truncating back to outer_len drops inner bindings without reallocating.
-    assert_true(!|bstr|::bound_stack_contains(@stack[..], outer_len, 30u32));
-    assert_true(|bstr|::bound_stack_contains(@stack[..], outer_len, 10u32));
+    // Truncating back to outer_count drops inner bindings without reallocating.
+    assert_true(!|bound_names|::bound_stack_contains(@stack[..], outer_count, 30u32));
+    assert_true(|bound_names|::bound_stack_contains(@stack[..], outer_count, 10u32));
 
     // Zero-alloc Constrained domain-arg precheck: policy-only and 0-arg domain skip clone.
-    let no_args: [|bstr|::ConstraintArgRow; 2] = [
-        |bstr|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
-        |bstr|::ConstraintArgRow { is_domain: true, arg_count: 0u32 }
+    let no_args: [|bound_names|::ConstraintArgRow; 2] = [
+        |bound_names|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
+        |bound_names|::ConstraintArgRow { is_domain: true, arg_count: 0u32 }
     ];
-    assert_true(!|bstr|::constrained_has_domain_args(@no_args[..]));
+    assert_true(!|bound_names|::constrained_has_domain_args(@no_args[..]));
 
-    let with_args: [|bstr|::ConstraintArgRow; 2] = [
-        |bstr|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
-        |bstr|::ConstraintArgRow { is_domain: true, arg_count: 1u32 }
+    let with_args: [|bound_names|::ConstraintArgRow; 2] = [
+        |bound_names|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
+        |bound_names|::ConstraintArgRow { is_domain: true, arg_count: 1u32 }
     ];
-    assert_true(|bstr|::constrained_has_domain_args(@with_args[..]));
+    assert_true(|bound_names|::constrained_has_domain_args(@with_args[..]));
 }
 
 public machine test_trait_const_param_promotion_plan()
@@ -298,38 +313,48 @@ public machine test_trait_const_param_promotion_plan()
     let bound_stack: [u32; 1] = [100u32];
 
     // Trait with no Const params short-circuits immediately.
-    let no_const: [|bstr|::TraitParamRewriteRow; 1] = [|bstr|::TraitParamRewriteRow { param_kind: |bstr|::PARAM_KIND_OTHER, type_node_kind: |bstr|::TY_NODE_NAMED, head_name_id: 200u32, target_is_trait: true }];
-    mutable actions0: [u8; 1] = [0u8];
-    let s0: |bstr|::TraitRewriteSummary = |bstr|::plan_trait_const_param_rewrites(@no_const[..], @bound_stack[..], 1u64, @mutable actions0[..]);
-    assert_true(!s0.had_const_param && s0.promoted_named_count == 0u64 && s0.promoted_generic_count == 0u64);
+    let no_const: [|bound_names|::TraitParamRewriteRow; 1] = [|bound_names|::TraitParamRewriteRow { param_kind: |bound_names|::PARAM_KIND_OTHER, type_node_kind: |bound_names|::TY_NODE_NAMED, head_name_id: 200u32, target_is_trait: true }];
+    mutable no_const_actions: [u8; 1] = [0u8];
+    let no_const_summary: |bound_names|::TraitRewriteSummary = |bound_names|::plan_trait_const_param_rewrites(
+        @no_const[..],
+        @bound_stack[..],
+        1u64,
+        @mutable no_const_actions[..]
+    );
+    assert_true(!no_const_summary.had_const_param && no_const_summary.promoted_named_count == 0u64 && no_const_summary.promoted_generic_count == 0u64);
 
     // Mixed params: shadowed head 100 kept; unshadowed Named 200 promoted; unshadowed Generic 300 promoted.
-    let mixed: [|bstr|::TraitParamRewriteRow; 3] = [
-        |bstr|::TraitParamRewriteRow {
-            param_kind: |bstr|::PARAM_KIND_CONST,
-            type_node_kind: |bstr|::TY_NODE_NAMED,
+    let mixed: [|bound_names|::TraitParamRewriteRow; 3] = [
+        |bound_names|::TraitParamRewriteRow {
+            param_kind: |bound_names|::PARAM_KIND_CONST,
+            type_node_kind: |bound_names|::TY_NODE_NAMED,
             head_name_id: 100u32,
             target_is_trait: true
         },
-        |bstr|::TraitParamRewriteRow {
-            param_kind: |bstr|::PARAM_KIND_CONST,
-            type_node_kind: |bstr|::TY_NODE_NAMED,
+        |bound_names|::TraitParamRewriteRow {
+            param_kind: |bound_names|::PARAM_KIND_CONST,
+            type_node_kind: |bound_names|::TY_NODE_NAMED,
             head_name_id: 200u32,
             target_is_trait: true
         },
-        |bstr|::TraitParamRewriteRow {
-            param_kind: |bstr|::PARAM_KIND_CONST,
-            type_node_kind: |bstr|::TY_NODE_GENERIC,
+        |bound_names|::TraitParamRewriteRow {
+            param_kind: |bound_names|::PARAM_KIND_CONST,
+            type_node_kind: |bound_names|::TY_NODE_GENERIC,
             head_name_id: 300u32,
             target_is_trait: true
         }
     ];
-    mutable actions1: [u8; 3] = [0u8, 0u8, 0u8];
-    let s1: |bstr|::TraitRewriteSummary = |bstr|::plan_trait_const_param_rewrites(@mixed[..], @bound_stack[..], 1u64, @mutable actions1[..]);
-    assert_true(s1.had_const_param && s1.promoted_named_count == 1u64 && s1.promoted_generic_count == 1u64);
-    assert_true(actions1[0u64] == |bstr|::TRAIT_PARAM_ACTION_KEEP);
-    assert_true(actions1[1u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_NAMED);
-    assert_true(actions1[2u64] == |bstr|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
+    mutable mixed_actions: [u8; 3] = [0u8, 0u8, 0u8];
+    let mixed_summary: |bound_names|::TraitRewriteSummary = |bound_names|::plan_trait_const_param_rewrites(
+        @mixed[..],
+        @bound_stack[..],
+        1u64,
+        @mutable mixed_actions[..]
+    );
+    assert_true(mixed_summary.had_const_param && mixed_summary.promoted_named_count == 1u64 && mixed_summary.promoted_generic_count == 1u64);
+    assert_true(mixed_actions[0u64] == |bound_names|::TRAIT_PARAM_ACTION_KEEP);
+    assert_true(mixed_actions[1u64] == |bound_names|::TRAIT_PARAM_ACTION_PROMOTE_NAMED);
+    assert_true(mixed_actions[2u64] == |bound_names|::TRAIT_PARAM_ACTION_PROMOTE_GENERIC);
 }
 
 public machine test_only_named_call_operands_need_alias_rewrites()

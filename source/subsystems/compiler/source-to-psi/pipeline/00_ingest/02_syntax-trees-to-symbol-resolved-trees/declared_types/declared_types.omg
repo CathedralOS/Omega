@@ -6,6 +6,8 @@
     static operand / applied-case eligibility guards.
 */
 
+use bound_stack_and_trait_rewrite.omg as bound_names;
+
 public data GenericParamRole [copy] {
     case TypeParam;
     case ConstParam;
@@ -482,52 +484,19 @@ public machine classify_alias_expression_use(
     in_callable_scope: bool,
     is_result_name: bool,
     hidden_by_callable: bool,
-    is_proof_binding: bool,
+    proof_bindings: @[u32],
+    name_id: u32,
     matches_alias_param: bool,
     single_segment_name: bool,
     param_is_const: bool
 ) -> BindingUseKind {
-    let shadowed_in_callable: bool = match in_callable_scope {
-        false -> false,
-        true -> {
-            match is_proof_binding {
-                true -> true,
-                false -> {
-                    match is_result_name {
-                        true -> true,
-                        false -> hidden_by_callable
-                    }
-                }
-            }
-        }
-    };
-    match shadowed_in_callable {
-        true -> BindingUseKind::IgnoredShadowed,
-        false -> {
-            match matches_alias_param {
-                true -> {
-                    let valid_const_formal: bool = match is_proof_binding {
-                        true -> false,
-                        false -> {
-                            match single_segment_name {
-                                true -> param_is_const,
-                                false -> false
-                            }
-                        }
-                    };
-                    match valid_const_formal {
-                        true -> BindingUseKind::ConstFormalUse,
-                        false -> BindingUseKind::UnresolvedOperand
-                    }
-                },
-                false -> {
-                    match is_proof_binding {
-                        true -> BindingUseKind::UnresolvedOperand,
-                        false -> BindingUseKind::DeclarationReference
-                    }
-                }
-            }
-        }
+    let proof: bool = |bound_names|::bound_stack_contains(proof_bindings, proof_bindings.length, name_id);
+    transition {
+        in_callable_scope && (proof || is_result_name || hidden_by_callable) -> BindingUseKind::IgnoredShadowed,
+        proof -> BindingUseKind::UnresolvedOperand,
+        !matches_alias_param -> BindingUseKind::DeclarationReference,
+        single_segment_name && param_is_const -> BindingUseKind::ConstFormalUse,
+        _ -> BindingUseKind::UnresolvedOperand
     }
 }
 
