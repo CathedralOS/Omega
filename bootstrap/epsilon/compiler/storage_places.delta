@@ -232,31 +232,55 @@
     ((EpsilonDeltaHomeCapture name)
       (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place pool source catalog name typeValue))))))
 
-(def epsilon_delta_field_step ((pool EpsilonDeltaPool) (identity Bytes) (typeText Bytes) (rest Bytes)) Bytes
+; The member start is unique in this checked source. Only the private
+; function name uses that key. Its result keeps both full spans and the type.
+(def epsilon_delta_field_name ((start Int)) Bytes
+  (bytes_concat "fld_" (epsilon_emit_coordinate start)))
+
+(def epsilon_delta_field_call ((start Int)) Bytes
+  (bytes_concat "(" (bytes_concat (epsilon_delta_field_name start) ")")))
+
+(def epsilon_delta_stored_fields ((context EpsilonDeltaContext) (low Int) (high Int)
+  (members EpsilonDataMemberList) (output Bytes)) EpsilonDeltaCompilation
+  (match members
+    (NoEpsilonDataMembers (EpsilonDeltaCompiled output))
+    ((MoreEpsilonDataMembers member rest)
+      (match member
+        ((EpsilonCaseMember start end name payload)
+          (epsilon_delta_stored_fields context low high rest output))
+        ((EpsilonFieldMember start end name fieldType)
+          (match context
+            ((EpsilonDeltaContextAt source catalog references declaration writes pool)
+              (let spans Bytes (epsilon_pool_spaced pool
+                (epsilon_pool_span pool low high) (epsilon_pool_span pool start end))
+                (let descriptor Bytes (epsilon_pool_call pool "FieldInfo"
+                  (epsilon_pool_spaced pool spans (epsilon_delta_type_descriptor pool source catalog fieldType)))
+                  (epsilon_delta_stored_fields context low high rest
+                    (bytes_concat output (bytes_concat "(def " (bytes_concat (epsilon_delta_field_name start)
+                      (bytes_concat " () EpsilonCompiledField " (bytes_concat descriptor ")\n")))))))))))))))
+
+(def epsilon_delta_field_step ((pool EpsilonDeltaPool) (field Bytes) (rest Bytes)) Bytes
   (match pool
     ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
-      (match atoms
-        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
-          (match places
-            ((EpsilonPoolPlacesAt name_span named_type i32_type u8_type int_span arr_type view_type no_path more_path place_at place_field place_path)
-              (bytes_concat more_path (bytes_concat identity (bytes_concat sp
-                (bytes_concat typeText (bytes_concat rp (bytes_concat sp (bytes_concat rest rp))))))))))))))
+      (match places
+        ((EpsilonPoolPlacesAt name_span named_type i32_type u8_type int_span arr_type view_type no_path more_path place_at place_field place_path)
+          (bytes_concat more_path (bytes_concat (epsilon_pool_spaced pool field rest) ")")))))))
 
-(def epsilon_delta_prepend_field ((pool EpsilonDeltaPool) (suffix EpsilonDeltaFieldSuffix) (fieldType EpsilonType)
-  (identity Bytes) (typeText Bytes)) EpsilonDeltaFieldSuffix
+(def epsilon_delta_prepend_field ((pool EpsilonDeltaPool) (suffix EpsilonDeltaFieldSuffix)
+  (fieldType EpsilonType) (field Bytes)) EpsilonDeltaFieldSuffix
   (match suffix
-    (NoEpsilonDeltaFieldSuffix (LastEpsilonDeltaField fieldType identity typeText))
-    ((LastEpsilonDeltaField leaf last leafText)
+    (NoEpsilonDeltaFieldSuffix (LastEpsilonDeltaField fieldType field))
+    ((LastEpsilonDeltaField leaf last)
       (match pool
         ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
           (match places
             ((EpsilonPoolPlacesAt name_span named_type i32_type u8_type int_span arr_type view_type no_path more_path place_at place_field place_path)
               (match mach
                 ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
-                  (MoreEpsilonDeltaFieldSuffix leaf leafText (epsilon_delta_field_step pool identity typeText
-                    (epsilon_delta_field_step pool last ep_leaf_type no_path))))))))))
-    ((MoreEpsilonDeltaFieldSuffix leaf leafText rest)
-      (MoreEpsilonDeltaFieldSuffix leaf leafText (epsilon_delta_field_step pool identity typeText rest)))))
+                  (MoreEpsilonDeltaFieldSuffix leaf last (epsilon_delta_field_step pool field
+                    (epsilon_delta_field_step pool ep_leaf_type no_path))))))))))
+    ((MoreEpsilonDeltaFieldSuffix leaf last rest)
+      (MoreEpsilonDeltaFieldSuffix leaf last (epsilon_delta_field_step pool field rest)))))
 
 ; Walk inward through checked field selections. The suffix is already in
 ; root-to-leaf order when the requesting receiver or local is reached.
@@ -272,9 +296,7 @@
               (match field
                 ((EpsilonFieldMember start end member fieldType)
                   (epsilon_delta_place_suffix context base
-                    (epsilon_delta_prepend_field pool suffix fieldType
-                      (epsilon_pool_spaced pool (epsilon_pool_span pool ownerStart ownerEnd) (epsilon_pool_span pool start end))
-                      (epsilon_delta_type_descriptor pool source catalog fieldType))))
+                    (epsilon_delta_prepend_field pool suffix fieldType (epsilon_delta_field_call start))))
                 ((EpsilonCaseMember start end name payload) (EpsilonDeltaPlaceInternal start))))
             ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaPlaceInternal start))
             ((EpsilonMachineDeclaration start end name inputs result body) (EpsilonDeltaPlaceInternal start))))))))
@@ -282,21 +304,18 @@
 (def epsilon_delta_finish_place ((pool EpsilonDeltaPool) (base EpsilonDeltaPlaceCompilation) (suffix EpsilonDeltaFieldSuffix)) EpsilonDeltaPlaceCompilation
   (match suffix
     (NoEpsilonDeltaFieldSuffix base)
-    ((LastEpsilonDeltaField leaf identity leafText)
+    ((LastEpsilonDeltaField leaf field)
       (match base
         ((EpsilonDeltaPlaceUnsupported offset) base)
         ((EpsilonDeltaPlaceInternal offset) base)
         ((EpsilonDeltaPlaceCompiled baseType place)
           (match pool
             ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
-              (match atoms
-                ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
-                  (match places
-                    ((EpsilonPoolPlacesAt name_span named_type i32_type u8_type int_span arr_type view_type no_path more_path place_at place_field place_path)
-                      (EpsilonDeltaPlaceCompiled leaf
-                        (bytes_concat place_field (bytes_concat place (bytes_concat sp
-                          (bytes_concat identity (bytes_concat sp (bytes_concat leafText rp))))))))))))))))
-    ((MoreEpsilonDeltaFieldSuffix leaf leafText path)
+              (match places
+                ((EpsilonPoolPlacesAt name_span named_type i32_type u8_type int_span arr_type view_type no_path more_path place_at place_field place_path)
+                  (EpsilonDeltaPlaceCompiled leaf
+                    (bytes_concat place_field (bytes_concat (epsilon_pool_spaced pool place field) ")"))))))))))
+    ((MoreEpsilonDeltaFieldSuffix leaf lastField path)
       (match base
         ((EpsilonDeltaPlaceUnsupported offset) base)
         ((EpsilonDeltaPlaceInternal offset) base)
@@ -310,7 +329,7 @@
                       (match mach
                         ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
                           (EpsilonDeltaPlaceCompiled leaf
-                            (bytes_concat place_path (bytes_concat leafText (bytes_concat sp
+                            (bytes_concat place_path (bytes_concat lastField (bytes_concat sp
                               (bytes_concat (epsilon_pool_call pool "epsilon_compiled_place_path"
                                 (epsilon_pool_spaced pool place (epsilon_pool_spaced pool path ep_leaf_type))) rp))))))))))))))))))
 

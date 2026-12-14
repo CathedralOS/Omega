@@ -354,12 +354,9 @@
             ((EpsilonDataDeclaration ownerStart ownerEnd ownerName members)
               (match field
                 ((EpsilonFieldMember fieldStart fieldEnd fieldName typeValue)
-                  (let identity Bytes (epsilon_pool_spaced pool (epsilon_pool_span pool ownerStart ownerEnd)
-                    (epsilon_pool_span pool fieldStart fieldEnd))
-                    (EpsilonDeltaCompiled (epsilon_pool_call pool "epsilon_compiled_project_field"
-                      (epsilon_pool_spaced pool "f_v f_p"
-                        (epsilon_pool_spaced pool identity (epsilon_pool_spaced pool
-                          (epsilon_delta_type_descriptor pool source catalog typeValue) "f_s f_o")))))))
+                  (EpsilonDeltaCompiled (epsilon_pool_call pool "epsilon_compiled_project_field"
+                    (epsilon_pool_spaced pool "f_v f_p"
+                      (epsilon_pool_spaced pool (epsilon_delta_field_call fieldStart) "f_s f_o")))))
                 ((EpsilonCaseMember start end name payload) (EpsilonDeltaInternal start))))
             ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaInternal start))
             ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaInternal start))))))))

@@ -130,7 +130,9 @@
       (match runtime
         (EpsilonDeltaPureRuntime (EpsilonDeltaCompiled ""))
         (EpsilonDeltaStoredRuntime
-          (epsilon_delta_stored_selector (epsilon_delta_context_pool context) name members))))
+          (epsilon_delta_append
+            (epsilon_delta_stored_selector (epsilon_delta_context_pool context) name members)
+            (epsilon_delta_stored_fields context start end members "")))))
     ((EpsilonMachineDeclaration start end name inputs returnType body)
       (epsilon_delta_machine context name inputs returnType body runtime))))
 

@@ -74,8 +74,8 @@
                   (let places EpsilonPoolPlaces (EpsilonPoolPlacesAt
                     "(EpsilonNameSpan " "(EpsilonNamedType " "(EpsilonI32Type " "(EpsilonU8Type "
                     "(EpsilonIntegerSpan " "(EpsilonArrayType " "(EpsilonViewType "
-                    "NoEpsilonRuntimePath" "(MoreEpsilonRuntimePath (EpsilonRuntimeField "
-                    "(EpsilonRuntimePlaceAt " "(at_field " "(let e_t EpsilonType ")
+                    "NoEpsilonRuntimePath" "(field_step "
+                    "(EpsilonRuntimePlaceAt " "(at_field " "(let e_t EpsilonCompiledField ")
                     (let mach EpsilonPoolMach (EpsilonPoolMachAt
                       "(e_i EpsilonRuntimeStore) (e_o Bytes)"
                       "(e_r EpsilonRuntimePlace) (e_f Int)"
