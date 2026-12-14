@@ -6,6 +6,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_casts_borrow.omg as lcst;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_data_init.omg as ldin;
@@ -13,7 +14,16 @@ use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_data_init
 // The operator stack and suspended match continuations belong to one
 // expression. Atom resolution can require different declaration contexts.
 // advance returns mode 0 to request one atom, 2 for the result or 3 on failure.
+// A completed subscript is an atom request with an already evaluated
+// index. The caller supplies the same type context as for a named field.
+public data IndexedRead [copy] {
+    place: u64;
+    position: u64;
+    index: |lcor|::ExprResult;
+}
+
 public data Cursor {
+    read: IndexedRead;
     depth: u64;
     steps: u64;
     operators: [|lcor|::ExprStack; 9];
@@ -56,8 +66,33 @@ public machine advance(
                 true -> prefix_kind(ts, kind, st.tok),
                 _ -> 0
             };
-            transition st.mode == 0 && kind != |lex|::TOK_MATCH && prefix == 0 && depth <= 8 {
-                true -> request_atom(src, prog, ts, st.tok, expected, base, @stack.operators[depth], ir),
+            let indexed: bool = st.mode == 0 && kind == |lex|::TOK_IDENT && st.tok < 4093 && |lcor|::tok_kind(ts, st.tok + 1) == |lex|::TOK_LBRACKET
+                && !|lidx|::slice_bracket_has_dot2(ts, st.tok + 2, 1);
+            let place: u64 = match indexed {
+                true -> |lidx|::index_place(src, prog, |lcor|::tok_abs_start(ts, st.tok, base), |lcor|::tok_len(ts, st.tok), ir),
+                _ -> 0
+            };
+            let subscript: bool = match place > 0 && place < |psi|::MAX_PLACES && st.tok < 4093 {
+                true -> {
+                    let p: |psi|::Place = ir.places[place];
+                    let array: bool = p.type_id == |psi|::TY_ARRAY || (|psi|::is_borrow_type(p.type_id) && ir.borrowed_array_params[place]);
+                    (array || p.type_id == |psi|::TY_SLICE) && p.elem_type != |psi|::TY_ARRAY && p.elem_type != |psi|::TY_SLICE
+                },
+                _ -> false
+            };
+            let sp: u64 = stack.operators[depth].sp;
+            transition {
+                st.mode == 1 && kind == |lex|::TOK_RBRACKET && sp > 0 && sp <= 32 && stack.operators[depth].frames[sp - 1].kind == |lcor|::FRM_INDEX ->
+                    close_index(prog, st, depth, sp - 1, stack, ir),
+                indexed && place == 0 -> {
+                    let pos: u64 = |lcor|::tok_abs_start(ts, st.tok, base);
+                    _ = |lcor|::err_expr_d(ir, 162, pos);
+                    |lcor|::PrattState { mode: 3, .. }
+                },
+                st.mode == 0 && kind != |lex|::TOK_MATCH && prefix == 0 && !subscript && depth <= 8 -> {
+                    stack.read.place = 0;
+                    request_atom(src, prog, ts, st.tok, expected, base, @stack.operators[depth], ir)
+                },
                 _ -> {
                     let next: |lcor|::PrattState = match {
                         st.mode == 2 && depth > 0 && depth <= 8 -> {
@@ -82,6 +117,14 @@ public machine advance(
                             stack.operators[depth + 1].sp = 0;
                             |pm|::begin(src, prog, ts, st.tok, base, result_type, @mutable stack.matches[depth], ir)
                         },
+                        subscript && st.tok < 4093 && depth <= 8 -> {
+                            let pos: u64 = |lcor|::tok_abs_start(ts, st.tok, base);
+                            let frame: |lcor|::ExprFrame = |lcor|::ExprFrame { kind: |lcor|::FRM_INDEX, val_id: place, pos: pos, .. };
+                            match |llfp|::push_frame(@mutable stack.operators[depth], frame) {
+                                true -> |lcor|::PrattState { mode: 0, tok: st.tok + 2, .. },
+                                _ -> fail(ir, pos)
+                            }
+                        },
                         prefix != 0 && st.tok < 4094 && depth <= 8 -> push_prefix(prog, ts, prefix, st.tok, expected, base, @mutable stack.operators[depth], ir),
                         st.mode == 1 && depth <= 8 -> reduce(src, prog, ts, st, expected, base, @mutable stack.operators[depth], ir),
                         _ -> fail(ir, |lcor|::tok_abs_start(ts, st.tok, base))
@@ -91,6 +134,41 @@ public machine advance(
             }
         },
         _ -> fail(ir, |lcor|::tok_abs_start(ts, st.tok, base))
+    }
+}
+
+machine close_index(
+    prog: @|pops|::ProgramArena,
+    value: |lcor|::PrattState,
+    depth: u64,
+    slot: u64,
+    stack: @mutable Cursor,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    requires depth <= 8, slot < 32
+    terminates?
+{
+    let frame: |lcor|::ExprFrame = stack.operators[depth].frames[slot];
+    transition {
+        |psi|::type_domain_mask(prog, value.type_id) != 0 -> {
+            _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, frame.pos);
+            |lcor|::PrattState { mode: 3, .. }
+        },
+        frame.val_id > 0 && frame.val_id < |psi|::MAX_PLACES -> {
+            let raw: |lcor|::ExprResult = |lcor|::ExprResult {
+                val_id: value.val_id,
+                type_id: value.type_id,
+                next_tok: value.tok
+            };
+            let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, frame.pos, ir);
+            stack.operators[depth].sp = slot;
+            stack.read = IndexedRead { place: frame.val_id, position: frame.pos, index: index };
+            transition index.val_id > 0 {
+                true -> |lcor|::PrattState { mode: 0, tok: value.tok, .. },
+                _ -> |lcor|::PrattState { mode: 3, .. }
+            }
+        },
+        _ -> fail(ir, frame.pos)
     }
 }
 

@@ -7480,6 +7480,7 @@ public machine pratt_after_atom(
             top.kind == |lcor|::FRM_CMP && bp == 3 -> fail_st(ir, |lcor|::tok_abs_start(ts, st.tok, base)),
             // Chain same-polarity short-circuit &&/|| onto the shared res_p & join_blk (1 block per op).
             same_sc && st.tok < |lex|::TOK_LAST -> shift_sc_chain(st, top.op == 1, bp, top.val_id, |lcor|::tok_abs_start(ts, st.tok, base), stk, ir),
+            top.kind == |lcor|::FRM_INDEX && bp == 0 -> fail_st(ir, top.pos),
             // Reduce top frame if its bp >= incoming bp (left-assoc & unary `!`).
             top.kind != |lcor|::FRM_PAREN && top.bp >= bp -> {
                 stk.sp = top_i;

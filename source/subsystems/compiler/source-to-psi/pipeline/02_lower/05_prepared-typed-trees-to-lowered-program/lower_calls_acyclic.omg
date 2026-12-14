@@ -1413,7 +1413,11 @@ public machine lower_acyclic_pratt_from(
         let next: |lcor|::PrattState = |cursor|::advance(src, prog, ts, state, expected, base, stack, ir);
         transition next.mode == 0 {
             true -> {
-                let atom: |lcor|::ExprResult = argument_atom(src, prog, ts, next.tok, base, next.type_id, ir);
+                let read: |cursor|::IndexedRead = stack.read;
+                let atom: |lcor|::ExprResult = match read.place > 0 && read.place < |psi|::MAX_PLACES {
+                    true -> |lidx|::finish_index_read(src, prog, ts, read.index, read.position, read.place, |psi|::TY_NONE, base, ir),
+                    _ -> argument_atom(src, prog, ts, next.tok, base, next.type_id, ir)
+                };
                 let resume: |lcor|::PrattState = |cursor|::accept(src, prog, ts, atom, base, ir);
                 feed(src, prog, ts, resume, expected, base, stack, ir)
             },
@@ -4239,7 +4243,10 @@ public machine lower_rec_field_match(
         let next: |lcor|::PrattState = |cursor|::advance(src, prog, ts, state, expected, base, stack, ir);
         transition next.mode == 0 {
             true -> {
-                let atom: |lcor|::ExprResult = field_atom(src, prog, mono, ts, next.tok, base, next.type_id, ir);
+                let atom: |lcor|::ExprResult = match stack.read.place > 0 {
+                    true -> finish_index_read_mono(src, prog, mono, ts, stack.read, base, |psi|::TY_NONE, ir),
+                    _ -> field_atom(src, prog, mono, ts, next.tok, base, next.type_id, ir)
+                };
                 let resume: |lcor|::PrattState = |cursor|::accept(src, prog, ts, atom, base, ir);
                 feed(src, prog, mono, ts, resume, expected, base, stack, ir)
             },
@@ -5291,26 +5298,46 @@ public machine lower_index_read_mono(
     let a_len: u64 = |lcor|::tok_len(ts, i);
     let pid: u64 = |lcor|::lookup_place(src, ir, a_pos, a_len);
     transition pid > 0 && pid < |psi|::MAX_PLACES && !(ir.places[pid].type_id == |psi|::TY_SLICE && i < 4090 && |lidx|::slice_bracket_has_dot2(ts, i + 2, 1)) {
-        true -> eval_idx_m(src, prog, mono, ts, i, a_pos, pid, expected_ty, base, ir),
+        true -> {
+            let index: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, i + 2, base, ir);
+            finish_index_read_mono(src, prog, mono, ts, |cursor|::IndexedRead { place: pid, position: a_pos, index: index }, base, expected_ty, ir)
+        },
         _ -> |lidx|::lower_index_read(src, prog, ts, i, base, expected_ty, ir)
+    }
+}
+
+public machine finish_index_read_mono(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    read: |cursor|::IndexedRead,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    transition read.place > 0 && read.place < |psi|::MAX_PLACES {
+        true -> eval_idx_m(src, prog, mono, ts, read.index, read.position, read.place, expected_ty, base, ir),
+        _ -> |lcor|::err_expr_d(ir, 162, read.position)
     }
     machine eval_idx_m(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         ts: @|lex|::TokenStream,
-        i: u64,
+        idx_res: |lcor|::ExprResult,
         pos: u64,
         pid: u64,
         expected_ty: u16,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires i < 4093, pid < |psi|::MAX_PLACES
+        requires pid < |psi|::MAX_PLACES
         terminates?
     {
         let p: |psi|::Place = ir.places[pid];
-        let idx_res: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, i + 2, base, ir);
         let cur_ic: u64 = ir.inst_count;
         let op: u8 = match p.type_id == |psi|::TY_SLICE {
             true -> |psi|::OP_SLICE_READ,
@@ -5355,7 +5382,7 @@ public machine lower_index_read_mono(
                     base,
                     ir
                 ),
-            _ -> |lidx|::lower_index_read(src, prog, ts, i, base, expected_ty, ir)
+            _ -> |lidx|::finish_index_read(src, prog, ts, idx_res, pos, pid, expected_ty, base, ir)
         }
     }
     machine emit_sub_m(

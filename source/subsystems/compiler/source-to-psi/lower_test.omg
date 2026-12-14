@@ -1478,6 +1478,37 @@ machine lower_contract_literal_carrier(
     require_true(|index|::scan_file(mismatch, ts, prog) && !lower_plain(mismatch, prog, mono, 1, ts, ir));
 }
 
+machine lower_subscript_call_expressions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let files: @[u8] = "dep.omgmain.omgpublic machine pick() -> u32 ensures result <= 1 { 1u32 }use dep.omg as key; machine read(items: @[u8; 3]) -> u8 { items[(|key|::pick() + 1u32)] } machine short(items: @[u8; 2]) -> u8 { items[|key|::pick() + 1u32] } machine missing(items: @[u8; 3]) -> u8 { items[|absent|::pick()] }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(files, 0, 7, 15, 57, ts, prog));
+    require_true(|index|::scan_file_append(files, 7, 8, 72, 225, ts, prog));
+    require_true(|index|::resolve_layouts(files, prog));
+    mutable checker: |cst|::CheckState;
+    require_true(lower_plain(files, prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(lower_plain(files, prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker));
+    require_true(!lower_plain(files, prog, mono, 4, ts, ir));
+
+    let local: @[u8] = "machine pick() -> u64 ensures result <= 1 { 1u64 } machine read() -> u32 { let row: [u32; 3] = [4, 5, 6]; row[pick() + 1] } machine bad() -> u32 { let row: [u32; 3] = [4, 5, 6]; row[true] }";
+    require_true(|index|::scan_file(local, ts, prog));
+    require_true(lower_plain(local, prog, mono, 2, ts, ir) && ir.ok);
+    require_true(!lower_plain(local, prog, mono, 3, ts, ir));
+
+    let projected: @[u8] = "data Cell [copy] { value: u32; } domain Cell::Issued requires self.value > 0; machine pick() -> u64 ensures result <= 1 { 1u64 } machine read(cells: [Cell in Cell::Issued; 2]) -> u32 { cells[pick()].value }";
+    require_true(|index|::scan_file(projected, ts, prog));
+    let did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(projected, prog, mono, did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+}
+
 machine lower_index_arithmetic_precedence(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -1680,14 +1711,12 @@ machine lower_quoted_constant_array_index(
     crashes? Trap
     terminates?
 {
-    let source: [u8; 441] = "const LOOKUP: [u8; 256] = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xff\"; machine read(byte: u8) -> u8 { let value: u8 = LOOKUP[byte as u64]; value } machine unchecked(index: u64) -> u8 { let value: u8 = LOOKUP[index]; value }";
+    let source: @[u8] = "const LOOKUP: [u8; 256] = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xff\"; machine read(byte: u8) -> u8 { let value: u8 = LOOKUP[byte as u64]; value } machine unchecked(index: u64) -> u8 { let value: u8 = LOOKUP[index]; value } machine nested(src: @[u8], i: u64) -> u8 requires i < 1000000, i + 1 < src.length { LOOKUP[src[i + 1] as u64] } machine short(src: @[u8], i: u64) -> u8 requires i < src.length { LOOKUP[src[i + 1] as u64] }";
     mutable checker: |cst|::CheckState;
-    require_true(|index|::scan_file(@source[..], ts, prog) && lower_plain(@source[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
-        prog,
-        ir,
-        @mutable checker
-    ));
-    require_true(lower_plain(@source[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker) && checker.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(|index|::scan_file(source, ts, prog) && lower_plain(source, prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(lower_plain(source, prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker) && checker.err_kind == |cst|::CHK_INDEX_OOB);
+    require_true(lower_plain(source, prog, mono, 4, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(lower_plain(source, prog, mono, 5, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker));
 }
 
 machine lower_nested_sum_arms(
