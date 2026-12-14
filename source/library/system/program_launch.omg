@@ -453,7 +453,7 @@ public machine path_has_dir_prefix(
     ) -> bool
         requires plen <= path.length
     {
-        transition plen == path.length {
+        transition plen == path.length || (plen > 0 && path[plen - 1] == 47) {
             true -> true,
             _ -> (path[plen] == 47)
         }
@@ -476,11 +476,44 @@ machine build_remapped_path(
         remap_to: @[u8],
         out: @mutable GrantPath
     ) -> bool
-        requires from_len <= logical_path.length
+        requires from_len > 0, from_len <= logical_path.length
     {
-        let suffix_len: u64 = logical_path.length - from_len;
+        transition from_len < logical_path.length {
+            true -> apply_with_suffix(logical_path, from_len, remap_to, out),
+            _ -> apply_slice(logical_path, from_len, remap_to, out)
+        }
+    }
+    machine apply_with_suffix(
+        logical_path: @[u8],
+        from_len: u64,
+        remap_to: @[u8],
+        out: @mutable GrantPath
+    ) -> bool
+        requires from_len > 0, from_len < logical_path.length
+    {
+        let to_ends_slash: bool = remap_to.length > 0 && remap_to[remap_to.length - 1] == 47;
+        let suf_starts_slash: bool = logical_path[from_len] == 47;
+        transition to_ends_slash && suf_starts_slash {
+            true -> apply_slice(logical_path, from_len + 1, remap_to, out),
+            _ -> {
+                transition !to_ends_slash && !suf_starts_slash {
+                    true -> apply_slice(logical_path, from_len - 1, remap_to, out),
+                    _ -> apply_slice(logical_path, from_len, remap_to, out)
+                }
+            }
+        }
+    }
+    machine apply_slice(
+        logical_path: @[u8],
+        eff_from_len: u64,
+        remap_to: @[u8],
+        out: @mutable GrantPath
+    ) -> bool
+        requires eff_from_len <= logical_path.length
+    {
+        let suffix_len: u64 = logical_path.length - eff_from_len;
         transition remap_to.length <= LAUNCH_MAX_PATH && suffix_len <= LAUNCH_MAX_PATH - remap_to.length {
-            true -> copy_to(logical_path, from_len, remap_to, out, 0, suffix_len),
+            true -> copy_to(logical_path, eff_from_len, remap_to, out, 0, suffix_len),
             _ -> false
         }
     }
