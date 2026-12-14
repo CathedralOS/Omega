@@ -334,6 +334,7 @@ pub(crate) fn select_function(
         definitions: ValueDefinitionTable::default(),
         float64_definitions: ValueDefinitionTable::default(),
         wide_definitions: ValueDefinitionTable::default(),
+        wide_pairs: Default::default(),
         scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan::default(),
         live_float_registers: ieee_float_arithmetic::LiveFloatRegisters::default(),
         conversion_alias_plan: integer_conversion::ConversionAliasPlan::default(),
@@ -1558,6 +1559,7 @@ pub(crate) struct Builder<'a> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )>,
+    pub(crate) wide_pairs: ValueDefinitionTable<wide_integer::RegisterPair>,
     pub(crate) wide_definitions: ValueDefinitionTable<(
         ValueId,
         LocalStorageSlotId,

@@ -95,6 +95,11 @@ pub(super) fn analyze_non_escaping_slots(
                 | LocalStorageSlotId::StructuralBlockParameter { .. }
                 | LocalStorageSlotId::EdgeSnapshot { .. }
         );
+        // After call inlining a 128-bit scalar may be used only as two
+        // independent 64-bit lanes. Subject those slots to the same pointer
+        // escape and edge checks before forwarding their virtual registers.
+        let candidate =
+            candidate || (size == 16 && matches!(slot, LocalStorageSlotId::WideScalar { .. }));
         if !candidate || size == 0 || size > MAX_TRACKED_SLOT_BYTES {
             escaped.insert(slot);
         }

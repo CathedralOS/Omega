@@ -154,6 +154,44 @@ struct QueueState {
 /// Counts are scoped to one invocation and sorted independently of worker order.
 type EventCounts = std::collections::BTreeMap<(u64, String), usize>;
 
+/// One scoped experiment per pool. Worker tasks inherit the current pool.
+/// Probe events are excluded from the published run's report.
+pub struct Experiment(Arc<PoolState>);
+
+pub fn begin_experiment<T: std::any::Any + Send + Sync>(state: Arc<T>) -> Option<Experiment> {
+    let pool = current_pool()?;
+    let mut slot = pool.context.lock().ok()?;
+    if slot.is_some() {
+        return None;
+    }
+    *slot = Some(state);
+    pool.probing.store(true, Ordering::Release);
+    drop(slot);
+    Some(Experiment(pool))
+}
+pub fn experiment<T: std::any::Any + Send + Sync>() -> Option<Arc<T>> {
+    current_pool()?
+        .context
+        .lock()
+        .ok()?
+        .as_ref()?
+        .clone()
+        .downcast()
+        .ok()
+}
+impl Experiment {
+    pub fn publish(&self) {
+        self.0.probing.store(false, Ordering::Release);
+    }
+}
+impl Drop for Experiment {
+    fn drop(&mut self) {
+        let mut slot = self.0.context.lock().unwrap_or_else(|e| e.into_inner());
+        self.publish();
+        *slot = None;
+    }
+}
+
 pub struct EventReport(Arc<PoolState>);
 
 pub fn begin_event_report() -> Option<EventReport> {
@@ -186,7 +224,7 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
         let pool = cell.borrow();
         if let Some(pool) = pool
             .as_ref()
-            .filter(|p| p.reporting.load(Ordering::Relaxed))
+            .filter(|p| p.reporting.load(Ordering::Relaxed) && !p.probing.load(Ordering::Acquire))
         {
             let mut events = pool.events.lock().unwrap_or_else(|e| e.into_inner());
             *events.entry((id, event.to_string())).or_default() += 1;
@@ -195,6 +233,8 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
 }
 
 pub(crate) struct PoolState {
+    context: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    probing: AtomicBool,
     reporting: AtomicBool,
     events: Mutex<EventCounts>,
     workers: usize,
@@ -208,6 +248,8 @@ impl PoolState {
     fn new(workers: usize) -> Self {
         Self {
             workers,
+            context: Mutex::default(),
+            probing: AtomicBool::new(false),
             reporting: AtomicBool::new(false),
             events: Mutex::default(),
             queued: AtomicUsize::new(0),
@@ -1352,4 +1394,23 @@ mod tests {
             "ancestor join worker should cooperatively help descendant par_iter tasks"
         );
     }
+}
+
+#[test]
+fn experiment_is_pool_scoped_and_reports_only_published_events() {
+    let pool = ExecutionBudget::with_workers(2).unwrap();
+    pool.run(|| {
+        let report = begin_event_report().unwrap();
+        let guard = begin_experiment(Arc::new(42u32)).unwrap();
+        assert!(begin_experiment(Arc::new(0u32)).is_none());
+        join(
+            || record_event(1, format_args!("trial")),
+            || assert_eq!(*experiment::<u32>().unwrap(), 42),
+        );
+        guard.publish();
+        record_event(2, format_args!("published"));
+        drop(guard);
+        assert!(experiment::<u32>().is_none());
+        assert_eq!(report.counts().len(), 1);
+    });
 }

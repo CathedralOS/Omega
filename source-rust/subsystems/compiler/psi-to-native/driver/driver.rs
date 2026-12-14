@@ -122,6 +122,66 @@ pub(crate) fn compile(
     request: NativeCompileRequest<'_>,
     clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
+    use optimization_core::Optimization;
+    let proposal = retained.native_realization_proposal();
+    let selected = proposal.post_terminal_optimizations().selections();
+    let enabled = proposal.target_profile().target_name().ends_with("x86_64")
+        && selected.as_slice().iter().any(|o| {
+            matches!(
+                o,
+                Optimization::AdvancedSpillRecovery
+                    | Optimization::RematerializationAlternatives
+                    | Optimization::SimultaneousObstructionCoverage
+            )
+        });
+    if enabled {
+        let state = std::sync::Arc::new(optimization_core::emission::Comparison::default());
+        if let Some(guard) = worker_budget::begin_experiment(state.clone()) {
+            let probe = || {
+                let mut receipts = Vec::new();
+                let trial = NativeCompileRequest {
+                    policy_source: request.policy_source,
+                    suppliers: request.suppliers,
+                    private_entry_ram: request.private_entry_ram,
+                    installation_assumptions: request.installation_assumptions,
+                    isolated_execution_grant: request.isolated_execution_grant,
+                    terminal_authority_policy: request.terminal_authority_policy.clone(),
+                    accepted_package_terminal_authority_permission_policy: request
+                        .accepted_package_terminal_authority_permission_policy
+                        .clone(),
+                    terminal_authority_permission_policy: request
+                        .terminal_authority_permission_policy
+                        .clone(),
+                    image_request: request.image_request.clone(),
+                    retain_native_stage_inputs: false,
+                    scalar_receipts: &mut receipts,
+                };
+                compile_once(retained, trial, &Default::default()).is_ok()
+            };
+            if probe() && state.baseline() && probe() {
+                let results = state.finish();
+                guard.publish();
+                for (id, c, o) in results {
+                    worker_budget::record_event(
+                        id,
+                        format_args!(
+                            "emitted candidate={c:?} ordinary={o:?} prefer_ordinary={}",
+                            o.score() <= c.score()
+                        ),
+                    );
+                }
+                return compile_once(retained, request, clock);
+            }
+        }
+    }
+    compile_once(retained, request, clock)
+}
+
+fn compile_once(
+    retained: &RetainedTerminalArtifact,
+    request: NativeCompileRequest<'_>,
+    clock: &observations::NativeTimings,
+) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
     let psi_ops = clock.is_enabled().then(|| {
         retained
             .shared_artifact()

@@ -1352,7 +1352,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::ExactDivideU64 => Size::ExactBytes(3),
         Semantic::WrappingRemainderI64 => Size::ExactBytes(17),
         Semantic::ExactRemainderU64 => Size::ExactBytes(9),
-        Semantic::MultiplyHighU64 | Semantic::MultiplyHighI64 => Size::ExactBytes(6),
+        Semantic::MultiplyHighU64 | Semantic::MultiplyHighI64 => Size::ExactBytes(3),
         Semantic::WrappingDivideI64 => Size::ExactBytes(16),
         Semantic::ExactDivideI64 => Size::ExactBytes(5),
         Semantic::ExactRemainderI64 => Size::ExactBytes(8),

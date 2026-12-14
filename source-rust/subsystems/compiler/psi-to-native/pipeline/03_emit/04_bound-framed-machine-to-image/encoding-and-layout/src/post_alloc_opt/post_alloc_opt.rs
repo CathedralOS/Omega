@@ -7,6 +7,7 @@
 
 mod aarch64_decode;
 mod aarch64_ldpstp;
+pub(crate) mod cost;
 mod scheduler;
 mod spill_reload;
 mod x86_decode;
@@ -390,7 +391,7 @@ fn x86_64_row_liveness_transfer(row: &FunctionFragmentInstructionSpan) -> (u32, 
         // `vzeroupper` neither reads nor writes GPRs or RFLAGS.
         return (u32::MAX, 0);
     }
-    let d = decode_x86_64(&row.bytes);
+    let d = x86_decode::decode_liveness(&row.bytes);
     if !d.is_barrier {
         let writes_gpr = if is_partial_gpr_write(&row.bytes) {
             0
@@ -664,6 +665,7 @@ fn optimize_region(
         changed = true;
     }
 
+    changed |= x86_peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end);
     let mut active_indices = [0usize; MAX_SCHED_REGION];
     let mut decoded = [DecodedInsn::BARRIER; MAX_SCHED_REGION];
     let mut order = [0usize; MAX_SCHED_REGION];
@@ -716,7 +718,7 @@ fn optimize_region(
         };
     }
 
-    changed
+    changed | x86_peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end)
 }
 
 fn rebuild_fragment_layout(

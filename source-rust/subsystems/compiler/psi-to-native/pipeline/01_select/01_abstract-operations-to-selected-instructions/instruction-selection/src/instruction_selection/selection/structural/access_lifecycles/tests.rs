@@ -95,6 +95,7 @@ pub(crate) fn with_builder(
         definitions: Default::default(),
         float64_definitions: Default::default(),
         wide_definitions: Default::default(),
+        wide_pairs: Default::default(),
         scalar_float_plan: Default::default(),
         live_float_registers: Default::default(),
         conversion_alias_plan: Default::default(),

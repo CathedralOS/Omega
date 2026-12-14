@@ -13,6 +13,35 @@ const fn x86_gpr(reg: u8) -> RegMask {
     1_u128 << (reg & 15)
 }
 
+/// Register-only BMI2 shifts preserve flags. Keep the scheduling barrier
+/// for VEX, but allow liveness to see the count, source and full overwrite.
+pub(super) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
+    // MUL/IMUL consume RAX and r/m64, define RDX:RAX, and kill incoming
+    // flags.
+    if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
+        && matches!(m & 0xf8, 0xe0 | 0xe8)
+    {
+        let rhs = (m & 7) | ((rex & 1) << 3);
+        return DecodedInsn::pure(
+            x86_gpr(0) | x86_gpr(rhs),
+            x86_gpr(0) | x86_gpr(2) | REG_FLAGS,
+            4,
+        );
+    }
+    if let &[0xc4, map, control, 0xf7, m] = bytes
+        && map & 31 == 2
+        && control & 4 == 0
+        && control & 3 != 0
+        && m >> 6 == 3
+    {
+        let dst = ((m >> 3) & 7) | ((!map >> 4) & 8);
+        let src = (m & 7) | ((!map >> 2) & 8);
+        let count = (!control >> 3) & 15;
+        return DecodedInsn::pure(x86_gpr(src) | x86_gpr(count), x86_gpr(dst), 1);
+    }
+    decode_x86_64(bytes)
+}
+
 /// Decode a single x86-64 instruction byte slice into its register/flag
 /// footprint, memory access classification, and Zen4-oriented issue latency.
 pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
@@ -210,6 +239,21 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         };
     }
 
+    // ADC/SBB r64,r64 consume the carry as well as producing flags.
+    if matches!(op, 0x11 | 0x19) && rex & 8 != 0 {
+        if let Some((src, RmOperand::Reg(dst), end)) =
+            decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 8)
+            && end == bytes.len()
+        {
+            return DecodedInsn::pure(
+                x86_gpr(src) | x86_gpr(dst) | REG_FLAGS,
+                x86_gpr(dst) | REG_FLAGS,
+                1,
+            );
+        }
+        return DecodedInsn::BARRIER;
+    }
+
     // Standard ALU reg-reg / reg-mem (`add`/`or`/`and`/`sub`/`xor`/`cmp`: `0x01,0x03,0x09,0x0b,0x21,0x23,0x29,0x2b,0x31,0x33,0x39,0x3b`, `test`: `0x85`)
     if matches!(
         op,
@@ -292,7 +336,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         } else {
             x86_gpr(rm_reg) | REG_FLAGS
         };
-        return DecodedInsn::pure(x86_gpr(rm_reg), writes, 1);
+        let carry = if op != 0xc1 && matches!(subop, 2 | 3) {
+            REG_FLAGS
+        } else {
+            0
+        };
+        return DecodedInsn::pure(x86_gpr(rm_reg) | carry, writes, 1);
     }
 
     // `imul r, r/m, imm8/imm32` (`0x6b` / `0x69`)

@@ -697,6 +697,7 @@ struct ParamCopySpec {
 
 #[derive(Clone, Copy)]
 enum ParamOriginKind {
+    ResultAddress,
     EntryParameter {
         source_value: semantic_vocabulary::ValueId,
     },
@@ -1664,6 +1665,10 @@ fn check_inline_eligibility(
                 VirtualRegisterOrigin::AbiTransport {
                     place, byte_offset, ..
                 } => ParamOriginKind::AbiTransport { place, byte_offset },
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                } => ParamOriginKind::ResultAddress,
                 VirtualRegisterOrigin::ActivationOwner
                 | VirtualRegisterOrigin::BlockParameter { .. }
                 | VirtualRegisterOrigin::InstructionScratch { .. }
@@ -2079,6 +2084,10 @@ fn apply_inline(
             &mut arg_copy_insts,
         )?;
         caller.virtual_registers[dst.0 as usize].origin = match arg.new_origin {
+            ParamOriginKind::ResultAddress => VirtualRegisterOrigin::InstructionScratch {
+                instruction: def_id,
+                operand: 1,
+            },
             ParamOriginKind::EntryParameter { source_value } => {
                 VirtualRegisterOrigin::InstructionResult {
                     instruction: def_id,

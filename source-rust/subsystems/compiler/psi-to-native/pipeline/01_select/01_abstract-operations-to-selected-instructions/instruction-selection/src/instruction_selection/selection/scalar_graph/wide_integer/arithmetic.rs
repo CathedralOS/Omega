@@ -40,6 +40,16 @@ pub(crate) fn emit_constant(
     e.store_u64(dst_ptr, 0, lo_reg)?;
     let hi_reg = e.const_u64(hi)?;
     e.store_u64(dst_ptr, 8, hi_reg)?;
+    if integer.bits() == 128 {
+        let extension = if hi == 0 {
+            Some(IntegerSign::Unsigned)
+        } else if hi == u64::MAX && lo >> 63 == 1 {
+            Some(IntegerSign::Signed)
+        } else {
+            None
+        };
+        e.remember_pair(result.value, [lo_reg, hi_reg], extension);
+    }
     if n > 2 {
         let ext_reg = e.const_u64(ext)?;
         e.fill_limbs(dst_ptr, 2, n, ext_reg)?;
@@ -74,12 +84,11 @@ pub(crate) fn emit_bitwise_binary(
     let b_ptr = e.slot_addr(b_slot)?;
     let dst_ptr = e.slot_addr(dst_slot)?;
     if integer.bits() == 128 {
-        for offset in [0, 8] {
-            let a = e.load_u64(a_ptr, offset)?;
-            let b = e.load_u64(b_ptr, offset)?;
-            let word = e.bin(kind, a, b)?;
-            e.store_u64(dst_ptr, offset, word)?;
-        }
+        let [a, b] = e.pair_input(left, a_ptr)?;
+        let [c, d] = e.pair_input(right, b_ptr)?;
+        let lo = e.bin(kind, a, c)?;
+        let hi = e.bin(kind, b, d)?;
+        e.pair_output(result.value, dst_ptr, lo, hi)?;
         builder
             .wide_definitions
             .push((result.value, dst_slot, result.definition_site, integer));
@@ -246,16 +255,13 @@ pub(crate) fn emit_add_sub(
         } else {
             WrappingAddI64
         };
-        let x = e.load_u64(a_ptr, 0)?;
-        let y = e.load_u64(b_ptr, 0)?;
+        let [x, xh] = e.pair_input(left, a_ptr)?;
+        let [y, yh] = e.pair_input(right, b_ptr)?;
         let lo = e.bin(op, x, y)?;
         let carry = if is_sub { e.ult(x, y)? } else { e.ult(lo, x)? };
-        let xh = e.load_u64(a_ptr, 8)?;
-        let yh = e.load_u64(b_ptr, 8)?;
         let high = e.bin(op, xh, yh)?;
         let hi = e.bin(op, high, carry)?;
-        e.store_u64(dst_ptr, 0, lo)?;
-        e.store_u64(dst_ptr, 8, hi)?;
+        e.pair_output(result.value, dst_ptr, lo, hi)?;
         builder
             .wide_definitions
             .push((result.value, dst_slot, result.definition_site, integer));
@@ -463,28 +469,79 @@ pub(crate) fn emit_multiply(
     // unsigned even for signed two's-complement operands.
     if integer.bits() == 128 && !need_full {
         use SelectedInstructionKind::{MultiplyHighU64, WrappingAddI64, WrappingMultiplyI64};
-        let x = e.load_u64(a_orig, 0)?;
-        let y = e.load_u64(b_orig, 0)?;
-        let xh = e.load_u64(a_orig, 8)?;
-        let yh = e.load_u64(b_orig, 8)?;
-        let lo = e.bin(WrappingMultiplyI64, x, y)?;
-        let hi = e.reg()?;
-        let prov = e.take_provenance();
+        let [x, xh] = e.pair_input(left, a_orig)?;
+        let [y, yh] = e.pair_input(right, b_orig)?;
+        let x_ext = e.pair(left).and_then(|p| p.extension);
+        let y_ext = e.pair(right).and_then(|p| p.extension);
+        let signed_product = x_ext == Some(IntegerSign::Signed)
+            && x_ext == y_ext
+            && e.builder.environment.target().architecture == target::Architecture::X86_64;
         let key = e.builder.constraints.keys.remainder_u64;
-        if e.builder.environment.target().architecture == target::Architecture::X86_64 {
-            let scratch = e.reg()?;
-            e.builder
-                .emit_integer(MultiplyHighU64, key, &[x, y, hi, scratch], prov)?;
+        let (lo, hi) =
+            if e.builder.environment.target().architecture == target::Architecture::X86_64 {
+                // MUL produces both halves. Copy out of the fixed registers
+                // promptly so the next multiply can reuse them.
+                // A shared pair may feed many products, including x*x. Only
+                // the transient left input should be pinned to RAX.
+                let pinned = if e.pair(left).is_some() {
+                    let pinned = e.reg()?;
+                    e.builder.emit_copy_i64(x, pinned, Default::default())?;
+                    pinned
+                } else {
+                    x
+                };
+                let low_fixed = e.reg()?;
+                let high_fixed = e.reg()?;
+                let prov = e.take_provenance();
+                e.builder.emit_integer(
+                    if signed_product {
+                        SelectedInstructionKind::MultiplyHighI64
+                    } else {
+                        MultiplyHighU64
+                    },
+                    key,
+                    &[pinned, y, low_fixed, high_fixed],
+                    prov,
+                )?;
+                let lo = e.reg()?;
+                e.builder.emit_copy_i64(low_fixed, lo, Default::default())?;
+                let hi = e.reg()?;
+                e.builder
+                    .emit_copy_i64(high_fixed, hi, Default::default())?;
+                (lo, hi)
+            } else {
+                let lo = e.bin(WrappingMultiplyI64, x, y)?;
+                let hi = e.reg()?;
+                let prov = e.take_provenance();
+                e.builder
+                    .emit_integer(MultiplyHighU64, key, &[x, y, hi], prov)?;
+                (lo, hi)
+            };
+        // Form the two cross products independently of the fixed high
+        // output, and omit a term only when its high factor is known zero.
+        let high = if signed_product {
+            hi
         } else {
-            e.builder
-                .emit_integer(MultiplyHighU64, key, &[x, y, hi], prov)?;
-        }
-        let xy = e.bin(WrappingMultiplyI64, x, yh)?;
-        let yx = e.bin(WrappingMultiplyI64, y, xh)?;
-        let cross = e.bin(WrappingAddI64, xy, yx)?;
-        let high = e.bin(WrappingAddI64, hi, cross)?;
-        e.store_u64(dst_ptr, 0, lo)?;
-        e.store_u64(dst_ptr, 8, high)?;
+            let xy = if y_ext == Some(IntegerSign::Unsigned) {
+                None
+            } else {
+                Some(e.bin(WrappingMultiplyI64, x, yh)?)
+            };
+            let yx = if x_ext == Some(IntegerSign::Unsigned) {
+                None
+            } else {
+                Some(e.bin(WrappingMultiplyI64, y, xh)?)
+            };
+            match (xy, yx) {
+                (Some(a), Some(b)) => {
+                    let cross = e.bin(WrappingAddI64, a, b)?;
+                    e.bin(WrappingAddI64, hi, cross)?
+                }
+                (Some(cross), None) | (None, Some(cross)) => e.bin(WrappingAddI64, hi, cross)?,
+                (None, None) => hi,
+            }
+        };
+        e.pair_output(result.value, dst_ptr, lo, high)?;
         builder
             .wide_definitions
             .push((result.value, dst_slot, result.definition_site, integer));

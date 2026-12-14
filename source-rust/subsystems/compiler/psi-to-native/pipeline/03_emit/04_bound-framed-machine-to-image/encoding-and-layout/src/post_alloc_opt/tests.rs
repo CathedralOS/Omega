@@ -2096,3 +2096,143 @@ fn x86_peephole_elides_dead_rsp_loads_and_folds_vex_load_across_vpack_vperm() {
         vec![0xc4, 0x41, 0x35, 0xf5, 0x49, 0x20] // vpmaddwd 0x20(%r9), %ymm9, %ymm9
     );
 }
+
+#[test]
+fn carry_fold_observes_flags_aliases_and_live_temporaries() {
+    use super::x86_peephole::fuse_carry;
+    let mut f = make_x86_single_block_fragment(&[
+        &[0x0f, 0x92, 0xc0],
+        &[0x0f, 0xb6, 0xc0],
+        &[0x4a, 0x8d, 0x14, 0x0a],
+        &[0x48, 0x8d, 0x04, 0x02],
+    ]);
+    let r = &mut f.blocks[0].instructions;
+    assert!(!fuse_carry(r, false, 0));
+    assert!(!fuse_carry(r, true, 1 << 2));
+    assert!(fuse_carry(r, true, 1));
+    assert_eq!(r[2].bytes, [0x4c, 0x11, 0xca]);
+    assert_eq!(r[3].bytes, [0x48, 0x89, 0xd0]);
+    let mut f = make_x86_single_block_fragment(&[
+        &[0x0f, 0x92, 0xc0, 0x0f, 0xb6, 0xc0],
+        &[0x49, 0x2b, 0xd2],
+        &[0x48, 0x2b, 0xd0],
+    ]);
+    let r = &mut f.blocks[0].instructions;
+    assert!(!fuse_carry(r, true, 1));
+    r[1].bytes[0] = 0x48;
+    r[1].bytes[2] = 0xd0;
+    assert!(!fuse_carry(r, true, 0));
+    r[1].bytes = vec![0x49, 0x2b, 0xd2];
+    assert!(fuse_carry(r, true, 0));
+    assert_eq!(r[1].bytes, [0x4c, 0x19, 0xd2]);
+    assert!(r[0].bytes.is_empty() && r[2].bytes.is_empty());
+}
+
+#[test]
+fn emitted_score_counts_memory_and_register_dependencies() {
+    let measure = |rows: &[&[u8]]| {
+        super::cost::estimate(
+            &make_x86_single_block_fragment(rows),
+            &crate::pgo_layout::PgoProfile::empty(),
+        )
+    };
+    let serial = measure(&[&[0x48, 0x89, 0xc1], &[0x48, 0x89, 0xca]]);
+    let parallel = measure(&[&[0x48, 0x89, 0xc1], &[0x48, 0x89, 0xc2]]);
+    assert!(serial.critical > parallel.critical);
+    let mem = measure(&[&[0x48, 0x8b, 0x04, 0x24], &[0x48, 0x89, 0x04, 0x24], &[]]);
+    assert!(mem.loads > 0 && mem.stores == mem.loads && mem.instructions == 2 * mem.loads);
+}
+
+#[test]
+fn high_limb_carry_through_flag_preserving_bmi2() {
+    let mut f = make_x86_single_block_fragment(&[
+        &[0x41, 0x0f, 0x92, 0xc0],
+        &[0x45, 0x0f, 0xb6, 0xc0],
+        &[0x49, 0x8d, 0x04, 0x02],
+        &[0x4a, 0x8d, 0x04, 0x00],
+        &[0x48, 0x89, 0x14, 0x24],
+        &[0x48, 0x89, 0x44, 0x24, 8],
+        &[0x41, 0xb8, 64, 0, 0, 0],
+        &[0xc4, 0x62, 0xbb, 0xf7, 0xc8],
+        &[0x48, 0x21, 0xc8],
+    ]);
+    let rows = &mut f.blocks[0].instructions;
+    let d = super::x86_decode::decode_liveness(&rows[7].bytes);
+    assert_eq!((d.reads, d.writes), ((1 << 8) | 1, 1 << 9));
+    assert!(super::x86_peephole::fuse_carry(rows, false, 0xffff));
+    assert_eq!(rows[2].bytes, [0x4c, 0x11, 0xd0]);
+}
+
+#[test]
+fn carry_survives_independent_spill_traffic_only() {
+    use super::x86_peephole::fuse_carry;
+    let mut f = make_x86_single_block_fragment(&[
+        &[0x0f, 0x92, 0xc0],
+        &[0x0f, 0xb6, 0xc0],
+        &[0x48, 0x8b, 0x14, 0x24], // reload rdx
+        &[0x4a, 0x8d, 0x14, 0x0a], // lea rdx,[rdx+r9]
+        &[0x4c, 0x89, 0x14, 0x24], // store r10
+        &[0x48, 0x8d, 0x04, 0x02], // lea rax,[rdx+rax]
+    ]);
+    let rows = &mut f.blocks[0].instructions;
+    for bad in [
+        vec![0x48, 0x01, 0xcb],
+        vec![0x48, 0x89, 0x04, 0x24],
+        vec![0x48, 0x89, 0x14, 0x24],
+        vec![0x48, 0x8b, 0x14, 0x24],
+        vec![0x0f, 0x0b],
+    ] {
+        rows[4].bytes = bad;
+        assert!(!fuse_carry(rows, true, 1));
+    }
+    rows[4].bytes = vec![0x4c, 0x89, 0x14, 0x24];
+    assert!(fuse_carry(rows, true, 1));
+    assert_eq!(rows[3].bytes, [0x4c, 0x11, 0xca]);
+    assert_eq!(rows[2].bytes, [0x48, 0x8b, 0x14, 0x24]);
+    assert_eq!(rows[4].bytes, [0x4c, 0x89, 0x14, 0x24]);
+}
+
+#[test]
+fn fused_product_ends_carry_lifetime_but_preserves_its_inputs() {
+    use super::{aarch64_decode::REG_FLAGS, x86_decode::decode_liveness};
+    for m in [0xe1, 0xe9] {
+        let d = decode_liveness(&[0x49, 0xf7, m]);
+        assert_eq!(d.reads, 1 | (1 << 9));
+        assert_eq!(d.writes, REG_FLAGS | 5);
+    }
+    assert!(decode_liveness(&[0x49, 0xf7, 0xf1]).is_barrier);
+}
+
+#[test]
+fn carry_into_distinct_high_sum_respects_liveness_and_aliasing() {
+    use super::x86_peephole::fuse_carry;
+    for (dst, expected) in [
+        (0, [0x48, 0x11, 0xd8]),
+        (1, [0x48, 0x11, 0xd9]),
+        (2, [0x48, 0x11, 0xda]),
+        (3, [0x48, 0x11, 0xd3]),
+        (6, [0x48, 0x11, 0xde]),
+    ] {
+        let mut f = make_x86_single_block_fragment(&[
+            &[0x0f, 0x92, 0xc0, 0x0f, 0xb6, 0xc0],
+            &[0x48, 0x8d, 0x0c, 0x1a],         // rcx = rdx + rbx
+            &[0x48, 0x8d, dst << 3 | 4, 0x01], // dst = rcx + rax
+        ]);
+        let rows = &mut f.blocks[0].instructions;
+        assert!(!fuse_carry(rows, false, 0));
+        if dst != 1 {
+            assert!(!fuse_carry(rows, true, 2));
+        }
+        if dst != 0 {
+            assert!(!fuse_carry(rows, true, 1));
+        }
+        assert!(fuse_carry(rows, true, 1 << dst));
+        assert!(rows[0].bytes.is_empty());
+        if dst == 2 || dst == 3 {
+            assert!(rows[1].bytes.is_empty());
+        } else {
+            assert_eq!(rows[1].bytes, [0x48, 0x89, 0xd0 | dst]);
+        }
+        assert_eq!(rows[2].bytes, expected);
+    }
+}

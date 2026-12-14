@@ -3785,3 +3785,21 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
         encoded
     );
 }
+
+#[test]
+fn high_multiply_preserves_both_results() {
+    let physical = phys();
+    for (kind, family, opcode) in [
+        (Kind::MultiplyHighU64, Family::MultiplyHighU64, 0xe1),
+        (Kind::MultiplyHighI64, Family::MultiplyHighI64, 0xe9),
+    ] {
+        let key = Key { family, variant: 0 };
+        let operands = views(physical, &["rax", "rcx", "rax", "rdx"]);
+
+        let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+        assert_eq!(encoding.bytes(), [0x48, 0xf7, opcode]);
+        assert_every_bit_flip_rejected(encoding.bytes(), |bytes| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, bytes).is_err()
+        });
+    }
+}
