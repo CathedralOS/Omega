@@ -1,0 +1,45 @@
+data Cell { value: i32; bytes: [u8; 2]; }
+data Pair { first: Cell; second: Cell; }
+data Row { value: Cell; }
+data Main {
+    console: Console;
+    pair: Pair;
+    rows: [Row; 2];
+    value: i32;
+}
+
+machine Main::pick(@mutable self, index: i32) -> i32 {
+    self.console.write_byte('P');
+    return index;
+}
+
+machine Cell::increment(@mutable self) {
+    self.value = self.value + 1;
+}
+
+machine Main::main(@mutable self) {
+    let mode: i32 = self.console.read_byte();
+    self.value = 2;
+    self.pair.first.value = 40;
+    self.pair.second.value = 7;
+    self.pair.first.bytes[1] = 42;
+    self.rows[0].value.value = 41;
+    transition mode {
+        0 -> self.console.exit_process(self.pair.first.value + self.value)
+        1 -> self.console.exit_process(self.pair.second.value)
+        2 -> self.console.exit_process(self.rows[self.pick(1)].value.value)
+        3 -> self.console.exit_process(self.rows[self.pick(2)].value.value)
+        4 -> self.console.exit_process(self.pair.first.bytes[1])
+        5 -> mutate()
+        _ -> copy(self.pair.first)
+    }
+    machine mutate() {
+        self.rows[self.pick(0)].value.increment();
+        self.console.exit_process(self.rows[0].value.value);
+    }
+    machine copy(cell: Cell) {
+        cell.increment();
+        self.console.write_byte(cell.value);
+        self.console.exit_process(self.pair.first.value);
+    }
+}

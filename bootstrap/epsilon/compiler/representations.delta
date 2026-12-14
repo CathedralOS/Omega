@@ -51,7 +51,7 @@
 ; While lowering a field chain, keep its leaf type and the path from the base.
 (data EpsilonDeltaFieldSuffix
   (NoEpsilonDeltaFieldSuffix)
-  (LastEpsilonDeltaField EpsilonType Bytes Bytes)
+  (LastEpsilonDeltaField EpsilonType Bytes)
   (MoreEpsilonDeltaFieldSuffix EpsilonType Bytes Bytes))
 
 ; A compiled place retains its checked leaf type with native target syntax.

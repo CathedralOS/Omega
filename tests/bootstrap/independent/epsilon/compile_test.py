@@ -409,6 +409,32 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
             raise ValueError((argument, native, interpreted, expected))
         index_report['cases'].append(identity(native))
 
+    # Repeated field spellings have different owners and sometimes different
+    # types. A projected receiver must still refer to the selected instance.
+    source = boundary + (FIXTURES / 'stored_field_paths.epsilon').read_bytes()
+    executable, field_report = program(source, 'stored-field-paths')
+    field_report['cases'] = []
+    for mode, expected in enumerate([
+        struct.pack('<Bi', 0, 42), struct.pack('<Bi', 0, 7),
+        struct.pack('<Bi', 0, 0) + b'P', b'\1\6P', struct.pack('<Bi', 0, 42),
+        struct.pack('<Bi', 0, 42) + b'P', struct.pack('<Bi', 0, 40) + bytes([41]),
+    ]):
+        argument = bytes([mode])
+        native = observe(executable, argument)
+        interpreted = reference(source, argument, f'stored-field-reference-{mode}')
+        if native != expected or interpreted != expected:
+            raise ValueError((mode, native, interpreted, expected))
+        field_report['cases'].append(identity(native))
+
+    for original, replacement, site, reason in [
+        (b'value = 40;', b'value = self.pair.second;', b'self.pair.second;', 18),
+        (b'value.value = 41;', b'value.bad = 41;', b'bad = 41;', 17),
+    ]:
+        invalid = source.replace(original, replacement)
+        offset = invalid.index(site)
+        assert observe(compiler, invalid) == f'rejected {reason} {offset}'.encode()
+        assert reference(invalid, b'', f'stored-field-reject-{reason}') == struct.pack('<BBI', 2, reason, offset)
+
     source = boundary + (FIXTURES / 'forwarded_arguments.epsilon').read_bytes()
     executable, forward_report = program(source, 'forwarded-arguments')
     forward_report['cases'] = []
@@ -451,7 +477,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     return {'request': request_report, 'lexer_diagnostic': diagnostic_report,
             'storage': storage_report, 'enum_selectors': selector_report,
             'binary_operands': operand_report, 'index_operands': index_report,
-            'forwarded_arguments': forward_report,
+            'field_paths': field_report, 'forwarded_arguments': forward_report,
             'literal_bytes': literal_report, 'lexer_digits': digits, 'console_lines': line_report,
             'compiler_signature': signature_report}
 

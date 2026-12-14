@@ -48,10 +48,18 @@ The underscore separates these names from the base-62 local names. Keeping
 the repeated signatures short leaves room for the complete CLI inventory,
 including test files needed only while replaying supplier Builds.
 
+A stored record emits one private function per field. Its name starts with
+`fld_` and encodes the member's declaration start in base 62. It returns
+both checked spans (owner and member) and the declared type, including
+the canonical owner of a named type. Each access supplies its own base,
+storage and effects. A nested path binds its last descriptor to `e_t`
+so the projected place and its last step share the same type.
+[Stored field tests](../../../tests/bootstrap/independent/epsilon/stored_field_paths.epsilon)
+
 Field evaluation binds the value, place, store and output as `f_v`, `f_p`,
-`f_s` and `f_o`. The leaf type is `e_t`. A successful case test ignores
-payloads under `e_p`, and an unexpected nonempty tail binds `q_e` and
-`q_r`. Those fixed names stay local to their match or let.
+`f_s` and `f_o`. A successful case test ignores payloads under `e_p`, and an
+unexpected nonempty tail binds `q_e` and `q_r`. Those fixed names stay local
+to their match or let.
 
 Nested bindings keep the source coordinate in base 62. A parameter store
 uses `bs_`, an arm's store and payloads use `as_` and `ap_`, and each
