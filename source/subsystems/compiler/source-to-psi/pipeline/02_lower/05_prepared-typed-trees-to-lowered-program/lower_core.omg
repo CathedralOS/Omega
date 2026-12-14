@@ -4653,6 +4653,7 @@ public const FRM_NOT: u8 = 5; // Prefix `!`: bp = 10
 public const FRM_NEG: u8 = 6; // Prefix `-`: bp = 10
 public const FRM_BIT_NOT: u8 = 7; // Prefix `~`: bp = 10
 public const FRM_SC_CHAIN: u8 = 8; // Chained short-circuit &&/|| sharing res_p & join_blk
+public const FRM_INDEX: u8 = 9; // Named subscript: bp = 0, val_id = source place, pos = owner token.
 
 public data ExprFrame [copy] {
     kind: u8;

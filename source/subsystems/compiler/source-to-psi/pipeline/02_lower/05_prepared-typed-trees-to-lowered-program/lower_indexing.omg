@@ -6970,58 +6970,78 @@ public machine lower_index_read(
         requires pid < |psi|::MAX_PLACES
         terminates?
     {
-        let p: |psi|::Place = ir.places[pid];
         let idx_res: |lcor|::ExprResult = lower_idx_expr(src, prog, ts, idx_i, base, ir);
-        let cur_ic: u64 = ir.inst_count;
-        let dom_ok: bool = |psi|::type_domain_mask(prog, p.type_id) == 0;
-        let bp: u16 = |psi|::strip_domains(prog, p.type_id);
-        let op: u8 = match bp == |psi|::TY_SLICE {
-            true -> |psi|::OP_SLICE_READ,
-            _ -> |psi|::OP_INDEX_READ
-        };
-        let base_ok: bool = dom_ok && (bp == |psi|::TY_ARRAY || bp == |psi|::TY_SLICE || |psi|::is_borrow_type(bp));
-        let rb_ok: bool = base_ok && p.elem_type != |psi|::TY_NONE && idx_res.val_id > 0 && idx_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
-            ts,
-            idx_res.next_tok
-        ) == |lex|::TOK_RBRACKET && cur_ic < 1023;
-        let after_rb: u64 = match idx_res.next_tok < |lex|::TOK_LAST {
-            true -> idx_res.next_tok + 1,
-            _ -> 4095
-        };
-        let in_len: u64 = ir.place_inner_arr_len[pid];
-        let in_ety: u16 = ir.place_inner_elem_ty[pid];
-        let is_2d: bool = rb_ok && op == |psi|::OP_INDEX_READ && p.elem_type == |psi|::TY_ARRAY && in_len > 0 && in_ety != |psi|::TY_NONE && after_rb < 4092
-            && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_LBRACKET;
-        let is_sl_len: bool = rb_ok && p.elem_type == |psi|::TY_SLICE && after_rb < 4093 && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lcor|::tok_kind(
-            ts,
-            after_rb + 1
-        ) == |lex|::TOK_IDENT && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, after_rb + 1, base), |lcor|::tok_len(ts, after_rb + 1), "length")
-            && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_U64);
-        let is_sl_idx: bool = rb_ok && p.elem_type == |psi|::TY_SLICE && after_rb < 4092 && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_LBRACKET;
-        let has_dot: bool = rb_ok && after_rb < 4093 && (|psi|::is_data_type(p.elem_type) || |psi|::is_layout_storage_type(p.elem_type)) && |lcor|::tok_kind(
-            ts,
-            after_rb
-        ) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
-        transition {
-            !dom_ok -> {
-                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
-                |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
-            },
-            is_2d -> eval_2d_ir(src, prog, ts, after_rb + 1, pos, pid, idx_res, in_len, p.field_count, in_ety, expected_ty, base, ir),
-            rb_ok && op == |psi|::OP_INDEX_READ && p.elem_type == |psi|::TY_ARRAY ->
-                match (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_ARRAY) && after_rb < |lex|::TOK_LAST && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_RBRACE {
-                    true -> snapshot_row(prog, pid, idx_res, after_rb, pos, ir),
-                    _ -> |lcor|::err_expr_d(ir, 162, pos)
-                },
-            is_sl_len && cur_ic < 1020 -> eval_sl_elem(src, prog, ts, after_rb, pos, op, pid, idx_res.val_id, in_ety, true, expected_ty, base, ir),
-            is_sl_idx && cur_ic < 1020 -> eval_sl_elem(src, prog, ts, after_rb, pos, op, pid, idx_res.val_id, in_ety, false, expected_ty, base, ir),
-            has_dot && cur_ic < 1023 ->
-                emit_sub_ir(src, prog, ts, after_rb, pos, cur_ic + 1, op, pid, idx_res.val_id, p.elem_type, p.field_count, expected_ty, base, ir),
-            rb_ok && cur_ic < 1023 && (expected_ty == |psi|::TY_NONE || p.elem_type == expected_ty) ->
-                emit_ir(after_rb, pos, cur_ic + 1, op, pid, idx_res.val_id, p.elem_type, 0, ir),
-            _ -> |lcor|::err_expr_d(ir, 162, pos)
-        }
+        finish_index_read(src, prog, ts, idx_res, pos, pid, expected_ty, base, ir)
     }
+}
+
+// The ordinary expression cursor and the restricted place parser share
+// the same projection and bounds rules once the index has a value.
+public machine finish_index_read(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    idx_res: |lcor|::ExprResult,
+    pos: u64,
+    pid: u64,
+    expected_ty: u16,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires pid < |psi|::MAX_PLACES
+    terminates?
+{
+    let p: |psi|::Place = ir.places[pid];
+    let cur_ic: u64 = ir.inst_count;
+    let dom_ok: bool = |psi|::type_domain_mask(prog, p.type_id) == 0;
+    let bp: u16 = |psi|::strip_domains(prog, p.type_id);
+    let op: u8 = match bp == |psi|::TY_SLICE {
+        true -> |psi|::OP_SLICE_READ,
+        _ -> |psi|::OP_INDEX_READ
+    };
+    let base_ok: bool = dom_ok && (bp == |psi|::TY_ARRAY || bp == |psi|::TY_SLICE || |psi|::is_borrow_type(bp));
+    let rb_ok: bool = base_ok && p.elem_type != |psi|::TY_NONE && idx_res.val_id > 0 && idx_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
+        ts,
+        idx_res.next_tok
+    ) == |lex|::TOK_RBRACKET && cur_ic < 1023;
+    let after_rb: u64 = match idx_res.next_tok < |lex|::TOK_LAST {
+        true -> idx_res.next_tok + 1,
+        _ -> 4095
+    };
+    let in_len: u64 = ir.place_inner_arr_len[pid];
+    let in_ety: u16 = ir.place_inner_elem_ty[pid];
+    let is_2d: bool = rb_ok && op == |psi|::OP_INDEX_READ && p.elem_type == |psi|::TY_ARRAY && in_len > 0 && in_ety != |psi|::TY_NONE && after_rb < 4092
+        && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_LBRACKET;
+    let is_sl_len: bool = rb_ok && p.elem_type == |psi|::TY_SLICE && after_rb < 4093 && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lcor|::tok_kind(
+        ts,
+        after_rb + 1
+    ) == |lex|::TOK_IDENT && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, after_rb + 1, base), |lcor|::tok_len(ts, after_rb + 1), "length")
+        && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_U64);
+    let is_sl_idx: bool = rb_ok && p.elem_type == |psi|::TY_SLICE && after_rb < 4092 && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_LBRACKET;
+    let has_dot: bool = rb_ok && after_rb < 4093 && (|psi|::is_data_type(p.elem_type) || |psi|::is_layout_storage_type(p.elem_type)) && |lcor|::tok_kind(
+        ts,
+        after_rb
+    ) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
+    transition {
+        !dom_ok -> {
+            _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+            |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
+        },
+        is_2d -> eval_2d_ir(src, prog, ts, after_rb + 1, pos, pid, idx_res, in_len, p.field_count, in_ety, expected_ty, base, ir),
+        rb_ok && op == |psi|::OP_INDEX_READ && p.elem_type == |psi|::TY_ARRAY ->
+            match (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_ARRAY) && after_rb < |lex|::TOK_LAST && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_RBRACE {
+                true -> snapshot_row(prog, pid, idx_res, after_rb, pos, ir),
+                _ -> |lcor|::err_expr_d(ir, 162, pos)
+            },
+        is_sl_len && cur_ic < 1020 -> eval_sl_elem(src, prog, ts, after_rb, pos, op, pid, idx_res.val_id, in_ety, true, expected_ty, base, ir),
+        is_sl_idx && cur_ic < 1020 -> eval_sl_elem(src, prog, ts, after_rb, pos, op, pid, idx_res.val_id, in_ety, false, expected_ty, base, ir),
+        has_dot && cur_ic < 1023 ->
+            emit_sub_ir(src, prog, ts, after_rb, pos, cur_ic + 1, op, pid, idx_res.val_id, p.elem_type, p.field_count, expected_ty, base, ir),
+        rb_ok && cur_ic < 1023 && (expected_ty == |psi|::TY_NONE || p.elem_type == expected_ty) ->
+            emit_ir(after_rb, pos, cur_ic + 1, op, pid, idx_res.val_id, p.elem_type, 0, ir),
+        _ -> |lcor|::err_expr_d(ir, 162, pos)
+    }
+
     // A fixed row is a value. Copy each scalar into fresh storage before the
     // source loan ends. No index operation may carry a bare array type.
     machine snapshot_row(

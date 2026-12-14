@@ -5681,10 +5681,6 @@ machine resolve_atom(
                 match {
                     i < 4093 && pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].type_id == |psi|::TY_ARRAY && ir.place_inner_arr_len[pid] > 0 && has_second_subscript(ts, i + 2, 0) ->
                         lower_nested_array_read(src, prog, ts, i + 2, pid, pos, base, ir),
-                    i < 4088 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN ->
-                        lower_call_index_read(src, prog, mono, prov, ts, i, base, true, ir),
-                    i < 4088 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LPAREN ->
-                        lower_call_index_read(src, prog, mono, prov, ts, i, base, false, ir),
                     i < 4093 -> |lcal|::lower_index_read_mono(src, prog, mono, ts, i, base, |psi|::TY_NONE, ir),
                     _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
                 }
@@ -5752,74 +5748,6 @@ machine resolve_atom(
                 }
             },
             _ -> |lcor|::err_expr_d(ir, 162, pos)
-        }
-    }
-    machine lower_call_index_read(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        i: u64,
-        base: u64,
-        direct: bool,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires i < 4088
-        terminates?
-    {
-        let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-        let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
-        let raw: |lcor|::ExprResult = match direct {
-            true -> lower_call(src, prog, mono, prov, ts, i + 2, base, |psi|::TY_NONE, ir),
-            _ ->
-                |lpth|::lower_path_call(
-                    src,
-                    prog,
-                    mono,
-                    prov,
-                    ts,
-                    |lcor|::tok_abs_start(ts, i + 2, base),
-                    |lcor|::tok_len(ts, i + 2),
-                    |lcor|::tok_abs_start(ts, i + 4, base),
-                    |lcor|::tok_len(ts, i + 4),
-                    i + 6,
-                    0,
-                    |lcor|::tok_abs_start(ts, i + 2, base),
-                    base,
-                    |psi|::TY_NONE,
-                    ir
-                )
-        };
-        let idx_res: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
-        let ok_rb: bool = pid > 0 && pid < |psi|::MAX_PLACES && idx_res.val_id > 0 && idx_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
-            ts,
-            idx_res.next_tok
-        ) == |lex|::TOK_RBRACKET;
-        let p_base: u16 = match ok_rb {
-            true -> |psi|::strip_domains(prog, ir.places[pid].type_id),
-            _ -> |psi|::TY_NONE
-        };
-        let ety: u16 = match ok_rb {
-            true -> ir.places[pid].elem_type,
-            _ -> |psi|::TY_NONE
-        };
-        let op: u8 = match p_base == |psi|::TY_SLICE {
-            true -> |psi|::OP_SLICE_READ,
-            _ -> |psi|::OP_INDEX_READ
-        };
-        let shape_ok: bool = match ok_rb {
-            true -> |psi|::type_domain_mask(prog, ir.places[pid].type_id) == 0 && ety != |psi|::TY_ARRAY && ety != |psi|::TY_SLICE,
-            _ -> true
-        };
-        let ok_c: bool = ok_rb && shape_ok && (p_base == |psi|::TY_ARRAY || p_base == |psi|::TY_SLICE) && ety != |psi|::TY_NONE;
-        let out_v: u64 = match ok_c {
-            true -> |lcor|::emit_val_inst_local(op, ety, pid, idx_res.val_id, 0, pos, ir),
-            _ -> 0
-        };
-        transition out_v > 0 && idx_res.next_tok < |lex|::TOK_LAST {
-            true -> |lcor|::ExprResult { val_id: out_v, type_id: ety, next_tok: idx_res.next_tok + 1 },
-            _ -> |lcor|::err_expr_d(ir, 171, pos)
         }
     }
     machine named_membership_operand(
