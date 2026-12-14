@@ -62,6 +62,38 @@ fn retained_stream_moves_records_and_owns_one_source_reference() {
 }
 
 #[test]
+fn packed_literal_ends_preserve_boundaries_across_failed_decodes() {
+    assert_eq!(size_of::<DecodedLiteralEntry>(), 8);
+    let mut stream = TokenStream::with_capacity("\"a\" \"b\"", 3);
+    stream.push_decoded(0, |bytes| bytes.push(b'a'));
+    stream.push_kind(TokenKind::Whitespace, 3);
+    let failed = stream.try_push_decoded(4, |bytes| {
+        bytes.push(b'x');
+        Err(())
+    });
+    assert_eq!(failed, Err(()));
+    stream.push_decoded(4, |bytes| bytes.push(b'b'));
+    stream.finish();
+    assert_eq!(stream.literal_slice(0), Some(&b"a"[..]));
+    assert_eq!(stream.literal_slice(1), None);
+    assert_eq!(stream.literal_bytes(2).unwrap().as_ref(), b"b");
+
+    // Identical token columns and concatenated bytes, different boundaries.
+    let mut other = TokenStream::with_capacity(stream.source_text(), 3);
+    other.push_decoded(0, |_| {});
+    other.push_kind(TokenKind::Whitespace, 3);
+    other.push_decoded(4, |bytes| bytes.extend_from_slice(b"ab"));
+    other.finish();
+    assert_ne!(stream, other);
+
+    let mut scratch = TokenScratch::default();
+    other.recycle(&mut scratch);
+    let mut reused = TokenStream::with_scratch("", 0, &mut scratch);
+    reused.finish();
+    assert_eq!(reused, TokenStream::default());
+}
+
+#[test]
 fn decoded_ranges_survive_growth_clone_and_empty_payloads() {
     let mut stream = TokenStream::with_capacity("", 100);
     for count in 0..100 {

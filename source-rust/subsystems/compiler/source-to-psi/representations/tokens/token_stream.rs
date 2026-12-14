@@ -18,11 +18,11 @@ pub use token_kind::{
 
 use std::sync::Arc;
 
-/// Decoded byte range for a quoted string literal token in [`TokenStream`].
+/// End of one quoted literal in the packed decoded bytes. The previous end
+/// (or zero for the first entry) is its start. Empty literals repeat the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecodedLiteralEntry {
     pub token_index: u32,
-    pub byte_start: u32,
     pub byte_end: u32,
 }
 
@@ -181,6 +181,7 @@ impl<'source> TokenStream<'source> {
     }
 
     /// Appends decoded string-literal bytes in one pass, rolling back on error.
+    /// The decoder must only append to the existing byte buffer.
     pub fn try_push_decoded<E>(
         &mut self,
         start: usize,
@@ -194,11 +195,9 @@ impl<'source> TokenStream<'source> {
         match decode(bytes) {
             Ok(_span) => {
                 let token_index = self.kinds.len() as u32;
-                let byte_end = bytes.len();
                 self.decoded_entries.push(DecodedLiteralEntry {
                     token_index,
-                    byte_start: byte_start as u32,
-                    byte_end: byte_end as u32,
+                    byte_end: bytes.len() as u32,
                 });
                 self.kinds.push(CompactTokenKind::STRING_LITERAL);
                 self.starts.push(start as u32);
@@ -336,7 +335,7 @@ impl<'source> TokenStream<'source> {
     }
 
     #[inline]
-    fn decoded_entry(&self, index: usize) -> Option<DecodedLiteralEntry> {
+    fn decoded_range(&self, index: usize) -> Option<std::ops::Range<usize>> {
         if self.kinds.get(index) != Some(&CompactTokenKind::STRING_LITERAL)
             || self.decoded_entries.is_empty()
         {
@@ -346,31 +345,34 @@ impl<'source> TokenStream<'source> {
             .decoded_entries
             .binary_search_by_key(&(index as u32), |entry| entry.token_index)
             .ok()?;
-        Some(self.decoded_entries[entry_position])
+        let start = self.decoded_entries[..entry_position]
+            .last()
+            .map_or(0, |entry| entry.byte_end);
+        Some(start as usize..self.decoded_entries[entry_position].byte_end as usize)
     }
 
     /// The decoded contents of a quoted string literal token, sharing the underlying `Arc<Vec<u8>>`.
     pub fn literal_bytes(&self, index: usize) -> Option<source_text::SourceBytes> {
-        let entry = self.decoded_entry(index)?;
+        let range = self.decoded_range(index)?;
         let shared = self
             .decoded_bytes
             .as_ref()
             .expect("decoded payload has backing bytes");
         Some(source_text::SourceBytes::from_shared(
             Arc::clone(shared),
-            entry.byte_start as usize..entry.byte_end as usize,
+            range,
         ))
     }
 
     /// Borrows the decoded contents of a quoted string literal token without cloning its `Arc`.
     #[inline]
     pub fn literal_slice(&self, index: usize) -> Option<&[u8]> {
-        let entry = self.decoded_entry(index)?;
+        let range = self.decoded_range(index)?;
         let bytes = self
             .decoded_bytes
             .as_ref()
             .expect("decoded payload has backing bytes");
-        Some(&bytes[entry.byte_start as usize..entry.byte_end as usize])
+        Some(&bytes[range])
     }
 
     /// Iterates [`Token`] value views in source order.
@@ -409,27 +411,11 @@ impl PartialEq for TokenStream<'_> {
         if !(std::ptr::eq(left_source, right_source) || left_source == right_source) {
             return false;
         }
-        if self.kinds != other.kinds || self.starts != other.starts {
-            return false;
-        }
-        if self.decoded_entries.len() != other.decoded_entries.len() {
-            return false;
-        }
-        self.decoded_entries
-            .iter()
-            .zip(other.decoded_entries.iter())
-            .all(|(left_entry, right_entry)| {
-                if left_entry.token_index != right_entry.token_index {
-                    return false;
-                }
-                let left_bytes = self.decoded_bytes.as_deref().map(|bytes| {
-                    &bytes[left_entry.byte_start as usize..left_entry.byte_end as usize]
-                });
-                let right_bytes = other.decoded_bytes.as_deref().map(|bytes| {
-                    &bytes[right_entry.byte_start as usize..right_entry.byte_end as usize]
-                });
-                left_bytes == right_bytes
-            })
+        self.kinds == other.kinds
+            && self.starts == other.starts
+            && self.decoded_entries == other.decoded_entries
+            // A recycled stream may retain an empty allocation.
+            && (self.decoded_entries.is_empty() || self.decoded_bytes == other.decoded_bytes)
     }
 }
 
