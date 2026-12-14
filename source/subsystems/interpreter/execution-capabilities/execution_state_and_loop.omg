@@ -215,7 +215,8 @@ public machine result_qualifications_match(
     established_domains: @[u64],
     established_count: u64
 ) -> bool {
-    match result_count > result_qualifications.length || declared_count > declared_qualifications.length || established_count > established_domains.length {
+    match claim_origin > CLAIM_ORIGIN_CHECKED_PROVIDER || result_count > result_qualifications.length || declared_count > declared_qualifications.length
+            || established_count > established_domains.length {
         true -> false,
         false ->
             match claim_origin != CLAIM_ORIGIN_CHECKED_PROVIDER {
@@ -255,7 +256,8 @@ public machine result_projected_qualifications_match(
     preserved_projected: @[u64],
     preserved_count: u64
 ) -> bool {
-    match result_count > result_projected.length || declared_count > declared_projected.length || preserved_count > preserved_projected.length {
+    match claim_origin > CLAIM_ORIGIN_CHECKED_PROVIDER || result_count > result_projected.length || declared_count > declared_projected.length
+            || preserved_count > preserved_projected.length {
         true -> false,
         false ->
             match claim_origin != CLAIM_ORIGIN_CALLEE_RETURN && preserved_count > 0u64 {

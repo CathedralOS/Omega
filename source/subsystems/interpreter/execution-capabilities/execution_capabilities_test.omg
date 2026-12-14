@@ -377,10 +377,15 @@ public machine test_flat_visited_machines_and_scalar_entry_conditions()
     let r3: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r2.new_count, 20u64);
     require_true(r3.inserted && r3.new_count == 3u64);
 
-    // Negative twin: duplicate insert is a no-op and sorted order stays [10, 20, 30].
+    // Negative twin: duplicate insert is a no-op (not overflowed) and sorted order stays [10, 20, 30].
     let dup: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r3.new_count, 20u64);
-    require_true(!dup.inserted && dup.new_count == 3u64);
+    require_true(!dup.inserted && !dup.overflowed && dup.new_count == 3u64);
     require_true(visited[0u64] == 10u64 && visited[1u64] == 20u64 && visited[2u64] == 30u64);
+
+    // Capacity overflow distinguishes overflowed = true from duplicate insert.
+    mutable tiny_visited: [u64; 1] = [10u64];
+    let ovf_ins: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable tiny_visited[..], 1u64, 20u64);
+    require_true(!ovf_ins.inserted && ovf_ins.overflowed && ovf_ins.new_count == 1u64);
 
     let rows: [|cap|::ScalarEntryConditionRow; 4] = [
         |cap|::ScalarEntryConditionRow {
@@ -405,9 +410,26 @@ public machine test_flat_visited_machines_and_scalar_entry_conditions()
         }
     ];
     mutable out_apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let kept: u64 = |cap|::collect_reachable_scalar_entry_conditions(@rows[..], 4u64, @visited[..], dup.new_count, @mutable out_apps[..]);
-    require_true(kept == 2u64);
+    let kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(
+        @rows[..],
+        4u64,
+        @visited[..],
+        dup.new_count,
+        @mutable out_apps[..]
+    );
+    require_true(kept.ok && kept.count == 2u64);
     require_true(out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
+
+    // Undersized condition output slice fails closed instead of silently truncating.
+    mutable tiny_apps: [u64; 1] = [0u64];
+    let trunc_kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions(
+        @rows[..],
+        4u64,
+        @visited[..],
+        dup.new_count,
+        @mutable tiny_apps[..]
+    );
+    require_true(!trunc_kept.ok);
 }
 
 public machine test_dense_visited_idset_and_scalar_conditions()
@@ -421,6 +443,7 @@ public machine test_dense_visited_idset_and_scalar_conditions()
     require_true(|cap|::dense_visited_insert(@mutable visited, 512u64));
     require_true(!|cap|::dense_visited_insert(@mutable visited, 200u64));
     require_true(!|cap|::dense_visited_insert(@mutable visited, 512u64));
+    require_true(!visited.overflowed);
     require_true(|cap|::dense_visited_contains(@visited, 10u64));
     require_true(|cap|::dense_visited_contains(@visited, 200u64));
     require_true(|cap|::dense_visited_contains(@visited, 512u64));
@@ -450,6 +473,33 @@ public machine test_dense_visited_idset_and_scalar_conditions()
         }
     ];
     mutable out_apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let kept: u64 = |cap|::collect_reachable_scalar_entry_conditions_idset(@rows[..], 4u64, @visited, @mutable out_apps[..]);
-    require_true(kept == 2u64 && out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
+    let kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions_idset(@rows[..], 4u64, @visited, @mutable out_apps[..]);
+    require_true(kept.ok && kept.count == 2u64 && out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
+
+    // Overflowed DenseVisitedIdSet fails closed during condition collection.
+    visited.overflow_count = |cap|::DENSE_VISITED_OVERFLOW_CAP;
+    require_true(!|cap|::dense_visited_insert(@mutable visited, 999u64));
+    require_true(visited.overflowed);
+    let ovf_kept: |cap|::ConditionCollectResult = |cap|::collect_reachable_scalar_entry_conditions_idset(@rows[..], 4u64, @visited, @mutable out_apps[..]);
+    require_true(!ovf_kept.ok);
+
+    // Unrestricted + Affine/Linear pair sharing the same opaque_identity must refuse aliasing.
+    let mixed_atoms: [|sat|::SortedProjectedHostAtom; 2] = [
+        |sat|::SortedProjectedHostAtom {
+            opaque_identity: 42u64,
+            multiplicity: |sat|::MULTIPLICITY_UNRESTRICTED,
+            value_fingerprint: 7u64
+        },
+        |sat|::SortedProjectedHostAtom {
+            opaque_identity: 42u64,
+            multiplicity: |sat|::MULTIPLICITY_AFFINE,
+            value_fingerprint: 7u64
+        }
+    ];
+    require_true(|sat|::validate_sorted_projected_host_atoms(@mixed_atoms[..], 2u64) == |sat|::STARTUP_ERR_ALIASING);
+
+    // Unknown claim_origin fails closed in result qualification matchers.
+    let q_one: [u64; 1] = [10u64];
+    require_true(!|esl|::result_qualifications_match(99u32, @q_one[..], 1u64, @q_one[..], 1u64, @q_one[..], 0u64));
+    require_true(!|esl|::result_projected_qualifications_match(99u32, @q_one[..], 1u64, @q_one[..], 1u64, @q_one[..], 0u64));
 }
