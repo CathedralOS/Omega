@@ -121,13 +121,15 @@ public data ExpressionResult [copy] {
     case Incomplete;
 }
 
+// Like expressions/parse.rs::chain_operand, leave a range separator
+// unconsumed. Only an index frame can start a range after an operand.
 machine delimiter(
     cursor: |input|::ParserCursor,
     code: u8
 ) -> bool {
     let compound: |operators|::Infix = |operators|::compound_operator(code);
     compound.precedence > 0 || cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
-        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL
+        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL || range_separator(code)
 }
 
 data IndexSite [copy] {
@@ -568,7 +570,7 @@ machine chain_operand(
             let extra_member: bool = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
-                || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW || range_separator(code));
+                || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);
             // The statement parser diagnoses a missing semicolon at the
             // next bare identifier. A suffix or infix still owns its token.
             let adjacent: bool = (stack.goal in Goal::Expression) && code == |tokens|::KIND_IDENTIFIER && next.infix.precedence == 0;
@@ -627,7 +629,7 @@ machine missing_bracket(
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
     // Leave unported continuations such as generic calls to the expression parser.
-    transition delimiter(cursor, code) || range_separator(code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
+    transition delimiter(cursor, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
         true -> Step::Stop {
                 result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACKET, site: cursor }
             },
