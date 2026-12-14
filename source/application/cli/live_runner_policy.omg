@@ -630,14 +630,15 @@ public machine load_build_policies_leaf(
         true -> blocks? load_dep_pkg_policies(pool, prog_src, prog, sidx, active_target, ts, pol, 1),
         _ -> {}
     };
-    transition root_ok && !check_write_plans(pool, prog_src, prog, pol, active_target, 0) {
-        true -> {
+    transition {
+        !root_ok || !pol.ok -> false,
+        !check_write_plans(pool, prog_src, prog, pol, active_target, 0) -> {
             pol.ok = false;
             pol.err_code = 39;
             pol.err_msg_kind = 15;
             false
         },
-        _ -> root_ok
+        _ -> true
     }
 
     machine check_write_plans(
@@ -689,7 +690,7 @@ public machine load_build_policies_leaf(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition pidx < pool.pkg_count && pidx < |pl_pool|::MAX_PKG_ROOTS {
+        transition pol.ok && pidx < pool.pkg_count && pidx < |pl_pool|::MAX_PKG_ROOTS {
             true -> blocks? step_dp(pool, prog_src, prog, sidx, active_target, ts, pol, pidx),
             _ -> {}
         }
@@ -734,55 +735,18 @@ public machine load_build_policies_leaf(
         {
             mutable pbuf: [u8; 512];
             let plen: u64 = |lr_hlp|::join_dir_file(pkg_dir, "build.omg", @mutable pbuf[..]);
-            transition plen > 0 && plen <= 512 {
-                true -> blocks? check_dep_nul(@pbuf[0..plen], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                _ -> {}
-            }
-        }
-        machine check_dep_nul(
-            bpath: @[u8],
-            owner_pkg: u16,
-            prog_src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            sidx: @|pops|::StreamDeclIndex,
-            active_target: u8,
-            ts: @mutable |lex|::TokenStream,
-            pol: @mutable |lr_hlp|::BuildPolicyState
-        )
-            blocks?
-            reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-            terminates?
-        {
-            transition |bytes|::no_nul(bpath) {
-                true -> blocks? do_rd_dep(bpath, owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                _ -> {}
-            }
-        }
-        machine do_rd_dep(
-            bpath: @[u8],
-            owner_pkg: u16,
-            prog_src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            sidx: @|pops|::StreamDeclIndex,
-            active_target: u8,
-            ts: @mutable |lex|::TokenStream,
-            pol: @mutable |lr_hlp|::BuildPolicyState
-        )
-            requires |bytes|::no_nul(bpath)
-            blocks?
-            reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-            terminates?
-        {
-            mutable b_buf: [u8; 65536];
-            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(bpath as + |fshost|::Path, @mutable b_buf[..], |lr_hlp|::CLI_SRC_CAP);
-            match io_res {
-                |fs|::IoResult::Ok { count } ->
-                    match count <= |lr_hlp|::CLI_SRC_CAP {
-                        true -> parse_dep_build(@b_buf[0..count], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                        _ -> {}
-                    },
-                _ -> {}
+            mutable source: [u8; |pl_pool|::BUILD_BUFFER_SIZE];
+            let size: u64 = match plen > 0 && plen <= pbuf.length {
+                true -> blocks? |pl_pool|::read_complete_build_source(@pbuf[0..plen], @mutable source[..]),
+                _ -> 0
             };
+            transition size > 0 && size < source.length {
+                true -> parse_dep_build(@source[..size], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
+                _ -> {
+                    pol.ok = false;
+                    pol.err_msg_kind = 3;
+                }
+            }
         }
         machine parse_dep_build(
             bsrc: @[u8],
