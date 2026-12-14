@@ -5867,6 +5867,38 @@ machine test_byte_sites_and_invocations(
     require_true(bufs.sites_ws.forwarded_rows[2u64].anchor_kind == |bsi|::ANCHOR_NESTED && bufs.sites_ws.forwarded_rows[2u64].target_machine_id == 30u64);
     require_true(bufs.sites_ws.forwarded_rows[3u64].anchor_kind == |bsi|::ANCHOR_LEAF && bufs.sites_ws.forwarded_rows[3u64].target_machine_id == 40u64);
 
+    // Out-of-bounds scalar_arguments_len must mark truncated and never wrap total_scalar_arguments.
+    let oob_invocations: [|bsi|::CallableInvocationInput; 2] = [
+        invocations[3u64],
+        |bsi|::CallableInvocationInput {
+            caller_machine_id: 10u64,
+            operation_id: 1004u64,
+            has_operation: true,
+            operation_registered: true,
+            target_is_direct_machine: true,
+            target_machine_id: 50u64,
+            selected_machine_count: 1u64,
+            first_selected_machine_id: 50u64,
+            scalar_arguments_start: 0u64,
+            scalar_arguments_len: 18446744073709551615u64,
+            caller_params_start: 0u64,
+            caller_params_len: 2u64,
+            callee_params_start: 6u64,
+            callee_params_len: 1u64,
+            callee_entry_start: 0u64,
+            callee_entry_len: 0u64
+        }
+    ];
+    let oob_summary: |bsi|::ArgumentInventorySummary = |bsi|::collect_forwarded_arguments(
+        @oob_invocations[..],
+        @all_scalar_args[..],
+        @all_params[..],
+        @entry_rows[..],
+        @sorted_callers[..],
+        @mutable bufs.sites_ws
+    );
+    require_true(oob_summary.truncated && oob_summary.total_scalar_arguments == 1u64);
+
     // 4. Sealed bytes preserve leading zeros and 4096-byte chunk boundaries (`invocations.rs:199`).
     _ = zero_u8_buf(@mutable bufs.sealed_payload[..], 0u64);
     bufs.sealed_payload[4095u64] = 15u8;

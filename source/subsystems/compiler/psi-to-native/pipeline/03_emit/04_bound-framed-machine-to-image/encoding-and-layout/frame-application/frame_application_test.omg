@@ -33,6 +33,19 @@ machine assert_eq_u8(
     };
 }
 
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_frame_layout_widening_and_fixup_shift()
     satisfies FrameApplicationTests::run
     crashes? Trap
@@ -239,6 +252,7 @@ public machine test_sorted_import_symbol_dedup_and_binding()
     mutable bound: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     let summary: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@sites[..], 5u64, 10u64, @mutable imports[..], @mutable bound[..]);
     // Unique sorted imports: (2,9)->sym 10, (3,0)->sym 11, (3,2)->sym 12.
+    assert_true(summary.ok);
     assert_eq_u64(summary.import_count, 3u64);
     assert_eq_u64(summary.fixed_activation_count, 1u64);
     assert_eq_u64(summary.unresolved_import_call_count, 4u64);
@@ -250,6 +264,22 @@ public machine test_sorted_import_symbol_dedup_and_binding()
     assert_eq_u64(bound[1], 11u64);
     assert_eq_u64(bound[2], 12u64);
     assert_eq_u64(bound[3], 10u64);
+
+    // Negative: too-small imports_out, too-small bound_symbols_out, OOB site_count, and symbol_id overflow must fail closed.
+    let short_imp: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@sites[..], 5u64, 10u64, @mutable imports[0u64..2u64], @mutable bound[..]);
+    assert_true(!short_imp.ok);
+    let short_bound: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@sites[..], 5u64, 10u64, @mutable imports[..], @mutable bound[0u64..2u64]);
+    assert_true(!short_bound.ok);
+    let oob_sites: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@sites[..], 6u64, 10u64, @mutable imports[..], @mutable bound[..]);
+    assert_true(!oob_sites.ok);
+    let sym_overflow: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(
+        @sites[..],
+        5u64,
+        18446744073709551614u64,
+        @mutable imports[..],
+        @mutable bound[..]
+    );
+    assert_true(!sym_overflow.ok);
 }
 
 public machine test_byte_literal_pool_alignment_and_dedup()
@@ -344,6 +374,52 @@ public machine test_byte_literal_pool_alignment_and_dedup()
         @mutable dedup[..]
     );
     assert_eq_u8(bad.status, |fa|::POOL_ERR_BAD_ALIGNMENT);
+
+    // Out-of-bounds literal slice, oversized slice_count, short offsets_out, and short dedup_scratch must fail closed.
+    let oob_slices: [|fa|::LiteralSlice; 1] = [|fa|::LiteralSlice { data_start: 5u64, data_len: 4u64, alignment: 1u64 }];
+    let bad_oob: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
+        @src[..],
+        @oob_slices[..],
+        1u64,
+        0u64,
+        @mutable pool[..],
+        @mutable offsets[..],
+        @mutable dedup[..]
+    );
+    assert_eq_u8(bad_oob.status, |fa|::POOL_ERR_BAD_SLICE);
+
+    let bad_cnt: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
+        @src[..],
+        @slices[..],
+        5u64,
+        0u64,
+        @mutable pool[..],
+        @mutable offsets[..],
+        @mutable dedup[..]
+    );
+    assert_eq_u8(bad_cnt.status, |fa|::POOL_ERR_CAPACITY);
+
+    let bad_offs: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
+        @src[..],
+        @slices[..],
+        4u64,
+        0u64,
+        @mutable pool[..],
+        @mutable offsets[0u64..2u64],
+        @mutable dedup[..]
+    );
+    assert_eq_u8(bad_offs.status, |fa|::POOL_ERR_CAPACITY);
+
+    let bad_dedup: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
+        @src[..],
+        @slices[..],
+        4u64,
+        0u64,
+        @mutable pool[..],
+        @mutable offsets[..],
+        @mutable dedup[0u64..1u64]
+    );
+    assert_eq_u8(bad_dedup.status, |fa|::POOL_ERR_CAPACITY);
 }
 
 public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
