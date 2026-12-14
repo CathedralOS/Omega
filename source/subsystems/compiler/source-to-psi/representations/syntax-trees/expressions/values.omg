@@ -131,9 +131,11 @@ public data ExpressionQualifier [copy] {
     alias: |rel|::SyntaxSpan;
 }
 
-// A single array expression can have 128 operands, 127 binary nodes and
-// the enclosing array. Keep the node and its source span in lockstep.
-const EXPRESSION_CAPACITY: u64 = 256u64;
+// fast_tables.omg alone publishes two 256-element and four 128-element
+// arrays before the first call. Array elements and call operands share
+// one file-wide handle list. Their parent nodes also need source spans.
+public const EXPRESSION_HANDLE_CAPACITY: u64 = 1536u64;
+const EXPRESSION_CAPACITY: u64 = 2048u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; 128];
@@ -145,9 +147,9 @@ public data ExpressionTable {
     nodes: [ExpressionNode; EXPRESSION_CAPACITY];
     spans: [|rel|::SyntaxSourceSpan; EXPRESSION_CAPACITY];
     count: u64;
-    expression_handles: [|rel|::PageHandle; 128];
+    expression_handles: [|rel|::PageHandle; EXPRESSION_HANDLE_CAPACITY];
     handle_count: u32;
-    path_members: [|identifiers|::Identifier; 128];
+    path_members: [|identifiers|::Identifier; 512];
     path_count: u32;
     path_text: |identifiers|::IdentifierTextArena;
     fields: [TableStructLiteralField; 128];

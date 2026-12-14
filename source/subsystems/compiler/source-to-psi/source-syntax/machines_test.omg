@@ -1,4 +1,5 @@
 use {syntax_trees_text}/types.omg;
+use {omega_source}/source.omg as src;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -546,13 +547,34 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
         _ -> check(false)
     };
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
-    // After 127 ASCII units, the high surrogate fills the last element
-    // handle. Failure on the low surrogate must rewind both tables.
-    let overflow: @[u8] = "machine f() { utf16\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xF0\\x9F\\x98\\x80\" }";
-    check(|syntax|::parse_text(overflow, @mutable file) in |syntax|::ParseResult::Incomplete);
+    // Leave exactly one handle for the surrogate pair. Failure on the low
+    // surrogate must rewind both tables, even when the file page grows.
+    mutable overflow: [u8; |values|::EXPRESSION_HANDLE_CAPACITY + 26];
+    let start: u64 = |src|::append_bytes(@mutable overflow[..], 0, "machine f() { utf16\"");
+    let end: u64 = fill_ascii(@mutable overflow[..], start, |values|::EXPRESSION_HANDLE_CAPACITY - 1);
+    check(|src|::append_bytes(@mutable overflow[..], end, "\xF0\x9F\x98\x80\" }") == overflow.length);
+    check(|syntax|::parse_text(@overflow[..], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(|syntax|::parse_text("machine f() { utf16\"Z\" }", @mutable file) in |syntax|::ParseResult::Complete);
     check_array(file.roots.tables.expressions.nodes[1], 1u32, 1u32);
+
+    machine fill_ascii(
+        bytes: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> u64
+        requires offset <= bytes.length
+        ensures result <= bytes.length
+        terminates by remaining
+    {
+        transition remaining > 0 && offset < bytes.length {
+            true -> {
+                bytes[offset] = 65u8;
+                fill_ascii(bytes, offset + 1, remaining - 1)
+            },
+            false -> offset
+        }
+    }
 
     machine check_array(
         node: |values|::ExpressionNode,
