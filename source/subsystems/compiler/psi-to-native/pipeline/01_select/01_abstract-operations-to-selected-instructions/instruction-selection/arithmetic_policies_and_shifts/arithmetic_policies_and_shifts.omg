@@ -25,6 +25,7 @@ public const NORM_ZEXT_U32: u64 = 4u64;
 public const NORM_SEXT_I8: u64 = 5u64;
 public const NORM_SEXT_I16: u64 = 6u64;
 public const NORM_SEXT_I32: u64 = 7u64;
+public const NORM_EXTEND_INTEGER_WORD: u64 = 8u64;
 
 public const FLOAT_POLICY_TRAPPING: u64 = 0u64;
 public const FLOAT_POLICY_SATURATING: u64 = 1u64;
@@ -51,115 +52,85 @@ public data ScalarTypeDesc [copy] {
     bits: u64;
 }
 
-machine scalar_bit_width(
-    t: ScalarTypeDesc
-) -> u64 {
-    match t.tag == SCALAR_BOOL {
-        true -> 8u64,
-        false ->
-            match t.tag == SCALAR_F32 {
-                true -> 32u64,
-                false ->
-                    match t.tag == SCALAR_F64 {
-                        true -> 64u64,
-                        false -> t.bits
-                    }
-            }
+// The integer side of a representation view must match the specific
+// Boolean or IEEE format. Equal width alone does not establish a view.
+machine matches_view_integer(
+    integer: ScalarTypeDesc,
+    other: ScalarTypeDesc
+) -> bool {
+    match {
+        integer.tag != SCALAR_INT -> false,
+        other.tag == SCALAR_BOOL -> integer.bits == 8u64,
+        other.tag == SCALAR_F32 -> integer.bits == 32u64,
+        other.tag == SCALAR_F64 -> integer.bits == 64u64,
+        _ -> false
     }
 }
 
 public machine can_widen_int(
-    src: ScalarTypeDesc,
-    dst: ScalarTypeDesc
+    source: ScalarTypeDesc,
+    target: ScalarTypeDesc
 ) -> bool {
-    match src.tag != SCALAR_INT || dst.tag != SCALAR_INT {
-        true -> false,
-        false ->
-            match src.signed == dst.signed {
-                true -> src.bits <= dst.bits,
-                false -> !src.signed && dst.signed && src.bits < dst.bits
-            }
-    }
+    source.tag == SCALAR_INT && target.tag == SCALAR_INT && source.bits > 0u64 && source.bits < target.bits && (!source.signed || target.signed)
+}
+
+machine is_word_integer(
+    scalar: ScalarTypeDesc
+) -> bool {
+    scalar.tag == SCALAR_INT && scalar.bits > 0u64 && scalar.bits <= 64u64
 }
 
 public machine integer_carrier_normalization(
-    t: ScalarTypeDesc
+    scalar: ScalarTypeDesc
 ) -> u64 {
-    match t.tag == SCALAR_BOOL {
-        true -> NORM_ZEXT_U8,
-        false ->
-            match t.tag == SCALAR_INT {
-                false -> NORM_NONE,
-                true ->
-                    match t.bits == 64u64 {
-                        true -> NORM_COPY_I64,
-                        false ->
-                            match t.signed {
-                                false ->
-                                    match t.bits <= 8u64 {
-                                        true -> NORM_ZEXT_U8,
-                                        false ->
-                                            match t.bits <= 16u64 {
-                                                true -> NORM_ZEXT_U16,
-                                                false -> NORM_ZEXT_U32
-                                            }
-                                    },
-                                true ->
-                                    match t.bits <= 8u64 {
-                                        true -> NORM_SEXT_I8,
-                                        false ->
-                                            match t.bits <= 16u64 {
-                                                true -> NORM_SEXT_I16,
-                                                false -> NORM_SEXT_I32
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        scalar.tag == SCALAR_BOOL -> NORM_ZEXT_U8,
+        !is_word_integer(scalar) -> NORM_NONE,
+        scalar.bits == 64u64 -> NORM_COPY_I64,
+        scalar.bits == 32u64 ->
+            match scalar.signed {
+                true -> NORM_SEXT_I32,
+                false -> NORM_ZEXT_U32
+            },
+        scalar.bits == 16u64 ->
+            match scalar.signed {
+                true -> NORM_SEXT_I16,
+                false -> NORM_ZEXT_U16
+            },
+        scalar.bits == 8u64 ->
+            match scalar.signed {
+                true -> NORM_SEXT_I8,
+                false -> NORM_ZEXT_U8
+            },
+        _ -> NORM_EXTEND_INTEGER_WORD
     }
 }
 
 public machine register_form_normalization(
-    t: ScalarTypeDesc
+    scalar: ScalarTypeDesc
 ) -> u64 {
-    match t.tag == SCALAR_F32 {
-        true -> NORM_ZEXT_U32,
-        false ->
-            match t.tag == SCALAR_F64 {
-                true -> NORM_COPY_I64,
-                false -> integer_carrier_normalization(t)
-            }
+    match {
+        scalar.tag == SCALAR_F32 -> NORM_ZEXT_U32,
+        scalar.tag == SCALAR_F64 -> NORM_COPY_I64,
+        _ -> integer_carrier_normalization(scalar)
     }
 }
 
 public machine conversion_normalization(
-    conv_kind: u64,
-    src: ScalarTypeDesc,
-    dst: ScalarTypeDesc
+    conversion_kind: u64,
+    source: ScalarTypeDesc,
+    target: ScalarTypeDesc
 ) -> u64 {
-    match conv_kind == CONV_REP_VIEW {
-        true ->
-            match scalar_bit_width(src) == scalar_bit_width(dst) && scalar_bit_width(src) > 0u64 && scalar_bit_width(src) <= 64u64 {
-                true -> register_form_normalization(dst),
+    match {
+        conversion_kind == CONV_REP_VIEW ->
+            match matches_view_integer(source, target) || matches_view_integer(target, source) {
+                true -> register_form_normalization(target),
                 false -> NORM_NONE
             },
-        false ->
-            match dst.tag != SCALAR_INT || src.tag != SCALAR_INT || src.bits == 0u64 || src.bits > 64u64 || dst.bits == 0u64 || dst.bits > 64u64 {
-                true -> NORM_NONE,
-                false ->
-                    match conv_kind == CONV_WIDEN {
-                        true ->
-                            match can_widen_int(src, dst) {
-                                true -> NORM_COPY_I64,
-                                false -> NORM_NONE
-                            },
-                        false ->
-                            match conv_kind == CONV_EXACT_CAST {
-                                true -> NORM_COPY_I64,
-                                false -> NORM_NONE
-                            }
-                    }
-            }
+        !is_word_integer(source) || !is_word_integer(target) -> NORM_NONE,
+        conversion_kind == CONV_EXACT_CAST -> NORM_COPY_I64,
+        conversion_kind == CONV_WIDEN && can_widen_int(source, target) -> NORM_COPY_I64,
+        _ -> NORM_NONE
     }
 }
 

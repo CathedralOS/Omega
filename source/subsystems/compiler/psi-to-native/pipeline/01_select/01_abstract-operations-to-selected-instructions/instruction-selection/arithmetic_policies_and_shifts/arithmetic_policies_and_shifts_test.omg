@@ -61,6 +61,45 @@ public machine test_conversion_and_float_result_policies()
     assert_true(!|aps|::select_float_result_policy(false, 7u64, |aps|::SCALAR_F32, @trapping[..]).ok);
 }
 
+public machine test_conversion_carrier_boundaries()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    let unsigned_byte: |aps|::ScalarTypeDesc = integer(false, 8u64);
+    let signed_byte: |aps|::ScalarTypeDesc = integer(true, 8u64);
+    let unsigned_word: |aps|::ScalarTypeDesc = integer(false, 64u64);
+    let wide: |aps|::ScalarTypeDesc = integer(false, 65u64);
+    let boolean: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 8u64 };
+    let binary64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_F64, signed: false, bits: 64u64 };
+
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, unsigned_byte, unsigned_byte) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, signed_byte, signed_byte) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, unsigned_byte, signed_byte) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, unsigned_byte, integer(true, 9u64)) == |aps|::NORM_COPY_I64);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_EXACT_CAST, signed_byte, unsigned_byte) == |aps|::NORM_COPY_I64);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, unsigned_word, wide) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_EXACT_CAST, wide, unsigned_word) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_EXACT_CAST, unsigned_word, wide) == |aps|::NORM_NONE);
+    assert_true(|aps|::integer_carrier_normalization(integer(true, 9u64)) == |aps|::NORM_EXTEND_INTEGER_WORD);
+    assert_true(|aps|::integer_carrier_normalization(integer(false, 24u64)) == |aps|::NORM_EXTEND_INTEGER_WORD);
+    assert_true(|aps|::integer_carrier_normalization(integer(false, 0u64)) == |aps|::NORM_NONE);
+    assert_true(|aps|::integer_carrier_normalization(wide) == |aps|::NORM_NONE);
+
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, unsigned_byte, signed_byte) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, boolean, boolean) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, binary64, binary64) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, binary64, integer(true, 32u64)) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, unsigned_word, binary64) == |aps|::NORM_COPY_I64);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, binary64, unsigned_word) == |aps|::NORM_COPY_I64);
+
+    machine integer(
+        signed: bool,
+        bits: u64
+    ) -> |aps|::ScalarTypeDesc {
+        |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: signed, bits: bits }
+    }
+}
+
 public machine test_saturation_clamp()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
