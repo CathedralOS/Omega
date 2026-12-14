@@ -74,7 +74,7 @@ public machine can_widen_int(
     source.tag == SCALAR_INT && target.tag == SCALAR_INT && source.bits > 0u64 && source.bits < target.bits && (!source.signed || target.signed)
 }
 
-machine is_word_integer(
+public machine is_word_integer(
     scalar: ScalarTypeDesc
 ) -> bool {
     scalar.tag == SCALAR_INT && scalar.bits > 0u64 && scalar.bits <= 64u64

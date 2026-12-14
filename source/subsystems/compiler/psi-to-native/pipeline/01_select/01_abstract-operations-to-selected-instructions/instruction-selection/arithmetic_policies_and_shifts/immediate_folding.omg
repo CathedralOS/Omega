@@ -194,99 +194,85 @@ public machine decode_power_of_two_shift(
     }
 }
 
-public data ExactAddSubImmediateMatch [copy] {
-    matched: bool;
+public data ImmediateOperand [copy] {
+    value_id: u64;
+    scalar_type: |policies|::ScalarTypeDesc;
+    has_matching_constant: bool;
+    constant: ConstantInteger;
+}
+
+machine matches_integer_word(
+    operand: @ImmediateOperand,
+    word: |policies|::ScalarTypeDesc
+) -> bool {
+    operand.scalar_type.tag == |policies|::SCALAR_INT && operand.scalar_type.bits == word.bits && operand.scalar_type.signed == word.signed
+}
+
+public data FoldedExactAddSubImmediate [copy] {
     other_value_id: u64;
+    // Zero means the operation has no encodable constant.
     constant_value_id: u64;
     emit_add: bool;
     immediate: u64;
-    constant_is_left: bool;
+}
+
+machine no_exact_immediate(
+) -> FoldedExactAddSubImmediate {
+    FoldedExactAddSubImmediate {
+        other_value_id: 0u64,
+        constant_value_id: 0u64,
+        emit_add: false,
+        immediate: 0u64
+    }
 }
 
 machine try_exact_add_sub_candidate(
-    is_add_op: bool,
+    addition: bool,
     other_value_id: u64,
-    constant_value_id: u64,
-    constant_is_left: bool,
-    has_constant: bool,
-    constant_is_fixed_int: bool,
-    constant: ConstantInteger,
+    candidate: @ImmediateOperand,
     capabilities: ImmediateCapabilities
-) -> ExactAddSubImmediateMatch {
-    match !has_constant || !constant_is_fixed_int {
-        true ->
-            ExactAddSubImmediateMatch {
-                matched: false,
-                other_value_id: 0u64,
-                constant_value_id: 0u64,
-                emit_add: false,
-                immediate: 0u64,
-                constant_is_left: false
-            },
-        false -> {
-            let delta: SignedU12Delta = decode_signed_u12_delta(constant);
-            let emit_add: bool = is_add_op != delta.is_negative;
+) -> FoldedExactAddSubImmediate {
+    match candidate.has_matching_constant {
+        false -> no_exact_immediate(),
+        true -> {
+            let delta: SignedU12Delta = decode_signed_u12_delta(candidate.constant);
+            let emit_add: bool = addition != delta.is_negative;
             let supported: bool = match emit_add {
                 true -> capabilities.add_i64_immediate,
                 false -> capabilities.subtract_i64_immediate
             };
             match delta.ok && supported {
                 true ->
-                    ExactAddSubImmediateMatch {
-                        matched: true,
+                    FoldedExactAddSubImmediate {
                         other_value_id: other_value_id,
-                        constant_value_id: constant_value_id,
+                        constant_value_id: candidate.value_id,
                         emit_add: emit_add,
-                        immediate: delta.magnitude,
-                        constant_is_left: constant_is_left
+                        immediate: delta.magnitude
                     },
-                false ->
-                    ExactAddSubImmediateMatch {
-                        matched: false,
-                        other_value_id: 0u64,
-                        constant_value_id: 0u64,
-                        emit_add: false,
-                        immediate: 0u64,
-                        constant_is_left: false
-                    }
+                false -> no_exact_immediate()
             }
         }
     }
 }
 
 public machine match_exact_add_subtract_immediate(
-    is_add_op: bool,
-    left_value_id: u64,
-    right_value_id: u64,
-    left_has_constant: bool,
-    left_is_fixed_int: bool,
-    left_constant: ConstantInteger,
-    right_has_constant: bool,
-    right_is_fixed_int: bool,
-    right_constant: ConstantInteger,
+    addition: bool,
+    result_type: |policies|::ScalarTypeDesc,
+    left: @ImmediateOperand,
+    right: @ImmediateOperand,
     capabilities: ImmediateCapabilities
-) -> ExactAddSubImmediateMatch {
-    let right_match: ExactAddSubImmediateMatch = try_exact_add_sub_candidate(
-        is_add_op,
-        left_value_id,
-        right_value_id,
-        false,
-        right_has_constant,
-        right_is_fixed_int,
-        right_constant,
-        capabilities
-    );
-    match right_match.matched || !is_add_op {
-        true -> right_match,
-        false -> try_exact_add_sub_candidate(is_add_op, right_value_id, left_value_id, true, left_has_constant, left_is_fixed_int, left_constant, capabilities)
+) -> FoldedExactAddSubImmediate {
+    let compatible: bool = |policies|::is_word_integer(result_type) && matches_integer_word(left, result_type) && matches_integer_word(right, result_type);
+    match !compatible || left.value_id == 0u64 || right.value_id == 0u64 {
+        true -> no_exact_immediate(),
+        false -> {
+            let direct: FoldedExactAddSubImmediate = try_exact_add_sub_candidate(addition, left.value_id, right, capabilities);
+            match direct.constant_value_id != 0u64 || !addition {
+                true -> direct,
+                false -> try_exact_add_sub_candidate(addition, right.value_id, left, capabilities)
+            }
+        }
     }
-}
-
-public data CompareOperand [copy] {
-    value_id: u64;
-    scalar_type: |policies|::ScalarTypeDesc;
-    has_matching_constant: bool;
-    constant: ConstantInteger;
 }
 
 public data FoldedCompareImmediate [copy] {
@@ -309,7 +295,7 @@ machine no_compare_immediate(
 
 machine try_compare_candidate(
     operand_value_id: u64,
-    candidate: @CompareOperand,
+    candidate: @ImmediateOperand,
     invert_branch: bool,
     capabilities: ImmediateCapabilities
 ) -> FoldedCompareImmediate {
@@ -338,8 +324,8 @@ public machine match_compare_immediate(
     predicate: u8,
     result_type_tag: u64,
     is_branch_compare: bool,
-    left: @CompareOperand,
-    right: @CompareOperand,
+    left: @ImmediateOperand,
+    right: @ImmediateOperand,
     capabilities: ImmediateCapabilities
 ) -> FoldedCompareImmediate {
     let left_type: |policies|::ScalarTypeDesc = left.scalar_type;
@@ -347,9 +333,7 @@ public machine match_compare_immediate(
     let compatible: bool = match {
         left_type.tag != right_type.tag -> false,
         left_type.tag == |policies|::SCALAR_BOOL -> predicate == CMP_EQUAL,
-        left_type.tag == |policies|::SCALAR_INT ->
-            left_type.bits > 0u64 && left_type.bits <= 64u64 && left_type.bits == right_type.bits && left_type.signed == right_type.signed,
-        _ -> false
+        _ -> |policies|::is_word_integer(left_type) && matches_integer_word(right, left_type)
     };
     match result_type_tag != |policies|::SCALAR_BOOL || !compatible || predicate > CMP_LESS_OR_EQUAL || left.value_id == 0u64 || right.value_id == 0u64 {
         true -> no_compare_immediate(),

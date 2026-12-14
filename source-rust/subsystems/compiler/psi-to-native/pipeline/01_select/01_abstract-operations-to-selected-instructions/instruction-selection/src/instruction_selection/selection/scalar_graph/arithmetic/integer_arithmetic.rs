@@ -154,9 +154,7 @@ struct FoldedShiftImmediate<'a> {
 struct FoldedExactAddSubImmediate<'a> {
     other: semantic_vocabulary::ValueId,
     constant: semantic_vocabulary::ValueId,
-    constant_type: semantic_vocabulary::ClosedScalarType,
-    constant_is_left: bool,
-    is_add: bool,
+    emit_add: bool,
     immediate: u16,
     folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
@@ -555,17 +553,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
         capabilities: ImmediateCapabilities,
     ) -> Option<FoldedExactAddSubImmediate<'a>> {
-        let (other, constant, entry, is_add, immediate, constant_is_left) =
-            match_exact_add_subtract_immediate(operation, &self.constants, capabilities)?;
-        Some(FoldedExactAddSubImmediate {
-            other,
-            constant,
-            constant_type: entry.scalar_type,
-            constant_is_left,
-            is_add,
-            immediate,
-            folded_constant: entry.folded_for(operation.operation),
-        })
+        match_exact_add_subtract_immediate(operation, &self.constants, capabilities)
     }
 
     fn power_of_two_multiply_or_divide(
@@ -651,19 +639,11 @@ fn decode_signed_u12_delta(value: IntegerValue) -> Option<(bool, u16)> {
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn match_exact_add_subtract_immediate<'b, 'a>(
+fn match_exact_add_subtract_immediate<'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    constants: &'b ConstantTable<'a>,
+    constants: &ConstantTable<'a>,
     capabilities: ImmediateCapabilities,
-) -> Option<(
-    semantic_vocabulary::ValueId,
-    semantic_vocabulary::ValueId,
-    &'b ConstantEntry<'a>,
-    bool,
-    u16,
-    bool,
-)> {
+) -> Option<FoldedExactAddSubImmediate<'a>> {
     let LegalizedScalarInstructionKind::ExactBinary {
         operator,
         left,
@@ -673,49 +653,41 @@ fn match_exact_add_subtract_immediate<'b, 'a>(
     else {
         return None;
     };
-    let is_add_op = match operator {
+    let addition = match operator {
         legalized_operations::LegalizedExactIntegerOperator::Add => true,
         legalized_operations::LegalizedExactIntegerOperator::Subtract => false,
         _ => return None,
     };
-    let result = instruction.result?;
-    fixed_integer_word(result.scalar_type)?;
-    let candidates: &[(
-        semantic_vocabulary::ValueId,
-        semantic_vocabulary::ValueId,
-        bool,
-    )] = if is_add_op {
-        &[(right, left, false), (left, right, true)]
-    } else {
-        &[(right, left, false)]
-    };
-    for &(constant_value, other, constant_is_left) in candidates {
-        let Some(entry) = constants.get(constant_value) else {
-            continue;
+    let result_type = instruction.result?.scalar_type;
+    fixed_integer_word(result_type)?;
+    let try_candidate = |other, constant| {
+        let entry = constants.get(constant)?;
+        if entry.scalar_type != result_type {
+            return None;
+        }
+        let (negative, immediate) = decode_signed_u12_delta(entry.constant)?;
+        let emit_add = addition != negative;
+        let supported = if emit_add {
+            capabilities.add_i64_immediate
+        } else {
+            capabilities.subtract_i64_immediate
         };
-        if fixed_integer_word(entry.scalar_type).is_none() {
-            continue;
-        }
-        let Some((is_neg, magnitude)) = decode_signed_u12_delta(entry.constant) else {
-            continue;
-        };
-        let emit_add = is_add_op ^ is_neg;
-        if emit_add && !capabilities.add_i64_immediate {
-            continue;
-        }
-        if !emit_add && !capabilities.subtract_i64_immediate {
-            continue;
-        }
-        return Some((
+        supported.then(|| FoldedExactAddSubImmediate {
             other,
-            constant_value,
-            entry,
+            constant,
             emit_add,
-            magnitude,
-            constant_is_left,
-        ));
-    }
-    None
+            immediate,
+            folded_constant: entry.folded_for(instruction.operation),
+        })
+    };
+    // Only addition can move a constant from the left to the immediate slot.
+    try_candidate(left, right).or_else(|| {
+        if addition {
+            try_candidate(right, left)
+        } else {
+            None
+        }
+    })
 }
 
 fn match_compare_immediate<'a>(
@@ -981,10 +953,8 @@ fn selected_constant_for(
     subslice_byte_places: &[semantic_vocabulary::PlaceId],
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<semantic_vocabulary::ValueId> {
-    if let Some((_, constant, _, _, _, _)) =
-        match_exact_add_subtract_immediate(instruction, constants, capabilities)
-    {
-        return Some(constant);
+    if let Some(folded) = match_exact_add_subtract_immediate(instruction, constants, capabilities) {
+        return Some(folded.constant);
     }
     if let Some((_, constant, _, _, _)) =
         match_power_of_two_multiply_or_divide(instruction, constants, scoped_ranges)
@@ -2009,33 +1979,17 @@ pub(crate) fn emit(
             {
                 let (_, other_register, _, other_type) =
                     builder.resolve(folded.other).ok_or_else(invalid)?;
-                let constant_type = if folded.folded_constant.is_some() {
-                    folded.constant_type
-                } else {
-                    builder.resolve(folded.constant).ok_or_else(invalid)?.3
-                };
-                let (left_type, right_type) = if folded.constant_is_left {
-                    (constant_type, other_type)
-                } else {
-                    (other_type, constant_type)
-                };
-                let operands_match = if *operator
-                    == legalized_operations::LegalizedExactIntegerOperator::Add
+                // The matcher admits only fixed words. Address arithmetic uses
+                // the general path below with its distinct operand rules.
+                if other_type != scalar_type
+                    || (folded.folded_constant.is_none()
+                        && builder.resolve(folded.constant).ok_or_else(invalid)?.3 != scalar_type)
                 {
-                    matches!((scalar_type, left_type, right_type),
-                        (semantic_vocabulary::ClosedScalarType::Integer(result), semantic_vocabulary::ClosedScalarType::Integer(left), semantic_vocabulary::ClosedScalarType::Integer(right))
-                            if result.as_checking().admits_exact_add_operands(left.as_checking(), right.as_checking()))
-                } else {
-                    matches!((scalar_type, left_type, right_type),
-                        (semantic_vocabulary::ClosedScalarType::Integer(result), semantic_vocabulary::ClosedScalarType::Integer(left), semantic_vocabulary::ClosedScalarType::Integer(right))
-                            if result.as_checking().admits_exact_subtract_operands(left.as_checking(), right.as_checking()))
-                };
-                if !operands_match {
                     return Err(invalid());
                 }
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 let immediate = IntegerValue::Unsigned(u128::from(folded.immediate));
-                let (kind, key) = if folded.is_add {
+                let (kind, key) = if folded.emit_add {
                     (
                         SelectedInstructionKind::ExactAddI64Immediate {
                             immediate,

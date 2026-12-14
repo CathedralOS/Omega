@@ -624,10 +624,46 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     let add_neg = analyzed
         .exact_add_subtract_immediate(&func.blocks[0].instructions[2], caps)
         .unwrap();
-    assert!(!add_neg.is_add);
+    assert!(!add_neg.emit_add);
     assert_eq!(add_neg.immediate, 5);
     assert_eq!(add_neg.other, v_x);
     assert!(add_neg.folded_constant.is_some());
+
+    let subtract = |right| {
+        inst(
+            13,
+            Some(def(13, i32_type)),
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: legalized_operations::LegalizedExactIntegerOperator::Subtract,
+                left: v_x,
+                right,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+        )
+    };
+    let subtract_negative = subtract(v_neg5);
+    let folded = analyzed
+        .exact_add_subtract_immediate(&subtract_negative, caps)
+        .unwrap();
+    assert!(folded.emit_add);
+    assert_eq!(folded.constant, v_neg5);
+    assert_eq!(folded.immediate, 5);
+    let subtract_only = ImmediateCapabilities {
+        add_i64_immediate: false,
+        ..caps
+    };
+    assert!(
+        analyzed
+            .exact_add_subtract_immediate(&subtract_negative, subtract_only)
+            .is_none()
+    );
+    // A u8 literal cannot be elided for an i32 result.
+    assert!(
+        analyzed
+            .exact_add_subtract_immediate(&subtract(v_space), caps)
+            .is_none()
+    );
 
     // 7 - v_x does NOT fold left constant on Subtract.
     assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[3]));
