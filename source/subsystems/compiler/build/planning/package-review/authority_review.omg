@@ -29,14 +29,6 @@ public const INTRINSIC_NONE: u8 = 0u8;
 public const INTRINSIC_HOSTED_EXIT_PROCESS_I32: u8 = 1u8;
 public const INTRINSIC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 
-// Capacities for flat-CSR native execution call-path BFS.
-public const CSR_MAX_NODES: u64 = 64u64;
-public const CSR_MAX_EDGES: u64 = 256u64;
-public const CSR_MAX_TARGETS: u64 = 32u64;
-public const CSR_MAX_PATH_STEPS: u64 = 512u64;
-public const CSR_MAX_PATHS: u64 = 64u64;
-public const NO_SLOT: u32 = 4294967295u32;
-
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
@@ -256,7 +248,7 @@ public machine hosted_method_expectation(
 
 public data CallableNode [copy] {
     is_boundary: bool;
-    id: u32;
+    id: u64;
 }
 
 public data CallableEdge [copy] {
@@ -264,531 +256,449 @@ public data CallableEdge [copy] {
     to: CallableNode;
 }
 
-public data CsrCallGraph {
-    max_machine: u64;
-    max_boundary: u64;
-    total_nodes: u64;
-    edge_count: u64;
-    offsets: [u32; 65];
-    write_cursor: [u32; 64];
-    targets: [CallableNode; 256];
+public data CallVertex [copy] {
+    edge_start: u64;
+    edge_end: u64;
+    generation: u64;
+    // One-based handles leave zero for roots and non-targets.
+    parent_handle: u64;
+    target_handle: u64;
 }
 
-public data DiscoveredPath [copy] {
-    target_slot: u32;
-    step_start: u32;
-    step_end: u32;
+public data DiscoveredBoundaryCallSpan [copy] {
+    target_slot: u64;
+    step_start: u64;
+    step_end: u64;
 }
 
-public data BfsCallPathScratch {
-    visited_gen: [u32; 64];
-    has_parent: [bool; 64];
-    parent: [CallableNode; 64];
-    queue: [CallableNode; 64];
-    boundary_target_slot: [u32; 64];
-    generation: u32;
-    temp_rev: [CallableNode; 64];
-    steps: [CallableNode; 512];
-    step_len: u64;
-    paths: [DiscoveredPath; 64];
+public data FlatBoundaryCallTraces [copy] {
+    ok: bool;
     path_count: u64;
-}
-
-public machine callable_node_in_bounds(
-    node: CallableNode,
-    max_machine: u64,
-    max_boundary: u64
-) -> bool {
-    match node.is_boundary {
-        true -> (node.id as u64) < max_boundary,
-        _ -> (node.id as u64) < max_machine
-    }
-}
-
-public machine callable_node_index(
-    node: CallableNode,
-    max_machine: u64
-) -> u64 {
-    match node.is_boundary {
-        true ->
-            match max_machine <= 1000000u64 {
-                true -> max_machine + (node.id as u64),
-                _ -> 1000000u64
-            },
-        _ -> node.id as u64
-    }
+    step_count: u64;
 }
 
 public machine callable_node_eq(
-    a: CallableNode,
-    b: CallableNode
+    left: CallableNode,
+    right: CallableNode
 ) -> bool {
-    a.is_boundary == b.is_boundary && a.id == b.id
+    left.is_boundary == right.is_boundary && left.id == right.id
 }
 
-// Builds a flat CSR adjacency list in O(V + E) over dense machine/boundary indices.
-public machine csr_build(
-    graph: @mutable CsrCallGraph,
-    max_machine: u64,
-    max_boundary: u64,
-    edges: @[CallableEdge]
-) -> bool {
-    match max_machine <= CSR_MAX_NODES && max_boundary <= CSR_MAX_NODES - max_machine && edges.length <= CSR_MAX_EDGES {
-        true -> {
-            let total: u64 = max_machine + max_boundary;
-            graph.max_machine = max_machine;
-            graph.max_boundary = max_boundary;
-            graph.total_nodes = total;
-            graph.edge_count = edges.length;
-            zero_offsets(graph, 0u64, total + 1u64);
-            let counted: bool = count_degrees(graph, edges, 0u64, max_machine, max_boundary, total);
-            match counted {
-                true -> {
-                    prefix_sum(graph, 0u64, total);
-                    fill_targets(graph, edges, 0u64, max_machine, max_boundary, total)
-                },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
+// The sorted callable roster gives both namespaces compact slots, including
+// for sparse 64-bit identities. A lookup miss returns the end of the roster.
+machine callable_slot(
+    nodes: @[CallableNode],
+    target: CallableNode
+) -> u64
+    ensures result <= nodes.length
+{
+    search(nodes, target, 0, nodes.length)
 
-    machine zero_offsets(
-        g: @mutable CsrCallGraph,
-        i: u64,
-        limit: u64
-    )
-        requires i <= limit && limit <= 65u64
-        terminates by limit - i
+    machine search(
+        nodes: @[CallableNode],
+        target: CallableNode,
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= nodes.length
+        ensures result <= nodes.length
+        terminates by end - start
     {
-        transition i < limit {
+        transition start < end {
+            false -> nodes.length,
             true -> {
-                g.offsets[i] = 0u32;
-                zero_offsets(g, i + 1u64, limit)
-            },
-            _ -> {}
+                let middle: u64 = start + (end - start) / 2;
+                transition middle >= start && middle < end && middle - start < end - start && end - (middle + 1) < end - start {
+                    false -> nodes.length,
+                    true -> {
+                        transition {
+                            callable_node_eq(nodes[middle], target) -> middle,
+                            callable_lt(nodes[middle], target) -> search(nodes, target, middle + 1, end),
+                            _ -> search(nodes, target, start, middle)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The end of each adjacency span holds the degree during counting, then
+// becomes the write cursor. Keep the input edge order for equal-length paths.
+machine csr_build(
+    nodes: @[CallableNode],
+    edges: @[CallableEdge],
+    vertices: @mutable [CallVertex],
+    neighbors: @mutable [u64]
+) -> bool
+    requires nodes.length == vertices.length, edges.length <= neighbors.length
+{
+    initialize(nodes, vertices, 0) && count_degrees(nodes, edges, vertices, 0) && assign_offsets(vertices, 0, 0, edges.length) && fill_neighbors(
+        nodes,
+        edges,
+        vertices,
+        neighbors,
+        0
+    )
+
+    machine initialize(
+        nodes: @[CallableNode],
+        vertices: @mutable [CallVertex],
+        index: u64
+    ) -> bool
+        requires nodes.length == vertices.length, index <= nodes.length
+        terminates by nodes.length - index
+    {
+        transition {
+            index == nodes.length -> true,
+            nodes[index].id == 0 -> false,
+            index > 0 && !callable_lt(nodes[index - 1], nodes[index]) -> false,
+            _ -> {
+                vertices[index] = CallVertex { .. };
+                initialize(nodes, vertices, index + 1)
+            }
         }
     }
 
     machine count_degrees(
-        g: @mutable CsrCallGraph,
-        es: @[CallableEdge],
-        i: u64,
-        mm: u64,
-        mb: u64,
-        total: u64
+        nodes: @[CallableNode],
+        edges: @[CallableEdge],
+        vertices: @mutable [CallVertex],
+        index: u64
     ) -> bool
-        requires i <= es.length && total <= 64u64 && es.length <= 256u64
-        terminates by es.length - i
+        requires index <= edges.length
+        terminates by edges.length - index
     {
-        transition i < es.length {
+        transition index < edges.length {
+            false -> true,
             true -> {
-                let from_ok: bool = callable_node_in_bounds(es[i].from, mm, mb);
-                let to_ok: bool = callable_node_in_bounds(es[i].to, mm, mb);
-                let fi: u64 = callable_node_index(es[i].from, mm);
-                let ti: u64 = callable_node_index(es[i].to, mm);
-                match from_ok && to_ok && fi < total && ti < total {
+                let source: u64 = callable_slot(nodes, edges[index].from);
+                transition source < vertices.length {
+                    false -> false,
                     true -> {
-                        let slot: u64 = fi + 1u64;
-                        match g.offsets[slot] < 256u32 {
+                        let degree: u64 = vertices[source].edge_end;
+                        transition degree < edges.length {
+                            false -> false,
                             true -> {
-                                g.offsets[slot] = g.offsets[slot] + 1u32;
-                                count_degrees(g, es, i + 1u64, mm, mb, total)
-                            },
-                            _ -> false
+                                vertices[source].edge_end = degree + 1;
+                                count_degrees(nodes, edges, vertices, index + 1)
+                            }
                         }
-                    },
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-
-    machine prefix_sum(
-        g: @mutable CsrCallGraph,
-        i: u64,
-        total: u64
-    )
-        requires i <= total && total <= 64u64
-        terminates by total - i
-    {
-        transition i < total {
-            true -> {
-                g.write_cursor[i] = g.offsets[i];
-                let a: u32 = g.offsets[i];
-                let b: u32 = g.offsets[i + 1u64];
-                let sum: u32 = match a <= 256u32 && b <= 256u32 {
-                    true -> a + b,
-                    _ -> 256u32
-                };
-                g.offsets[i + 1u64] = sum;
-                prefix_sum(g, i + 1u64, total)
-            },
-            _ -> {}
-        }
-    }
-
-    machine fill_targets(
-        g: @mutable CsrCallGraph,
-        es: @[CallableEdge],
-        i: u64,
-        mm: u64,
-        mb: u64,
-        total: u64
-    ) -> bool
-        requires i <= es.length && total <= 64u64 && es.length <= 256u64
-        terminates by es.length - i
-    {
-        transition i < es.length {
-            true -> {
-                let from_ok: bool = callable_node_in_bounds(es[i].from, mm, mb);
-                let to_ok: bool = callable_node_in_bounds(es[i].to, mm, mb);
-                let fi: u64 = callable_node_index(es[i].from, mm);
-                match from_ok && to_ok && fi < total {
-                    true -> {
-                        let dst: u64 = g.write_cursor[fi] as u64;
-                        match dst < es.length && dst < 256u64 {
-                            true -> {
-                                g.targets[dst] = es[i].to;
-                                g.write_cursor[fi] = (dst as u32) + 1u32;
-                                fill_targets(g, es, i + 1u64, mm, mb, total)
-                            },
-                            _ -> false
-                        }
-                    },
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-data ExpandNeighborsResult [copy] {
-    ok: bool;
-    tail: u64;
-}
-
-// Runs generation-stamped BFS from every root machine over `graph`, recording
-// shortest paths to every boundary in `target_boundaries` using O(1) CSR slices
-// and O(1) dense target-slot lookup.
-public machine bfs_collect_boundary_paths(
-    graph: @CsrCallGraph,
-    roots: @[u32],
-    target_boundaries: @[u32],
-    sc: @mutable BfsCallPathScratch
-) -> bool {
-    match graph.max_machine <= CSR_MAX_NODES && graph.max_boundary <= CSR_MAX_NODES - graph.max_machine && graph.total_nodes == graph.max_machine + graph.max_boundary
-            && target_boundaries.length <= CSR_MAX_TARGETS {
-        true -> {
-            sc.generation = 0u32;
-            sc.step_len = 0u64;
-            sc.path_count = 0u64;
-            match target_boundaries.length == 0u64 {
-                true -> true,
-                _ -> {
-                    init_target_slots(sc, 0u64, graph.max_boundary);
-                    let ok_targets: bool = install_targets(sc, target_boundaries, 0u64, graph.max_boundary);
-                    match ok_targets {
-                        true ->
-                            match roots.length == 0u64 {
-                                true -> true,
-                                _ -> {
-                                    zero_visited(sc, 0u64, graph.total_nodes);
-                                    run_roots(graph, roots, 0u64, sc)
-                                }
-                            },
-                        _ -> false
                     }
                 }
             }
-        },
-        _ -> false
-    }
-
-    machine zero_visited(
-        s: @mutable BfsCallPathScratch,
-        i: u64,
-        n: u64
-    )
-        requires i <= n && n <= 64u64
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                s.visited_gen[i] = 0u32;
-                s.has_parent[i] = false;
-                zero_visited(s, i + 1u64, n)
-            },
-            _ -> {}
         }
     }
 
-    machine init_target_slots(
-        s: @mutable BfsCallPathScratch,
-        i: u64,
-        n: u64
-    )
-        requires i <= n && n <= 64u64
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                s.boundary_target_slot[i] = NO_SLOT;
-                init_target_slots(s, i + 1u64, n)
-            },
-            _ -> {}
-        }
-    }
-
-    machine install_targets(
-        s: @mutable BfsCallPathScratch,
-        ts: @[u32],
-        i: u64,
-        max_b: u64
+    machine assign_offsets(
+        vertices: @mutable [CallVertex],
+        index: u64,
+        offset: u64,
+        edge_count: u64
     ) -> bool
-        requires i <= ts.length && ts.length <= 32u64 && max_b <= 64u64
-        terminates by ts.length - i
+        requires index <= vertices.length, offset <= edge_count
+        terminates by vertices.length - index
     {
-        transition i < ts.length {
+        transition index < vertices.length {
+            false -> offset == edge_count,
             true -> {
-                let bid: u64 = ts[i] as u64;
-                match bid < max_b && bid < 64u64 {
+                let degree: u64 = vertices[index].edge_end;
+                transition degree <= edge_count - offset {
+                    false -> false,
                     true -> {
-                        match s.boundary_target_slot[bid] == NO_SLOT {
+                        vertices[index].edge_start = offset;
+                        vertices[index].edge_end = offset;
+                        assign_offsets(vertices, index + 1, offset + degree, edge_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_neighbors(
+        nodes: @[CallableNode],
+        edges: @[CallableEdge],
+        vertices: @mutable [CallVertex],
+        neighbors: @mutable [u64],
+        index: u64
+    ) -> bool
+        requires index <= edges.length, edges.length <= neighbors.length
+        terminates by edges.length - index
+    {
+        transition index < edges.length {
+            false -> true,
+            true -> {
+                let source: u64 = callable_slot(nodes, edges[index].from);
+                let destination: u64 = callable_slot(nodes, edges[index].to);
+                transition source < vertices.length && destination < vertices.length {
+                    false -> false,
+                    true -> {
+                        let offset: u64 = vertices[source].edge_end;
+                        transition offset < edges.length {
+                            false -> false,
                             true -> {
-                                s.boundary_target_slot[bid] = i as u32;
-                                install_targets(s, ts, i + 1u64, max_b)
-                            },
-                            _ -> install_targets(s, ts, i + 1u64, max_b)
+                                neighbors[offset] = destination;
+                                vertices[source].edge_end = offset + 1;
+                                fill_neighbors(nodes, edges, vertices, neighbors, index + 1)
+                            }
                         }
-                    },
-                    _ -> false
+                    }
                 }
-            },
-            _ -> true
+            }
         }
     }
+}
 
-    machine run_roots(
-        g: @CsrCallGraph,
-        rs: @[u32],
-        ri: u64,
-        s: @mutable BfsCallPathScratch
-    ) -> bool
-        requires ri <= rs.length && g.total_nodes <= 64u64 && g.max_boundary <= 64u64
-        terminates by rs.length - ri
-    {
-        transition ri < rs.length {
-            true -> {
-                let root_id: u32 = rs[ri];
-                let start: CallableNode = CallableNode { is_boundary: false, id: root_id };
-                let start_ok: bool = callable_node_in_bounds(start, g.max_machine, g.max_boundary);
-                let start_idx: u64 = callable_node_index(start, g.max_machine);
-                match start_ok && start_idx < g.total_nodes {
-                    true -> {
-                        let gen: u32 = match s.generation < 4294967294u32 {
-                            true -> s.generation + 1u32,
-                            _ -> 1u32
-                        };
-                        s.generation = gen;
-                        s.visited_gen[start_idx] = gen;
-                        s.has_parent[start_idx] = false;
-                        s.queue[0] = start;
-                        let ok_bfs: bool = bfs_loop(g, s, 0u64, 1u64, gen);
-                        match ok_bfs {
-                            true -> run_roots(g, rs, ri + 1u64, s),
-                            _ -> false
-                        }
-                    },
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-
-    machine bfs_loop(
-        g: @CsrCallGraph,
-        s: @mutable BfsCallPathScratch,
-        head: u64,
-        tail: u64,
-        gen: u32
-    ) -> bool
-        requires head <= tail && tail <= 64u64 && g.total_nodes <= 64u64 && g.max_boundary <= 64u64
-        terminates by 64u64 - head
-    {
-        transition head < tail {
-            true -> {
-                let node: CallableNode = s.queue[head];
-                let rec_ok: bool = maybe_record_target(g, s, node);
-                match rec_ok {
-                    true -> {
-                        let node_ok: bool = callable_node_in_bounds(node, g.max_machine, g.max_boundary);
-                        let idx: u64 = callable_node_index(node, g.max_machine);
-                        match node_ok && idx < g.total_nodes {
-                            true -> {
-                                let estart: u64 = g.offsets[idx] as u64;
-                                let eend: u64 = g.offsets[idx + 1u64] as u64;
-                                match estart <= eend && eend <= g.edge_count && eend <= 256u64 {
-                                    true -> {
-                                        let exp: ExpandNeighborsResult = expand_neighbors(g, s, node, estart, eend, tail, gen);
-                                        match exp.ok && exp.tail <= 64u64 && exp.tail >= tail {
-                                            true -> bfs_loop(g, s, head + 1u64, exp.tail, gen),
-                                            _ -> false
-                                        }
-                                    },
-                                    _ -> false
-                                }
-                            },
-                            _ -> false
-                        }
-                    },
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-
-    machine expand_neighbors(
-        g: @CsrCallGraph,
-        s: @mutable BfsCallPathScratch,
-        from: CallableNode,
-        ei: u64,
-        eend: u64,
-        tail: u64,
-        gen: u32
-    ) -> ExpandNeighborsResult
-        requires ei <= eend && eend <= 256u64 && tail <= 64u64 && g.total_nodes <= 64u64
-        terminates by eend - ei
-    {
-        transition ei < eend {
-            true -> {
-                let next: CallableNode = g.targets[ei];
-                let next_ok: bool = callable_node_in_bounds(next, g.max_machine, g.max_boundary);
-                let nidx: u64 = callable_node_index(next, g.max_machine);
-                match next_ok && nidx < g.total_nodes {
-                    false -> ExpandNeighborsResult { ok: false, tail: tail },
-                    true ->
-                        match s.visited_gen[nidx] != gen {
-                            true ->
-                                match tail < 64u64 {
-                                    true -> {
-                                        s.visited_gen[nidx] = gen;
-                                        s.has_parent[nidx] = true;
-                                        s.parent[nidx] = from;
-                                        s.queue[tail] = next;
-                                        expand_neighbors(g, s, from, ei + 1u64, eend, tail + 1u64, gen)
-                                    },
-                                    _ -> ExpandNeighborsResult { ok: false, tail: tail }
-                                },
-                            _ -> expand_neighbors(g, s, from, ei + 1u64, eend, tail, gen)
-                        }
-                }
-            },
-            _ -> ExpandNeighborsResult { ok: true, tail: tail }
-        }
-    }
-
-    machine maybe_record_target(
-        g: @CsrCallGraph,
-        s: @mutable BfsCallPathScratch,
-        node: CallableNode
-    ) -> bool
-        requires g.total_nodes <= 64u64 && g.max_boundary <= 64u64
-    {
-        match node.is_boundary {
-            true -> {
-                let bid: u64 = node.id as u64;
-                match bid < g.max_boundary {
-                    true -> {
-                        let slot: u32 = s.boundary_target_slot[bid];
-                        match slot != NO_SLOT {
-                            true -> record_path(g, s, node, slot),
-                            _ -> true
-                        }
-                    },
-                    _ -> true
-                }
-            },
-            _ -> true
-        }
-    }
-
-    machine record_path(
-        g: @CsrCallGraph,
-        s: @mutable BfsCallPathScratch,
-        leaf: CallableNode,
-        slot: u32
-    ) -> bool
-        requires g.total_nodes <= 64u64
-    {
-        let rev_len: u64 = unwind_parent(g, s, leaf, 0u64);
-        match rev_len > 0u64 && rev_len <= 64u64 && s.path_count < CSR_MAX_PATHS && s.step_len <= CSR_MAX_PATH_STEPS && rev_len <= CSR_MAX_PATH_STEPS - s.step_len {
-            true -> {
-                let start: u64 = s.step_len;
-                copy_reversed(s, rev_len, 0u64, start);
-                let end_pos: u64 = start + rev_len;
-                s.paths[s.path_count] = DiscoveredPath {
-                    target_slot: slot,
-                    step_start: start as u32,
-                    step_end: end_pos as u32
-                };
-                s.step_len = end_pos;
-                s.path_count = s.path_count + 1u64;
-                true
-            },
-            _ -> false
-        }
-    }
-
-    machine unwind_parent(
-        g: @CsrCallGraph,
-        s: @mutable BfsCallPathScratch,
-        cur: CallableNode,
-        count: u64
-    ) -> u64
-        requires count <= 64u64 && g.total_nodes <= 64u64
-        terminates by 64u64 - count
-    {
-        transition count < 64u64 {
-            true -> {
-                s.temp_rev[count] = cur;
-                let idx: u64 = callable_node_index(cur, g.max_machine);
-                match idx < g.total_nodes {
-                    true ->
-                        match s.has_parent[idx] {
-                            true -> {
-                                let next_cur: CallableNode = s.parent[idx];
-                                unwind_parent(g, s, next_cur, count + 1u64)
-                            },
-                            _ -> count + 1u64
+machine install_targets(
+    nodes: @[CallableNode],
+    targets: @[u64],
+    vertices: @mutable [CallVertex],
+    index: u64
+) -> bool
+    requires index <= targets.length
+    terminates by targets.length - index
+{
+    transition index < targets.length {
+        false -> true,
+        true -> {
+            let target: CallableNode = CallableNode { is_boundary: true, id: targets[index] };
+            let slot: u64 = callable_slot(nodes, target);
+            transition slot < vertices.length {
+                false -> false,
+                true -> {
+                    match vertices[slot].target_handle == 0 {
+                        true -> {
+                            vertices[slot].target_handle = index + 1;
                         },
-                    _ -> count + 1u64
+                        false -> {}
+                    };
+                    install_targets(nodes, targets, vertices, index + 1)
                 }
-            },
-            _ -> count
+            }
+        }
+    }
+}
+
+// The queue always contains the root, so zero signals an invalid expansion.
+machine expand_neighbors(
+    vertices: @mutable [CallVertex],
+    neighbors: @[u64],
+    queue: @mutable [u64],
+    tail: u64,
+    current: u64,
+    generation: u64,
+    offset: u64,
+    end: u64
+) -> u64
+    requires offset <= end, end <= neighbors.length, current < vertices.length, tail <= queue.length
+    ensures result <= queue.length
+    terminates by end - offset
+{
+    transition offset < end {
+        false -> tail,
+        true -> {
+            let next: u64 = neighbors[offset];
+            transition {
+                next >= vertices.length -> 0,
+                vertices[next].generation == generation -> expand_neighbors(vertices, neighbors, queue, tail, current, generation, offset + 1, end),
+                tail < queue.length -> {
+                    vertices[next].generation = generation;
+                    vertices[next].parent_handle = current + 1;
+                    queue[tail] = next;
+                    expand_neighbors(vertices, neighbors, queue, tail + 1, current, generation, offset + 1, end)
+                },
+                _ -> 0
+            }
+        }
+    }
+}
+
+// Append the parent chain directly to the shared step storage and reverse
+// just that span. No per-path buffer is needed.
+machine record_path(
+    nodes: @[CallableNode],
+    vertices: @[CallVertex],
+    leaf: u64,
+    target_handle: u64,
+    steps: @mutable [CallableNode],
+    paths: @mutable [DiscoveredBoundaryCallSpan],
+    traces: @mutable FlatBoundaryCallTraces
+) -> bool {
+    let start: u64 = traces.step_count;
+    let path_index: u64 = traces.path_count;
+    transition {
+        target_handle == 0 -> true,
+        path_index >= paths.length || start >= steps.length || leaf >= nodes.length -> false,
+        _ -> {
+            let end: u64 = unwind(nodes, vertices, leaf + 1, steps, start);
+            transition start < end && end <= steps.length {
+                false -> false,
+                true -> {
+                    reverse(steps, start, end);
+                    paths[path_index] = DiscoveredBoundaryCallSpan {
+                        target_slot: target_handle - 1,
+                        step_start: start,
+                        step_end: end
+                    };
+                    traces.step_count = end;
+                    traces.path_count = path_index + 1;
+                    true
+                }
+            }
         }
     }
 
-    machine copy_reversed(
-        s: @mutable BfsCallPathScratch,
-        rev_len: u64,
-        k: u64,
-        dst_start: u64
-    )
-        requires rev_len <= 64u64 && k <= rev_len && dst_start <= 512u64 && rev_len <= 512u64 - dst_start
-        terminates by rev_len - k
+    machine unwind(
+        nodes: @[CallableNode],
+        vertices: @[CallVertex],
+        handle: u64,
+        steps: @mutable [CallableNode],
+        index: u64
+    ) -> u64
+        requires index <= steps.length
+        terminates by steps.length - index
     {
-        transition k < rev_len {
-            true -> {
-                let src_idx: u64 = (rev_len - 1u64) - k;
-                s.steps[dst_start + k] = s.temp_rev[src_idx];
-                copy_reversed(s, rev_len, k + 1u64, dst_start)
+        transition {
+            handle == 0 -> index,
+            index < steps.length && handle - 1 < nodes.length && handle - 1 < vertices.length -> {
+                steps[index] = nodes[handle - 1];
+                unwind(nodes, vertices, vertices[handle - 1].parent_handle, steps, index + 1)
             },
-            _ -> {}
+            _ -> 0
+        }
+    }
+
+    machine reverse(
+        steps: @mutable [CallableNode],
+        start: u64,
+        end: u64
+    )
+        requires end <= steps.length
+        terminates by end
+    {
+        transition start < end && start + 1 < end {
+            false -> {},
+            true -> {
+                let first: CallableNode = steps[start];
+                steps[start] = steps[end - 1];
+                steps[end - 1] = first;
+                reverse(steps, start + 1, end - 1)
+            }
+        }
+    }
+}
+
+machine bfs_collect_boundary_paths(
+    nodes: @[CallableNode],
+    vertices: @mutable [CallVertex],
+    neighbors: @[u64],
+    queue: @mutable [u64],
+    head: u64,
+    tail: u64,
+    generation: u64,
+    steps: @mutable [CallableNode],
+    paths: @mutable [DiscoveredBoundaryCallSpan],
+    traces: @mutable FlatBoundaryCallTraces
+) -> bool
+    requires head <= queue.length, tail <= queue.length
+    terminates by queue.length - head
+{
+    transition head < tail {
+        false -> true,
+        true -> {
+            let current: u64 = queue[head];
+            transition current < vertices.length {
+                false -> false,
+                true -> {
+                    let vertex: CallVertex = vertices[current];
+                    let start: u64 = vertex.edge_start;
+                    let end: u64 = vertex.edge_end;
+                    transition {
+                        start > end || end > neighbors.length -> false,
+                        !record_path(nodes, @vertices[..], current, vertex.target_handle, steps, paths, traces) -> false,
+                        _ -> {
+                            let next_tail: u64 = expand_neighbors(vertices, neighbors, queue, tail, current, generation, start, end);
+                            transition next_tail == 0 {
+                                true -> false,
+                                false -> bfs_collect_boundary_paths(nodes, vertices, neighbors, queue, head + 1, next_tail, generation, steps, paths, traces)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Supply the strictly sorted callable roster (machines then boundaries), a
+// vertex and queue slot per node, and a neighbor slot per edge. Only successful
+// results publish the populated prefixes of steps and paths.
+public machine collect_raw_boundary_call_paths(
+    nodes: @[CallableNode],
+    roots: @[u64],
+    targets: @[u64],
+    edges: @[CallableEdge],
+    vertices: @mutable [CallVertex],
+    neighbors: @mutable [u64],
+    queue: @mutable [u64],
+    steps: @mutable [CallableNode],
+    paths: @mutable [DiscoveredBoundaryCallSpan]
+) -> FlatBoundaryCallTraces
+    ensures result.step_count <= steps.length, result.path_count <= paths.length
+{
+    mutable traces: FlatBoundaryCallTraces;
+    transition {
+        roots.length == 0 || targets.length == 0 -> FlatBoundaryCallTraces { ok: true, .. },
+        nodes.length > vertices.length || nodes.length > queue.length || edges.length > neighbors.length -> FlatBoundaryCallTraces { .. },
+        _ -> {
+            let valid: bool = csr_build(nodes, edges, @mutable vertices[0..nodes.length], neighbors) && install_targets(
+                nodes,
+                targets,
+                @mutable vertices[0..nodes.length],
+                0
+            ) && walk_roots(nodes, roots, 0, @mutable vertices[0..nodes.length], @neighbors[0..edges.length], queue, steps, paths, @mutable traces);
+            let written: u64 = traces.step_count;
+            let count: u64 = traces.path_count;
+            transition valid && written <= steps.length && count <= paths.length {
+                true -> FlatBoundaryCallTraces { ok: true, path_count: count, step_count: written },
+                false -> FlatBoundaryCallTraces { .. }
+            }
+        }
+    }
+
+    machine walk_roots(
+        nodes: @[CallableNode],
+        roots: @[u64],
+        index: u64,
+        vertices: @mutable [CallVertex],
+        neighbors: @[u64],
+        queue: @mutable [u64],
+        steps: @mutable [CallableNode],
+        paths: @mutable [DiscoveredBoundaryCallSpan],
+        traces: @mutable FlatBoundaryCallTraces
+    ) -> bool
+        requires index <= roots.length
+        terminates by roots.length - index
+    {
+        transition index < roots.length {
+            false -> true,
+            true -> {
+                let root: CallableNode = CallableNode { is_boundary: false, id: roots[index] };
+                let start: u64 = callable_slot(nodes, root);
+                transition start < vertices.length && queue.length > 0 {
+                    false -> false,
+                    true -> {
+                        let generation: u64 = index + 1;
+                        vertices[start].generation = generation;
+                        vertices[start].parent_handle = 0;
+                        queue[0] = start;
+                        transition bfs_collect_boundary_paths(nodes, vertices, neighbors, queue, 0, 1, generation, steps, paths, traces) {
+                            false -> false,
+                            true -> walk_roots(nodes, roots, index + 1, vertices, neighbors, queue, steps, paths, traces)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -813,16 +723,12 @@ public data AdmissionRange [copy] {
 }
 
 machine callable_lt(
-    a: CallableNode,
-    b: CallableNode
+    left: CallableNode,
+    right: CallableNode
 ) -> bool {
-    match !a.is_boundary && b.is_boundary {
-        true -> true,
-        _ ->
-            match a.is_boundary == b.is_boundary {
-                true -> a.id < b.id,
-                _ -> false
-            }
+    match left.is_boundary == right.is_boundary {
+        true -> left.id < right.id,
+        false -> !left.is_boundary
     }
 }
 
@@ -832,7 +738,7 @@ public machine unsafe_admission_range_for_callable(
     callable: CallableNode
 ) -> AdmissionRange {
     let start: u64 = lower_bound(rows, callable, 0u64, rows.length);
-    match start <= rows.length {
+    match callable.id != 0 && start <= rows.length {
         true -> {
             let end: u64 = scan_end(rows, callable, start);
             AdmissionRange { start: start, end: end }
