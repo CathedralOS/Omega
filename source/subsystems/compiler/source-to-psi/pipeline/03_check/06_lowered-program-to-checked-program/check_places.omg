@@ -946,6 +946,76 @@ public machine record_source_slot(
     }
 }
 
+machine comparison_endpoint(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    pid: u64,
+    vid: u64,
+    key: u16,
+    upper: bool
+) -> u64
+    requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
+{
+    let strict: u64 = scan(ir, cs, pid, vid, key, upper, true, 0);
+    transition strict != 0 {
+        true -> strict | 32768,
+        _ -> scan(ir, cs, pid, vid, key, upper, false, 0)
+    }
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        pid: u64,
+        vid: u64,
+        key: u16,
+        upper: bool,
+        strict: bool,
+        k: u64
+    ) -> u64
+        requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS, k <= 32
+        terminates by 32u64 - k
+    {
+        let count: u64 = match strict {
+            true -> cs.rel_count,
+            _ -> cs.rel_le_count
+        };
+        transition k < count && k < 32 {
+            true -> {
+                let lhs: u64 = match strict {
+                    true -> cs.rel_lhs[k],
+                    _ -> cs.rel_le_lhs[k]
+                };
+                let rhs: u64 = match strict {
+                    true -> cs.rel_rhs[k],
+                    _ -> cs.rel_le_rhs[k]
+                };
+                let subject: u64 = match upper {
+                    true -> lhs,
+                    _ -> rhs
+                };
+                let peer: u64 = match upper {
+                    true -> rhs,
+                    _ -> lhs
+                };
+                transition subject > 0 && peer > 0 && peer < |psi|::MAX_VALS && !is_const_int_bound(ir, peer) && (key != 0 && |crel|::val_key_of(cs, subject) == key
+                        || vid != 0 && |crel|::same_val_cs(ir, cs, subject, vid)) && !|crel|::val_reads_place(ir, peer, pid) {
+                    true -> peer,
+                    _ -> scan(ir, cs, pid, vid, key, upper, strict, k + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+machine is_const_int_bound(
+    ir: @|psi|::TerminalMachine,
+    value: u64
+) -> bool
+    requires value < |psi|::MAX_VALS
+{
+    let def_inst: u64 = ir.vals[value].def_inst;
+    def_inst > 0 && def_inst < |psi|::MAX_INSTS && ir.insts[def_inst].op == |psi|::OP_CONST_INT
+}
+
 // A scalar slot owns its interval and an optional witness on either side.
 // Prefer a strict comparison, then a weak one. A write cannot use the old
 // contents of its own destination as a witness.
@@ -963,73 +1033,6 @@ machine store_relations(
     cs.place_le_val[slot] = (upper & 65535) as u16;
     cs.place_ge_val[slot] = (lower & 65535) as u16;
 
-    machine endpoint(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        pid: u64,
-        vid: u64,
-        upper: bool
-    ) -> u64
-        requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
-    {
-        let strict: u64 = scan(ir, cs, pid, vid, upper, true, 0);
-        transition strict != 0 {
-            true -> strict | 32768,
-            _ -> scan(ir, cs, pid, vid, upper, false, 0)
-        }
-        machine scan(
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            pid: u64,
-            vid: u64,
-            upper: bool,
-            strict: bool,
-            k: u64
-        ) -> u64
-            requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS, k <= 32
-            terminates by 32u64 - k
-        {
-            let count: u64 = match strict {
-                true -> cs.rel_count,
-                _ -> cs.rel_le_count
-            };
-            transition k < count && k < 32 {
-                true -> {
-                    let lhs: u64 = match strict {
-                        true -> cs.rel_lhs[k],
-                        _ -> cs.rel_le_lhs[k]
-                    };
-                    let rhs: u64 = match strict {
-                        true -> cs.rel_rhs[k],
-                        _ -> cs.rel_le_rhs[k]
-                    };
-                    let subject: u64 = match upper {
-                        true -> lhs,
-                        _ -> rhs
-                    };
-                    let peer: u64 = match upper {
-                        true -> rhs,
-                        _ -> lhs
-                    };
-                    transition subject > 0 && peer > 0 && peer < |psi|::MAX_VALS && !is_const_int_bound(ir, peer) && |crel|::same_val_cs(ir, cs, subject, vid)
-                            && !|crel|::val_reads_place(ir, peer, pid) {
-                        true -> peer,
-                        _ -> scan(ir, cs, pid, vid, upper, strict, k + 1)
-                    }
-                },
-                _ -> 0
-            }
-        }
-    }
-    machine is_const_int_bound(
-        ir: @|psi|::TerminalMachine,
-        value: u64
-    ) -> bool
-        requires value < |psi|::MAX_VALS
-    {
-        let def_inst: u64 = ir.vals[value].def_inst;
-        def_inst > 0 && def_inst < |psi|::MAX_INSTS && ir.insts[def_inst].op == |psi|::OP_CONST_INT
-    }
     machine find_store_le_rhs(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
@@ -1042,7 +1045,7 @@ machine store_relations(
         let is_sl: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_SLICE_LEN;
         transition is_sl && di < |psi|::MAX_INSTS {
             true -> chk_sl_rhs(ir, cs, pid, vid, ir.insts[di].arg0),
-            _ -> endpoint(ir, cs, pid, vid, true)
+            _ -> comparison_endpoint(ir, cs, pid, vid, 0, true)
         }
         machine chk_sl_rhs(
             ir: @|psi|::TerminalMachine,
@@ -1071,7 +1074,7 @@ machine store_relations(
     ) -> u64
         requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
     {
-        let direct: u64 = endpoint(ir, cs, pid, vid, false);
+        let direct: u64 = comparison_endpoint(ir, cs, pid, vid, 0, false);
         transition direct > 0 {
             true -> direct,
             _ -> find_decomposed_ge_lhs(ir, cs, pid, vid)
@@ -1107,7 +1110,7 @@ machine store_relations(
         ) -> u64
             requires pid < |psi|::MAX_PLACES, base < |psi|::MAX_VALS
         {
-            let rel_bound: u64 = endpoint(ir, cs, pid, base, false);
+            let rel_bound: u64 = comparison_endpoint(ir, cs, pid, base, 0, false);
             transition {
                 rel_bound > 0 -> rel_bound,
                 !is_const_int_bound(ir, base) && !|crel|::val_reads_place(ir, base, pid) -> base,
@@ -1615,7 +1618,7 @@ public machine check_store_inst(
             _ -> {}
         };
         transition {
-            decomposed -> store_record(prog, ir, slot, vid, idx, p.field_count, bty, is_ext_res, cs),
+            decomposed -> store_record(prog, ir, pid, slot, vid, idx, p.field_count, bty, is_ext_res, cs),
             is_ext_res && slot < 127 -> seed_ext_pair(slot, cs),
             _ -> true
         }
@@ -1623,6 +1626,7 @@ public machine check_store_inst(
     machine store_record(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        pid: u64,
         slot: u64,
         vid: u64,
         idx: u64,
@@ -1631,7 +1635,7 @@ public machine check_store_inst(
         extent: bool,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        requires slot < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
+        requires pid < |psi|::MAX_PLACES, slot < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
     {
         let source: u64 = match ty == |psi|::strip_domains(prog, ir.vals[vid].type_id) && !|cint|::has_sum_cases(prog, ty) && |cown|::cached_data_leaf_count(
                 prog,
@@ -1645,7 +1649,50 @@ public machine check_store_inst(
         let is_zii_zero: bool = source == 0 && zdi > 0 && zdi < 1024 && ir.insts[zdi].op == |psi|::OP_CONST_INT && ir.insts[zdi].imm == 0 && ir.insts[zdi].arg0 == 0;
         transition extent && source == 0 && slot < 127 {
             true -> seed_ext_pair(slot, cs),
-            false -> write_record_bounds_ex(slot, source, count, 0, is_zii_zero, cs)
+            false -> {
+                let copied: bool = write_record_bounds_ex(slot, source, count, 0, is_zii_zero, cs);
+                match copied && source > 0 && count <= 16 && (cs.rel_count != 0 || cs.rel_le_count != 0) {
+                    true -> retain_field_relations(ir, pid, slot, count, cs),
+                    _ -> {}
+                };
+                copied
+            }
+        }
+    }
+
+    // A postcondition can establish a comparison after a field was written.
+    // On a copy the field retains its value identity even when there is no
+    // scalar producer, as with a record returned by a call.
+    machine retain_field_relations(
+        ir: @|psi|::TerminalMachine,
+        pid: u64,
+        slot: u64,
+        count: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires pid < |psi|::MAX_PLACES, count <= 16
+        terminates by count
+    {
+        transition count > 0 && slot < |psi|::MAX_PLACES {
+            true -> {
+                let key: u16 = cs.place_key[slot];
+                match key != 0 && cs.place_le_val[slot] == 0 {
+                    true -> {
+                        let upper: u64 = comparison_endpoint(ir, cs, pid, 0, key, true);
+                        cs.place_le_val[slot] = (upper & 65535) as u16;
+                    },
+                    _ -> {}
+                };
+                match key != 0 && cs.place_ge_val[slot] == 0 {
+                    true -> {
+                        let lower: u64 = comparison_endpoint(ir, cs, pid, 0, key, false);
+                        cs.place_ge_val[slot] = (lower & 65535) as u16;
+                    },
+                    _ -> {}
+                };
+                retain_field_relations(ir, pid, slot + 1, count - 1, cs)
+            },
+            _ -> {}
         }
     }
     machine seed_ext_pair(

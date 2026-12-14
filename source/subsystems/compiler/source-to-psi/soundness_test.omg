@@ -1240,6 +1240,66 @@ machine soundness_copied_field_bounds(
     );
 }
 
+machine soundness_returned_field_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let call_bound: bool = |drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine make(n:u64) -> R ensures result.next <= n { R { tag:0, next:n } } machine f(i:u64,n:u64,b:bool) -> R requires i <= n ensures result.next <= n { match b { true -> make(n), _ -> R { tag:n, next:i } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let call_reverse: bool = |drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine make(n:u64) -> R ensures result.next <= n { R { tag:99, next:n } } machine f(i:u64,n:u64,b:bool) -> R requires i <= n ensures result.next <= n { match b { true -> R { tag:n, next:i }, _ -> make(n) } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let both_calls: bool = |drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine make(n:u64) -> R ensures result.next <= n { R { tag:99, next:n } } machine f(n:u64,b:bool) -> R ensures result.next <= n { match b { true -> make(n), _ -> make(n) } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let bad_call_strict: bool = !|drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine make(n:u64) -> R ensures result.next <= n { R { tag:99, next:n } } machine f(i:u64,n:u64,b:bool) -> R requires i < n ensures result.next < n { match b { true -> make(n), _ -> R { tag:n, next:i } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    let bad_call_peer: bool = !|drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine make(n:u64) -> R ensures result.next <= n { R { tag:99, next:n } } machine f(i:u64,n:u64,b:bool) -> R requires i <= n ensures result.tag <= n { match b { true -> make(n), _ -> R { tag:i, next:n } } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    let bad_call_replace: bool = !|drv|::check_source(
+        "data R [copy] { tag:u64; next:u64; } machine make(n:u64) -> R ensures result.next <= n { R { tag:99, next:n } } machine f(i:u64,n:u64,b:bool) -> R requires i < n ensures result.next <= n { mutable r:R = match b { true -> make(n), _ -> R { tag:n, next:i } }; r.next=99; r }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    require_zero(
+        match call_bound && call_reverse && both_calls && bad_call_strict && bad_call_peer && bad_call_replace {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
 machine project_selects_transitive_library_callers(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
