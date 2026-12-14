@@ -266,7 +266,59 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     )
 
 
+def verify_unsigned_division(binary: Path, gen2: Path) -> None:
+    # Exercise the shared quotient/remainder routine twice per tape.
+    # The host computes the expected words without a signed reinterpretation.
+    high = 1 << 63
+    maximum = 2 * high - 1
+    for left, right in (
+        (0, 1), (41, 7), (high - 1, high), (high, 1), (high, 2),
+        (high, 3), (high + 1, 3), (high, high), (high, high + 1),
+        (maximum, 1), (maximum, 2), (maximum, 3), (maximum, 256),
+        (maximum, 1 << 32), (maximum, high - 1), (maximum, high),
+        (maximum, high + 1), (maximum, maximum),
+    ):
+        quotient, remainder = divmod(left, right)
+        source = f"""
+machine main() -> u8 {{
+    let dividend: u64 = {left};
+    let divisor: u64 = {right};
+    let whole: u64 = dividend / divisor;
+    let rest: u64 = dividend % divisor;
+    transition whole == {quotient} && rest == {remainder} {{ true -> 42, _ -> 7 }}
+}}
+""".encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        tapes = []
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert result.returncode == 0 and result.stdout and not result.stderr, (compiler, left, right)
+            assert alpha_observe(result.stdout, b"") == (42, b""), (compiler, left, right)
+            assert run_alpha_native(result.stdout) == (42, b""), (compiler, left, right)
+            tapes.append(result.stdout)
+        assert tapes[0] == tapes[1], (left, right)
+
+    for operation in ("/", "%"):
+        for declaration, divisor in (
+            ("", "0"), ("", "(-0)"), ("let zero: u64 = 0;", "zero"),
+            ("let other: u32 = 256;", "other"), ("let maybe: u64 = 2 - 2;", "maybe"),
+        ):
+            source = f"""
+machine main() -> u8 {{
+    let dividend: u64 = {maximum};
+    {declaration}
+    let value: u64 = dividend {operation} {divisor};
+    42
+}}
+""".encode()
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+            for compiler in (binary, gen2):
+                result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+                assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), (compiler, source)
+
+
 def verify_expression_types(binary: Path, gen2: Path) -> None:
+    verify_unsigned_division(binary, gen2)
     # The bootstrap stages share source inputs. The construction application
     # reports a type error directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
