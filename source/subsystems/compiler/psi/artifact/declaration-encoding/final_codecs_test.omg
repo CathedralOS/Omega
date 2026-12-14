@@ -203,6 +203,11 @@ public machine test_requirement_connectives_and_membership(
         bufs,
         "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x48\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
+    // One Equal with a 1-row IntegerField on the left and a 3-row ExactIntegerMultiply (field * 4) on the right.
+    check_list(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1b\x02\x40\0\0\0\0\0\x01\0\0\0"
+    );
 
     machine check_list(
         scratch: @mutable FinalCodecsTestBufs,
@@ -280,7 +285,12 @@ public machine test_domain_guard_refusals(
     reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x02", |err|::CODEC_ERR_INVALID_TAG);
     reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
     // An embedding cannot borrow the surrounding table's handles.
-    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x03\0\0\0\x07\x02\0\0\0\x01\x01", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\x01\0\0\0\x0a\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    // Multi-row scalar tables reject leftover roots, swapped child handles, and non-canonical WideInteger payloads.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x02\0\0\0\x02\x01\x02\x00", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x03\0\0\0\x02\x01\x02\x00\x0b\x01\0\0\0\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x02\x40\0\x01", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x01\x40\0\x00\x01\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
     // Reversed arguments to Add, a forward handle and two leftover math roots.
     reject(
         bufs,
