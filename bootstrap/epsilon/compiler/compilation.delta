@@ -119,14 +119,18 @@
   (epsilon_delta_declarations_range source catalog declarations
     (epsilon_delta_declaration_count declarations 0) references runtime pool))
 
-; Data/boundary declarations have no authored executable body. Their resolved
-; identities remain in the checked context; uses materialize runtime metadata.
+; The stored calling convention shares one selector across all transitions
+; on a closed enum. Pure programs already have native Delta case declarations.
 ; Every machine body, including an unreachable one, must lower successfully.
 (def epsilon_delta_declaration ((context EpsilonDeltaContext)
   (declaration EpsilonDeclaration) (runtime EpsilonDeltaRuntime)) EpsilonDeltaCompilation
   (match declaration
     ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaCompiled ""))
-    ((EpsilonDataDeclaration start end name members) (EpsilonDeltaCompiled ""))
+    ((EpsilonDataDeclaration start end name members)
+      (match runtime
+        (EpsilonDeltaPureRuntime (EpsilonDeltaCompiled ""))
+        (EpsilonDeltaStoredRuntime
+          (epsilon_delta_stored_selector (epsilon_delta_context_pool context) name members))))
     ((EpsilonMachineDeclaration start end name inputs returnType body)
       (epsilon_delta_machine context name inputs returnType body runtime))))
 

@@ -33,6 +33,14 @@ declarations start at different bytes in the checked source. Definitions
 and transfers share [one encoder](calls.delta). The original name remains
 available to the checker for diagnostics.
 
+Stored programs emit one Delta selector for each closed enum. Its name
+uses `tag_` and the source coordinate of the enum name. Every transition on
+that enum passes its evaluated value to the same selector. The selector
+checks both ends of each case span and accepts a sparse zero only for the
+first case of the matching owner. The transition retains its arm order and
+diagnostic coordinate. Payload cases use their separate binding path.
+[Stored enum tests](../../../tests/bootstrap/independent/epsilon/stored_enum_selectors.epsilon)
+
 Stored machines use fixed names for the input store (`e_i`), current
 store (`e_s`), output (`e_o`), receiver (`e_r`) and allocation floor
 (`e_f`).

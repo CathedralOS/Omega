@@ -1,0 +1,37 @@
+data Direction { case East; case West; case North; }
+data Facing { case West; case East; }
+data Main { console: Console; direction: Direction; facing: Facing; }
+
+machine Main::take(@mutable self) -> Direction {
+    self.console.write_byte(65);
+    let mode: i32 = self.console.read_byte();
+    transition mode {
+        0 -> return self.direction
+        1 -> return Direction::West
+        2 -> return Direction::North
+        _ -> self.console.exit_process(7)
+    }
+}
+
+machine Main::main(@mutable self) {
+    transition self.take() {
+        Direction::North -> finish(Direction::North)
+        Direction::West -> finish(Direction::East)
+        _ -> finish(Direction::West)
+    }
+    machine finish(value: Direction) {
+        self.console.write_byte(code(value));
+        transition self.facing {
+            Facing::West -> self.console.exit_process(42)
+            _ -> self.console.exit_process(9)
+        }
+    }
+}
+
+machine code(value: Direction) -> i32 {
+    transition value {
+        Direction::West -> return 1
+        Direction::North -> return 2
+        Direction::East -> return 3
+    }
+}

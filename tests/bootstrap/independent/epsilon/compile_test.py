@@ -306,6 +306,18 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     assert observe(compiler, invalid) == b'rejected 18 ' + str(offset).encode()
     assert reference(invalid, b'', 'stored-case-wrong-owner') == b'\x02\x12' + struct.pack('<I', offset)
 
+    # Two transitions share a checked enum. The other enum reverses its
+    # first two names. A sparse value selects only its own first case.
+    source = boundary + (FIXTURES / 'stored_enum_selectors.epsilon').read_bytes()
+    executable, selector_report = program(source, 'stored-enum-selectors')
+    selector_report['cases'] = []
+    for mode, (status, output) in enumerate([(42, b'A\1'), (42, b'A\3'), (42, b'A\2'), (7, b'A')]):
+        argument = bytes([mode])
+        expected = b'\0' + struct.pack('<i', status) + output
+        actual = observe(executable, argument)
+        assert actual == expected == reference(source, argument, f'stored-enum-reference-{mode}'), (mode, actual)
+        selector_report['cases'].append(identity(actual))
+
     payload_source = boundary + (FIXTURES / 'payload_sums_main.epsilon').read_bytes()
     payload_exec, _ = program(payload_source, 'payload-sums-target')
     for name, payload_in, expected in [
@@ -417,7 +429,8 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     assert actual == expected == reference(source, b'', 'compiler-signature-reference')
     signature_report['output'] = identity(actual)
     return {'request': request_report, 'lexer_diagnostic': diagnostic_report,
-            'storage': storage_report, 'binary_operands': operand_report, 'forwarded_arguments': forward_report,
+            'storage': storage_report, 'enum_selectors': selector_report,
+            'binary_operands': operand_report, 'forwarded_arguments': forward_report,
             'literal_bytes': literal_report, 'lexer_digits': digits, 'console_lines': line_report,
             'compiler_signature': signature_report}
 
