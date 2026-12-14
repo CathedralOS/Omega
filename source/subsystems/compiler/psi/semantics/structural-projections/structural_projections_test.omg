@@ -301,29 +301,91 @@ machine primitive_place_and_record_field_test()
     expect(|rfs|::observed_field_backing_access(true, 2u64) == 1u64);
     expect(|rfs|::observed_field_backing_access(true, 3u64) == 3u64);
     expect(|rfs|::observed_field_backing_access(false, 2u64) == 2u64);
+}
 
-    // StructuralStorageSelection::relative_path & stored_descriptor_paths expansion
-    mutable sel: [|sp|::PathSegment; 2];
-    sel[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
-    sel[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 0u64 };
+machine matches_suffix(
+    result_path: |rfs|::RelativePath,
+    start: u64,
+    length: u64
+) -> bool {
+    transition result_path {
+        |rfs|::RelativePath::Missing -> false,
+        |rfs|::RelativePath::Matched { span } -> span.start == start && span.len == length
+    }
+}
 
-    mutable stored: [|sp|::PathSegment; 3];
-    stored[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+machine storage_selection_relative_path_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let field: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 2u64, b: 0u64 };
+    let runtime: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
+    let selected: [|sp|::PathSegment; 2] = [field, runtime];
+    mutable stored: [|sp|::PathSegment; 1001] = zero_value::<[|sp|::PathSegment; 1001]>();
+    stored[0u64] = field;
     stored[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 2u64, b: 0u64 };
     stored[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 5u64, b: 0u64 };
+    expect(matches_suffix(|rfs|::relative_path(@selected[..], @stored[..3u64]), 2u64, 1u64));
+    expect(matches_suffix(|rfs|::relative_path(@selected[..], @stored[..]), 2u64, 999u64));
+    expect(matches_suffix(|rfs|::relative_path(@selected[..0u64], @stored[..]), 0u64, 1001u64));
+    expect(matches_suffix(|rfs|::relative_path(@selected[..], @selected[..]), 2u64, 0u64));
+    expect(|rfs|::relative_path(@selected[..], @stored[..1u64]) in |rfs|::RelativePath::Missing);
+    expect(|rfs|::relative_path(@stored[..2u64], @selected[..]) in |rfs|::RelativePath::Missing);
+    stored[0u64].a = 99u64;
+    expect(|rfs|::relative_path(@selected[..], @stored[..]) in |rfs|::RelativePath::Missing);
+    stored[0u64] = field;
+    stored[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 2u64 };
+    expect(|rfs|::relative_path(@selected[..], @stored[..]) in |rfs|::RelativePath::Missing);
+}
 
-    expect(|rfs|::storage_selection_relative_len(@sel[..], 2u64, @stored[..], 3u64) == 1u64);
-    stored[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 99u64, b: 0u64 };
-    expect(|rfs|::storage_selection_relative_len(@sel[..], 2u64, @stored[..], 3u64) == 999u64);
+machine stored_descriptor_paths_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let runtime: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
+    let field: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 2u64, b: 0u64 };
+    let path: [|sp|::PathSegment; 3] = [runtime, field, runtime];
+    let extents: [u64; 2] = [2u64, 4u64];
+    mutable output: [|sp|::PathSegment; 24] = zero_value::<[|sp|::PathSegment; 24]>();
+    output[0u64] = runtime;
+    expect(|rfs|::stored_descriptor_paths(@path[..], @extents[..], 7u64, @mutable output[..]) == 0u64);
+    expect(|rfs|::stored_descriptor_paths(@path[..], @extents[..], 8u64, @mutable output[..23u64]) == 0u64);
+    expect(output[0u64].kind == |sp|::SP_SEG_RUNTIME_INDEX);
+    expect(|rfs|::stored_descriptor_paths(@path[..], @extents[..], 8u64, @mutable output[..]) == 8u64);
+    check_order(@output, 0u64);
+    expect(|rfs|::stored_descriptor_paths(@path[..0u64], @extents[..0u64], 1u64, @mutable output[..0u64]) == 1u64);
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..0u64], @extents[..0u64], 0u64) == 0u64);
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..], @extents[..1u64], 8u64) == 0u64);
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..1u64], @extents[..], 8u64) == 0u64);
+    expect(|rfs|::stored_descriptor_paths(@path[1u64..2u64], @extents[..0u64], 1u64, @mutable output[..1u64]) == 1u64);
+    expect(output[0u64].kind == |sp|::SP_SEG_FIELD && output[0u64].a == 2u64);
+    mutable sizes: [u64; 2] = [4u64, 5u64];
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..], @sizes[..], 32u64) == 20u64);
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..], @sizes[..], 16u64) == 0u64);
+    sizes[0u64] = 0u64;
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..], @sizes[..], 32u64) == 0u64);
+    sizes[0u64] = 10001u64;
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..], @sizes[..], 50005u64) == 50005u64);
+    sizes[0u64] = 18446744073709551615u64;
+    expect(|rfs|::stored_descriptor_expansion_count(@path[..], @sizes[..], 18446744073709551615u64) == 0u64);
 
-    mutable rt_path: [|sp|::PathSegment; 3];
-    rt_path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
-    rt_path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 1u64, b: 0u64 };
-    rt_path[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 2u64, b: 0u64 };
-    mutable exts: [u64; 3];
-    exts[0u64] = 0u64;
-    exts[1u64] = 4u64;
-    exts[2u64] = 5u64;
-    expect(|rfs|::stored_descriptor_expansion_count(@rt_path[..], @exts[..], 3u64, 32u64) == 20u64);
-    expect(|rfs|::stored_descriptor_expansion_count(@rt_path[..], @exts[..], 3u64, 16u64) == 0u64);
+    machine check_order(
+        output: @[|sp|::PathSegment; 24],
+        ordinal: u64
+    )
+        crashes? Trap
+        requires ordinal <= 8u64
+        terminates by 8u64 - ordinal
+    {
+        transition ordinal < 8u64 {
+            false -> {},
+            true -> {
+                let start: u64 = ordinal * 3u64;
+                expect(output[start].kind == |sp|::SP_SEG_FIXED_INDEX && output[start].a == ordinal / 4u64);
+                expect(output[start + 1u64].kind == |sp|::SP_SEG_FIELD && output[start + 1u64].a == 2u64);
+                expect(output[start + 2u64].kind == |sp|::SP_SEG_FIXED_INDEX && output[start + 2u64].a == ordinal % 4u64);
+                check_order(output, ordinal + 1u64)
+            }
+        }
+    }
 }

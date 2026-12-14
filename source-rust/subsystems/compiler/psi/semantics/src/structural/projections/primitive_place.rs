@@ -427,7 +427,24 @@ pub fn runtime_structural_path_tip<'a>(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<&'a StructuralTypeDeclaration> {
-    match walk_primitive_projection(declarations.clone(), root, path, plain_scalar_field, |_| {})? {
+    structural_tip_with_policy(declarations, root, path, |_, _| true)
+}
+
+fn structural_tip_with_policy<'a>(
+    declarations: impl StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    may_step: impl FnMut(Option<StructuralTypeId>, &StructuralPathSegment) -> bool,
+) -> Option<&'a StructuralTypeDeclaration> {
+    match walk_primitive_projection_with_policy(
+        declarations.clone(),
+        root,
+        path,
+        plain_scalar_field,
+        |_| {},
+        may_step,
+        None,
+    )? {
         ProjectionTip::Declared(tip) => Some(tip),
         ProjectionTip::ScalarField(_) => {
             let field = crate::runtime_structural_field(declarations.clone(), root, path)?;
@@ -687,22 +704,44 @@ impl<'path> StructuralStorageSelection<'path> {
         root: StructuralTypeId,
         path: &'path [StructuralPathSegment],
     ) -> Option<Self> {
-        runtime_structural_path_tip(declarations.clone(), root, path)?;
+        Self::with_extents(declarations, root, path, |_, _| {})
+    }
+
+    // Observe each runtime selector at its carrier during the projection walk.
+    // Looking up each prefix separately makes nested selections quadratic.
+    fn with_extents<'types>(
+        declarations: impl StructuralDeclarations<'types>,
+        root: StructuralTypeId,
+        path: &'path [StructuralPathSegment],
+        mut record: impl FnMut(usize, usize),
+    ) -> Option<Self> {
         let mut place_count = 1usize;
-        for (position, segment) in path.iter().enumerate() {
-            if matches!(segment, StructuralPathSegment::RuntimeIndex { .. }) {
-                let current =
-                    runtime_structural_path_tip(declarations.clone(), root, &path[..position])?;
-                let terminal_psi::StructuralTypeShape::FixedArray {
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                    ..
-                } = current.shape
-                else {
-                    return None;
-                };
-                place_count = place_count.checked_mul(usize::try_from(length).ok()?)?;
+        let mut next_position = 0;
+        structural_tip_with_policy(declarations.clone(), root, path, |carrier, segment| {
+            let position = next_position;
+            next_position += 1;
+            if !matches!(segment, StructuralPathSegment::RuntimeIndex { .. }) {
+                return true;
             }
-        }
+            let Some(StructuralTypeShape::FixedArray {
+                length: terminal_psi::ArrayExtent::Literal(length),
+                ..
+            }) = carrier
+                .and_then(|id| declarations.unique(id))
+                .map(|row| &row.shape)
+            else {
+                return false;
+            };
+            let Ok(extent) = usize::try_from(*length) else {
+                return false;
+            };
+            let Some(count) = place_count.checked_mul(extent) else {
+                return false;
+            };
+            place_count = count;
+            record(position, extent);
+            true
+        })?;
         Some(Self { path, place_count })
     }
 
@@ -710,7 +749,7 @@ impl<'path> StructuralStorageSelection<'path> {
         &self,
         stored: &'stored [StructuralPathSegment],
     ) -> Option<&'stored [StructuralPathSegment]> {
-        let prefix = stored.get(..self.path.len())?;
+        let (prefix, suffix) = stored.split_at_checked(self.path.len())?;
         prefix
             .iter()
             .zip(self.path)
@@ -724,7 +763,7 @@ impl<'path> StructuralStorageSelection<'path> {
                         )
                     )
             })
-            .then(|| &stored[self.path.len()..])
+            .then_some(suffix)
     }
 }
 
@@ -737,45 +776,25 @@ pub fn stored_descriptor_paths<'a>(
     if maximum == 0 {
         return None;
     }
-    runtime_structural_path_tip(declarations.clone(), root, path)?;
-    let mut candidates = vec![Vec::with_capacity(path.len())];
-    for (position, segment) in path.iter().enumerate() {
-        if matches!(segment, StructuralPathSegment::RuntimeIndex { .. }) {
-            let current =
-                runtime_structural_path_tip(declarations.clone(), root, &path[..position])?;
-            let terminal_psi::StructuralTypeShape::FixedArray {
-                length: terminal_psi::ArrayExtent::Literal(length),
-                ..
-            } = current.shape
-            else {
-                return None;
-            };
-            let length = usize::try_from(length).ok()?;
-            let count = candidates.len().checked_mul(length)?;
-            if count == 0 || count > maximum {
-                return None;
-            }
-            let mut expanded = Vec::with_capacity(count);
-            for mut candidate in candidates {
-                for index in 0..length - 1 {
-                    let mut selected = Vec::with_capacity(path.len());
-                    selected.extend_from_slice(&candidate);
-                    selected.push(StructuralPathSegment::FixedIndex(
-                        u64::try_from(index).ok()?,
-                    ));
-                    expanded.push(selected);
-                }
-                candidate.push(StructuralPathSegment::FixedIndex(
-                    u64::try_from(length - 1).ok()?,
-                ));
-                expanded.push(candidate);
-            }
-            candidates = expanded;
-        } else {
-            for candidate in &mut candidates {
-                candidate.push(segment.clone());
-            }
+    let mut dimensions = Vec::new();
+    let selection =
+        StructuralStorageSelection::with_extents(declarations, root, path, |position, extent| {
+            dimensions.push((position, extent))
+        })?;
+    if selection.place_count == 0 || selection.place_count > maximum {
+        return None;
+    }
+    // Materialize only final paths, with the rightmost index changing fastest.
+    let mut candidates = Vec::new();
+    candidates.try_reserve_exact(selection.place_count).ok()?;
+    for ordinal in 0..selection.place_count {
+        let mut candidate = path.to_vec();
+        let mut remaining = ordinal;
+        for &(position, extent) in dimensions.iter().rev() {
+            candidate[position] = StructuralPathSegment::FixedIndex((remaining % extent) as u64);
+            remaining /= extent;
         }
+        candidates.push(candidate);
     }
     Some(candidates)
 }
@@ -1365,6 +1384,87 @@ mod declaration_lookup_tests {
         StructuralPathSegment::RepresentationView {
             structural_type: id(raw),
             stored_scalar,
+        }
+    }
+
+    fn runtime_step(obligation: u64) -> StructuralPathSegment {
+        StructuralPathSegment::RuntimeIndex {
+            index: semantic_vocabulary::ValueId::new(9).unwrap(),
+            obligation: ObligationId::new(obligation).unwrap(),
+        }
+    }
+
+    #[test]
+    fn storage_selection_borrows_the_exact_suffix_including_empty_and_long_paths() {
+        use StructuralPathSegment::FixedIndex;
+        let types = declarations();
+        let path = [field_step(2), runtime_step(1)];
+        let selection = StructuralStorageSelection::new(types.iter(), id(1), &path).unwrap();
+        assert_eq!(selection.place_count, 4);
+        assert_eq!(selection.relative_path(&path), Some(&[][..]));
+        assert!(selection.relative_path(&path[..1]).is_none());
+        assert!(
+            selection
+                .relative_path(&[field_step(1), FixedIndex(2)])
+                .is_none()
+        );
+        assert!(
+            selection
+                .relative_path(&[field_step(2), runtime_step(2)])
+                .is_none()
+        );
+        let mut stored = vec![field_step(2), FixedIndex(2)];
+        stored.resize(1001, field_step(5));
+        let suffix = selection.relative_path(&stored).unwrap();
+        assert_eq!(suffix.len(), 999);
+        assert!(std::ptr::eq(suffix, &stored[2..]));
+        let exact = StructuralStorageSelection::new(types.iter(), id(1), &stored[..2]).unwrap();
+        assert!(exact.relative_path(&path).is_none());
+        let root = StructuralStorageSelection::new(types.iter(), id(1), &[]).unwrap();
+        assert_eq!(root.relative_path(&stored), Some(stored.as_slice()));
+    }
+
+    #[test]
+    fn descriptor_expansion_checks_the_whole_budget_and_keeps_storage_order() {
+        use StructuralPathSegment::FixedIndex;
+        let mut types = declarations();
+        types.push(declaration(
+            6,
+            StructuralTypeShape::FixedArray {
+                element: id(1),
+                length: terminal_psi::ArrayExtent::Literal(2),
+            },
+        ));
+        let path = [runtime_step(1), field_step(2), runtime_step(2)];
+        let index = StructuralTypeIndex::new(&types);
+        let selected = StructuralStorageSelection::new(&index, id(6), &path).unwrap();
+        assert_eq!(selected.place_count, 8);
+        assert!(stored_descriptor_paths(&index, id(6), &path, 7).is_none());
+        let paths = stored_descriptor_paths(&index, id(6), &path, 8).unwrap();
+        assert_eq!(paths.len(), 8);
+        for (ordinal, stored) in paths.iter().enumerate() {
+            let ordinal = ordinal as u64;
+            assert_eq!(
+                stored.as_slice(),
+                [
+                    FixedIndex(ordinal / 4),
+                    field_step(2),
+                    FixedIndex(ordinal % 4)
+                ]
+            );
+            assert_eq!(selected.relative_path(stored), Some(&[][..]));
+        }
+        assert_eq!(
+            stored_descriptor_paths(&index, id(1), &[field_step(1)], 1),
+            Some(vec![vec![field_step(1)]])
+        );
+        assert!(stored_descriptor_paths(&index, id(1), &[], 0).is_none());
+        for extent in [0, 10_001, u64::MAX] {
+            types[6].shape = StructuralTypeShape::FixedArray {
+                element: id(1),
+                length: terminal_psi::ArrayExtent::Literal(extent),
+            };
+            assert!(stored_descriptor_paths(types.iter(), id(6), &path, 10_001).is_none());
         }
     }
 

@@ -87,108 +87,170 @@ public machine observed_field_backing_access(
     }
 }
 
-// Mirrors StructuralStorageSelection::relative_path:
-// Returns `stored_len - selected_len` when `stored` begins with `selected`
-// (RuntimeIndex in `selected` matches FixedIndex in `stored`), else 999.
-machine relative_prefix_loop(
-    selected: @[|sp|::PathSegment],
-    selected_len: u64,
-    stored: @[|sp|::PathSegment],
-    idx: u64
-) -> bool
-    requires selected_len <= selected.length
-    requires selected_len <= stored.length
-    requires idx <= selected_len
-    terminates by selected_len - idx
-{
-    transition (idx >= selected_len) {
-        true -> true,
-        false -> {
-            let sel: |sp|::PathSegment = selected[idx];
-            let res: |sp|::PathSegment = stored[idx];
-            let exact: bool = sel.kind == res.kind && sel.a == res.a && sel.b == res.b;
-            let wildcard: bool = sel.kind == |sp|::SP_SEG_RUNTIME_INDEX && res.kind == |sp|::SP_SEG_FIXED_INDEX;
-            transition (exact || wildcard) {
-                true -> relative_prefix_loop(selected, selected_len, stored, idx + 1u64),
-                false -> false
-            }
-        }
-    }
+// StructuralStorageSelection::relative_path returns a suffix of stored.
+// The empty suffix is a successful match at the end of that slice.
+public data RelativePath [copy] {
+    case Missing;
+    case Matched(span: |sp|::PathSpan);
 }
 
-public machine storage_selection_relative_len(
+public machine relative_path(
     selected: @[|sp|::PathSegment],
-    selected_len: u64,
-    stored: @[|sp|::PathSegment],
-    stored_len: u64
-) -> u64
-    requires selected_len <= selected.length
-    requires stored_len <= stored.length
+    stored: @[|sp|::PathSegment]
+) -> RelativePath
+    reaches none
 {
-    transition (stored_len < selected_len) {
-        true -> 999u64,
-        false -> {
-            transition (relative_prefix_loop(selected, selected_len, stored, 0u64)) {
-                true -> {
-                    stored_len - selected_len
+    transition {
+        selected.length > stored.length -> RelativePath::Missing,
+        _ -> match_prefix(selected, stored, 0u64)
+    }
+
+    machine match_prefix(
+        selected: @[|sp|::PathSegment],
+        stored: @[|sp|::PathSegment],
+        position: u64
+    ) -> RelativePath
+        requires position <= selected.length, selected.length <= stored.length
+        reaches none
+        terminates by selected.length - position
+    {
+        transition position < selected.length {
+            false -> RelativePath::Matched {
+                    span: |sp|::PathSpan { start: position, len: stored.length - position }
                 },
-                false -> 999u64
+            true -> {
+                let selector: |sp|::PathSegment = selected[position];
+                let resident: |sp|::PathSegment = stored[position];
+                let exact: bool = selector.kind == resident.kind && selector.a == resident.a && selector.b == resident.b;
+                let indexed: bool = selector.kind == |sp|::SP_SEG_RUNTIME_INDEX && resident.kind == |sp|::SP_SEG_FIXED_INDEX;
+                transition exact || indexed {
+                    true -> match_prefix(selected, stored, position + 1u64),
+                    false -> RelativePath::Missing
+                }
             }
         }
     }
 }
 
-// Mirrors stored_descriptor_paths expansion budget check.
-machine expansion_count_loop(
-    segs: @[|sp|::PathSegment],
+// One literal array length per runtime selector, in path order.
+// Zero means no expansion fits. Even the empty path selects one place.
+public machine stored_descriptor_expansion_count(
+    path: @[|sp|::PathSegment],
     extents: @[u64],
-    len: u64,
-    idx: u64,
-    maximum: u64,
-    count: u64
+    maximum: u64
 ) -> u64
-    requires len <= segs.length
-    requires len <= extents.length
-    requires idx <= len
-    requires maximum <= 10000u64
-    requires count <= maximum
-    terminates by len - idx
+    reaches none
 {
-    transition (idx >= len) {
-        true -> count,
-        false -> {
-            transition (segs[idx].kind == |sp|::SP_SEG_RUNTIME_INDEX) {
-                true -> {
-                    let ext: u64 = extents[idx];
-                    transition (ext == 0u64 || ext > maximum) {
-                        true -> 0u64,
-                        false -> {
-                            let next: u64 = count * ext;
-                            transition (next == 0u64 || next > maximum) {
-                                true -> 0u64,
-                                false -> expansion_count_loop(segs, extents, len, idx + 1u64, maximum, next)
+    transition {
+        maximum == 0u64 -> 0u64,
+        _ -> count_places(path, extents, maximum, 0u64, 1u64)
+    }
+
+    machine count_places(
+        path: @[|sp|::PathSegment],
+        extents: @[u64],
+        maximum: u64,
+        position: u64,
+        count: u64
+    ) -> u64
+        requires position <= path.length
+        reaches none
+        terminates by path.length - position
+    {
+        transition {
+            position == path.length && extents.length == 0u64 -> count,
+            position == path.length -> 0u64,
+            path[position].kind != |sp|::SP_SEG_RUNTIME_INDEX -> count_places(path, extents, maximum, position + 1u64, count),
+            extents.length == 0u64 -> 0u64,
+            _ -> {
+                let extent: u64 = extents[0u64];
+                transition {
+                    extent == 0u64 -> 0u64,
+                    count > maximum / extent -> 0u64,
+                    _ -> count_places(path, @extents[1u64..], maximum, position + 1u64, count *% extent)
+                }
+            }
+        }
+    }
+}
+
+// Store consecutive paths of path.length segments, with the rightmost
+// runtime index changing fastest. Check the complete budget before writing.
+public machine stored_descriptor_paths(
+    path: @[|sp|::PathSegment],
+    extents: @[u64],
+    maximum: u64,
+    output: @mutable [|sp|::PathSegment]
+) -> u64
+    reaches none
+{
+    let count: u64 = stored_descriptor_expansion_count(path, extents, maximum);
+    transition {
+        count == 0u64 || path.length == 0u64 -> count,
+        count > output.length / path.length -> 0u64,
+        _ -> write_paths(path, extents, output, 0u64, 0u64, count)
+    }
+
+    machine write_paths(
+        path: @[|sp|::PathSegment],
+        extents: @[u64],
+        output: @mutable [|sp|::PathSegment],
+        start: u64,
+        ordinal: u64,
+        count: u64
+    ) -> u64
+        requires ordinal <= count, start <= output.length
+        reaches none
+        terminates by count - ordinal
+    {
+        transition {
+            ordinal == count -> count,
+            path.length > output.length - start -> 0u64,
+            _ -> {
+                let end: u64 = start + path.length;
+                transition write_path(path, extents, @mutable output[start..end], path.length, ordinal) {
+                    true -> write_paths(path, extents, output, end, ordinal + 1u64, count),
+                    false -> 0u64
+                }
+            }
+        }
+    }
+
+    machine write_path(
+        path: @[|sp|::PathSegment],
+        extents: @[u64],
+        output: @mutable [|sp|::PathSegment],
+        remaining: u64,
+        ordinal: u64
+    ) -> bool
+        requires remaining <= path.length, remaining <= output.length
+        reaches none
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> ordinal == 0u64,
+            false -> {
+                let position: u64 = remaining - 1u64;
+                let segment: |sp|::PathSegment = path[position];
+                transition {
+                    segment.kind != |sp|::SP_SEG_RUNTIME_INDEX -> {
+                        output[position] = segment;
+                        write_path(path, extents, output, position, ordinal)
+                    },
+                    extents.length == 0u64 -> false,
+                    _ -> {
+                        let last: u64 = extents.length - 1u64;
+                        let extent: u64 = extents[last];
+                        transition extent == 0u64 {
+                            true -> false,
+                            false -> {
+                                output[position] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: ordinal % extent, b: 0u64 };
+                                write_path(path, @extents[..last], output, position, ordinal / extent)
                             }
                         }
                     }
-                },
-                false -> expansion_count_loop(segs, extents, len, idx + 1u64, maximum, count)
+                }
             }
         }
-    }
-}
-
-public machine stored_descriptor_expansion_count(
-    segs: @[|sp|::PathSegment],
-    extents: @[u64],
-    len: u64,
-    maximum: u64
-) -> u64
-    requires len <= segs.length
-    requires len <= extents.length
-    requires maximum <= 10000u64
-{
-    transition (maximum == 0u64) {
-        true -> 0u64,
-        false -> expansion_count_loop(segs, extents, len, 0u64, maximum, 1u64)
     }
 }
