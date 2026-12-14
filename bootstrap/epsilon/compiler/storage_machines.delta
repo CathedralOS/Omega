@@ -35,7 +35,7 @@
       (match atoms
         ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
           (match steps2
-            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
               (match mach
                 ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
                   (match parameters

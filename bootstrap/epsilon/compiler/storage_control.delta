@@ -15,18 +15,17 @@
       (epsilon_delta_stored_expression context expression store output))))
 
 (def epsilon_delta_stored_arms ((context EpsilonDeltaContext)
-  (arms EpsilonArmList) (coordinate Int)) EpsilonDeltaCompilation
+  (arms EpsilonArmList) (coordinate Int) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
     (match arms
       (NoEpsilonArms (EpsilonDeltaCompiled
-        (epsilon_emit_stored_trap pool 9 (epsilon_pool_gen_output pool coordinate))))
+        (epsilon_emit_stored_trap pool 9 output)))
       ((MoreEpsilonArms arm rest)
         (match arm
           ((EpsilonArmSyntax start end pattern continuation)
-            (match (epsilon_delta_stored_continuation context continuation
-              (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate))
+            (match (epsilon_delta_stored_continuation context continuation store output)
               ((EpsilonDeltaCompiled selected)
-                (match (epsilon_delta_stored_arms context rest coordinate)
+                (match (epsilon_delta_stored_arms context rest coordinate store output)
                   ((EpsilonDeltaCompiled otherwise)
                     (epsilon_delta_arm_selector context pattern
                       (epsilon_pool_gen_scalar pool coordinate) selected otherwise))
@@ -280,7 +279,8 @@
                       ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaInternal coordinate))
                       ((EpsilonDataDeclaration start end name members)
                         (if (epsilon_delta_is_closed_enum members)
-                          (match (epsilon_delta_stored_arms context arms coordinate)
+                          (match (epsilon_delta_stored_arms context arms coordinate
+                            (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate))
                             ((EpsilonDeltaCompiled armText)
                               (epsilon_delta_stored_subject pool kind coordinate subjectText armText))
                             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
@@ -294,13 +294,15 @@
                 (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context subject)
                   (match (epsilon_delta_stored_operand context subject operand store output)
                     ((EpsilonDeltaCompiled subjectText)
-                      (match (epsilon_delta_stored_arms context arms coordinate)
-                        ((EpsilonDeltaCompiled armText)
-                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
-                            subjectText store output armText)))
-                        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+                      (match (epsilon_delta_operand_effects pool operand coordinate store output)
+                        ((EpsilonDeltaEffectsAt nextStore nextOutput)
+                          (match (epsilon_delta_stored_arms context arms coordinate nextStore nextOutput)
+                            ((EpsilonDeltaCompiled armText)
+                              (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
+                                subjectText store output armText)))
+                            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
                     ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                     ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                     ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))))))
@@ -325,7 +327,7 @@
           (match pnames
             ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
               (match steps2
-                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
                   (match mach
                     ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
                       (match capture
