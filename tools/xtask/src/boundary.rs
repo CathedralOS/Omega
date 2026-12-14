@@ -1622,9 +1622,14 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "source/subsystems/interpreter",
         &[
             "omega",
+            "wire",
             "compiler_foundation",
             "compiler_psi",
             "omega_bignum",
+            "interpreter_byte_sequences",
+            "interpreter_memory_extents",
+            "interpreter_storage_access",
+            "interpreter_host_numerics",
         ],
         "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_native",
     ),
@@ -1826,6 +1831,22 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "terminal_authority_receipts",
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
+    (
+        "source/subsystems/interpreter/byte-sequences",
+        "interpreter_byte_sequences",
+    ),
+    (
+        "source/subsystems/interpreter/memory-extents",
+        "interpreter_memory_extents",
+    ),
+    (
+        "source/subsystems/interpreter/storage-access",
+        "interpreter_storage_access",
+    ),
+    (
+        "source/subsystems/interpreter/host/numerics",
+        "interpreter_host_numerics",
+    ),
     (
         "source/subsystems/interpreter/numeric-imports",
         "interpreter_numeric_imports",

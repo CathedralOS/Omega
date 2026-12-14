@@ -22,6 +22,10 @@ This file implements M27's byte-addressable Psi interpreter memory model
 */
 // --- Constants & Error Codes ---
 
+use {wire}/codec_bytes.omg as wire_bytes;
+use {interpreter_memory_extents}/extent.omg as extents;
+use {interpreter_storage_access}/authorization.omg as storage_auth;
+
 public const PSI_MEM_SLAB_SIZE: u64 = 16384;
 public const PSI_MEM_MAX_EXTENTS: u64 = 32;
 public const PSI_MEM_MAX_REFS: u64 = 32;
@@ -158,8 +162,7 @@ machine zero_slab_range(
                 mem.slab[i] = 0;
                 walk(mem, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -190,8 +193,7 @@ machine zero_init_bits(
                 mem.init_bits[i] = 0;
                 walk(mem, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -215,8 +217,7 @@ machine zero_tables(
                 mem.ref_active[i] = 0;
                 walk32(mem, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk16(
@@ -231,8 +232,7 @@ machine zero_tables(
                 mem.loan_active[i] = 0;
                 walk16(mem, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -275,8 +275,7 @@ machine mark_byte_init(
 ) {
     transition abs_addr < 16384 {
         true -> set_bit(mem, abs_addr >> 3, (abs_addr & 7) as u8),
-        _ -> {
-        }
+        _ -> {}
     }
     machine set_bit(
         mem: @mutable PsiMemArena,
@@ -310,6 +309,57 @@ machine is_byte_init(
     }
 }
 
+machine mark_range_init(
+    mem: @mutable PsiMemArena,
+    abs_addr: u64,
+    width: u64
+) {
+    walk(mem, abs_addr, width, 0);
+    machine walk(
+        mem: @mutable PsiMemArena,
+        base: u64,
+        count: u64,
+        offset: u64
+    )
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition offset < count && base <= PSI_MEM_SLAB_SIZE && offset < PSI_MEM_SLAB_SIZE - base {
+            true -> {
+                mark_byte_init(mem, base + offset);
+                walk(mem, base, count, offset + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine is_range_init(
+    mem: @PsiMemArena,
+    abs_addr: u64,
+    width: u64
+) -> bool {
+    walk(mem, abs_addr, width, 0)
+    machine walk(
+        mem: @PsiMemArena,
+        base: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition offset < count {
+            true ->
+                match base <= PSI_MEM_SLAB_SIZE && offset < PSI_MEM_SLAB_SIZE - base && is_byte_init(mem, base + offset) {
+                    true -> walk(mem, base, count, offset + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
 machine bump_dirty(
     mem: @mutable PsiMemArena,
     end_addr: u64
@@ -319,8 +369,7 @@ machine bump_dirty(
         true -> {
             mem.dirty_bytes = end_addr;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -483,6 +532,47 @@ public machine psi_mem_free_extent(
     }
 }
 
+machine slot_to_extent(
+    mem: @PsiMemArena,
+    idx: u64,
+    rights: u64
+) -> |extents|::Extent
+    requires idx < 32
+{
+    |extents|::Extent {
+        base: mem.ext_base[idx] as u64,
+        length: mem.ext_len[idx] as u64,
+        address_space: 0u64,
+        rights_mask: rights,
+        provenance: 0u64,
+        era: 0u64,
+        origin_id: mem.ext_alloc_id[idx] as u64,
+        lineage_root: mem.ext_lineage_id[idx] as u64,
+        lineage_path: |extents|::SplitPath {
+            bits: mem.ext_lineage_bits[idx] as u64,
+            depth: mem.ext_lineage_depth[idx] as u64
+        },
+        sharing: |extents|::SHARING_EXCLUSIVE
+    }
+}
+
+machine write_extent_slot(
+    mem: @mutable PsiMemArena,
+    idx: u64,
+    extent: |extents|::Extent
+)
+    requires idx < 32
+{
+    mem.ext_alloc_id[idx] = (extent.origin_id & 4294967295u64) as u32;
+    mem.ext_base[idx] = (extent.base & 4294967295u64) as u32;
+    mem.ext_len[idx] = (extent.length & 4294967295u64) as u32;
+    mem.ext_lineage_id[idx] = (extent.lineage_root & 4294967295u64) as u32;
+    mem.ext_lineage_bits[idx] = (extent.lineage_path.bits & 4294967295u64) as u32;
+    mem.ext_lineage_depth[idx] = (extent.lineage_path.depth & 255u64) as u8;
+    mem.ext_perm[idx] = (extent.rights_mask & 255u64) as u8;
+    mem.ext_state[idx] = EXT_STATE_LIVE;
+}
+
 // Monotonic permission attenuation: new_perm must be a subset of current perm.
 public machine psi_mem_attenuate(
     mem: @mutable PsiMemArena,
@@ -500,23 +590,19 @@ public machine psi_mem_attenuate(
     ) -> u8
         requires idx < 32
     {
-        let st: u8 = mem.ext_state[idx];
-        let old_p: u8 = mem.ext_perm[idx];
-        transition {
-            st != EXT_STATE_LIVE -> CHK_MEM_UAF,
-            (new_perm & (~old_p)) != 0 -> CHK_MEM_PERM,
-            _ -> write_p(mem, idx, new_perm)
+        transition mem.ext_state[idx] != EXT_STATE_LIVE {
+            true -> CHK_MEM_UAF,
+            _ -> {
+                let attenuated: |extents|::ExtentResult = |extents|::extent_attenuate(slot_to_extent(mem, idx, mem.ext_perm[idx] as u64), new_perm as u64);
+                transition attenuated.status == |extents|::EXT_OK {
+                    true -> {
+                        mem.ext_perm[idx] = (attenuated.extent.rights_mask & 255u64) as u8;
+                        CHK_MEM_OK
+                    },
+                    _ -> CHK_MEM_PERM
+                }
+            }
         }
-    }
-    machine write_p(
-        mem: @mutable PsiMemArena,
-        idx: u64,
-        new_perm: u8
-    ) -> u8
-        requires idx < 32
-    {
-        mem.ext_perm[idx] = new_perm;
-        CHK_MEM_OK
     }
 }
 
@@ -545,20 +631,25 @@ public machine psi_mem_split_at(
         requires idx < 32
     {
         let st: u8 = mem.ext_state[idx];
-        let len: u64 = mem.ext_len[idx] as u64;
         let depth: u8 = mem.ext_lineage_depth[idx];
         transition {
             st != EXT_STATE_LIVE -> CHK_MEM_UAF,
-            split_off == 0 || split_off >= len -> CHK_MEM_SPLIT_MERGE,
             depth >= 30 -> CHK_MEM_SPLIT_MERGE,
             extent_has_active_borrow_or_loan(mem, slot) -> CHK_MEM_ALIAS,
-            _ -> alloc_children(mem, idx, split_off, out_left, out_right)
+            _ -> {
+                let split_res: |extents|::SplitResult = |extents|::extent_split_at(slot_to_extent(mem, idx, mem.ext_perm[idx] as u64), split_off);
+                transition split_res.status == |extents|::EXT_OK {
+                    true -> alloc_children(mem, idx, split_res.lower, split_res.upper, out_left, out_right),
+                    _ -> CHK_MEM_SPLIT_MERGE
+                }
+            }
         }
     }
     machine alloc_children(
         mem: @mutable PsiMemArena,
         pidx: u64,
-        split_off: u64,
+        lower: |extents|::Extent,
+        upper: |extents|::Extent,
         out_left: @mutable u64,
         out_right: @mutable u64
     ) -> u8
@@ -566,7 +657,7 @@ public machine psi_mem_split_at(
     {
         let l_slot: u64 = alloc_ext_slot(mem);
         transition l_slot >= 1 && l_slot <= 32 {
-            true -> reserve_left(mem, pidx, l_slot - 1, split_off, out_left, out_right),
+            true -> reserve_left(mem, pidx, l_slot - 1, lower, upper, out_left, out_right),
             _ -> CHK_MEM_OOB
         }
     }
@@ -574,7 +665,8 @@ public machine psi_mem_split_at(
         mem: @mutable PsiMemArena,
         pidx: u64,
         lidx: u64,
-        split_off: u64,
+        lower: |extents|::Extent,
+        upper: |extents|::Extent,
         out_left: @mutable u64,
         out_right: @mutable u64
     ) -> u8
@@ -583,84 +675,28 @@ public machine psi_mem_split_at(
         mem.ext_state[lidx] = EXT_STATE_LIVE;
         let r_slot: u64 = alloc_ext_slot(mem);
         transition r_slot >= 1 && r_slot <= 32 {
-            true -> commit_split(mem, pidx, lidx, r_slot - 1, split_off, out_left, out_right),
-            _ -> rollback_left(mem, lidx)
+            true -> commit_split(mem, pidx, lidx, r_slot - 1, lower, upper, out_left, out_right),
+            _ -> {
+                mem.ext_state[lidx] = EXT_STATE_UNUSED;
+                CHK_MEM_OOB
+            }
         }
-    }
-    machine rollback_left(
-        mem: @mutable PsiMemArena,
-        lidx: u64
-    ) -> u8
-        requires lidx < 32
-    {
-        mem.ext_state[lidx] = EXT_STATE_UNUSED;
-        CHK_MEM_OOB
     }
     machine commit_split(
         mem: @mutable PsiMemArena,
         pidx: u64,
         lidx: u64,
         ridx: u64,
-        split_off: u64,
+        lower: |extents|::Extent,
+        upper: |extents|::Extent,
         out_left: @mutable u64,
         out_right: @mutable u64
     ) -> u8
         requires pidx < 32, lidx < 32, ridx < 32
     {
-        let pbase: u32 = mem.ext_base[pidx];
-        let plen: u32 = mem.ext_len[pidx];
-        let pdepth: u8 = mem.ext_lineage_depth[pidx];
-        let pbits: u32 = mem.ext_lineage_bits[pidx];
-        let pperm: u8 = mem.ext_perm[pidx];
-        let paid: u32 = mem.ext_alloc_id[pidx];
-        let plid: u32 = mem.ext_lineage_id[pidx];
-        let soff32: u32 = match split_off <= 16384 {
-            true -> split_off as u32,
-            _ -> 0
-        };
-        transition split_off <= 16384 && soff32 <= 16384 && pdepth < 31 && soff32 < plen && pbase <= 16384 - soff32 {
-            true -> write_children(mem, pidx, lidx, ridx, pbase, plen, soff32, pdepth, pbits, pperm, paid, plid, out_left, out_right),
-            _ -> rollback_left(mem, lidx)
-        }
-    }
-    machine write_children(
-        mem: @mutable PsiMemArena,
-        pidx: u64,
-        lidx: u64,
-        ridx: u64,
-        pbase: u32,
-        plen: u32,
-        soff32: u32,
-        pdepth: u8,
-        pbits: u32,
-        pperm: u8,
-        paid: u32,
-        plid: u32,
-        out_left: @mutable u64,
-        out_right: @mutable u64
-    ) -> u8
-        requires pidx < 32, lidx < 32, ridx < 32, pdepth < 31, soff32 <= 16384, soff32 < plen, pbase <= 16384 - soff32
-    {
-        let rbit: u32 = 1u32 << (pdepth as u32);
         mem.ext_state[pidx] = EXT_STATE_SPLIT;
-        mem.ext_alloc_id[lidx] = paid;
-        mem.ext_base[lidx] = pbase;
-        mem.ext_len[lidx] = soff32;
-        mem.ext_lineage_id[lidx] = plid;
-        mem.ext_lineage_bits[lidx] = pbits;
-        mem.ext_lineage_depth[lidx] = pdepth + 1;
-        mem.ext_perm[lidx] = pperm;
-        mem.ext_state[lidx] = EXT_STATE_LIVE;
-
-        mem.ext_alloc_id[ridx] = paid;
-        mem.ext_base[ridx] = pbase + soff32;
-        mem.ext_len[ridx] = plen - soff32;
-        mem.ext_lineage_id[ridx] = plid;
-        mem.ext_lineage_bits[ridx] = pbits | rbit;
-        mem.ext_lineage_depth[ridx] = pdepth + 1;
-        mem.ext_perm[ridx] = pperm;
-        mem.ext_state[ridx] = EXT_STATE_LIVE;
-
+        write_extent_slot(mem, lidx, lower);
+        write_extent_slot(mem, ridx, upper);
         $out_left = lidx + 1;
         $out_right = ridx + 1;
         CHK_MEM_OK
@@ -691,80 +727,29 @@ public machine psi_mem_merge(
     {
         let lst: u8 = mem.ext_state[lidx];
         let rst: u8 = mem.ext_state[ridx];
-        let ld: u8 = mem.ext_lineage_depth[lidx];
-        let rd: u8 = mem.ext_lineage_depth[ridx];
-        let same_root: bool = mem.ext_alloc_id[lidx] == mem.ext_alloc_id[ridx] && mem.ext_lineage_id[lidx] == mem.ext_lineage_id[ridx];
-        let contig: bool = (mem.ext_base[lidx] as u64) + (mem.ext_len[lidx] as u64) == (mem.ext_base[ridx] as u64);
+        let shared_perm: u64 = (mem.ext_perm[lidx] & mem.ext_perm[ridx]) as u64;
+        let ordered: bool = mem.ext_base[lidx] < mem.ext_base[ridx];
+        let merged_res: |extents|::ExtentResult = |extents|::extent_merge(slot_to_extent(mem, lidx, shared_perm), slot_to_extent(mem, ridx, shared_perm));
         transition {
             lst != EXT_STATE_LIVE || rst != EXT_STATE_LIVE -> CHK_MEM_UAF,
-            !same_root || ld != rd || !contig -> CHK_MEM_SPLIT_MERGE,
+            !ordered || merged_res.status != |extents|::EXT_OK -> CHK_MEM_SPLIT_MERGE,
             extent_has_active_borrow_or_loan(mem, lslot) || extent_has_active_borrow_or_loan(mem, rslot) -> CHK_MEM_ALIAS,
-            _ -> check_depth(mem, lidx, ridx, ld, out_merged)
-        }
-    }
-    machine check_depth(
-        mem: @mutable PsiMemArena,
-        lidx: u64,
-        ridx: u64,
-        ld: u8,
-        out_merged: @mutable u64
-    ) -> u8
-        requires lidx < 32, ridx < 32
-    {
-        transition ld >= 1 && ld <= 31 {
-            true -> check_bits(mem, lidx, ridx, ld - 1, out_merged),
-            _ -> CHK_MEM_SPLIT_MERGE
-        }
-    }
-    machine check_bits(
-        mem: @mutable PsiMemArena,
-        lidx: u64,
-        ridx: u64,
-        parent_depth: u8,
-        out_merged: @mutable u64
-    ) -> u8
-        requires lidx < 32, ridx < 32, parent_depth < 31
-    {
-        let bit: u32 = 1u32 << (parent_depth as u32);
-        let lbits: u32 = mem.ext_lineage_bits[lidx];
-        let rbits: u32 = mem.ext_lineage_bits[ridx];
-        let is_sib: bool = (lbits & bit) == 0 && (rbits & bit) == bit && (lbits ^ rbits) == bit;
-        transition is_sib {
-            true -> commit_merge(mem, lidx, ridx, parent_depth, lbits, out_merged),
-            _ -> CHK_MEM_SPLIT_MERGE
+            merged_res.extent.length > PSI_MEM_SLAB_SIZE -> CHK_MEM_OOB,
+            _ -> commit_merge(mem, lidx, ridx, merged_res.extent, out_merged)
         }
     }
     machine commit_merge(
         mem: @mutable PsiMemArena,
         lidx: u64,
         ridx: u64,
-        parent_depth: u8,
-        pbits: u32,
+        merged: |extents|::Extent,
         out_merged: @mutable u64
     ) -> u8
         requires lidx < 32, ridx < 32
     {
         let mslot: u64 = alloc_ext_slot(mem);
         transition mslot >= 1 && mslot <= 32 {
-            true -> write_merged(mem, lidx, ridx, mslot - 1, parent_depth, pbits, out_merged),
-            _ -> CHK_MEM_OOB
-        }
-    }
-    machine write_merged(
-        mem: @mutable PsiMemArena,
-        lidx: u64,
-        ridx: u64,
-        midx: u64,
-        parent_depth: u8,
-        pbits: u32,
-        out_merged: @mutable u64
-    ) -> u8
-        requires lidx < 32, ridx < 32, midx < 32
-    {
-        let l_len: u32 = mem.ext_len[lidx];
-        let r_len: u32 = mem.ext_len[ridx];
-        transition l_len <= 16384 && r_len <= 16384 - l_len {
-            true -> finish_merge(mem, lidx, ridx, midx, l_len + r_len, parent_depth, pbits, out_merged),
+            true -> finish_merge(mem, lidx, ridx, mslot - 1, merged, out_merged),
             _ -> CHK_MEM_OOB
         }
     }
@@ -773,21 +758,12 @@ public machine psi_mem_merge(
         lidx: u64,
         ridx: u64,
         midx: u64,
-        total_len: u32,
-        parent_depth: u8,
-        pbits: u32,
+        merged: |extents|::Extent,
         out_merged: @mutable u64
     ) -> u8
         requires lidx < 32, ridx < 32, midx < 32
     {
-        mem.ext_alloc_id[midx] = mem.ext_alloc_id[lidx];
-        mem.ext_base[midx] = mem.ext_base[lidx];
-        mem.ext_len[midx] = total_len;
-        mem.ext_lineage_id[midx] = mem.ext_lineage_id[lidx];
-        mem.ext_lineage_bits[midx] = pbits;
-        mem.ext_lineage_depth[midx] = parent_depth;
-        mem.ext_perm[midx] = mem.ext_perm[lidx] & mem.ext_perm[ridx];
-        mem.ext_state[midx] = EXT_STATE_LIVE;
+        write_extent_slot(mem, midx, merged);
         mem.ext_state[lidx] = EXT_STATE_SPLIT;
         mem.ext_state[ridx] = EXT_STATE_SPLIT;
         $out_merged = midx + 1;
@@ -884,20 +860,13 @@ public machine psi_mem_store_u8(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 1, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr < 16384 {
-        true -> wr(mem, abs_addr, val),
+        true -> {
+            _ = |wire_bytes|::write_byte(@mutable mem.slab[..], abs_addr, val);
+            mark_range_init(mem, abs_addr, 1);
+            bump_dirty(mem, abs_addr + 1);
+            CHK_MEM_OK
+        },
         _ -> rc
-    }
-    machine wr(
-        mem: @mutable PsiMemArena,
-        a: u64,
-        val: u8
-    ) -> u8
-        requires a < 16384
-    {
-        mem.slab[a] = val;
-        mark_byte_init(mem, a);
-        bump_dirty(mem, a + 1);
-        CHK_MEM_OK
     }
 }
 
@@ -910,22 +879,13 @@ public machine psi_mem_store_u16(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 2, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16382 {
-        true -> wr(mem, abs_addr, val),
+        true -> {
+            _ = |wire_bytes|::write_u16(@mutable mem.slab[..], abs_addr, val);
+            mark_range_init(mem, abs_addr, 2);
+            bump_dirty(mem, abs_addr + 2);
+            CHK_MEM_OK
+        },
         _ -> rc
-    }
-    machine wr(
-        mem: @mutable PsiMemArena,
-        a: u64,
-        val: u16
-    ) -> u8
-        requires a <= 16382
-    {
-        mem.slab[a] = (val & 255) as u8;
-        mem.slab[a + 1] = ((val >> 8) & 255) as u8;
-        mark_byte_init(mem, a);
-        mark_byte_init(mem, a + 1);
-        bump_dirty(mem, a + 2);
-        CHK_MEM_OK
     }
 }
 
@@ -938,26 +898,13 @@ public machine psi_mem_store_u32(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 4, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16380 {
-        true -> wr(mem, abs_addr, val),
+        true -> {
+            _ = |wire_bytes|::write_u32(@mutable mem.slab[..], abs_addr, val);
+            mark_range_init(mem, abs_addr, 4);
+            bump_dirty(mem, abs_addr + 4);
+            CHK_MEM_OK
+        },
         _ -> rc
-    }
-    machine wr(
-        mem: @mutable PsiMemArena,
-        a: u64,
-        val: u32
-    ) -> u8
-        requires a <= 16380
-    {
-        mem.slab[a] = (val & 255) as u8;
-        mem.slab[a + 1] = ((val >> 8) & 255) as u8;
-        mem.slab[a + 2] = ((val >> 16) & 255) as u8;
-        mem.slab[a + 3] = ((val >> 24) & 255) as u8;
-        mark_byte_init(mem, a);
-        mark_byte_init(mem, a + 1);
-        mark_byte_init(mem, a + 2);
-        mark_byte_init(mem, a + 3);
-        bump_dirty(mem, a + 4);
-        CHK_MEM_OK
     }
 }
 
@@ -970,34 +917,13 @@ public machine psi_mem_store_u64(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 8, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16376 {
-        true -> wr(mem, abs_addr, val),
+        true -> {
+            _ = |wire_bytes|::write_u64(@mutable mem.slab[..], abs_addr, val);
+            mark_range_init(mem, abs_addr, 8);
+            bump_dirty(mem, abs_addr + 8);
+            CHK_MEM_OK
+        },
         _ -> rc
-    }
-    machine wr(
-        mem: @mutable PsiMemArena,
-        a: u64,
-        val: u64
-    ) -> u8
-        requires a <= 16376
-    {
-        mem.slab[a] = (val & 255) as u8;
-        mem.slab[a + 1] = ((val >> 8) & 255) as u8;
-        mem.slab[a + 2] = ((val >> 16) & 255) as u8;
-        mem.slab[a + 3] = ((val >> 24) & 255) as u8;
-        mem.slab[a + 4] = ((val >> 32) & 255) as u8;
-        mem.slab[a + 5] = ((val >> 40) & 255) as u8;
-        mem.slab[a + 6] = ((val >> 48) & 255) as u8;
-        mem.slab[a + 7] = ((val >> 56) & 255) as u8;
-        mark_byte_init(mem, a);
-        mark_byte_init(mem, a + 1);
-        mark_byte_init(mem, a + 2);
-        mark_byte_init(mem, a + 3);
-        mark_byte_init(mem, a + 4);
-        mark_byte_init(mem, a + 5);
-        mark_byte_init(mem, a + 6);
-        mark_byte_init(mem, a + 7);
-        bump_dirty(mem, a + 8);
-        CHK_MEM_OK
     }
 }
 
@@ -1011,23 +937,15 @@ public machine psi_mem_load_u8(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 1, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr < 16384 {
-        true -> rd(mem, abs_addr, out_val),
-        _ -> rc
-    }
-    machine rd(
-        mem: @PsiMemArena,
-        a: u64,
-        out_val: @mutable u64
-    ) -> u8
-        requires a < 16384
-    {
-        transition is_byte_init(mem, a) {
-            true -> {
-                $out_val = mem.slab[a] as u64;
-                CHK_MEM_OK
+        true ->
+            match is_range_init(mem, abs_addr, 1) {
+                true -> {
+                    $out_val = mem.slab[abs_addr] as u64;
+                    CHK_MEM_OK
+                },
+                _ -> CHK_MEM_UNINIT
             },
-            _ -> CHK_MEM_UNINIT
-        }
+        _ -> rc
     }
 }
 
@@ -1041,23 +959,15 @@ public machine psi_mem_load_u16(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 2, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16382 {
-        true -> rd(mem, abs_addr, out_val),
-        _ -> rc
-    }
-    machine rd(
-        mem: @PsiMemArena,
-        a: u64,
-        out_val: @mutable u64
-    ) -> u8
-        requires a <= 16382
-    {
-        transition is_byte_init(mem, a) && is_byte_init(mem, a + 1) {
-            true -> {
-                $out_val = (mem.slab[a] as u64) | ((mem.slab[a + 1] as u64) << 8);
-                CHK_MEM_OK
+        true ->
+            match is_range_init(mem, abs_addr, 2) {
+                true -> {
+                    $out_val = |wire_bytes|::u16_from_le_bytes(mem.slab[abs_addr], mem.slab[abs_addr + 1]) as u64;
+                    CHK_MEM_OK
+                },
+                _ -> CHK_MEM_UNINIT
             },
-            _ -> CHK_MEM_UNINIT
-        }
+        _ -> rc
     }
 }
 
@@ -1071,24 +981,15 @@ public machine psi_mem_load_u32(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 4, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16380 {
-        true -> rd(mem, abs_addr, out_val),
-        _ -> rc
-    }
-    machine rd(
-        mem: @PsiMemArena,
-        a: u64,
-        out_val: @mutable u64
-    ) -> u8
-        requires a <= 16380
-    {
-        let ok_init: bool = is_byte_init(mem, a) && is_byte_init(mem, a + 1) && is_byte_init(mem, a + 2) && is_byte_init(mem, a + 3);
-        transition ok_init {
-            true -> {
-                $out_val = (mem.slab[a] as u64) | ((mem.slab[a + 1] as u64) << 8) | ((mem.slab[a + 2] as u64) << 16) | ((mem.slab[a + 3] as u64) << 24);
-                CHK_MEM_OK
+        true ->
+            match is_range_init(mem, abs_addr, 4) {
+                true -> {
+                    $out_val = |wire_bytes|::u32_from_le_bytes(mem.slab[abs_addr], mem.slab[abs_addr + 1], mem.slab[abs_addr + 2], mem.slab[abs_addr + 3]) as u64;
+                    CHK_MEM_OK
+                },
+                _ -> CHK_MEM_UNINIT
             },
-            _ -> CHK_MEM_UNINIT
-        }
+        _ -> rc
     }
 }
 
@@ -1102,27 +1003,24 @@ public machine psi_mem_load_u64(
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 8, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16376 {
-        true -> rd(mem, abs_addr, out_val),
-        _ -> rc
-    }
-    machine rd(
-        mem: @PsiMemArena,
-        a: u64,
-        out_val: @mutable u64
-    ) -> u8
-        requires a <= 16376
-    {
-        let ok_init: bool = is_byte_init(mem, a) && is_byte_init(mem, a + 1) && is_byte_init(mem, a + 2) && is_byte_init(mem, a + 3) && is_byte_init(mem, a + 4)
-            && is_byte_init(mem, a + 5) && is_byte_init(mem, a + 6) && is_byte_init(mem, a + 7);
-        transition ok_init {
-            true -> {
-                let lo32: u32 = (mem.slab[a] as u32) | ((mem.slab[a + 1] as u32) << 8) | ((mem.slab[a + 2] as u32) << 16) | ((mem.slab[a + 3] as u32) << 24);
-                let hi32: u32 = (mem.slab[a + 4] as u32) | ((mem.slab[a + 5] as u32) << 8) | ((mem.slab[a + 6] as u32) << 16) | ((mem.slab[a + 7] as u32) << 24);
-                $out_val = (lo32 as u64) | ((hi32 as u64) << 32);
-                CHK_MEM_OK
+        true ->
+            match is_range_init(mem, abs_addr, 8) {
+                true -> {
+                    $out_val = |wire_bytes|::u64_from_le_bytes(
+                        mem.slab[abs_addr],
+                        mem.slab[abs_addr + 1],
+                        mem.slab[abs_addr + 2],
+                        mem.slab[abs_addr + 3],
+                        mem.slab[abs_addr + 4],
+                        mem.slab[abs_addr + 5],
+                        mem.slab[abs_addr + 6],
+                        mem.slab[abs_addr + 7]
+                    );
+                    CHK_MEM_OK
+                },
+                _ -> CHK_MEM_UNINIT
             },
-            _ -> CHK_MEM_UNINIT
-        }
+        _ -> rc
     }
 }
 
@@ -1354,13 +1252,11 @@ public machine psi_ref_pop_frame(
                     true -> {
                         mem.ref_active[i] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(mem, fd, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1728,29 +1624,61 @@ public machine psi_loan_end(
 
 // --- Runtime Storage-Access Authorization (`psi_authorize_field_access`) ---
 
-machine is_ordering_legal(
-    access_kind: u8,
-    ordering: u8
-) -> bool {
-    transition {
-        access_kind >= ACC_READ && access_kind <= ACC_COMPOUND_MUT -> (ordering == ORD_NONE),
-        access_kind == ACC_ATOMIC_LOAD -> (ordering == ORD_RELAXED || ordering == ORD_ACQUIRE || ordering == ORD_SEQ_CST),
-        access_kind == ACC_ATOMIC_STORE -> (ordering == ORD_RELAXED || ordering == ORD_RELEASE || ordering == ORD_SEQ_CST),
-        access_kind >= ACC_ATOMIC_SWAP && access_kind <= ACC_ATOMIC_MAX -> (ordering >= ORD_RELAXED && ordering <= ORD_SEQ_CST),
-        _ -> false
+machine canonical_access_op(
+    access_kind: u8
+) -> u8 {
+    match access_kind {
+        1 -> |storage_auth|::OP_READ,
+        2 -> |storage_auth|::OP_TAKE,
+        3 -> |storage_auth|::OP_WRITE,
+        4 -> |storage_auth|::OP_COMPOUND_MUTATION,
+        5 -> |storage_auth|::OP_ATOMIC_LOAD,
+        6 -> |storage_auth|::OP_ATOMIC_STORE,
+        7 -> |storage_auth|::OP_ATOMIC_SWAP,
+        8 -> |storage_auth|::OP_ATOMIC_CAS,
+        9 -> |storage_auth|::OP_ATOMIC_FETCH_ADD,
+        10 -> |storage_auth|::OP_ATOMIC_FETCH_SUB,
+        11 -> |storage_auth|::OP_ATOMIC_FETCH_AND,
+        12 -> |storage_auth|::OP_ATOMIC_FETCH_OR,
+        13 -> |storage_auth|::OP_ATOMIC_FETCH_XOR,
+        14 -> |storage_auth|::OP_ATOMIC_FETCH_ADD,
+        15 -> |storage_auth|::OP_ATOMIC_FETCH_ADD,
+        _ -> 255u8
     }
 }
 
-machine required_perm_for_access(
-    access_kind: u8
+machine canonical_ordering(
+    access_kind: u8,
+    ordering: u8
 ) -> u8 {
     transition {
-        access_kind == ACC_READ || access_kind == ACC_ATOMIC_LOAD -> EXT_PERM_READ,
-        access_kind == ACC_WRITE || access_kind == ACC_ATOMIC_STORE -> EXT_PERM_WRITE,
-        access_kind == ACC_TAKE || access_kind == ACC_COMPOUND_MUT -> EXT_PERM_RW,
-        access_kind >= ACC_ATOMIC_SWAP && access_kind <= ACC_ATOMIC_MAX -> EXT_PERM_RW,
-        _ -> 255
+        access_kind >= ACC_READ && access_kind <= ACC_COMPOUND_MUT ->
+            match ordering == ORD_NONE {
+                true -> |storage_auth|::ORD_NO_ORDERING,
+                _ -> 255u8
+            },
+        access_kind >= ACC_ATOMIC_LOAD && access_kind <= ACC_ATOMIC_MAX && ordering >= ORD_RELAXED && ordering <= ORD_SEQ_CST -> ordering - 1u8,
+        _ -> 255u8
     }
+}
+
+machine extent_perm_to_auth_mask(
+    perm: u8
+) -> u64 {
+    let read_bits: u64 = match (perm & EXT_PERM_READ) != 0 {
+        true -> |storage_auth|::PERM_READ | |storage_auth|::PERM_ATOMIC_LOAD,
+        _ -> 0u64
+    };
+    let write_bits: u64 = match (perm & EXT_PERM_WRITE) != 0 {
+        true -> |storage_auth|::PERM_WRITE | |storage_auth|::PERM_ATOMIC_STORE,
+        _ -> 0u64
+    };
+    let rw_bits: u64 = match (perm & EXT_PERM_RW) == EXT_PERM_RW {
+        true ->
+            |storage_auth|::PERM_TAKE | |storage_auth|::PERM_SWAP | |storage_auth|::PERM_ATOMIC_FETCH_ADD | |storage_auth|::PERM_ATOMIC_FETCH_SUB | |storage_auth|::PERM_ATOMIC_FETCH_XOR | |storage_auth|::PERM_ATOMIC_FETCH_OR | |storage_auth|::PERM_ATOMIC_FETCH_AND | |storage_auth|::PERM_ATOMIC_SWAP | |storage_auth|::PERM_ATOMIC_CAS,
+        _ -> 0u64
+    };
+    read_bits | write_bits | rw_bits
 }
 
 public machine psi_authorize_field_access(
@@ -1761,12 +1689,18 @@ public machine psi_authorize_field_access(
     access_kind: u8,
     ordering: u8
 ) -> u8 {
-    let need_perm: u8 = required_perm_for_access(access_kind);
-    let is_mut: bool = (need_perm & EXT_PERM_WRITE) != 0;
+    let op_kind: u8 = canonical_access_op(access_kind);
+    let canon_ord: u8 = canonical_ordering(access_kind, ordering);
+    let ordering_ok: bool = op_kind != 255u8 && canon_ord != 255u8 && |storage_auth|::validate_operation_ordering(
+        op_kind,
+        canon_ord,
+        |storage_auth|::ORD_NO_ORDERING
+    );
+    let is_mut: bool = access_kind != ACC_READ && access_kind != ACC_ATOMIC_LOAD;
     transition {
-        !is_ordering_legal(access_kind, ordering) -> CHK_MEM_AUTH_ACCESS,
+        !ordering_ok -> CHK_MEM_AUTH_ACCESS,
         ext_slot < 1 || ext_slot > 32 -> CHK_MEM_UAF,
-        _ -> check_region(mem, ext_slot - 1, ext_slot, field_off, field_len, need_perm, is_mut)
+        _ -> check_region(mem, ext_slot - 1, ext_slot, field_off, field_len, op_kind, canon_ord, is_mut)
     }
     machine check_region(
         mem: @PsiMemArena,
@@ -1774,18 +1708,33 @@ public machine psi_authorize_field_access(
         ext_slot: u64,
         field_off: u64,
         field_len: u64,
-        need_perm: u8,
+        op_kind: u8,
+        canon_ord: u8,
         is_mut: bool
     ) -> u8
         requires eidx < 32
     {
         let st: u8 = mem.ext_state[eidx];
         let elen: u64 = mem.ext_len[eidx] as u64;
-        let perm: u8 = mem.ext_perm[eidx];
+        let descriptor: |storage_auth|::FieldAccessDescriptor = |storage_auth|::FieldAccessDescriptor {
+            field_key: field_off,
+            observation: |storage_auth|::OBS_STABLE,
+            permissions_mask: extent_perm_to_auth_mask(mem.ext_perm[eidx]),
+            byte_offset: field_off,
+            byte_width: field_len
+        };
+        let auth_status: u8 = |storage_auth|::authorize_descriptor(
+            descriptor,
+            |storage_auth|::BORROW_EXCLUSIVE,
+            |storage_auth|::BORROW_EXCLUSIVE,
+            op_kind,
+            canon_ord,
+            |storage_auth|::ORD_NO_ORDERING
+        );
         transition {
             st != EXT_STATE_LIVE -> CHK_MEM_UAF,
             field_len == 0 || field_off > elen || field_len > elen - field_off -> CHK_MEM_OOB,
-            (perm & need_perm) != need_perm -> CHK_MEM_PERM,
+            auth_status != |storage_auth|::AUTH_OK -> CHK_MEM_PERM,
             is_mut && ref_conflicts(mem, ext_slot, field_off, field_len, true) -> CHK_MEM_ALIAS,
             _ -> CHK_MEM_OK
         }

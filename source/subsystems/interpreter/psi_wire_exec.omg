@@ -11,6 +11,8 @@ use psi_wire_progress.omg as progress;
 use scalar-operations/boolean_and_float_ops.omg as comparisons;
 use scalar-operations/float_result_policy.omg as floats;
 use {compiler_psi}/semantics/integer_operations.omg as integers;
+use {interpreter_byte_sequences}/equality.omg as byte_equality;
+use {interpreter_byte_sequences}/predicate.omg as byte_predicates;
 
 public machine decode_blk_row(
     buf: @mutable |pw_cod|::PsiBuffer,
@@ -899,27 +901,19 @@ machine eval_simple_inner(
                 let m: u64 = |pw_cod|::mem_read_le(state, right + 8, 8);
                 transition valid_window(a, n) && valid_window(b, m) {
                     true -> {
-                        let equal: bool = n == m && same_bytes(state, a, b, n);
+                        let equal: bool = match {
+                            n == 0 -> m == 0,
+                            n != m -> false,
+                            a <= |pw_cod|::PSI_MAX_MEM && n <= |pw_cod|::PSI_MAX_MEM - a && b <= |pw_cod|::PSI_MAX_MEM && m <= |pw_cod|::PSI_MAX_MEM - b ->
+                                |byte_equality|::byte_sequences_are_equal(@state.mem[a..a + n], n, @state.mem[b..b + m], m),
+                            _ -> false
+                        };
                         save(state, frame, destination, equal, negate)
                     },
                     _ -> false
                 }
             },
             _ -> false
-        }
-        machine same_bytes(
-            state: @|pw_cod|::PsiExecState,
-            a: u64,
-            b: u64,
-            remaining: u64
-        ) -> bool
-            terminates by remaining
-        {
-            transition {
-                remaining == 0 -> true,
-                a < |pw_cod|::PSI_MAX_MEM && b < |pw_cod|::PSI_MAX_MEM && state.mem[a] == state.mem[b] -> same_bytes(state, a + 1, b + 1, remaining - 1),
-                _ -> false
-            }
         }
         machine valid_window(
             start: u64,
@@ -1707,256 +1701,30 @@ machine eval_simple_inner(
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base
         {
-            transition pred {
-                1 -> {
-                    let ok: bool = scan_utf8(st, base, len, 0);
+            let predicate_kind: u8 = match pred {
+                1 -> |byte_predicates|::BYTE_PREDICATE_VALID_UTF8,
+                2 -> |byte_predicates|::BYTE_PREDICATE_NO_NUL,
+                4 -> |byte_predicates|::BYTE_PREDICATE_ASCII_ONLY,
+                8 -> |byte_predicates|::BYTE_PREDICATE_NON_EMPTY,
+                _ -> 255u8
+            };
+            let outcome: |byte_predicates|::ByteSequencePredicateOutcome = |byte_predicates|::execute_byte_sequence_predicate(
+                true,
+                predicate_kind,
+                @st.mem[base..base + len],
+                len
+            );
+            transition outcome.status == |byte_predicates|::PREDICATE_OK {
+                true ->
                     do_set(
                         st,
                         f,
                         dst,
-                        match ok {
-                            true -> 1,
-                            _ -> 0
-                        }
-                    )
-                },
-                2 -> {
-                    let ok: bool = scan_no_nul(st, base, len, 0);
-                    do_set(
-                        st,
-                        f,
-                        dst,
-                        match ok {
-                            true -> 1,
-                            _ -> 0
-                        }
-                    )
-                },
-                4 -> {
-                    let ok: bool = scan_ascii(st, base, len, 0);
-                    do_set(
-                        st,
-                        f,
-                        dst,
-                        match ok {
-                            true -> 1,
-                            _ -> 0
-                        }
-                    )
-                },
-                8 ->
-                    do_set(
-                        st,
-                        f,
-                        dst,
-                        match len > 0 {
+                        match outcome.verdict {
                             true -> 1,
                             _ -> 0
                         }
                     ),
-                _ -> false
-            }
-        }
-        machine scan_no_nul(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= len
-            terminates by 2 * (len - i) + 1
-        {
-            transition i < len {
-                true -> step_nn(st, base, len, i),
-                _ -> true
-            }
-        }
-        machine step_nn(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len
-            terminates by 2 * (len - i)
-        {
-            transition |pw_cod|::mem_read_le(st, base + i, 1) == 0 {
-                true -> false,
-                _ -> scan_no_nul(st, base, len, i + 1)
-            }
-        }
-        machine scan_ascii(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= len
-            terminates by 2 * (len - i) + 1
-        {
-            transition i < len {
-                true -> step_asc(st, base, len, i),
-                _ -> true
-            }
-        }
-        machine step_asc(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len
-            terminates by 2 * (len - i)
-        {
-            transition |pw_cod|::mem_read_le(st, base + i, 1) >= 128 {
-                true -> false,
-                _ -> scan_ascii(st, base, len, i + 1)
-            }
-        }
-        machine scan_utf8(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= len
-            terminates by 4 * (len - i) + 3
-        {
-            transition i < len && i <= |pw_cod|::PSI_MAX_MEM {
-                true -> step_u8(st, base, len, i),
-                _ -> true
-            }
-        }
-        machine step_u8(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM
-            terminates by 4 * (len - i) + 2
-        {
-            let b0: u64 = |pw_cod|::mem_read_le(st, base + i, 1);
-            let rem: u64 = len - i;
-            transition {
-                b0 < 128 -> scan_utf8(st, base, len, i + 1),
-                b0 < 194 -> false,
-                b0 < 224 -> check_2(st, base, len, i, rem),
-                b0 < 240 -> check_3(st, base, len, i, rem, b0),
-                b0 <= 244 -> check_4(st, base, len, i, rem, b0),
-                _ -> false
-            }
-        }
-        machine check_2(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64,
-            rem: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
-            terminates by 4 * (len - i) + 1
-        {
-            transition rem >= 2 {
-                true -> step_2(st, base, len, i),
-                _ -> false
-            }
-        }
-        machine step_2(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM, i + 2 <= len
-            terminates by 4 * (len - i)
-        {
-            let b1: u64 = |pw_cod|::mem_read_le(st, base + i + 1, 1);
-            transition b1 >= 128 && b1 <= 191 {
-                true -> scan_utf8(st, base, len, i + 2),
-                _ -> false
-            }
-        }
-        machine check_3(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64,
-            rem: u64,
-            b0: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
-            terminates by 4 * (len - i) + 1
-        {
-            transition rem >= 3 {
-                true -> step_3(st, base, len, i, b0),
-                _ -> false
-            }
-        }
-        machine step_3(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64,
-            b0: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM, i + 3 <= len
-            terminates by 4 * (len - i)
-        {
-            let b1: u64 = |pw_cod|::mem_read_le(st, base + i + 1, 1);
-            let b2: u64 = |pw_cod|::mem_read_le(st, base + i + 2, 1);
-            let lo1: u64 = match b0 == 224 {
-                true -> 160,
-                _ -> 128
-            };
-            let hi1: u64 = match b0 == 237 {
-                true -> 159,
-                _ -> 191
-            };
-            transition b1 >= lo1 && b1 <= hi1 && b2 >= 128 && b2 <= 191 {
-                true -> scan_utf8(st, base, len, i + 3),
-                _ -> false
-            }
-        }
-        machine check_4(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64,
-            rem: u64,
-            b0: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
-            terminates by 4 * (len - i) + 1
-        {
-            transition rem >= 4 {
-                true -> step_4(st, base, len, i, b0),
-                _ -> false
-            }
-        }
-        machine step_4(
-            st: @|pw_cod|::PsiExecState,
-            base: u64,
-            len: u64,
-            i: u64,
-            b0: u64
-        ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM, i + 4 <= len
-            terminates by 4 * (len - i)
-        {
-            let b1: u64 = |pw_cod|::mem_read_le(st, base + i + 1, 1);
-            let b2: u64 = |pw_cod|::mem_read_le(st, base + i + 2, 1);
-            let b3: u64 = |pw_cod|::mem_read_le(st, base + i + 3, 1);
-            let lo1: u64 = match b0 == 240 {
-                true -> 144,
-                _ -> 128
-            };
-            let hi1: u64 = match b0 == 244 {
-                true -> 143,
-                _ -> 191
-            };
-            transition b1 >= lo1 && b1 <= hi1 && b2 >= 128 && b2 <= 191 && b3 >= 128 && b3 <= 191 {
-                true -> scan_utf8(st, base, len, i + 4),
                 _ -> false
             }
         }
@@ -2091,21 +1859,10 @@ machine eval_simple_inner(
         w: u64
     ) -> u64 {
         transition w {
-            2 -> {
-                |pw_cod|::shl_w(v & 255u64, 8) | ((v >> 8) & 255u64)
-            },
-            4 -> {
-                |pw_cod|::shl_w(v & 255u64, 24) | |pw_cod|::shl_w((v >> 8) & 255u64, 16) | |pw_cod|::shl_w((v >> 16) & 255u64, 8) | ((v >> 24) & 255u64)
-            },
-            8 -> {
-                |pw_cod|::shl_w(v & 255u64, 56) | |pw_cod|::shl_w((v >> 8) & 255u64, 48) | |pw_cod|::shl_w((v >> 16) & 255u64, 40) | |pw_cod|::shl_w(
-                    (v >> 24) & 255u64,
-                    32
-                ) | |pw_cod|::shl_w((v >> 32) & 255u64, 24) | |pw_cod|::shl_w((v >> 40) & 255u64, 16) | |pw_cod|::shl_w((v >> 48) & 255u64, 8) | ((v >> 56) & 255u64)
-            },
-            _ -> {
-                v & 255u64
-            }
+            2 -> |pw_cod|::shl_w(v & 255u64, 8) | ((v >> 8) & 255u64),
+            4 -> |psi|::eval_int_bit_op(|psi|::TY_U32, |psi|::BITOP_BSWAP, v),
+            8 -> |psi|::eval_int_bit_op(|psi|::TY_U64, |psi|::BITOP_BSWAP, v),
+            _ -> v & 255u64
         }
     }
     machine do_wire_load(
