@@ -12,6 +12,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_expressions}/parse.omg as expressions;
 use facts.omg;
+use ranking.omg;
 
 public data Issue [copy] {
     case NamedRequires;
@@ -21,6 +22,11 @@ public data Issue [copy] {
     case DuplicateBlock;
     case BareTermination;
     case ConflictingRank;
+    case ConflictingOptOut;
+    case RetiredDecreases;
+    case RetiredIncreases;
+    case RetiredRankingBlock;
+    case MissingRangeSeparator(found: u8);
     case MissingService;
     case TrailingService;
     case RetiredEffects;
@@ -42,6 +48,8 @@ public data Result [copy] {
 data Step [copy] {
     case Taken(kind: |syntax|::ClauseKind, rest: |input|::ParserCursor);
     case Invalid(issue: Issue, at: |input|::ParserCursor);
+    case Expected(site: |input|::ParserCursor, code: u8);
+    case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
     case Identifier(refusal: |input|::ParseRefusal);
     case Incomplete;
 }
@@ -102,7 +110,7 @@ machine scan(
                 explicit_reach: explicit_reach
             }
         },
-        cursor.pos == cursor.end || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_RIGHT_BRACE ->
+        cursor.pos == cursor.end || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_RIGHT_BRACE || (index > first && |tokens|::compact_is_punctuation(code) && code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW) ->
             Result::Invalid {
                 issue: Issue::MissingBody { found: code },
                 site: |input|::expected_one_of_here(stream, cursor, 12u8).source_span
@@ -110,9 +118,11 @@ machine scan(
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
             mutable item: |syntax|::Machine = declaration;
-            let step: Step = take_clause(source, stream, cursor, @mutable item, index == first);
+            let step: Step = take_clause(source, stream, cursor, @mutable item, table, index == first);
             transition step {
                 Step::Incomplete -> Result::Incomplete,
+                Step::Expected { site, code as required } -> Result::Expected { site: site, code: required },
+                Step::Expression { site, error } -> Result::Expression { site: site, error: error },
                 Step::Identifier { refusal } -> Result::Identifier { refusal: refusal },
                 Step::Invalid { issue, at } -> Result::Invalid {
                         issue: issue,
@@ -174,6 +184,7 @@ machine take_clause(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
+    table: @mutable |values|::ExpressionTable,
     first: bool
 ) -> Step
     crashes? Trap
@@ -193,10 +204,13 @@ machine take_clause(
     transition {
         first && |keywords|::lexeme_equals(spelling, "via") -> Step::Invalid { issue: Issue::RetiredVia, at: cursor },
         word == |effects|::CLAUSE_WORD_RETIRED_EFFECTS -> Step::Invalid { issue: Issue::RetiredEffects, at: cursor },
+        word == |effects|::CLAUSE_WORD_RETIRED_DECREASES -> Step::Invalid { issue: Issue::RetiredDecreases, at: cursor },
+        word == |effects|::CLAUSE_WORD_RETIRED_INCREASES -> Step::Invalid { issue: Issue::RetiredIncreases, at: cursor },
         word == |effects|::CLAUSE_WORD_TERMINATES -> {
             let next: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
             transition {
                 question && !item.terminates_guarantee -> Step::Invalid { issue: Issue::DuplicateTermination, at: after },
+                question && item.ranking_subjects.count != 0 -> Step::Invalid { issue: Issue::ConflictingOptOut, at: after },
                 question -> {
                     item.terminates_guarantee = false;
                     Step::Taken { kind: |syntax|::ClauseKind::TerminatesQuestion, rest: rest }
@@ -204,9 +218,23 @@ machine take_clause(
                 |keywords|::lexeme_equals(next, "by") -> {
                     transition item.terminates_guarantee {
                         false -> Step::Invalid { issue: Issue::ConflictingRank, at: after },
-                        true -> Step::Incomplete
+                        true -> {
+                            let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
+                            transition |ranking|::parse_ranked_subjects(source, stream, start, item, table) {
+                                |ranking|::Result::Parsed { rest as next_cursor } -> Step::Taken { kind: |syntax|::ClauseKind::TerminatesBy, rest: next_cursor },
+                                |ranking|::Result::MissingSeparator { site } ->
+                                    Step::Invalid {
+                                        issue: Issue::MissingRangeSeparator { found: |input|::cursor_code(stream, site) },
+                                        at: site
+                                    },
+                                |ranking|::Result::Expected { code, site } -> Step::Expected { code: code, site: site },
+                                |ranking|::Result::Expression { error, site } -> Step::Expression { error: error, site: site },
+                                |ranking|::Result::Incomplete -> Step::Incomplete
+                            }
+                        }
                     }
                 },
+                retired_ranking_block(source, stream, after) -> Step::Invalid { issue: Issue::RetiredRankingBlock, at: after },
                 _ -> Step::Invalid { issue: Issue::BareTermination, at: after }
             }
         },
@@ -236,6 +264,24 @@ machine take_clause(
             take_crash(source, stream, rest, mode, item.path.start.generation)
         },
         _ -> Step::Incomplete
+    }
+}
+
+machine retired_ranking_block(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
+        false -> false,
+        true -> {
+            let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, first.pos)));
+            (word == |effects|::CLAUSE_WORD_RETIRED_DECREASES || word == |effects|::CLAUSE_WORD_RETIRED_INCREASES) && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(
+                stream,
+                |input|::cursor_advance(stream, first)
+            ))
+        }
     }
 }
 

@@ -21,6 +21,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/data_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/namespaces_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/machines_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/contract_facts_test.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/ranking_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/constructors_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/calls_test.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/match_test.omg;
@@ -114,6 +115,7 @@ machine build(
     _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
     _ = builder.tests.group::<|machines_test|::MachineTests::run>();
     _ = builder.tests.group::<|contract_facts_test|::ContractFactTests::run>();
+    _ = builder.tests.group::<|ranking_test|::RankingTests::run>();
     _ = builder.tests.group::<|constructors_test|::ConstructorTests::run>();
     _ = builder.tests.group::<|calls_test|::CallTests::run>();
     _ = builder.tests.group::<|match_test|::MatchTests::run>();
