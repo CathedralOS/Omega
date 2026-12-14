@@ -33,12 +33,12 @@ public machine at_expression_arguments(
     |input|::cursor_code(stream, cursor) == |input|::PUNCT_COLON_COLON && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) == LESS
 }
 
-// expressions/primary.rs::at_applied_requirement_call. Only a called
+// expressions/primary.rs::applied_requirement_member. Only a called
 // member transfers the receiver to the type parser. Keep the closing angle
 // separate from the following separator, which may have trivia before it.
 public data RequirementHead [copy] {
     case Absent;
-    case Called(closing: u64, target: |ids|::Identifier, rest: |input|::ParserCursor);
+    case Called(head_end: u64, receiver_end: u64, target: |ids|::Identifier, rest: |input|::ParserCursor);
 }
 
 public machine try_applied_requirement_head(
@@ -67,7 +67,7 @@ machine receiver_path(
             receiver_path(stream, |input|::cursor_advance(stream, separator), generation, remaining - 1),
         at_expression_arguments(stream, separator) -> {
             transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, separator)) {
-                |input|::StaticArgumentEnd::Closed { closing, rest } -> called_member(stream, rest, generation, closing),
+                |input|::StaticArgumentEnd::Closed { closing, rest } -> called_member(stream, rest, generation, closing +| 1, closing +| 1, remaining),
                 _ -> RequirementHead::Absent
             }
         },
@@ -79,26 +79,36 @@ machine called_member(
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
     generation: u32,
-    closing: u64
-) -> RequirementHead {
-    transition |input|::at_path_member(stream, separator) {
+    head_end: u64,
+    receiver_end: u64,
+    remaining: u64
+) -> RequirementHead
+    terminates by remaining
+{
+    transition remaining > 0 && |input|::at_path_member(stream, separator) {
         false -> RequirementHead::Absent,
         true -> {
-            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, separator), generation) {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+            transition |input|::take_identifier(stream, start, generation) {
                 |input|::IdentifierResult::Refused { .. } -> RequirementHead::Absent,
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    let invoked: bool = match at_expression_arguments(stream, rest) {
-                        false -> |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN,
-                        true -> {
-                            match |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)) {
-                                |input|::StaticArgumentEnd::Closed { rest as after,.. } -> |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN,
-                                _ -> false
+                    let boundary: |input|::StaticArgumentEnd = match at_expression_arguments(stream, rest) {
+                        true -> |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)),
+                        false -> |input|::StaticArgumentEnd::Closed { closing: start.pos, rest: rest }
+                    };
+                    transition boundary {
+                        |input|::StaticArgumentEnd::Unclosed -> RequirementHead::Absent,
+                        |input|::StaticArgumentEnd::Closed { closing, rest as after } -> {
+                            transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
+                                true -> RequirementHead::Called {
+                                        head_end: head_end,
+                                        receiver_end: receiver_end,
+                                        target: member,
+                                        rest: rest
+                                    },
+                                false -> called_member(stream, after, generation, head_end, closing +| 1, remaining - 1)
                             }
                         }
-                    };
-                    transition invoked {
-                        false -> RequirementHead::Absent,
-                        true -> RequirementHead::Called { closing: closing, target: member, rest: rest }
                     }
                 }
             }
@@ -116,6 +126,57 @@ public machine try_parse_static_machine_arguments(
 ) -> Result {
     let index: u64 = callee.arena_index as u64;
     let allows_selection: bool = index > 0 && index <= table.nodes.length && table.nodes[index - 1] in |values|::ExpressionNode::Name;
+    parse_application(source, stream, separator, generation, table, allows_selection)
+}
+
+// Keep the root beside its selected members on the static argument page.
+// The bounded cursor excludes the method and all of its arguments.
+public data StaticReceiver [copy] {
+    case Parsed(selection: |rel|::PageHandle);
+    case Invalid(site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse_static_receiver(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> StaticReceiver {
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
+        |paths|::PathResult::Full -> StaticReceiver::Incomplete,
+        |paths|::PathResult::Expected { site,.. } -> StaticReceiver::Invalid { site: site },
+        |paths|::PathResult::Parsed { members, rest,.. } -> {
+            transition parse_application(source, stream, rest, generation, table, true) {
+                Result::Incomplete -> StaticReceiver::Incomplete,
+                Result::Uninvoked { application, after,.. } -> {
+                    transition after.pos == cursor.end && application.member.arena_index != 0 {
+                        false -> StaticReceiver::Invalid { site: rest },
+                        true -> {
+                            let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
+                            let handle: |rel|::PageHandle = |values|::insert_static_argument(table, generation, root);
+                            transition handle.arena_index == 0 {
+                                true -> StaticReceiver::Incomplete,
+                                false -> StaticReceiver::Parsed { selection: handle }
+                            }
+                        }
+                    }
+                },
+                _ -> StaticReceiver::Invalid { site: rest }
+            }
+        }
+    }
+}
+
+machine parse_application(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    allows_selection: bool
+) -> Result {
     let head: Result = parse_static_argument_list(source, stream, separator, generation, table, allows_selection);
     transition head {
         Result::Uninvoked { application, after,.. } -> {
@@ -191,7 +252,6 @@ machine parse_name_selection(
                             }
                     };
                     transition selected {
-                        // Multi-level receivers need a static selection type.
                         Result::Call { .. } -> Result::Incomplete,
                         Result::Uninvoked { application, end, after } -> {
                             let item: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
